@@ -2763,6 +2763,7 @@ abstract final class OfficePdfExport {
         height < 409.5;
 
     var projectsCompactCalibriRows = false;
+    var projectsCachedArialNotes = false;
     double automaticRowHeight(int row, double stored) {
       final sourceRow = sheet.rows[row];
       final layout = sourceRow?.nativeLayout;
@@ -3291,6 +3292,22 @@ abstract final class OfficePdfExport {
             shown.number == null &&
             rich.isEmpty &&
             usesUncachedArialPitch(cell, family);
+        // A matching multiline Arial screen cache uses the native line
+        // advance and leaves one point around the whole printed block.
+        final cachedArialNote =
+            native15PointCalibriGrid &&
+            !fit &&
+            fixedPrintPercent == 100 &&
+            sourceRow?.nativeBaselineDescentPx != null &&
+            !hasThickBorder &&
+            native &&
+            shown.number == null &&
+            rich.isEmpty &&
+            cell.fontSize == 10 &&
+            family?.trim().toLowerCase() == 'arial' &&
+            lines > 1 &&
+            (stored - lines * nativeLineAdvance(10)).abs() <= 1;
+        if (cachedArialNote) projectsCachedArialNotes = true;
         final fittedArialText =
             singlePageArialLandscapeFit &&
             native &&
@@ -3304,6 +3321,8 @@ abstract final class OfficePdfExport {
             ? lines * 14
             : fittedArialText
             ? lines * (nativeLineAdvance(largest) + 1)
+            : cachedArialNote
+            ? lines * nativeLineAdvance(10) + 1
             : uncachedArialText
             ? lines * nativeLineAdvance(largest) + (largest == 10 ? 2 : 0)
             : textOnArialGrid
@@ -6434,6 +6453,15 @@ abstract final class OfficePdfExport {
               when projectsCompactCalibriRows &&
                   setup?.centerVertically == false =>
             top.floorToDouble(),
+          null
+              when projectsCachedArialNotes &&
+                  setup != null &&
+                  !setup.centerVertically &&
+                  options.paperOverride == null &&
+                  options.landscapeOverride == null &&
+                  setup.paperSize == 9 &&
+                  setup.orientation == SmlPageOrientation.portrait =>
+            top.floorToDouble(),
           null when nativeStyledArialRows => top.floorToDouble(),
           null when snapConsolasMargins => top.floorToDouble(),
           null when inferredPortraitFiraGrid => top.ceilToDouble(),
@@ -9125,6 +9153,7 @@ abstract final class OfficePdfExport {
                           )
                         : refittedWholeLineWrap ||
                               aptosGridArialNote ||
+                              compactMergedArial ||
                               legacyArialWrap ||
                               nativeArial11Wrap ||
                               inheritedArialCenter ||

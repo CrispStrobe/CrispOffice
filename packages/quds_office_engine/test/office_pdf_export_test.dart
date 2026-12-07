@@ -9442,6 +9442,59 @@ void main() {
       );
     });
 
+    test('cached Arial notes use the printer line pitch on a Calibri grid', () {
+      final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="11"/><name val="Calibri"/></font>
+    <font><sz val="10"/><name val="Arial"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf xfId="0" fontId="0"/>
+    <xf xfId="0" fontId="1" applyFont="1" applyAlignment="1">
+      <alignment wrapText="1"/>
+    </xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+      final sheet = SmlWorksheet(name: 'Rows', sheetId: 1)
+        ..pageSetup = SmlPageSetup(paperSize: 9, marginTopIn: 20 / 25.4)
+        ..printArea = SmlRange.parse('A1:B3')
+        ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15)
+        ..setColumnWidth(0, 100)
+        ..setColumnWidth(1, 120)
+        ..importRowHeight(
+          1,
+          SmlWorksheet.rowHeightFromExcel(26.25),
+          automatic: true,
+        );
+      sheet.cellA1('A1').value = 'First row';
+      sheet.cellA1('A3').value = 'Following row';
+      sheet.cellA1('B2')
+        ..value = 'January February March April'
+        ..styleIndex = 1
+        ..fontSize = 10
+        ..wrapText = true;
+      sheet.row(1).nativeBaselineDescentPx = .25;
+      final book = SheetDeserializer().readBytes(
+        SheetSerializer().writeBytes(
+          SmlWorkbook(sheets: [sheet], styles: styles),
+        ),
+      );
+      final pdf = PdfFile.open(OfficePrint.workbook(book, font: printFont));
+      final runs = pdf.displayList(0).runs;
+      final first = runs.firstWhere((run) => run.text.startsWith('First'));
+      final following = runs.firstWhere(
+        (run) => run.text.startsWith('Following'),
+      );
+      expect(following.y - first.y, closeTo(14 + 27, .01));
+      expect(
+        book.firstSheet.rowHeightAt(1),
+        SmlWorksheet.rowHeightFromExcel(26.25),
+      );
+    });
+
     test('the 18-point Aptos Narrow grid projects cached print rows', () {
       final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">
