@@ -1841,6 +1841,17 @@ abstract final class OfficePdfExport {
         !options.fitWidthOnly &&
         options.landscapeOverride == null &&
         !rtl;
+    final fittedArialLandscapeColumns =
+        nativeFittedArialRows &&
+        setup.orientation == SmlPageOrientation.landscape &&
+        (gridDefault - 13.2).abs() < 1e-8 &&
+        fitWidth == 1 &&
+        setup.fitToHeight > 1 &&
+        sheet.printTitleCols != null &&
+        !sheet.importedDefaultRowHeightIsCustom &&
+        options.landscapeOverride == null &&
+        options.scalePercentOverride == null &&
+        !rtl;
     bool wraps(SmlCell cell, String text) =>
         _wrapsSheetCell(book.styles, cell) ||
         (text.contains('\n') && book.package == null);
@@ -3072,6 +3083,14 @@ abstract final class OfficePdfExport {
           sourceRow?.nativeBaselineDescentPx != null &&
           largestPopulatedFont == 10 &&
           stored < 14;
+      // Fitted landscape headers can use smaller text within an Arial
+      // block. Measure its wrapped lines on the printer grid.
+      final fittedArialHeading =
+          fittedArialLandscapeColumns &&
+          sourceRow?.nativeLayout?.customFormat == true &&
+          sourceRow?.nativeBaselineDescentPx != null &&
+          largestPopulatedFont == 10 &&
+          stored > 2 * gridDefault;
       final refitTopAlignedArial =
           !fittedTitle &&
           !hasThickBorder &&
@@ -3088,10 +3107,12 @@ abstract final class OfficePdfExport {
                 book.styles?.verticalAlignAt(cell.styleIndex) ==
                     SmlVAlign.top &&
                 (rich == null ||
-                    compactArialWrapRow &&
+                    (compactArialWrapRow || fittedArialHeading) &&
                         rich.runs.every(
                           (run) =>
-                              (run.size == null || run.size == 10) &&
+                              ((run.size ?? 10) == 10 ||
+                                  fittedArialHeading &&
+                                      (run.size ?? 10) < 10) &&
                               (run.family ?? 'Arial').toLowerCase() ==
                                   'arial' &&
                               run.verticalPosition ==
@@ -3333,7 +3354,10 @@ abstract final class OfficePdfExport {
           refittedHeight = math.max(
             refittedHeight,
             (native
-                    ? lines * nativeLineAdvance(largest) + compactArialInset
+                    ? fittedArialHeading
+                          ? lines * (nativeLineAdvance(largest) + 1)
+                          : lines * nativeLineAdvance(largest) +
+                                compactArialInset
                     : measured)
                 .toDouble(),
           );
@@ -6094,7 +6118,8 @@ abstract final class OfficePdfExport {
             // begin one printer point inside the header margins.
             final scaledLeftHeaderInset =
                 textScale == 1 ||
-                    scaledArialColumnBands && fractionalArialBandCache
+                    scaledArialColumnBands && fractionalArialBandCache ||
+                    fittedArialLandscapeColumns
                 ? 1
                 : 0;
             if (scaledLeftHeader) {
@@ -6293,6 +6318,8 @@ abstract final class OfficePdfExport {
             printLeft = ((left.floor() / scale + 1e-9).floor() + 1) * scale;
           } else if (widthFittedArialGrid) {
             printLeft = (left.floor() / scale + 1e-9).floor() * scale;
+          } else if (fittedArialLandscapeColumns) {
+            printLeft = (left / scale).round() * scale;
           } else if (scaledArialColumnBands && fractionalArialBandCache) {
             printLeft = (left / scale - 1e-9).ceil() * scale;
           } else if (snapScaledArialOrigin ||
@@ -6345,6 +6372,8 @@ abstract final class OfficePdfExport {
             (top / scale - 1e-9).ceil() * scale,
           null when nativeScaledArialRows || scaledArialColumnBands =>
             scaledRowTop * scale,
+          null when fittedArialLandscapeColumns =>
+            math.max(0, scaledRowTop - 1) * scale,
           null when fittedCalibriLandscape => (top / scale).ceil() * scale,
           null
               when ((widthFittedArialGrid || widthFittedArial13PointCache) &&

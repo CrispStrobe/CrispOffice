@@ -1485,6 +1485,76 @@ void main() {
     expect(third.y - second.y, closeTo(13 * .84, .01));
   });
 
+  test('fitted landscape Arial headings refit mixed-size wrapped text', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="10"/><name val="Arial"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1"><xf fontId="0" xfId="0" applyAlignment="1">
+    <alignment vertical="top" wrapText="1"/>
+  </xf></cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final strings = SharedStringTable.parse('''
+<sst xmlns="${OfficeNamespaces.x}"><si>
+  <r><t>X&#10;One&#10;Two&#10;Three&#10;</t></r>
+  <r><rPr><rFont val="Arial"/><sz val="9"/></rPr><t>Small label</t></r>
+</si></sst>''');
+    final sheet = SmlWorksheet(name: 'Ledger', sheetId: 1)
+      ..pageSetup = SmlPageSetup(
+        orientation: SmlPageOrientation.landscape,
+        paperSize: 9,
+        fitToPage: true,
+        fitToHeight: 10,
+        marginLeftIn: 18 / 25.4,
+        marginRightIn: 18 / 25.4,
+        marginTopIn: 30 / 25.4,
+      )
+      ..printArea = SmlRange.parse('A1:C2')
+      ..printTitleCols = SmlRange.parse('A1:A2')
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(13.2)
+      ..setColumnWidth(0, 240 * 4 / 3)
+      ..setColumnWidth(1, 700 * 4 / 3)
+      ..setColumnWidth(2, 700 * 4 / 3)
+      ..importRowHeight(
+        0,
+        SmlWorksheet.rowHeightFromExcel(79.2),
+        automatic: true,
+      );
+    sheet.row(0)
+      ..nativeBaselineDescentPx = .25
+      ..nativeLayout = (
+        styleIndex: 0,
+        customFormat: true,
+        thickTop: false,
+        thickBottom: false,
+      );
+    sheet.cellA1('A1')
+      ..value = strings[0]
+      ..sourceRichString = strings.richAt(0)
+      ..fontSize = 10;
+    sheet.cellA1('A2')
+      ..value = 'Y'
+      ..fontSize = 10;
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+        font: font,
+      ),
+    );
+    expect(pdf.pageCount, 1);
+    final marks = pdf.displayList(0).ops.whereType<PdfDrawText>();
+    final first = marks.singleWhere((mark) => mark.text == 'X');
+    final second = marks.singleWhere((mark) => mark.text == 'Y');
+    final scale = first.size / 10;
+    expect(scale, lessThan(1));
+    expect(
+      first.x,
+      closeTo(((18 / 25.4 * 72 / scale).round() + 2) * scale, .001),
+    );
+    expect(second.y - first.y, closeTo(70 * scale, .001));
+  });
+
   test(
     'fitted compact Arial grids refit rich text and align accounting zeros',
     () {
