@@ -7473,12 +7473,29 @@ abstract final class OfficePdfExport {
                             stored.fontSize == 10 &&
                             textSpan > spanW) &&
                     simpleInlineLabel(stored, shown.text);
+                // Small captions in a fitted single-row merge use the
+                // worksheet's whole-point glyph advances before zoom.
+                final fittedArialMergedCaption =
+                    nativeFittedArialRows &&
+                    setup.orientation == SmlPageOrientation.portrait &&
+                    !rtl &&
+                    scale < 1 &&
+                    !wrap &&
+                    merge != null &&
+                    merge.r0 == merge.r1 &&
+                    shown.number == null &&
+                    family == 'arial' &&
+                    stored.fontSize == 8 &&
+                    vertical == SmlVAlign.top &&
+                    (align == _TextAlign.auto || align == _TextAlign.left) &&
+                    simpleInlineLabel(stored, shown.text);
                 final nativePlain =
                     rich.isEmpty &&
                     (inferredCalibriMergeHeading ||
                         fittedCenteredMerge ||
                         fittedCenteredCalibriNumber ||
                         fittedArialSpill ||
+                        fittedArialMergedCaption ||
                         fitWrappedGeneral ||
                         (leadingNumberFill && nativeWesternLabel(shown.text)) ||
                         nativeInlineLabel(stored, shown.text) ||

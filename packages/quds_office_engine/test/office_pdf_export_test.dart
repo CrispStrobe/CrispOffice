@@ -11400,12 +11400,20 @@ void main() {
     expect(textY(automatic: false) - textY(automatic: true), closeTo(1, .01));
   });
 
-  test('a fitted Arial portrait grid uses all printable width', () {
+  test('fitted Arial print keeps width and caption advances', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">
-  <fonts count="1"><font><sz val="10"/><name val="Arial"/></font></fonts>
+  <fonts count="2">
+    <font><sz val="10"/><name val="Arial"/></font>
+    <font><sz val="8"/><name val="Arial"/></font>
+  </fonts>
   <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
-  <cellXfs count="1"><xf fontId="0" xfId="0"/></cellXfs>
+  <cellXfs count="2">
+    <xf fontId="0" xfId="0"/>
+    <xf fontId="1" xfId="0" applyFont="1" applyAlignment="1">
+      <alignment horizontal="left" vertical="top"/>
+    </xf>
+  </cellXfs>
   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>''');
     final sheet = SmlWorksheet(name: 'Portrait', sheetId: 1)
@@ -11416,20 +11424,45 @@ void main() {
         marginRightIn: .7,
       )
       ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(12.75)
-      ..printArea = SmlRange.parse('A1:B1')
+      ..printArea = SmlRange.parse('A1:B2')
       ..setColumnWidth(0, 465 * 4 / 3)
       ..setColumnWidth(1, 466 * 4 / 3);
     sheet.cellA1('A1')
       ..value = 'Test'
       ..fontSize = 10;
+    sheet.merges.add(SmlMerge.parse('A2:B2'));
+    sheet.cellA1('A2')
+      ..value = 'ai'
+      ..styleIndex = 1
+      ..fontSize = 8
+      ..horizontalAlign = SmlHAlign.left;
+    final arial = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
     final pdf = PdfFile.open(
-      OfficePrint.workbook(SmlWorkbook(sheets: [sheet], styles: styles)),
+      OfficePrint.workbook(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+        fonts: OfficeFontSet(
+          faces: [OfficeFontFace(font: arial, family: 'Arial')],
+        ),
+      ),
     );
     expect(pdf.pageCount, 1);
     expect(
       pdf.displayList(0).ops.whereType<PdfDrawText>().first.size,
       closeTo(5.3, .01),
     );
+    final content = String.fromCharCodes(
+      pdf.store.streamBytes(pdf.pageDict(0)['Contents'])!,
+    );
+    final caption = content.split('/F1 4.240 Tf').last;
+    final origins = RegExp(
+      r'1 0 0 -1 ([0-9.]+) [0-9.]+ Tm',
+    ).allMatches(caption).map((match) => double.parse(match[1]!)).toList();
+    expect(origins, hasLength(2));
+    expect(origins[1] - origins[0], closeTo(4 * .53, .001));
   });
 
   test('snapped A4 band edges retain clipped Aptos ink', () {
