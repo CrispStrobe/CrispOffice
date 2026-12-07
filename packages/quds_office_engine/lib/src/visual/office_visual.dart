@@ -56,7 +56,7 @@ enum PictureVerticalAlignment {
 }
 
 /// Horizontal alignment of a floating picture within its explicit base.
-enum PictureHorizontalAlignment { left, center, right }
+enum PictureHorizontalAlignment { left, center, right, inside, outside }
 
 typedef PictureWrapPoint = ({int x, int y});
 

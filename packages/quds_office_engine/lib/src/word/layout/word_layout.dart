@@ -7090,7 +7090,7 @@ class WordLayoutEngine {
       currentFrames.add(
         _visualBox(
           visual,
-          _pictureX(visual, referenceX, referenceWidth, width),
+          _pictureX(visual, referenceX, referenceWidth, width, pageIndex),
           _pictureY(visual, referenceY, heightLimit, height),
           width,
           height,
@@ -7113,7 +7113,7 @@ class WordLayoutEngine {
         : anchorY + 8 + visual.offsetY;
     var idx = pageIndex;
     final startColumn = flow?.columnIndex;
-    var x0 = _pictureX(visual, referenceX, referenceWidth, width);
+    var x0 = _pictureX(visual, referenceX, referenceWidth, width, idx);
     while (allowBreak &&
         cursorY + height > (flow?.columnLimit ?? _bodyBottom(section, idx)) &&
         (current.isNotEmpty ||
@@ -7127,7 +7127,7 @@ class WordLayoutEngine {
         idx = flow.pageIndex;
         final (nextX, nextWidth) = bounds(flow.originX, flow.colWidth);
         width = fittedWidth(nextWidth);
-        x0 = _pictureX(visual, nextX, nextWidth, width);
+        x0 = _pictureX(visual, nextX, nextWidth, width, idx);
       } else {
         pages.add(
           _makePage(
@@ -7142,6 +7142,7 @@ class WordLayoutEngine {
         current.clear();
         currentFrames.clear();
         idx++;
+        x0 = _pictureX(visual, referenceX, referenceWidth, width, idx);
         anchorY = section.margins.top;
         cursorY = anchorY + (topBottom ? visual.offsetY : 0);
       }
@@ -7191,7 +7192,7 @@ class WordLayoutEngine {
     );
     return _visualBox(
       picture,
-      _pictureX(picture, referenceX, maxWidth, width),
+      _pictureX(picture, referenceX, maxWidth, width, flow.pageIndex),
       _pictureY(picture, referenceY, maxHeight, height),
       width,
       height,
@@ -7232,22 +7233,32 @@ class WordLayoutEngine {
     double referenceX,
     double referenceWidth,
     double width,
-  ) =>
-      referenceX +
-      switch (picture.picture.horizontalAlignment) {
-        PictureHorizontalAlignment.left =>
-          picture.picture.horizontalAlignmentUsesWrapDistance
-              ? picture.picture.wrapDistL
-              : 0,
-        PictureHorizontalAlignment.center => (referenceWidth - width) / 2,
-        PictureHorizontalAlignment.right =>
-          referenceWidth -
-              width -
-              (picture.picture.horizontalAlignmentUsesWrapDistance
-                  ? picture.picture.wrapDistR
-                  : 0),
-        null => picture.offsetX,
-      };
+    int pageIndex,
+  ) {
+    final adjustment = picture.picture;
+    // The first physical page is the right-hand (odd-numbered) page.
+    final oddPage = pageIndex.isEven;
+    return referenceX +
+        switch ((adjustment.horizontalAlignment, oddPage)) {
+          (PictureHorizontalAlignment.left, _) ||
+          (PictureHorizontalAlignment.inside, true) ||
+          (PictureHorizontalAlignment.outside, false) =>
+            adjustment.horizontalAlignmentUsesWrapDistance
+                ? adjustment.wrapDistL
+                : 0,
+          (PictureHorizontalAlignment.center, _) =>
+            (referenceWidth - width) / 2,
+          (PictureHorizontalAlignment.right, _) ||
+          (PictureHorizontalAlignment.inside, false) ||
+          (PictureHorizontalAlignment.outside, true) =>
+            referenceWidth -
+                width -
+                (adjustment.horizontalAlignmentUsesWrapDistance
+                    ? adjustment.wrapDistR
+                    : 0),
+          (null, _) => picture.offsetX,
+        };
+  }
 
   static double _pictureY(
     OfficeVisual picture,

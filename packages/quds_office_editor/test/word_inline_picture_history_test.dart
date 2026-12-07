@@ -417,6 +417,71 @@ void main() {
     expect(visual.picture.verticalAlignment, PictureVerticalAlignment.center);
   });
 
+  test('moving an inside-aligned image starts from the even-page edge', () {
+    final visual = OfficeVisual(
+      kind: OfficeVisualKind.picture,
+      width: 40,
+      height: 24,
+      offsetY: 72,
+      picture: PictureAdjust(
+        wrap: PictureWrap.inFront,
+        horizontalReference: PictureHorizontalReference.margin,
+        horizontalAlignment: PictureHorizontalAlignment.inside,
+      ),
+    );
+    final picture = WmlVisual(visual: visual);
+    final owner = WmlParagraph(
+      properties: WmlParagraphProps(pageBreakBefore: true),
+      inlines: [
+        WmlRun(text: 'Owner'),
+        WmlRun(text: '', inlineVisual: picture),
+      ],
+    );
+    final controller = WordEditorController(
+      document: WmlDocument(
+        sections: [
+          WmlSection(
+            pageSize: const WmlPageSize(width: 480, height: 228),
+            margins: const WmlPageMargins(
+              left: 30,
+              right: 42,
+              top: 24,
+              bottom: 38,
+            ),
+            blocks: [
+              WmlParagraph(inlines: [WmlRun(text: 'Before')]),
+              owner,
+            ],
+          ),
+        ],
+      ),
+    );
+    addTearDown(controller.dispose);
+
+    double x() => controller.documentLaidOut.pages[1].frames.single.x;
+    controller.selectVisual(picture);
+    expect(x(), 398);
+    controller.nudgeSelectedVisual(dy: 5);
+    expect(x(), 398);
+    expect(
+      visual.picture.horizontalAlignment,
+      PictureHorizontalAlignment.inside,
+    );
+    controller.nudgeSelectedVisual(dx: -15);
+    expect(x(), 383);
+    expect(visual.offsetX, 353);
+    expect(visual.picture.horizontalAlignment, isNull);
+
+    controller.undo();
+    expect(x(), 398);
+    expect(
+      visual.picture.horizontalAlignment,
+      PictureHorizontalAlignment.inside,
+    );
+    controller.redo();
+    expect(x(), 383);
+  });
+
   test('cell pictures can switch between inline and floating wraps', () {
     final picture = WmlVisual(
       visual: OfficeVisual(
