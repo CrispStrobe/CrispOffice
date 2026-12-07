@@ -4932,13 +4932,16 @@ class WordLayoutEngine {
       return (leading: leading, ascent: ascent);
     }
 
+    double wrapLeft(bool first) =>
+        lineOrigin + textLeft + (first ? firstLineShift : 0);
+
     _WrapBand earlierWrapBand({
       required bool first,
       required double y,
       required double height,
     }) => _frameWrapBand(
       currentFrames,
-      left: lineOrigin + textLeft + (first ? firstLineShift : 0),
+      left: wrapLeft(first),
       width: first ? firstLineWidth : maxWidth,
       y: y,
       height: height,
@@ -5081,17 +5084,14 @@ class WordLayoutEngine {
         _WrapBand ownerBand,
       ) {
         final picture = shifted.visual!.picture;
-        if (!_wrapsPicture(shifted.visual) ||
-            picture.wrapSide == PictureWrapSide.largest) {
-          return false;
-        }
+        if (!_wrapsPicture(shifted.visual)) return false;
         final boxes = [shifted];
         final top = _wrapExclusionTop(shifted);
         final bottom =
             shifted.y +
             (shifted._wrapGeometry?.bottom ?? shifted.height) +
             picture.wrapDistB;
-        for (final row in current) {
+        for (final (index, row) in current.indexed) {
           if (row.glyphs.isEmpty ||
               row.y + row.height <= top + 0.001 ||
               row.y >= bottom - 0.001) {
@@ -5110,6 +5110,18 @@ class WordLayoutEngine {
               ? row.boxWidth
               : row.width;
           if (width <= 0) continue;
+          _WrapInterval? sideReference;
+          if (picture.wrapSide == PictureWrapSide.largest) {
+            // The chosen side depends on the unwrapped paragraph width.
+            // That geometry is available for this fragment's rows.
+            if (index < wrapStart) return false;
+            final first = row.isParagraphStart;
+            final left = wrapLeft(first);
+            sideReference = (
+              left: left,
+              right: left + (first ? firstLineWidth : maxWidth),
+            );
+          }
           final clear = _frameWrapBand(
             boxes,
             left: left,
@@ -5119,6 +5131,7 @@ class WordLayoutEngine {
             rightToLeft: false,
             minimumWidth: width,
             enforceWrapSide: true,
+            sideReference: sideReference,
           );
           if (clear.y != row.y ||
               (clear.left - left).abs() > 0.001 ||

@@ -707,8 +707,11 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   existing text areas clear and on a permitted side. This check also
   applies when the picture is entirely outside a row's text area.
   The fixtures move the smaller picture into the larger picture's wrap
-  clearance and preserve the rows' horizontal bands. Largest-side wrapping
-  still keeps the anchor fixed in this case.
+  clearance and preserve the rows' horizontal bands. For largest-side
+  wrapping, Writer chooses the side using the original paragraph width,
+  including its indents. It verifies the established rows against that
+  side. It keeps the anchor fixed when it cannot recover the original
+  wrap width, such as for an earlier paragraph.
   Generate `CRISP_WRITER_REBREAK_PRIOR_FIXTURE` and use
   `test_writer_column_separator_live.py --rebreak-prior-lines`.
   Generate `CRISP_WRITER_VARIABLE_WRAP_HEIGHT_FIXTURE` and use

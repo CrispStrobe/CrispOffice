@@ -168,6 +168,7 @@ _WrapBand _frameWrapBand(
   required bool rightToLeft,
   double minimumWidth = 12,
   bool enforceWrapSide = false,
+  _WrapInterval? sideReference,
 }) {
   final right = left + width;
   var top = y;
@@ -221,23 +222,27 @@ _WrapBand _frameWrapBand(
         contourRight = occupied.map((band) => band.right).reduce(math.max);
       }
       final side = picture?.wrapSide ?? PictureWrapSide.bothSides;
-      // A committed band can be narrower than its original column. An
-      // exclusion entirely outside it can still forbid its chosen side.
-      if ((contourRight <= left &&
-              (!enforceWrapSide || side != PictureWrapSide.left)) ||
-          (contourLeft >= right &&
-              (!enforceWrapSide || side != PictureWrapSide.right))) {
+      final referenceLeft = sideReference?.left ?? left;
+      final referenceRight = sideReference?.right ?? right;
+      if (side == PictureWrapSide.largest &&
+          (contourRight <= referenceLeft || contourLeft >= referenceRight)) {
+        continue;
+      }
+      final useLeft =
+          side == PictureWrapSide.left ||
+          side == PictureWrapSide.largest &&
+              contourLeft - referenceLeft >= referenceRight - contourRight;
+      final useRight =
+          side == PictureWrapSide.right ||
+          side == PictureWrapSide.largest && !useLeft;
+      // A committed band can be narrower than the text area used to pick
+      // the wrapping side. A picture outside the band can still forbid it.
+      if ((contourRight <= left && (!enforceWrapSide || !useLeft)) ||
+          (contourLeft >= right && (!enforceWrapSide || !useRight))) {
         continue;
       }
       nextBottom = math.min(nextBottom, boxBottom);
       var remaining = intervals ?? [(left: left, right: right)];
-      final useLeft =
-          side == PictureWrapSide.left ||
-          side == PictureWrapSide.largest &&
-              contourLeft - left >= right - contourRight;
-      final useRight =
-          side == PictureWrapSide.right ||
-          side == PictureWrapSide.largest && !useLeft;
       if (occupied != null &&
           picture?.wrap == PictureWrap.through &&
           !useLeft &&
