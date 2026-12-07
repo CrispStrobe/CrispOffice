@@ -168,6 +168,47 @@ void main() {
     );
   }
 
+  test('an unfilled LibreOffice frame defaults to the foreground', () async {
+    const graphic =
+        '<style:style style:name="Float" style:family="graphic">'
+        '<style:graphic-properties '
+        'xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" '
+        'style:horizontal-pos="center" style:horizontal-rel="paragraph" '
+        'style:vertical-pos="from-top" style:vertical-rel="page" '
+        'style:wrap="run-through" fo:background-color="transparent" '
+        'fo:padding="0in" draw:fill="none" draw:opacity="100%" '
+        'draw:fill-gradient-name="UnusedGradient" draw:gradient-step-count="0" '
+        'draw:fill-hatch-name="UnusedHatch" draw:fill-hatch-solid="false" '
+        'draw:fill-image-name="UnusedBitmap" style:repeat="repeat" '
+        'draw:secondary-fill-color="#729fcf"/>'
+        '</style:style>';
+    final frame = _image(
+      anchor: 'char',
+      frameAttributes: 'draw:style-name="Float" svg:y="24pt"',
+    );
+    final document = await OdtDocumentReader.readBytes(
+      _odt('<text:p>Text$frame</text:p>', styles: graphic),
+    );
+    final picture = _pictures(
+      document,
+    ).single.paragraphAnchoredPicture!.visual.picture;
+    expect(picture.wrap, PictureWrap.inFront);
+    expect(picture.horizontalReference, PictureHorizontalReference.column);
+    expect(picture.horizontalAlignment, PictureHorizontalAlignment.center);
+    await expectLater(
+      OdtDocumentReader.readBytes(
+        _odt(
+          '<text:p>Text$frame</text:p>',
+          styles: graphic.replaceFirst(
+            'draw:fill="none"',
+            'draw:fill="gradient"',
+          ),
+        ),
+      ),
+      throwsUnsupportedError,
+    );
+  });
+
   test(
     'a shared ODT anchor owns no text offsets and stays with its paragraph',
     () async {

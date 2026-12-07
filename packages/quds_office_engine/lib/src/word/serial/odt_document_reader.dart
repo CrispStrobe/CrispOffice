@@ -781,11 +781,15 @@ final class _OdtReader {
     _attributes(element, {
       odfTextNamespace: {'style-name', 'outline-level'},
       _xml: {'id'},
+      _loext: {'marker-style-name'},
     });
     final styleName = _attr(element, 'style-name', odfTextNamespace);
+    final markerName = _attr(element, 'marker-style-name', _loext);
+    if (markerName != null && markerName.trim().isEmpty) _unsupported(element);
     final properties = styles.paragraphProperties(
       styleName,
       containingListStyle: containingListStyle,
+      markerStyleName: markerName,
     );
     if (element.localName == 'h') {
       styles.validateHeadingConfiguration();
@@ -796,7 +800,6 @@ final class _OdtReader {
       properties.headingLevel = level;
     }
     final runProperties = styles.paragraphRunProperties(styleName);
-    properties.importedParagraphMark = runProperties.nativeProperties();
     final paragraph = WmlParagraph(properties: properties);
     paragraphs[paths[element]!] = paragraph;
     final buffer = _RichText(paragraph, textBudget, runBudget);

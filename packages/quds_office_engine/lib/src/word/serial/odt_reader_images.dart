@@ -371,7 +371,11 @@ final class OdtReaderImages {
     final fill = take(_draw, 'fill');
     if (fill != null && fill != 'none') _unsupported();
     oneOf(_draw, 'shadow', {'hidden'});
-    for (final key in [(_svg, 'stroke-color'), (_draw, 'fill-color')]) {
+    for (final key in [
+      (_svg, 'stroke-color'),
+      (_draw, 'fill-color'),
+      if (fill == 'none') (_draw, 'secondary-fill-color'),
+    ]) {
       final color = take(key.$1, key.$2);
       if (key.$2 == 'fill-color' && color != null && fill != 'none') {
         _unsupported();
@@ -379,6 +383,27 @@ final class OdtReaderImages {
       if (color != null && !RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(color)) {
         _unsupported();
       }
+    }
+    // LibreOffice writes inactive fill presets even for unfilled frames.
+    // Consume the references without resolving their gradients or bitmaps.
+    if (fill == 'none') {
+      for (final key in [
+        'fill-gradient-name',
+        'fill-hatch-name',
+        'fill-image-name',
+      ]) {
+        take(_draw, key);
+      }
+      oneOf(_draw, 'gradient-step-count', {'0'});
+      oneOf(_draw, 'fill-hatch-solid', {'false'});
+      oneOf(_draw, 'opacity', {'100%'});
+      zeroLength(_draw, 'fill-image-width');
+      zeroLength(_draw, 'fill-image-height');
+      oneOf(_style, 'repeat', {'repeat'});
+      oneOf(_draw, 'fill-image-ref-point-x', {'0%'});
+      oneOf(_draw, 'fill-image-ref-point-y', {'0%'});
+      oneOf(_draw, 'fill-image-ref-point', {'center'});
+      oneOf(_draw, 'tile-repeat-offset', {'0% horizontal'});
     }
     for (final key in [
       'shadow-offset-x',
@@ -478,7 +503,7 @@ final class OdtReaderImages {
       }
       final (mode, side) = switch ((
         wrap,
-        wrap == 'run-through' ? layer : null,
+        wrap == 'run-through' ? layer ?? 'foreground' : null,
       )) {
         ('none', null) => (PictureWrap.topAndBottom, PictureWrapSide.bothSides),
         ('parallel', null) => (PictureWrap.square, PictureWrapSide.bothSides),
@@ -496,6 +521,8 @@ final class OdtReaderImages {
         _ => _unsupported(),
       };
       oneOf(_fo, 'border', {'none'});
+      oneOf(_fo, 'background-color', {'transparent'});
+      zeroLength(_fo, 'padding');
       oneOf(_draw, 'wrap-influence-on-position', {'once-concurrent'});
       oneOf(_loext, 'decorative', {'false'});
       oneOf(_loext, 'allow-overlap', {'true'});
@@ -513,10 +540,6 @@ final class OdtReaderImages {
         ('true' || '1', 'full', PictureWrap.square) => PictureWrap.through,
         _ => _unsupported(),
       };
-      if (adjustedMode == PictureWrap.tight ||
-          adjustedMode == PictureWrap.through) {
-        oneOf(_fo, 'background-color', {'transparent'});
-      }
       adjustment =
           PictureAdjust(
               wrap: adjustedMode,

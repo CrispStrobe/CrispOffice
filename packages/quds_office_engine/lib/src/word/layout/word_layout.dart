@@ -3757,7 +3757,12 @@ class WordLayoutEngine {
       _breakCache[paragraph] = null;
     }
     final paragraphText = paragraph.text;
-    final WmlRunProps runProps = movedParagraphMark || paragraph.inlines.isEmpty
+    // A native writer can add a contentless run to a blank paragraph.
+    final WmlRunProps runProps =
+        movedParagraphMark ||
+            paragraph.inlines.isEmpty ||
+            (paragraphText.isEmpty &&
+                paragraph.properties.hasExplicitParagraphMark)
         ? paragraph.properties.importedParagraphMark ??
               WmlRunEdit.propsAt(
                 paragraph,
