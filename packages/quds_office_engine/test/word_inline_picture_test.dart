@@ -2588,6 +2588,140 @@ void main() {
     });
   }
 
+  for (final (label, wrap, stable) in [
+    ('square', PictureWrap.square, true),
+    ('tight', PictureWrap.tight, true),
+    ('through', PictureWrap.through, true),
+    ('unstable', PictureWrap.square, false),
+  ]) {
+    test(
+      'a character-relative $label picture wraps its owning line only when stable',
+      () async {
+        final anchor = WmlRun(
+          text: '',
+          inlineVisual: WmlVisual(
+            visual: OfficeVisual(
+              kind: OfficeVisualKind.picture,
+              width: 60,
+              height: 24,
+              offsetX: stable ? 83 : 0,
+              imageBytes: PngBytes.rgba(
+                width: 60,
+                height: 24,
+                plot: (x, y, rgba) {
+                  rgba[0] = 68;
+                  rgba[1] = 175;
+                  rgba[2] = 213;
+                  rgba[3] = 255;
+                },
+              ),
+              picture: PictureAdjust(
+                wrap: wrap,
+                wrapSide: stable ? PictureWrapSide.left : PictureWrapSide.right,
+                horizontalReference: PictureHorizontalReference.character,
+                verticalReference: PictureVerticalReference.line,
+                wrapDistL: 0,
+                wrapDistR: 6,
+                wrapOutline: wrap == PictureWrap.square
+                    ? null
+                    : PictureWrapOutline(const [
+                        (x: 0, y: 0),
+                        (x: 21600, y: 0),
+                        (x: 21600, y: 21600),
+                        (x: 0, y: 21600),
+                      ]),
+              ),
+            ),
+          ),
+        );
+        final author = WmlDocument(
+          sections: [
+            WmlSection(
+              pageSize: const WmlPageSize(width: 480, height: 240),
+              margins: const WmlPageMargins(
+                left: 30,
+                right: 30,
+                top: 24,
+                bottom: 38,
+              ),
+              blocks: [
+                WmlParagraph(
+                  properties: WmlParagraphProps(
+                    lineSpacingRule: WmlLineSpacingRule.exact,
+                    lineSpacing: 18,
+                    spacingBefore: 0,
+                    spacingAfter: 0,
+                  ),
+                  inlines: [
+                    WmlRun(text: 'Lead\n'),
+                    anchor,
+                    WmlRun(
+                      text:
+                          'Anchor Alpha Bravo Charlie\nNext\nAround\nClear\nTail',
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ],
+        );
+        final imported = WordDeserializer().readBytes(
+          WordSerializer().writeBytes(author),
+        );
+        final odt = OdtDocumentWriter.writeBytes(imported);
+        final opened = await OdtDocumentReader.readBytes(odt);
+        final docx = WordSerializer().writeBytes(opened);
+        for (final document in [
+          imported,
+          opened,
+          WordDeserializer().readBytes(docx),
+        ]) {
+          final page = WordLayoutEngine(
+            font: null,
+          ).layout(document).pages.single;
+          final box = page.frames.single;
+          expect((box.x, box.y), (stable ? 113 : 30, 42));
+          expect(
+            box.visual!.picture.horizontalReference,
+            PictureHorizontalReference.character,
+          );
+          expect(box.visual!.picture.wrap, wrap);
+          expect(
+            page.lines.take(4).map((line) => (line.text, line.x, line.y)),
+            [
+              ('Lead', 30, 24),
+              if (stable) ...[
+                ('Anchor Alpha', 30, 42),
+                ('Bravo Charlie', 30, 60),
+                ('Next', 30, 78),
+              ] else ...[
+                ('Anchor Alpha Bravo Charlie', 30, 42),
+                ('Next', 96, 60),
+                ('Around', 30, 78),
+              ],
+            ],
+          );
+        }
+
+        final prefix =
+            Platform.environment['CRISP_WRITER_CHARACTER_LINE_WRAP_FIXTURE'];
+        if (prefix != null && stable) {
+          final stem = '$prefix-$label';
+          File('$stem.odt').writeAsBytesSync(odt);
+          File('$stem.docx').writeAsBytesSync(docx);
+          final font = SfntFont.parse(
+            File(
+              '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+            ).readAsBytesSync(),
+          );
+          File(
+            '$stem-crisp.pdf',
+          ).writeAsBytesSync(OfficePdfExport.word(opened, font: font));
+        }
+      },
+    );
+  }
+
   test('an anchor can use an equally wide band on the opposite side', () {
     WmlRun drawing(double x, double width, {required bool fromLine}) => WmlRun(
       text: '',

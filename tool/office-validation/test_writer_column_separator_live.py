@@ -805,6 +805,14 @@ def verify_wrapped_line_picture_anchors(args, work):
     )
 
 
+def verify_character_anchor_line_wrap(args, work):
+    verify_picture_positions(
+        args, work, ["square", "tight", "through"],
+        text_words={"Lead", "Anchor", "Alpha", "Bravo", "Charlie", "Next",
+                    "Around", "Clear", "Tail"},
+    )
+
+
 def verify_facing_picture_alignment(args, work):
     verify_picture_positions(
         args, work,
@@ -997,6 +1005,7 @@ def main():
     mode.add_argument("--horizontal-picture-alignment", action="store_true", help="check left, center and right pictures relative to the page and margins")
     mode.add_argument("--vertical-picture-anchors", action="store_true", help="check page- and margin-relative vertical offsets across picture wrap modes")
     mode.add_argument("--vertical-picture-alignment", action="store_true", help="check top, center and bottom pictures relative to the page and margins")
+    mode.add_argument("--character-anchor-line-wrap", action="store_true", help="check the wrap of the line that contains a character-relative picture")
     mode.add_argument("--wrapped-line-picture-anchors", action="store_true", help="check wraps around a picture positioned from its anchor line")
     mode.add_argument("--line-picture-anchors", action="store_true", help="check offsets and alignment of pictures anchored to a text line")
     mode.add_argument("--facing-picture-alignment", action="store_true", help="check inside and outside picture alignment on three facing pages")
@@ -1032,6 +1041,9 @@ def main():
             return
         if args.vertical_picture_alignment:
             verify_vertical_picture_alignment(args, work)
+            return
+        if args.character_anchor_line_wrap:
+            verify_character_anchor_line_wrap(args, work)
             return
         if args.wrapped_line_picture_anchors:
             verify_wrapped_line_picture_anchors(args, work)

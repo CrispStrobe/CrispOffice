@@ -662,12 +662,16 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   LibreOffice matches the picture placement and following text in all five
   fixtures in both formats.
   Square, Tight, and Through can also wrap the anchor line when the
-  picture's horizontal reference is independent of the text and the
-  available text band still contains its anchor. If the picture would move
-  the anchor off the line or require moving the line vertically, the layout
-  retains the anchor position and applies wrapping to the following text.
-  Rewrapping earlier text, solving character-relative positions on the
-  anchor line, and supporting these anchors in auxiliary stories remain open.
+  available text band still contains its anchor. For horizontal positions
+  relative to a character, the layout verifies that the band remains free
+  after the character and its picture move to their new positions.
+  If wrapping would move the anchor off the line, move the line vertically,
+  or introduce a new overlap, the layout retains the anchor position and
+  wraps following text. Generate `CRISP_WRITER_CHARACTER_LINE_WRAP_FIXTURE`
+  and run `test_writer_column_separator_live.py --character-anchor-line-wrap`
+  for the character-relative comparisons.
+  Rewrapping earlier text and supporting these anchors in auxiliary stories
+  remain open.
   [DOCX line reference](https://www.datypic.com/sc/ooxml/t-wp_ST_RelFromV.html)
   [ODT line-anchor convention](https://issues.oasis-open.org/browse/OFFICE-4128)
   Body pictures in front of or behind text also preserve signed horizontal
