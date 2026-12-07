@@ -10399,6 +10399,60 @@ void main() {
     );
   });
 
+  test('unscaled header and footer pictures align to whole printer points', () {
+    final sheet = SmlWorksheet(name: 'Pictures', sheetId: 1)
+      ..pageSetup = SmlPageSetup(scale: 70)
+      ..headerFooter = SmlHeaderFooter(
+        headerRight: '&G',
+        footerCenter: '&G',
+        scaleWithDocument: false,
+      )
+      ..cellA1('A1').value = 'Print';
+    final package = SheetSerializer().write(SmlWorkbook(sheets: [sheet]));
+    const sheetUri = '/xl/worksheets/sheet1.xml';
+    final drawing = package.createPart(
+      '/xl/drawings/header-footer.vml',
+      'application/vnd.openxmlformats-officedocument.vmlDrawing',
+    );
+    package
+        .createPart('/xl/media/page-picture.png', 'image/png')
+        .writeBytes(PngBytes.rgb(width: 1, height: 1, plot: (_, _, _) {}));
+    final image = drawing.relationships.add(
+      type: RelationshipTypes.image,
+      target: '../media/page-picture.png',
+    );
+    drawing.writeText('''
+<xml xmlns:v="${OfficeNamespaces.v}" xmlns:o="${OfficeNamespaces.o}">
+  <v:shape id="RH" style="width:22.5pt;height:12.5pt">
+    <v:imagedata o:relid="${image.id}"/>
+  </v:shape>
+  <v:shape id="CF" style="width:17.5pt;height:11pt">
+    <v:imagedata o:relid="${image.id}"/>
+  </v:shape>
+</xml>''');
+    final link = package
+        .relationshipsFor(sheetUri)
+        .add(
+          type: '${OfficeNamespaces.r}/vmlDrawing',
+          target: '../drawings/header-footer.vml',
+        );
+    final worksheet = package.getPart(sheetUri)!;
+    worksheet.writeText(
+      worksheet.readText().replaceFirst('</worksheet>', '''
+<legacyDrawingHF xmlns:r="${OfficeNamespaces.r}" r:id="${link.id}"/>
+</worksheet>'''),
+    );
+
+    final book = SheetDeserializer().readBytes(package.save());
+    final page = PdfFile.open(OfficePrint.workbook(book)).displayList(0);
+    final pictures = page.ops.whereType<PdfDrawImage>().toList();
+    expect(pictures, hasLength(2));
+    final header = pictures.singleWhere((picture) => picture.y < 100);
+    final footer = pictures.singleWhere((picture) => picture.y > 700);
+    expect((header.x, header.width, header.height), (516, 23, 13));
+    expect((footer.x, footer.width, footer.height), (288, 18, 11));
+  });
+
   test('grouped worksheet artwork prints in child coordinates and order', () {
     final sheet = SmlWorksheet(name: 'Pictures', sheetId: 1)
       ..pageSetup = SmlPageSetup();
