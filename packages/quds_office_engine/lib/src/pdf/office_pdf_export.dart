@@ -2012,10 +2012,9 @@ abstract final class OfficePdfExport {
 
     // The fallback face uses whole-point advances for display sizes.
     // Smaller captions retain their fractional glyph positions.
-    bool usesTimesFallbackPrintGrid(SmlCell cell, String? family) =>
+    bool usesTimesPrintFallback(SmlCell cell, String? family) =>
         customCalibriPrintGrid &&
         fixedPrintPercent == 100 &&
-        cell.fontSize >= 14 &&
         family == 'san source pro' &&
         pack.set
                 .resolve(
@@ -2039,7 +2038,7 @@ abstract final class OfficePdfExport {
       // use separate alignment and paint advances.
       return vertical == null ||
           (vertical == SmlVAlign.top &&
-              (usesTimesFallbackPrintGrid(cell, family) ||
+              (cell.fontSize >= 14 && usesTimesPrintFallback(cell, family) ||
                   native15PointCalibriGrid &&
                       ((family == 'calibri' && cell.fontSize == 11) ||
                           usesArial10OnCalibriGrid(cell, family)) ||
@@ -7296,13 +7295,13 @@ abstract final class OfficePdfExport {
                   ? math.min(y + spanH, rangeBottom)
                   : y + spanH;
               if (clipBottom <= clipTop) continue;
-              void clipToBand({bool snapTop = false}) {
+              void clipToBand({bool snapTop = false, double? textBottom}) {
                 final start = snapTop ? clipTop.roundToDouble() : clipTop;
                 sink.canvas.clipRect(
                   printedLeft,
                   start,
                   printedWidth,
-                  clipBottom - start,
+                  (textBottom ?? clipBottom) - start,
                 );
               }
 
@@ -7662,25 +7661,67 @@ abstract final class OfficePdfExport {
                   family == 'calibri' &&
                   vertical == SmlVAlign.center &&
                   !wrap;
+              final timesSpill =
+                  splitLabel &&
+                  !splitMerge &&
+                  !splitMergeRows &&
+                  !wrap &&
+                  merge == null &&
+                  vertical == SmlVAlign.top &&
+                  stored.richString == null &&
+                  simpleInlineLabel(stored, shown.text) &&
+                  (align == _TextAlign.left || align == _TextAlign.auto) &&
+                  usesTimesPrintFallback(stored, family);
+              final timesSpillCaption = timesSpill && stored.fontSize == 11;
+              // Keep descenders on the print band when a large heading
+              // spills horizontally beyond its source cell.
+              final spillFace = timesSpill && stored.fontSize >= 22
+                  ? pack.fontFor(
+                      0x41,
+                      family: family,
+                      weight: stored.fontBold ? 700 : 400,
+                      italic: book.styles?.italicAt(stored.styleIndex) ?? false,
+                    )
+                  : null;
+              final spillBottom = spillFace == null
+                  ? (timesSpillCaption ? clipBottom : null)
+                  : math.min(
+                      rangeBottom,
+                      math.max(
+                        clipBottom,
+                        y +
+                            size -
+                            scale +
+                            spillFace
+                                .unitsToPoints(-spillFace.descender, size)
+                                .ceil(),
+                      ),
+                    );
               void paintLabel() {
                 if (splitLabel) {
                   sink.canvas.save();
                   // A centered Calibri merge continued from the preceding
                   // page clips its text at the whole-point print origin.
-                  clipToBand(snapTop: nativeCenteredContinuation);
+                  clipToBand(
+                    snapTop: nativeCenteredContinuation,
+                    textBottom: spillBottom,
+                  );
                 }
                 sink.canvas.save();
                 void clipTo(
                   double right, {
                   double? left,
                   bool includeBottomInset = false,
+                  double? textBottom,
                 }) {
                   final start = left ?? cellLeft;
                   sink.canvas.clipRect(
                     start,
                     y + cellInset,
                     right - start,
-                    includeBottomInset
+                    textBottom != null
+                        ? textBottom - y - cellInset
+                        : includeBottomInset
                         ? spanH - cellInset + clipExtension
                         : spanH - 2 * cellInset,
                   );
@@ -7783,9 +7824,26 @@ abstract final class OfficePdfExport {
                     vertical == SmlVAlign.top &&
                     (align == _TextAlign.auto || align == _TextAlign.left) &&
                     simpleInlineLabel(stored, shown.text);
+                final scaledSourceSansLabel =
+                    customCalibriPrintGrid &&
+                    setup.orientation == SmlPageOrientation.landscape &&
+                    !fit &&
+                    scale < 1 &&
+                    !rtl &&
+                    !wrap &&
+                    merge == null &&
+                    !splitLabel &&
+                    (align == _TextAlign.left && vertical == SmlVAlign.center ||
+                        align == _TextAlign.center &&
+                            vertical == SmlVAlign.top) &&
+                    shown.number == null &&
+                    usesCompactSourceSans(stored.styleIndex) &&
+                    simpleInlineLabel(stored, shown.text);
                 final nativePlain =
                     rich.isEmpty &&
-                    (inferredCalibriMergeHeading ||
+                    (timesSpillCaption ||
+                        scaledSourceSansLabel ||
+                        inferredCalibriMergeHeading ||
                         fittedCenteredMerge ||
                         fittedCenteredCalibriNumber ||
                         fittedArialSpill ||
@@ -7811,7 +7869,9 @@ abstract final class OfficePdfExport {
                     shown.number != null &&
                     align == _TextAlign.right;
                 final fallbackTimesHeading =
-                    nativePlain && usesTimesFallbackPrintGrid(stored, family);
+                    nativePlain &&
+                    stored.fontSize >= 14 &&
+                    usesTimesPrintFallback(stored, family);
                 var runs = nativePlain
                     ? [plainLabelRun(stored, shown.text, size, color)]
                     : canUseNativeRichMetrics(stored, shown.text)
@@ -7982,6 +8042,15 @@ abstract final class OfficePdfExport {
                         _TextAlign.center => slack / 2,
                         _ => 0,
                       };
+                  if (timesSpillCaption ||
+                      scaledSourceSansLabel && align == _TextAlign.left) {
+                    // On a continuation band the caption uses the full
+                    // two-point printer inset from its projected anchor.
+                    final inset = timesSpillCaption && anchor < firstCol
+                        ? 2 * scale
+                        : scale;
+                    runX = x + inset + leadingIndent;
+                  }
                   final clippedCenteredArialLabel =
                       nativeCustomArialGrid &&
                       !rtl &&
@@ -8005,6 +8074,7 @@ abstract final class OfficePdfExport {
                     runX = (unscaled + 1e-9 * unscaled.sign).truncate() * scale;
                   } else if (fittedCenteredMerge ||
                       fittedCenteredCalibriNumber ||
+                      scaledSourceSansLabel && align == _TextAlign.center ||
                       align == _TextAlign.center &&
                           nativePlain &&
                           (usesFractionalAdvances(runs.single) ||
@@ -8169,7 +8239,9 @@ abstract final class OfficePdfExport {
                   }
                   // A clipped centered label paints to the cell's leading
                   // boundary, which cannot extend beyond the print band.
-                  final inkLeft = rightLabelFirstCol < c
+                  final inkLeft = scaledSourceSansLabel
+                      ? x
+                      : rightLabelFirstCol < c
                       ? math.max(
                           printedLeft,
                           colX(rightLabelFirstCol) + cellInset,
@@ -8185,6 +8257,7 @@ abstract final class OfficePdfExport {
                   clipTo(
                     inkRight + (preserveEdgeInk ? 0.25 : 0),
                     left: inkLeft,
+                    textBottom: spillBottom,
                   );
                   final inkClip =
                       clip == null ||
@@ -8271,9 +8344,15 @@ abstract final class OfficePdfExport {
                           nativePlain &&
                                   usesArial10OnCalibriGrid(stored, family)
                               ? 11 * scale
+                              : scaledSourceSansLabel
+                              ? 8 * scale
+                              : timesSpillCaption
+                              ? 12 * scale
                               : fallbackTimesHeading && largest >= 22
                               ? largest - scale
                               : largest,
+                        SmlVAlign.center when scaledSourceSansLabel =>
+                          (spanH / (2 * scale) + 2 + 1e-9).floor() * scale,
                         SmlVAlign.center when inferredCalibriMergeHeading =>
                           (y + (spanH + largest * 0.65) / 2).floorToDouble() -
                               y,
@@ -8394,12 +8473,20 @@ abstract final class OfficePdfExport {
                       sourceOffset += codePoint > 0xffff ? 2 : 1;
                       if (codePoint == 0x0a) runX += lineFeedPaintAdvance;
                       if (codePoint < 32) continue;
-                      final gridAdvance = worksheetGlyphAdvance(
-                        run,
-                        codePoint,
-                        scale,
-                        painting: true,
-                      );
+                      final gridAdvance = timesSpillCaption
+                          ? pack.widthOf(
+                              codePoint,
+                              run.size,
+                              family: run.family,
+                              weight: run.bold ? 700 : 400,
+                              italic: run.italic,
+                            )
+                          : worksheetGlyphAdvance(
+                              run,
+                              codePoint,
+                              scale,
+                              painting: !scaledSourceSansLabel,
+                            );
                       // Keep the print grid's widths for layout. The PDF
                       // text run resolves each advance in thousandths of
                       // an em, which affects ink at a clipped boundary.
@@ -8407,6 +8494,7 @@ abstract final class OfficePdfExport {
                       final gridAdvanceEm = gridAdvance * 1000 / run.size;
                       if ((quantizeClippedAptosAdvances ||
                               quantizeClippedCalibriAdvances ||
+                              scaledSourceSansLabel ||
                               nativeArialRichMetrics && splitLabel) &&
                           gridAdvance > 0) {
                         // Excel's PDF writer sets character spacing from the
@@ -9706,7 +9794,8 @@ abstract final class OfficePdfExport {
 
               // Neighboring fills must be painted before text that spills
               // across them.
-              if (clipExtension > 0) {
+              if (clipExtension > 0 ||
+                  (spillBottom ?? clipBottom) > clipBottom) {
                 edgeLabels.add(paintLabel);
               } else if (textSpan > spanW ||
                   centeredSpill ||

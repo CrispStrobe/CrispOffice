@@ -3515,9 +3515,9 @@ void main() {
         ..importDefaultColumnWidth(baseCharacters: 10, excelWidth: 14.42578125)
         ..setColumnWidth(0, 340)
         ..setColumnWidth(1, 340)
-        ..setRowHeight(0, 40);
+        ..setRowHeight(0, 32);
       sheet.cellA1('A1')
-        ..value = '${List.filled(19, 'J').join(' ')} End'
+        ..value = '${List.filled(19, 'J').join(' ')} Ending'
         ..styleIndex = 1
         ..fontSize = 22
         ..horizontalAlign = SmlHAlign.left;
@@ -3530,14 +3530,19 @@ void main() {
       final pdf = PdfFile.open(OfficePrint.workbook(book, fonts: fonts));
       expect(pdf.pageCount, 2);
       for (var page = 0; page < 2; page++) {
-        final marks = pdf
-            .displayList(page)
-            .ops
+        final ops = pdf.displayList(page).ops;
+        final marks = ops
             .whereType<PdfDrawText>()
             .where((glyph) => glyph.text == 'J')
             .toList();
         expect(marks.length, greaterThan(1));
         expect(marks[1].x - marks[0].x, closeTo(15, .001));
+        final clips = ops.whereType<PdfClipPath>().take(2).toList();
+        expect(clips, hasLength(2));
+        final baseline = marks.first.y + marks.first.size;
+        for (final clip in clips) {
+          expect(clip.points.any((point) => point.y >= baseline + 4), isTrue);
+        }
       }
       expect(pdf.displayList(1).plainText, contains('End'));
     },
@@ -6838,6 +6843,70 @@ void main() {
         closeTo(stored[row], .001),
       );
     }
+  });
+
+  test('scaled Source Sans labels align to the unscaled print grid', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="11"/><name val="Calibri"/></font>
+    <font><sz val="9"/><name val="Source Sans Pro"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf xfId="0" fontId="0"/>
+    <xf xfId="0" fontId="1" applyFont="1" applyAlignment="1">
+      <alignment horizontal="left" vertical="center"/>
+    </xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    const scale = .65;
+    final sheet = SmlWorksheet(name: 'Labels', sheetId: 1)
+      ..pageSetup = SmlPageSetup(
+        paperSize: 9,
+        orientation: SmlPageOrientation.landscape,
+        scale: 65,
+      )
+      ..importDefaultColumnWidth(baseCharacters: 10, excelWidth: 14.42578125)
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15)
+      ..importedDefaultRowHeightIsCustom = true
+      ..setRowHeight(0, SmlWorksheet.rowHeightFromExcel(13.5));
+    sheet.cellA1('A1')
+      ..value = 'WW'
+      ..styleIndex = 1
+      ..fontSize = 9
+      ..horizontalAlign = SmlHAlign.left
+      ..fillRgb = '336699';
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+      ),
+    );
+    final font = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final fonts = OfficeFontSet(
+      faces: [OfficeFontFace(font: font, family: 'Source Sans Pro')],
+    );
+    final ops = PdfFile.open(
+      OfficePrint.workbook(book, fonts: fonts),
+    ).displayList(0).ops;
+    final marks = ops
+        .whereType<PdfDrawText>()
+        .where((op) => op.text == 'W')
+        .toList();
+    expect(marks, hasLength(2));
+    final cell = ops
+        .whereType<PdfFillPath>()
+        .firstWhere((op) => op.color == 0xff336699)
+        .points
+        .first;
+    expect(marks.first.x - cell.x, closeTo(scale, .001));
+    expect(marks.first.y + marks.first.size - cell.y, closeTo(8 * scale, .001));
+    expect(marks.last.x - marks.first.x, closeTo(8 * scale, .001));
   });
 
   test('scaled Source Sans headers use native style tokens and advances', () {
