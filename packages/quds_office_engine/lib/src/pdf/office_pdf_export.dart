@@ -2010,10 +2010,32 @@ abstract final class OfficePdfExport {
         ((!cell.fontBold && sheet.mergeAtRef(cell.ref) == null) ||
             printColumnWidth(cell.ref.col) > pageW - left - right);
 
+    final customArial11PortraitGrid =
+        useGridOrigin &&
+        arial11Grid &&
+        gridDefault == 15 &&
+        book.package != null &&
+        sheet.importedDefaultRowHeightIsCustom &&
+        sheet.nativeBaseColumnWidth != null &&
+        setup.paperSize == 9 &&
+        setup.orientation == SmlPageOrientation.portrait &&
+        !fit &&
+        fixedPrintPercent == 100 &&
+        options.paperOverride == null &&
+        options.marginOverride == null &&
+        options.landscapeOverride == null;
+
+    bool usesArial11TopPrintLabel(SmlCell cell, String? family) =>
+        customArial11PortraitGrid &&
+        family == 'arial' &&
+        cell.fontSize == 11 &&
+        cell.horizontalAlign == SmlHAlign.left;
+
     // The fallback face uses whole-point advances for display sizes.
     // Smaller captions retain their fractional glyph positions.
     bool usesTimesPrintFallback(SmlCell cell, String? family) =>
-        customCalibriPrintGrid &&
+        (customCalibriPrintGrid ||
+            customArial11PortraitGrid && cell.fontSize >= 22) &&
         fixedPrintPercent == 100 &&
         family == 'san source pro' &&
         pack.set
@@ -2039,6 +2061,7 @@ abstract final class OfficePdfExport {
       return vertical == null ||
           (vertical == SmlVAlign.top &&
               (cell.fontSize >= 14 && usesTimesPrintFallback(cell, family) ||
+                  usesArial11TopPrintLabel(cell, family) ||
                   native15PointCalibriGrid &&
                       ((family == 'calibri' && cell.fontSize == 11) ||
                           usesArial10OnCalibriGrid(cell, family)) ||
@@ -5863,6 +5886,7 @@ abstract final class OfficePdfExport {
         bottom: top + height * child.bottom,
       );
     }).toList();
+    final picturesWithProjectedStart = <SmlDrawing>{};
     for (final drawing in sheet.drawings) {
       final end = drawing.twoCellEnd;
       if (end == null && !nativeOneCellPicture(drawing)) continue;
@@ -5870,7 +5894,24 @@ abstract final class OfficePdfExport {
       final x =
           markerPosition(drawing.col, minCol, columnOffsets, sheet.columnLeft) +
           _sheetPxToPt(drawing.offsetX) * scale;
-      final startRowOffset = _sheetPxToPt(drawing.offsetY);
+      var startRowOffset = _sheetPxToPt(drawing.offsetY);
+      final startRow = drawing.row - minRow;
+      if (drawing.visual.isPicture &&
+          nativeClipPaperHeight != null &&
+          !rtl &&
+          setup?.centerHorizontally == false &&
+          setup?.centerVertically == false &&
+          startRow >= 0 &&
+          startRow < rowPts.length &&
+          rowPts[startRow] > 0 &&
+          sheet.authoredRowHeightAttribute(drawing.row) != null &&
+          !sheet.hasImportedAutomaticRowHeight(drawing.row) &&
+          startRowOffset.floor() > rowPts[startRow]) {
+        // A picture marker can retain an offset from before its row was
+        // shortened. The printer keeps the fractional part at the row edge.
+        startRowOffset = rowPts[startRow] + startRowOffset % 1;
+        picturesWithProjectedStart.add(drawing);
+      }
       final y =
           markerPosition(drawing.row, minRow, rowOffsets, sheet.rowTop) +
           (projectChart ? chartRowOffset(startRowOffset) : startRowOffset) *
@@ -7987,6 +8028,10 @@ abstract final class OfficePdfExport {
                     nativePlain &&
                     stored.fontSize >= 14 &&
                     usesTimesPrintFallback(stored, family);
+                final arial11TopPrintLabel =
+                    nativePlain &&
+                    vertical == SmlVAlign.top &&
+                    usesArial11TopPrintLabel(stored, family);
                 var runs = nativePlain
                     ? [plainLabelRun(stored, shown.text, size, color)]
                     : canUseNativeRichMetrics(stored, shown.text)
@@ -8453,12 +8498,19 @@ abstract final class OfficePdfExport {
                       ? (largest * 0.28 / scale).ceil() * scale
                       : largest * 0.28;
                   final baseline =
-                      y +
+                      (arial11TopPrintLabel ||
+                              customArial11PortraitGrid &&
+                                  fallbackTimesHeading &&
+                                  vertical == SmlVAlign.top
+                          ? y.floorToDouble()
+                          : y) +
                       switch (vertical) {
                         SmlVAlign.top =>
                           nativePlain &&
                                   usesArial10OnCalibriGrid(stored, family)
                               ? 11 * scale
+                              : arial11TopPrintLabel
+                              ? 12 * scale
                               : scaledSourceSansLabel
                               ? 8 * scale
                               : timesSpillCaption
@@ -8610,6 +8662,7 @@ abstract final class OfficePdfExport {
                       if ((quantizeClippedAptosAdvances ||
                               quantizeClippedCalibriAdvances ||
                               scaledSourceSansLabel ||
+                              arial11TopPrintLabel ||
                               nativeArialRichMetrics && splitLabel) &&
                           gridAdvance > 0) {
                         // Excel's PDF writer sets character spacing from the
@@ -9005,7 +9058,10 @@ abstract final class OfficePdfExport {
                       (onWidthFittedArialGrid ||
                           widthFittedFractionalArialRows &&
                               wrap &&
-                              family == 'arial') &&
+                              family == 'arial' ||
+                          scaledCalibriTableGrid &&
+                              wrap &&
+                              scaledCalibriTableCell(stored)) &&
                       shown.text.contains('\u2010') &&
                       _PageSink._winAnsiOnly(
                         shown.text.replaceAll('\u2010', '-'),
@@ -10050,10 +10106,17 @@ abstract final class OfficePdfExport {
                     fractionalCalibriPrintCache &&
                     !rtl &&
                     options.marginOverride == null;
-            final originX = snapPictureLeft && !setup.centerHorizontally
+            final projectedPicture = picturesWithProjectedStart.contains(
+              drawing,
+            );
+            final originX = projectedPicture
+                ? left.floorToDouble() - gridLeft
+                : snapPictureLeft && !setup.centerHorizontally
                 ? (left / scale + 1e-9).floor() * scale - printLeft
                 : 0.0;
-            final originY = snapPictureOrigin && !setup.centerVertically
+            final originY =
+                (snapPictureOrigin || projectedPicture) &&
+                    setup?.centerVertically == false
                 ? (top / scale + 1e-9).floor() * scale - gridTop
                 : 0.0;
             final x =

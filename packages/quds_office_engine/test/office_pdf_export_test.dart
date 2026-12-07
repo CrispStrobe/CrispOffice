@@ -205,6 +205,43 @@ void main() {
     expect(content, contains('30 0 0 -24 0 24 cm\n/Im1 Do'));
   });
 
+  test('native print projects picture offsets past a shortened row', () {
+    final sheet = SmlWorksheet(name: 'Pictures', sheetId: 1)
+      ..pageSetup = SmlPageSetup(
+        paperSize: 9,
+        marginLeftIn: .7,
+        marginTopIn: .787401575,
+      )
+      ..importRowHeight(
+        0,
+        SmlWorksheet.rowHeightFromExcel(9),
+        automatic: false,
+        authoredAttribute: '9',
+      );
+    final visual = OfficeVisual(
+      kind: OfficeVisualKind.picture,
+      width: 30,
+      height: 24,
+      imageBytes: PngBytes.studioCard(width: 8, height: 8),
+    );
+    sheet.drawings.add(
+      SmlDrawing(
+        col: 0,
+        row: 0,
+        offsetX: 16,
+        offsetY: 13.25 * 4 / 3,
+        visual: visual,
+      ),
+    );
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(SmlWorkbook(sheets: [sheet])),
+    );
+    final bytes = OfficePrint.workbook(book);
+    final content = _inflated(bytes).join();
+    expect(content, contains('1 0 0 1 62 65.250 cm'));
+    expect(content, contains('30 0 0 -24 0 24 cm'));
+  });
+
   test('native pictures retain their pages without trailing blank bands', () {
     final sheet = SmlWorksheet(name: 'Pictures', sheetId: 1)
       ..pageSetup = SmlPageSetup(paperSize: 9)
@@ -10787,7 +10824,7 @@ void main() {
         orientation: SmlPageOrientation.landscape,
         scale: 71,
       )
-      ..printArea = SmlRange.parse('A1:A5')
+      ..printArea = SmlRange.parse('A1:A6')
       ..setColumnWidth(0, 240)
       ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(14);
     for (final (row, label) in ['A', 'B', 'C', 'D', 'E'].indexed) {
@@ -10798,6 +10835,12 @@ void main() {
         ..wrapText = true
         ..horizontalAlign = SmlHAlign.left;
     }
+    sheet.cellA1('A6')
+      ..value = '${'abc ' * 10}abcii ABC\u2010tail'
+      ..styleIndex = 1
+      ..fontSize = 8
+      ..wrapText = true
+      ..horizontalAlign = SmlHAlign.left;
     for (final (row, points, automatic) in [
       (1, 21.0, true),
       (2, 31.5, true),
@@ -10829,10 +10872,17 @@ void main() {
     final marks = PdfFile.open(
       OfficePrint.workbook(book, fonts: fonts),
     ).displayList(0).ops.whereType<PdfDrawText>().toList();
-    expect(marks.map((mark) => mark.text), ['A', 'B', 'C', 'D', 'E']);
+    expect(marks.take(5).map((mark) => mark.text), ['A', 'B', 'C', 'D', 'E']);
     for (final (i, height) in [14, 24, 36, 16].indexed) {
       expect(marks[i + 1].y - marks[i].y, closeTo(height * .71, .001));
     }
+    final caption = marks.skip(5).toList();
+    final a = caption.firstWhere((mark) => mark.text == 'A');
+    final hyphen = caption.firstWhere((mark) => mark.text == '\u2010');
+    final tail = caption.firstWhere((mark) => mark.text == 't');
+    expect(a.y, greaterThan(caption.first.y));
+    expect(hyphen.y, closeTo(a.y, .001));
+    expect(tail.y, closeTo(a.y, .001));
   });
 
   test('trailing blank print pages are omitted from an inferred range', () {
