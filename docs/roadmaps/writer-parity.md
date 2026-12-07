@@ -670,7 +670,13 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   wraps following text. Generate `CRISP_WRITER_CHARACTER_LINE_WRAP_FIXTURE`
   and run `test_writer_column_separator_live.py --character-anchor-line-wrap`
   for the character-relative comparisons.
-  Rewrapping earlier text and supporting these anchors in auxiliary stories
+  Pictures positioned above their anchor can also move earlier text aside
+  in the same paragraph and column. An earlier line moves only when its
+  existing glyphs fit beside the picture at the same height. Its line breaks,
+  caret geometry and list marker remain consistent. A line containing an
+  inline picture or another character-anchored object keeps its placement
+  until both can be reflowed together. Rebreaking earlier lines, reflowing
+  earlier paragraphs, and supporting these anchors in auxiliary stories
   remain open.
   [DOCX line reference](https://www.datypic.com/sc/ooxml/t-wp_ST_RelFromV.html)
   [ODT line-anchor convention](https://issues.oasis-open.org/browse/OFFICE-4128)

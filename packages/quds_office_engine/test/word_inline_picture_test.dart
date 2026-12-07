@@ -2434,15 +2434,19 @@ void main() {
     });
   }
 
-  for (final (label, wrap, fromCharacter, onAnchorLine) in [
-    ('square', PictureWrap.square, false, false),
-    ('character', PictureWrap.square, true, false),
-    ('tight', PictureWrap.tight, false, false),
-    ('through', PictureWrap.through, false, false),
-    ('top-bottom', PictureWrap.topAndBottom, false, false),
-    ('owner-square', PictureWrap.square, false, true),
-    ('owner-tight', PictureWrap.tight, false, true),
-    ('owner-through', PictureWrap.through, false, true),
+  for (final (label, wrap, fromCharacter, verticalOffset) in [
+    ('square', PictureWrap.square, false, 36.0),
+    ('character', PictureWrap.square, true, 36.0),
+    ('tight', PictureWrap.tight, false, 36.0),
+    ('through', PictureWrap.through, false, 36.0),
+    ('top-bottom', PictureWrap.topAndBottom, false, 36.0),
+    ('owner-square', PictureWrap.square, false, 0.0),
+    ('owner-tight', PictureWrap.tight, false, 0.0),
+    ('owner-through', PictureWrap.through, false, 0.0),
+    ('prior-square', PictureWrap.square, false, -18.0),
+    ('prior-tight', PictureWrap.tight, false, -18.0),
+    ('prior-through', PictureWrap.through, false, -18.0),
+    ('prior-character', PictureWrap.square, true, -18.0),
   ]) {
     test('a line-positioned $label picture wraps text', () async {
       final anchor = WmlRun(
@@ -2452,7 +2456,7 @@ void main() {
             kind: OfficeVisualKind.picture,
             width: 60,
             height: 24,
-            offsetY: onAnchorLine ? 0 : 36.0,
+            offsetY: verticalOffset,
             imageBytes: PngBytes.rgba(
               width: 60,
               height: 24,
@@ -2520,6 +2524,10 @@ void main() {
       final opened = await OdtDocumentReader.readBytes(odt);
       final docx = WordSerializer().writeBytes(opened);
       final topBottom = wrap == PictureWrap.topAndBottom;
+      final pictureY = 42 + verticalOffset;
+      final reachesEarlier = verticalOffset < 0;
+      final wrapsOwner = verticalOffset <= 0 && !fromCharacter;
+      final wrapsFollowing = verticalOffset == 0;
       for (final source in [
         docxDocument,
         opened,
@@ -2530,7 +2538,7 @@ void main() {
         final picture = page.frames.single;
         expect(
           (picture.x, picture.y, picture.width, picture.height),
-          (30, onAnchorLine ? 42 : 78, 60, 24),
+          (30, pictureY, 60, 24),
         );
         expect(picture.isParagraphAnchoredPicture, isTrue);
         expect(picture.visual!.picture.wrap, wrap);
@@ -2545,11 +2553,19 @@ void main() {
           );
         }
         expect(page.lines.map((line) => (line.text, line.x, line.y)), [
-          ('Lead', 30, 24),
-          ('Anchor', onAnchorLine ? 96 : 30, 42),
-          ('Next', onAnchorLine ? 96 : 30, 60),
-          ('Around', topBottom || onAnchorLine ? 30 : 96, topBottom ? 102 : 78),
-          ('Clear', topBottom || onAnchorLine ? 30 : 96, topBottom ? 120 : 96),
+          ('Lead', reachesEarlier ? 96 : 30, 24),
+          ('Anchor', wrapsOwner ? 96 : 30, 42),
+          ('Next', wrapsFollowing ? 96 : 30, 60),
+          (
+            'Around',
+            topBottom || verticalOffset <= 0 ? 30 : 96,
+            topBottom ? 102 : 78,
+          ),
+          (
+            'Clear',
+            topBottom || verticalOffset <= 0 ? 30 : 96,
+            topBottom ? 120 : 96,
+          ),
           ('Tail', 30, topBottom ? 138 : 114),
           ('Following', 30, topBottom ? 156 : 132),
         ]);
@@ -2574,9 +2590,13 @@ void main() {
       final owner = opened.paragraphs.first;
       WmlRunEdit.replaceRange(owner, 0, 0, 'Preface\n');
       final edited = WordLayoutEngine(font: null).layout(opened).pages.single;
-      final editedY = onAnchorLine ? 60 : 96;
+      final editedY = pictureY + 18;
       expect((edited.frames.single.x, edited.frames.single.y), (30, editedY));
       expect(edited.lines.singleWhere((line) => line.text == 'Anchor').y, 60);
+      final lead = edited.lines.singleWhere((line) => line.text == 'Lead');
+      expect(lead.x, reachesEarlier ? 96 : 30);
+      expect(lead.boxX, lead.x);
+      expect(lead.boxWidth, reachesEarlier ? 354 : 420);
       owner.inlines.insertAll(0, [
         WmlRun(text: 'Earlier page'),
         WmlBreak(WmlBreakType.page),
@@ -2585,6 +2605,150 @@ void main() {
       expect(paginated, hasLength(2));
       expect(paginated.first.frames, isEmpty);
       expect(paginated.last.frames.single.y, editedY);
+    });
+  }
+
+  test('an upward float wraps earlier text only in its own column', () {
+    final picture = WmlVisual(
+      visual: OfficeVisual(
+        kind: OfficeVisualKind.picture,
+        width: 60,
+        height: 24,
+        offsetY: -18,
+        picture: PictureAdjust(
+          wrap: PictureWrap.square,
+          verticalReference: PictureVerticalReference.line,
+          wrapDistL: 0,
+          wrapDistR: 6,
+        ),
+      ),
+    );
+    final owner = WmlParagraph(
+      properties: WmlParagraphProps(
+        lineSpacingRule: WmlLineSpacingRule.exact,
+        lineSpacing: 18,
+        widowControl: false,
+      ),
+      inlines: [
+        WmlRun(text: 'First\nSecond\nThird\nLead\n'),
+        WmlRun(text: '', inlineVisual: picture),
+        WmlRun(text: 'Anchor'),
+      ],
+    );
+    final document = WmlDocument(
+      sections: [
+        WmlSection(
+          pageSize: const WmlPageSize(width: 480, height: 100),
+          margins: const WmlPageMargins(
+            left: 30,
+            right: 30,
+            top: 24,
+            bottom: 22,
+          ),
+          columnCount: 2,
+          columnSpace: 20,
+          balanceColumns: false,
+          blocks: [owner],
+        ),
+      ],
+    );
+    final page = WordLayoutEngine(font: null).layout(document).pages.single;
+    expect(page.lines.map((line) => (line.text, line.x, line.y)), [
+      ('First', 30, 24),
+      ('Second', 30, 42),
+      ('Third', 30, 60),
+      ('Lead', 316, 24),
+      ('Anchor', 316, 42),
+    ]);
+    expect((page.frames.single.x, page.frames.single.y), (250, 24));
+  });
+
+  for (final (label, objectWrap) in [
+    ('wide text', null),
+    ('an inline picture', PictureWrap.inline),
+    ('a character-anchored picture', PictureWrap.inFront),
+  ]) {
+    test('an upward float preserves a preceding line with $label', () {
+      final earlierPicture = WmlVisual(
+        visual: OfficeVisual(
+          kind: OfficeVisualKind.picture,
+          width: 15,
+          height: 12,
+          picture: PictureAdjust(
+            wrap: objectWrap ?? PictureWrap.inline,
+            horizontalReference: objectWrap == PictureWrap.inFront
+                ? PictureHorizontalReference.character
+                : null,
+          ),
+        ),
+      );
+      final floating = WmlVisual(
+        visual: OfficeVisual(
+          kind: OfficeVisualKind.picture,
+          width: 100,
+          height: 24,
+          offsetY: -18,
+          picture: PictureAdjust(
+            wrap: PictureWrap.square,
+            verticalReference: PictureVerticalReference.line,
+            wrapDistL: 0,
+            wrapDistR: 6,
+          ),
+        ),
+      );
+      final owner = WmlParagraph(
+        properties: WmlParagraphProps(
+          lineSpacingRule: WmlLineSpacingRule.exact,
+          lineSpacing: 18,
+        ),
+        inlines: [
+          if (objectWrap != null)
+            WmlRun(
+              text: objectWrap == PictureWrap.inline ? '\uFFFC' : '',
+              inlineVisual: earlierPicture,
+            ),
+          WmlRun(text: objectWrap == null ? 'Before the anchor\n' : 'Lead\n'),
+          WmlRun(text: '', inlineVisual: floating),
+          WmlRun(text: 'Here'),
+        ],
+      );
+      final document = WmlDocument(
+        sections: [
+          WmlSection(
+            pageSize: const WmlPageSize(width: 216, height: 228),
+            margins: const WmlPageMargins(
+              left: 30,
+              right: 30,
+              top: 24,
+              bottom: 38,
+            ),
+            blocks: [owner],
+          ),
+        ],
+      );
+      final page = WordLayoutEngine(font: null).layout(document).pages.single;
+      expect(
+        (page.lines.first.x, page.lines.first.y, page.lines.first.boxWidth),
+        (30, 24, 156),
+      );
+      expect(
+        (page.lines.last.text, page.lines.last.x, page.lines.last.y),
+        ('Here', 136, 42),
+      );
+      final box = page.frames.singleWhere(
+        (box) => identical(box.visual, floating.visual),
+      );
+      expect((box.x, box.y), (30, 24));
+      if (objectWrap != null) {
+        expect(
+          page.frames
+              .singleWhere(
+                (box) => identical(box.visual, earlierPicture.visual),
+              )
+              .x,
+          30,
+        );
+      }
     });
   }
 

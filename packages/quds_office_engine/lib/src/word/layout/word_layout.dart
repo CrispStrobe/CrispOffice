@@ -168,7 +168,7 @@ class LaidOutLine {
     required this.justification,
     this.paragraphIndex = 0,
     this.listLabel,
-    this.listMarkerX = 0,
+    double listMarkerX = 0,
     this.isParagraphStart = false,
     this.isFooter = false,
     this.overlayText,
@@ -184,13 +184,19 @@ class LaidOutLine {
     this.tocLeader = false,
     this.hyperlink,
     this.justificationRatio = 0,
-    this.boxX = 0,
-    this.boxWidth = 0,
+    double boxX = 0,
+    double boxWidth = 0,
     this.isRepeatedTableHeader = false,
     this.horizontalScale = 1,
     // A named parameter cannot be private; y moves only in layout.
     // ignore: prefer_initializing_formals
-  }) : _y = y;
+  }) : _y = y,
+       // ignore: prefer_initializing_formals
+       _listMarkerX = listMarkerX,
+       // ignore: prefer_initializing_formals
+       _boxX = boxX,
+       // ignore: prefer_initializing_formals
+       _boxWidth = boxWidth;
 
   /// Exact model paragraph for this layout story, independent of body indexes.
   final WmlParagraph? sourceParagraph;
@@ -323,7 +329,8 @@ class LaidOutLine {
   final String? listLabel;
 
   /// Page X of the list marker (hanging indent / RTL-aware).
-  final double listMarkerX;
+  double get listMarkerX => _listMarkerX;
+  double _listMarkerX;
 
   /// isParagraphStart API.
   final bool isParagraphStart;
@@ -362,10 +369,34 @@ class LaidOutLine {
   final double justificationRatio;
 
   /// Page X of the paragraph content box (column / cell / frame origin).
-  final double boxX;
+  double get boxX => _boxX;
+  double _boxX;
 
   /// Width of the paragraph content box, before first-line indent.
-  final double boxWidth;
+  double get boxWidth => _boxWidth;
+  double _boxWidth;
+
+  void _moveToWrapBand(_WrapBand band, {required bool rightToLeft}) {
+    final newX =
+        band.left +
+        switch (justification) {
+          WmlJustification.center => (band.width - width) / 2,
+          WmlJustification.right => band.width - width,
+          _ => 0.0,
+        };
+    final dx = newX - x;
+    for (final glyph in glyphs) {
+      glyph.x += dx;
+    }
+    x = newX;
+    if (listLabel != null) {
+      _listMarkerX += rightToLeft
+          ? band.left + band.width - (_boxX + _boxWidth)
+          : band.left - _boxX;
+    }
+    _boxX = band.left;
+    _boxWidth = band.width;
+  }
 
   /// Stretches word spaces so the line fills [targetWidth], capping extreme
   /// gaps so narrow columns stay readable (soft justify when stretch is huge).
@@ -4847,6 +4878,44 @@ class WordLayoutEngine {
       )..applyJustification(targetWidth: band.width);
     }
 
+    final bool paraRtl =
+        paragraph.properties.rightToLeft == true ||
+        paragraph.properties.bidiBaseLevel == 1;
+    var wrapStart = current.length;
+    Set<LaidOutLine>? characterAnchorLines;
+    void wrapEarlierLines(double top) {
+      final rtl = paragraph.properties.bidiBaseLevel == 1;
+      for (var i = current.length - 2; i >= wrapStart; i--) {
+        final earlier = current[i];
+        if (earlier.y + earlier.height <= top) break;
+        // A line with a character-anchored object also owns its horizontal
+        // position. Leave it intact until both can be reflowed together.
+        if (characterAnchorLines?.contains(earlier) == true ||
+            earlier.glyphs.isEmpty ||
+            (inlinePictures != null &&
+                earlier.glyphs.any(
+                  (glyph) =>
+                      inlinePictures.containsKey(glyph.glyph.logicalIndex),
+                ))) {
+          continue;
+        }
+        final first = earlier.isParagraphStart;
+        final band = _frameWrapBand(
+          currentFrames,
+          left: lineOrigin + textLeft + (first ? firstLineShift : 0),
+          width: first ? firstLineWidth : maxWidth,
+          y: earlier.y,
+          height: earlier.height,
+          rightToLeft: rtl,
+        );
+        if (band.y == earlier.y &&
+            band.width >= earlier.width &&
+            (band.left != earlier.boxX || band.width != earlier.boxWidth)) {
+          earlier._moveToWrapBand(band, rightToLeft: paraRtl);
+        }
+      }
+    }
+
     while (wrapBreaker == null
         ? lineNumber < broken.length
         : wrappedOffset < text.length ||
@@ -4869,6 +4938,7 @@ class WordLayoutEngine {
         lineOrigin = flow.originX;
         cursorY = paraTop = flow.y;
         lineStart = current.length;
+        wrapStart = current.length;
         isFirstFragment = false;
         segmentStartLine = lineNumber;
         fragmentStart = wrappedOffset;
@@ -5071,6 +5141,7 @@ class WordLayoutEngine {
             cursorY = flow.y;
             idx = flow.pageIndex;
             lineOrigin = flow.originX;
+            wrapStart = current.length;
             segmentStartLine = lineNumber;
             if (trackColumnFragments) {
               lineStart = current.length;
@@ -5128,6 +5199,7 @@ class WordLayoutEngine {
           cursorY = flow.y;
           idx = flow.pageIndex;
           lineOrigin = flow.originX;
+          wrapStart = current.length;
           if (trackColumnFragments) {
             lineStart = current.length;
             paraTop = cursorY;
@@ -5193,9 +5265,6 @@ class WordLayoutEngine {
         scale,
         cursorY + baselineLeading + baselineAscent,
       );
-      final bool paraRtl =
-          paragraph.properties.rightToLeft == true ||
-          paragraph.properties.bidiBaseLevel == 1;
       final double markerX = listLabel == null
           ? 0
           : (paraRtl ? lineLeft + lineWidth + 2 : lineLeft - markerSlot);
@@ -5261,6 +5330,7 @@ class WordLayoutEngine {
             : broken[lineNumber + 1].logicalStart;
         // A zero-width anchor at a soft-wrap boundary follows the next line.
         // On an authored break, the source run's order decides which side owns it.
+        var wrapTop = double.infinity;
         while (nextLineAnchor < lineAnchors.length) {
           final anchor = lineAnchors[nextLineAnchor];
           if (anchor.breaks > nextFlowBreak ||
@@ -5268,21 +5338,32 @@ class WordLayoutEngine {
               (anchor.offset == end && !isLastLine)) {
             break;
           }
-          currentFrames.add(
-            _paragraphPictureBox(
-              anchor.picture,
-              flow!,
-              cursorY,
-              indent: paragraph.properties.indent,
-              characterX:
-                  anchor.picture.picture.horizontalReference ==
-                      PictureHorizontalReference.character
-                  ? _pictureAnchorX(laid, anchor.offset)
-                  : null,
-            ),
+          final adjustment = anchor.picture.picture;
+          final fromCharacter =
+              adjustment.horizontalReference ==
+              PictureHorizontalReference.character;
+          if (fromCharacter) {
+            (characterAnchorLines ??= {}).add(laid);
+          }
+          final box = _paragraphPictureBox(
+            anchor.picture,
+            flow!,
+            cursorY,
+            indent: paragraph.properties.indent,
+            characterX: fromCharacter
+                ? _pictureAnchorX(laid, anchor.offset)
+                : null,
           );
+          currentFrames.add(box);
+          if (_excludesWordText(box)) {
+            wrapTop = math.min(
+              wrapTop,
+              box.y + (box._wrapGeometry?.top ?? 0) - adjustment.wrapDistT,
+            );
+          }
           nextLineAnchor++;
         }
+        if (wrapTop < laid.y) wrapEarlierLines(wrapTop);
       }
       if (inlinePictures != null) {
         for (final LaidOutGlyph placed in laid.glyphs) {
