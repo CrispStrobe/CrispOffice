@@ -5289,6 +5289,48 @@ void main() {
     expect(nextTop('One\nTwo\nThree'), greaterThan(nextTop('One')));
   });
 
+  test('compact Calibri right footer uses the native printer inset', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1"><xf fontId="0" xfId="0"/></cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Form', sheetId: 1)
+      ..pageSetup = SmlPageSetup(
+        marginRightIn: 18 / 25.4,
+        footerMarginIn: 8 / 25.4,
+      )
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(12.75)
+      ..headerFooter = SmlHeaderFooter(footerRight: 'S S');
+    sheet.cellA1('A1').value = 'Body';
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+        fonts: OfficeFontSet(
+          primary: face,
+          faces: [OfficeFontFace(font: face, family: 'Calibri')],
+        ),
+      ),
+    );
+    final marks = pdf
+        .displayList(0)
+        .ops
+        .whereType<PdfDrawText>()
+        .where((mark) => mark.text == 'S')
+        .toList();
+    expect(marks, hasLength(2));
+    expect(marks.first.x, closeTo(526, .001));
+    expect(marks.last.x - marks.first.x, closeTo(10, .001));
+    expect(marks.first.y + marks.first.size, closeTo(815, .001));
+  });
+
   test('native scaled right footer uses rounded advances and baselines', () {
     final styles = SmlStyleSheet.parse("""
 <styleSheet xmlns="${OfficeNamespaces.x}">

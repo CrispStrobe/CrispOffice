@@ -6617,15 +6617,26 @@ abstract final class OfficePdfExport {
                       run.style.size == 12 &&
                       run.style.family?.toLowerCase() == 'helvetica neue',
                 );
+            final nativeCalibriRightFooter =
+                useGridOrigin &&
+                calibri11Grid &&
+                gridDefault == 12.75 &&
+                !fit &&
+                scale == 1 &&
+                slot == 2 &&
+                hf?.alignWithMargins == true;
             final nativeDefaultFooter =
-                nativeArialColumnGrid &&
                 footer &&
                 textScale == 1 &&
                 lines.length == 1 &&
                 lines.single.every(
                   (run) =>
-                      run.style.size == 10 &&
-                      run.style.family?.toLowerCase() == 'aptos narrow',
+                      (nativeArialColumnGrid &&
+                          run.style.size == 10 &&
+                          run.style.family?.toLowerCase() == 'aptos narrow') ||
+                      (nativeCalibriRightFooter &&
+                          run.style.size == 11 &&
+                          run.style.family?.toLowerCase() == 'calibri'),
                 );
             final nativeSerifBand =
                 legacySerifPageBands &&
@@ -6727,7 +6738,10 @@ abstract final class OfficePdfExport {
                   : nativeDefaultFooter
                   ? switch (slot) {
                       1 => ((pageW - totalWidth) / 2).floorToDouble(),
-                      2 => (pageW - headerRight).floor() - totalWidth,
+                      2 =>
+                        (pageW - headerRight).floor() -
+                            totalWidth -
+                            (nativeCalibriRightFooter ? 1 : 0),
                       _ => headerLeft.floorToDouble() + 1,
                     }
                   : fittedCalibriFooter
