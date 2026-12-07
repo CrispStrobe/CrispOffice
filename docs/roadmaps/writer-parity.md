@@ -779,6 +779,8 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   print fixtures with `CRISP_WRITER_PICTURE_TONE_FIXTURE` in
   `test/office_pdf_export_test.dart` and verify their rendered colors with
   `test_writer_column_separator_live.py --picture-tone`.
+  On desktop the PDF writer uses native lossless compression for RGB image
+  and alpha streams. Browser builds use the portable encoder.
   Generate `CRISP_WRITER_REBREAK_PRIOR_FIXTURE` and use
   `test_writer_column_separator_live.py --rebreak-prior-lines`.
   Generate `CRISP_WRITER_VARIABLE_WRAP_HEIGHT_FIXTURE` and use
