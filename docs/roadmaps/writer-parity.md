@@ -726,8 +726,17 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   the other shifts vertically. Use
   `test_writer_column_separator_live.py --rotated-top-bottom-wrap` to
   compare CrispOffice's rotated picture and text with LibreOffice's
-  rendering of a flat rectangle at the same bounds. Editable ODT picture
-  rotation remains open.
+  rendering of a flat rectangle at the same bounds.
+  ODT now preserves editable rotation on floating pictures positioned
+  with offsets. Writer reads and writes LibreOffice's rotation followed
+  by translation and converts between the stored top-left point and the
+  layout's center of rotation. Generate `CRISP_WRITER_ODT_ROTATION_FIXTURE`
+  with `test/odt_reader_images_test.dart`. Set
+  `CRISP_WRITER_ODT_ROTATION_RESAVED` to the fixture prefix after
+  LibreOffice resaves it to check the imported angle and offsets.
+  LibreOffice preserves those values on save and renders the line-relative
+  examples at different vertical positions. Inline rotation and rotation
+  combined with explicit alignment remain open.
   Generate `CRISP_WRITER_REBREAK_PRIOR_FIXTURE` and use
   `test_writer_column_separator_live.py --rebreak-prior-lines`.
   Generate `CRISP_WRITER_VARIABLE_WRAP_HEIGHT_FIXTURE` and use

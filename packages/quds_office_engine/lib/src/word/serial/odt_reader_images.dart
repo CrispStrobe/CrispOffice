@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import '../../builders/image_fit.dart';
@@ -152,7 +153,7 @@ final class OdtReaderImages {
       _draw: {
         'name',
         'style-name',
-        if (floating) ...{'z-index', 'text-style-name'},
+        if (floating) ...{'z-index', 'text-style-name', 'transform'},
       },
       _svg: {
         'width',
@@ -272,21 +273,40 @@ final class OdtReaderImages {
     if (adjustment != null) {
       final outline = contour == null ? null : _readContour(contour, visual);
       final x = frame.getAttribute('x', namespaceUri: _svg);
-      if (adjustment.horizontalAlignment == null) {
-        visual.offsetX = _floatingLength(x, signed: true);
-      } else if (x != null) {
-        // A stored coordinate is ignored by positional alignment.
-        _floatingLength(x, signed: true);
-      }
       final y = frame.getAttribute('y', namespaceUri: _svg);
-      if (adjustment.verticalAlignment == null) {
-        final offset = _floatingLength(y, signed: true);
-        visual.offsetY =
-            adjustment.verticalReference == PictureVerticalReference.line
-            ? -offset
-            : offset;
-      } else if (y != null) {
-        _floatingLength(y, signed: true);
+      final transform = frame.getAttribute('transform', namespaceUri: _draw);
+      if (transform != null) {
+        if (x != null ||
+            y != null ||
+            adjustment.horizontalAlignment != null ||
+            adjustment.verticalAlignment != null) {
+          _unsupported();
+        }
+        final (rotation, offsetX, offsetY) = _readRotation(
+          transform,
+          width,
+          height,
+        );
+        visual
+          ..offsetX = offsetX
+          ..offsetY = offsetY
+          ..picture.rotationDeg = rotation;
+      } else {
+        if (adjustment.horizontalAlignment == null) {
+          visual.offsetX = _floatingLength(x, signed: true);
+        } else if (x != null) {
+          // A stored coordinate is ignored by positional alignment.
+          _floatingLength(x, signed: true);
+        }
+        if (adjustment.verticalAlignment == null) {
+          final offset = _floatingLength(y, signed: true);
+          visual.offsetY =
+              adjustment.verticalReference == PictureVerticalReference.line
+              ? -offset
+              : offset;
+        } else if (y != null) {
+          _floatingLength(y, signed: true);
+        }
       }
       visual.picture
         ..wrap = adjustment.wrap
@@ -723,6 +743,40 @@ final class OdtReaderImages {
             ),
         ]) ??
         _unsupported();
+  }
+
+  static (double, double, double) _readRotation(
+    String value,
+    double width,
+    double height,
+  ) {
+    if (value.length > 128) _unsupported();
+    final match = RegExp(
+      r'^rotate\s*\(\s*([+\-.\deE]+)\s*\)\s*'
+      r'translate\s*\(\s*([^\s(),]+)[\s,]+([^\s(),]+)\s*\)$',
+    ).firstMatch(value.trim());
+    if (match == null) _unsupported();
+    final angle = double.tryParse(match[1]!);
+    if (angle == null || !angle.isFinite || angle.abs() > 2 * math.pi + 1e-8) {
+      _unsupported();
+    }
+    final radians = -angle;
+    final cosine = math.cos(radians);
+    final sine = math.sin(radians);
+    final cx = width / 2;
+    final cy = height / 2;
+    final x =
+        OdtReaderStyles.lengthPoints(match[2]!, allowNegative: true) -
+        (cx - cosine * cx + sine * cy);
+    final y =
+        OdtReaderStyles.lengthPoints(match[3]!, allowNegative: true) -
+        (cy - sine * cx - cosine * cy);
+    if (x.abs() > 4000.000001 || y.abs() > 4000.000001) {
+      throw const FormatException(
+        'ODT floating picture length is out of bounds.',
+      );
+    }
+    return (radians * 180 / math.pi, x, y);
   }
 
   static double _floatingLength(String? value, {bool signed = false}) {
