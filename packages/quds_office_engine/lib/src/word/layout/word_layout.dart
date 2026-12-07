@@ -183,7 +183,7 @@ class LaidOutLine {
     this.tocTargetParagraph,
     this.tocLeader = false,
     this.hyperlink,
-    this.justificationRatio = 0,
+    double justificationRatio = 0,
     double boxX = 0,
     double boxWidth = 0,
     this.isRepeatedTableHeader = false,
@@ -196,7 +196,9 @@ class LaidOutLine {
        // ignore: prefer_initializing_formals
        _boxX = boxX,
        // ignore: prefer_initializing_formals
-       _boxWidth = boxWidth;
+       _boxWidth = boxWidth,
+       // ignore: prefer_initializing_formals
+       _justificationRatio = justificationRatio;
 
   /// Exact model paragraph for this layout story, independent of body indexes.
   final WmlParagraph? sourceParagraph;
@@ -366,7 +368,8 @@ class LaidOutLine {
   final WmlHyperlink? hyperlink;
 
   /// Non-zero on wrapped justified lines. Last lines stay packed.
-  final double justificationRatio;
+  double get justificationRatio => _justificationRatio;
+  double _justificationRatio;
 
   /// Page X of the paragraph content box (column / cell / frame origin).
   double get boxX => _boxX;
@@ -4882,35 +4885,161 @@ class WordLayoutEngine {
         paragraph.properties.rightToLeft == true ||
         paragraph.properties.bidiBaseLevel == 1;
     var wrapStart = current.length;
+    bool canReachEarlierLine(OfficeVisual picture) {
+      final adjust = picture.picture;
+      if (!_wrapsPicture(picture) && adjust.wrap != PictureWrap.topAndBottom) {
+        return false;
+      }
+      if (adjust.verticalReference != PictureVerticalReference.line ||
+          adjust.rotationDeg != 0) {
+        return true;
+      }
+      final offset =
+          adjust.verticalAlignment?.offsetFromLineTop(picture.height) ??
+          picture.offsetY;
+      return offset < adjust.wrapDistT;
+    }
+
+    final trackWrapOffsets =
+        !fitText &&
+        dropWidth == 0 &&
+        lineAnchors?.any((anchor) => canReachEarlierLine(anchor.picture)) ==
+            true;
+    final wrapOffsets = trackWrapOffsets ? <int>[] : null;
     Set<LaidOutLine>? characterAnchorLines;
-    void wrapEarlierLines(double top) {
-      final rtl = paragraph.properties.bidiBaseLevel == 1;
-      for (var i = current.length - 2; i >= wrapStart; i--) {
+    Set<LaidOutLine>? protectedWrapLines;
+
+    void startWrapFragment() {
+      wrapStart = current.length;
+      wrapOffsets?.clear();
+      characterAnchorLines?.clear();
+      protectedWrapLines?.clear();
+    }
+
+    bool hasInlinePicture(LaidOutLine line) =>
+        inlinePictures != null &&
+        line.glyphs.any(
+          (glyph) => inlinePictures.containsKey(glyph.glyph.logicalIndex),
+        );
+
+    ({double leading, double ascent}) lineBaseline(BrokenLine line) {
+      final pictureAscent =
+          paragraph.properties.lineSpacingRule == WmlLineSpacingRule.exact
+          ? 0.0
+          : pictureHeightOn(line);
+      final ascent = math.max(textAscentOn(line), pictureAscent);
+      // Word places fixed-spacing text at 80% of the line box, independent
+      // of the face's descender or the run's point size.
+      final leading = switch (paragraph.properties.lineSpacingRule) {
+        WmlLineSpacingRule.exact => lineHeight * 0.8 - ascent,
+        WmlLineSpacingRule.atLeast =>
+          heightOfLine(line) - metricsOn(line).height,
+        WmlLineSpacingRule.auto => 0.0,
+      };
+      return (leading: leading, ascent: ascent);
+    }
+
+    _WrapBand earlierWrapBand(LaidOutLine line) {
+      final first = line.isParagraphStart;
+      return _frameWrapBand(
+        currentFrames,
+        left: lineOrigin + textLeft + (first ? firstLineShift : 0),
+        width: first ? firstLineWidth : maxWidth,
+        y: line.y,
+        height: line.height,
+        rightToLeft: paragraph.properties.bidiBaseLevel == 1,
+      );
+    }
+
+    bool rebreakEarlierLines(int first, int end) {
+      final offsets = wrapOffsets;
+      final breaker = wrapBreaker;
+      if (offsets == null || breaker == null) return false;
+      final proposals = <({BrokenLine line, _WrapBand band, int start})>[];
+      var offset = offsets[first - wrapStart];
+      // The anchor line is already committed. Replay only the prefix that
+      // fits its original rows and consumes exactly the same source range.
+      for (var i = first; i < current.length - 1; i++) {
         final earlier = current[i];
-        if (earlier.y + earlier.height <= top) break;
+        if (offset >= end ||
+            earlier.glyphs.isEmpty ||
+            earlier.overlayText != null ||
+            earlier.tocTargetParagraph != null ||
+            earlier.tocLeader ||
+            protectedWrapLines?.contains(earlier) == true ||
+            hasInlinePicture(earlier)) {
+          return false;
+        }
+        final band = earlierWrapBand(earlier);
+        if (band.y != earlier.y) return false;
+        final candidate = breaker.breakNext(
+          start: offset,
+          maxWidth: band.width,
+        );
+        if (candidate.nextOffset <= offset ||
+            candidate.nextOffset > end ||
+            candidate.line.glyphs.isEmpty ||
+            candidate.line.width > band.width + 0.001 ||
+            heightOfLine(candidate.line) != earlier.height) {
+          return false;
+        }
+        proposals.add((line: candidate.line, band: band, start: offset));
+        offset = candidate.nextOffset;
+      }
+      if (offset != end) return false;
+
+      for (final (index, proposal) in proposals.indexed) {
+        final earlier = current[first + index];
+        final line = proposal.line;
+        final band = proposal.band;
+        final geometry = horizontalLine(line, band.left, band.width);
+        final baseline = lineBaseline(line);
+        earlier.glyphs
+          ..clear()
+          ..addAll(
+            placeGlyphs(
+              line,
+              geometry.x,
+              geometry.scale,
+              earlier.y + baseline.leading + baseline.ascent,
+            ),
+          );
+        earlier.x = geometry.x;
+        earlier.width = geometry.width;
+        earlier._justificationRatio = line.justificationRatio;
+        earlier._moveToWrapBand(band, rightToLeft: paraRtl);
+        earlier.applyJustification(targetWidth: band.width);
+        offsets[first + index - wrapStart] = proposal.start;
+      }
+      return true;
+    }
+
+    void wrapEarlierLines(double top) {
+      var first = current.length - 1;
+      while (first > wrapStart &&
+          current[first - 1].y + current[first - 1].height > top) {
+        first--;
+      }
+      if (first == current.length - 1) return;
+      var triedRebreak = false;
+      for (var i = first; i < current.length - 1; i++) {
+        final earlier = current[i];
         // A line with a character-anchored object also owns its horizontal
         // position. Leave it intact until both can be reflowed together.
         if (characterAnchorLines?.contains(earlier) == true ||
             earlier.glyphs.isEmpty ||
-            (inlinePictures != null &&
-                earlier.glyphs.any(
-                  (glyph) =>
-                      inlinePictures.containsKey(glyph.glyph.logicalIndex),
-                ))) {
+            hasInlinePicture(earlier)) {
           continue;
         }
-        final first = earlier.isParagraphStart;
-        final band = _frameWrapBand(
-          currentFrames,
-          left: lineOrigin + textLeft + (first ? firstLineShift : 0),
-          width: first ? firstLineWidth : maxWidth,
-          y: earlier.y,
-          height: earlier.height,
-          rightToLeft: rtl,
-        );
-        if (band.y == earlier.y &&
-            band.width >= earlier.width &&
-            (band.left != earlier.boxX || band.width != earlier.boxWidth)) {
+        final band = earlierWrapBand(earlier);
+        if (band.y != earlier.y) continue;
+        if (band.width < earlier.width) {
+          if (!triedRebreak && rebreakEarlierLines(first, wrappedOffset)) {
+            return;
+          }
+          triedRebreak = true;
+        } else if (band.left != earlier.boxX ||
+            band.width != earlier.boxWidth) {
           earlier._moveToWrapBand(band, rightToLeft: paraRtl);
         }
       }
@@ -4938,7 +5067,7 @@ class WordLayoutEngine {
         lineOrigin = flow.originX;
         cursorY = paraTop = flow.y;
         lineStart = current.length;
-        wrapStart = current.length;
+        startWrapFragment();
         isFirstFragment = false;
         segmentStartLine = lineNumber;
         fragmentStart = wrappedOffset;
@@ -5141,7 +5270,7 @@ class WordLayoutEngine {
             cursorY = flow.y;
             idx = flow.pageIndex;
             lineOrigin = flow.originX;
-            wrapStart = current.length;
+            startWrapFragment();
             segmentStartLine = lineNumber;
             if (trackColumnFragments) {
               lineStart = current.length;
@@ -5199,7 +5328,7 @@ class WordLayoutEngine {
           cursorY = flow.y;
           idx = flow.pageIndex;
           lineOrigin = flow.originX;
-          wrapStart = current.length;
+          startWrapFragment();
           if (trackColumnFragments) {
             lineStart = current.length;
             paraTop = cursorY;
@@ -5244,21 +5373,9 @@ class WordLayoutEngine {
         x0,
         lineWidth,
       );
-      final double pictureAscent =
-          paragraph.properties.lineSpacingRule == WmlLineSpacingRule.exact
-          ? 0.0
-          : pictureHeightOn(line);
-      final double baselineAscent = math.max(textAscentOn(line), pictureAscent);
-      final naturalHeight = metricsOn(line).height;
-      // With default paragraph text alignment Word positions fixed-spacing
-      // text at 80% of the line box, independent of run font/size. Native Word
-      // probes cover 8–24pt text in four families and 10–120pt fixed spacing.
-      // Do not derive this baseline by subtracting one face's descender.
-      final baselineLeading = switch (paragraph.properties.lineSpacingRule) {
-        WmlLineSpacingRule.exact => lineHeight * 0.8 - baselineAscent,
-        WmlLineSpacingRule.atLeast => heightOfLine(line) - naturalHeight,
-        WmlLineSpacingRule.auto => 0.0,
-      };
+      final (leading: baselineLeading, ascent: baselineAscent) = lineBaseline(
+        line,
+      );
       final glyphs = placeGlyphs(
         line,
         x,
@@ -5319,6 +5436,10 @@ class WordLayoutEngine {
         laid._baseline = (leading: baselineLeading, ascent: baselineAscent);
       }
       current.add(laid);
+      wrapOffsets?.add(wrappedOffset);
+      if (wrapOffsets != null && noteIds.isNotEmpty) {
+        (protectedWrapLines ??= {}).add(laid);
+      }
       if (lineAnchors != null && nextLineAnchor < lineAnchors.length) {
         final isLastLine = wrapBreaker == null
             ? lineNumber + 1 == broken.length
@@ -5337,6 +5458,9 @@ class WordLayoutEngine {
               anchor.offset > end ||
               (anchor.offset == end && !isLastLine)) {
             break;
+          }
+          if (wrapOffsets != null) {
+            (protectedWrapLines ??= {}).add(laid);
           }
           final adjustment = anchor.picture.picture;
           final fromCharacter =

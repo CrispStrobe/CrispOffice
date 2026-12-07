@@ -2608,6 +2608,136 @@ void main() {
     });
   }
 
+  for (final (label, wrap, fits) in [
+    ('square', PictureWrap.square, true),
+    ('tight', PictureWrap.tight, true),
+    ('through', PictureWrap.through, true),
+    ('needs another row', PictureWrap.square, false),
+  ]) {
+    test(
+      'an upward $label float rebreaks earlier lines only within their rows',
+      () async {
+        final visual = OfficeVisual(
+          kind: OfficeVisualKind.picture,
+          width: 60,
+          height: 24,
+          offsetY: -53,
+          imageBytes: PngBytes.rgba(
+            width: 60,
+            height: 24,
+            plot: (x, y, rgba) {
+              rgba[0] = 68;
+              rgba[1] = 175;
+              rgba[2] = 213;
+              rgba[3] = 255;
+            },
+          ),
+          picture: PictureAdjust(
+            wrap: wrap,
+            verticalReference: PictureVerticalReference.line,
+            wrapDistL: 0,
+            wrapDistR: 6,
+            wrapOutline: wrap == PictureWrap.square
+                ? null
+                : PictureWrapOutline(const [
+                    (x: 0, y: 0),
+                    (x: 21600, y: 0),
+                    (x: 21600, y: 21600),
+                    (x: 0, y: 21600),
+                  ]),
+          ),
+        );
+        final prefix = fits
+            ? 'One two three four five six seven eight'
+            : 'One two three four five six\nSecond';
+        final owner = WmlParagraph(
+          properties: WmlParagraphProps(
+            lineSpacingRule: WmlLineSpacingRule.exact,
+            lineSpacing: 18,
+            spacingBefore: 0,
+            spacingAfter: 0,
+          ),
+          inlines: [
+            WmlRun(text: '$prefix\n'),
+            WmlRun(
+              text: '',
+              inlineVisual: WmlVisual(visual: visual),
+            ),
+            WmlRun(text: 'Anchor\nTail'),
+          ],
+        );
+        final source = WmlDocument(
+          sections: [
+            WmlSection(
+              pageSize: const WmlPageSize(width: 216, height: 228),
+              margins: const WmlPageMargins(
+                left: 30,
+                right: 30,
+                top: 24,
+                bottom: 38,
+              ),
+              blocks: [owner],
+            ),
+          ],
+        );
+        final engine = WordLayoutEngine(font: null);
+        visual.picture.wrap = PictureWrap.inFront;
+        final original = engine
+            .layout(source)
+            .pages
+            .single
+            .lines
+            .take(2)
+            .map((line) => line.text)
+            .toList();
+        visual.picture.wrap = wrap;
+
+        final imported = WordDeserializer().readBytes(
+          WordSerializer().writeBytes(source),
+        );
+        final odt = OdtDocumentWriter.writeBytes(imported);
+        final opened = await OdtDocumentReader.readBytes(odt);
+        final docx = WordSerializer().writeBytes(opened);
+        for (final document in [
+          imported,
+          opened,
+          WordDeserializer().readBytes(docx),
+        ]) {
+          final page = engine.layout(document).pages.single;
+          expect(page.lines.map((line) => line.y), [24, 42, 60, 78]);
+          final earlier = page.lines.take(2).map((line) => line.text).toList();
+          if (fits) {
+            expect(earlier, isNot(original));
+            expect(earlier.join(' '), prefix);
+            expect(page.lines.first.x, 96);
+            expect(page.lines.first.boxWidth, 90);
+          } else {
+            expect(earlier, original);
+            expect(page.lines.first.x, 30);
+          }
+          expect(page.lines[2].text, 'Anchor');
+          expect((page.frames.single.x, page.frames.single.y), (30, 7));
+        }
+
+        final fixture =
+            Platform.environment['CRISP_WRITER_REBREAK_PRIOR_FIXTURE'];
+        if (fixture != null && fits) {
+          final stem = '$fixture-$label';
+          File('$stem.odt').writeAsBytesSync(odt);
+          File('$stem.docx').writeAsBytesSync(docx);
+          final font = SfntFont.parse(
+            File(
+              '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+            ).readAsBytesSync(),
+          );
+          File(
+            '$stem-crisp.pdf',
+          ).writeAsBytesSync(OfficePdfExport.word(opened, font: font));
+        }
+      },
+    );
+  }
+
   test('an upward float wraps earlier text only in its own column', () {
     final picture = WmlVisual(
       visual: OfficeVisual(
