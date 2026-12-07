@@ -8722,6 +8722,68 @@ void main() {
     );
   });
 
+  test('centered Calibri labels use printer coordinates in column bands', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf fontId="0" xfId="0"/>
+    <xf fontId="0" xfId="0" applyAlignment="1"><alignment vertical="center"/></xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Bands', sheetId: 1)
+      ..pageSetup = SmlPageSetup()
+      ..printArea = SmlRange.parse('A1:B2')
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(14.4)
+      ..setColumnWidth(0, 100)
+      ..setColumnWidth(1, 650);
+    sheet.cellA1('A1').value = 'Bottom';
+    sheet.cellA1('A2')
+      ..styleIndex = 1
+      ..value = 'Centered';
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+        font: font,
+      ),
+    );
+    final glyphs = pdf.displayList(0).ops.whereType<PdfDrawText>().toList();
+    final bottom = glyphs.firstWhere((mark) => mark.text.startsWith('B'));
+    final centered = glyphs.firstWhere((mark) => mark.text.startsWith('C'));
+    final nextGlyph = glyphs[glyphs.indexOf(centered) + 1];
+
+    expect(centered.x, closeTo(bottom.x, .001));
+    expect(centered.y, closeTo(centered.y.round(), .001));
+    final advance = nextGlyph.x - centered.x;
+    expect(advance, closeTo(advance.round(), .001));
+  });
+
+  test('stored empty XLSX text reserves a trailing print page', () {
+    final sheet = SmlWorksheet(name: 'Bands', sheetId: 1)
+      ..pageSetup = SmlPageSetup()
+      ..setColumnWidth(0, 400)
+      ..setColumnWidth(1, 400);
+    sheet.cellA1('A1').value = 'Left';
+    sheet.cellA1('B1').value = 'Right';
+    sheet.cellA1('A80').value = 'Lower left';
+    final bottomRight = sheet.cellA1('B80')..fontBold = true;
+
+    PdfFile printed() {
+      final workbook = SheetDeserializer().readBytes(
+        SheetSerializer().writeBytes(SmlWorkbook(sheets: [sheet])),
+      );
+      return PdfFile.open(OfficePrint.workbook(workbook, font: font));
+    }
+
+    expect(printed().pageCount, 3);
+    bottomRight.value = '';
+    final pdf = printed();
+    expect(pdf.pageCount, 4);
+    expect(pdf.displayList(3).runs, isEmpty);
+  });
+
   group('unscaled Calibri worksheet note heights', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">

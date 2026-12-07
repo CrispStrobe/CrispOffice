@@ -1611,6 +1611,13 @@ abstract final class OfficePdfExport {
     }
 
     final area = sheet.printArea;
+    final countStoredEmptyText =
+        useGridOrigin && area == null && book.package != null;
+    // Excel includes stored empty strings when inferring the print range.
+    // They reserve a page without painting text on it.
+    bool hasStoredEmptyText(SmlCell cell) =>
+        countStoredEmptyText && cell.value == '' && cell.formula == null;
+
     final fixedCols =
         area != null &&
         (area.minCol != 0 || area.maxCol != SmlWorksheet.excelColumnCount - 1);
@@ -1664,6 +1671,7 @@ abstract final class OfficePdfExport {
           lastStoredColumn = math.max(lastStoredColumn, cell.ref.col);
         }
         if (hasPrintableValue(cell) ||
+            hasStoredEmptyText(cell) ||
             (options.useWorksheetPageSetup &&
                 (nativeStyledArialRows ||
                     cell.fillRgb.isNotEmpty ||
@@ -6337,8 +6345,9 @@ abstract final class OfficePdfExport {
         lastMarkedRowBand = math.max(lastMarkedRowBand, r);
       }
 
-      bool hasInk(SmlCell cell) =>
+      bool reservesPrintPage(SmlCell cell) =>
           hasPrintableValue(cell) ||
+          hasStoredEmptyText(cell) ||
           (cell.fillRgb.isNotEmpty && cell.fillRgb.toUpperCase() != 'FFFFFF') ||
           (!cell.hasExplicitFillColorEdit &&
               book.styles?.nativeCellFillAt(cell.styleIndex) != null) ||
@@ -6350,7 +6359,7 @@ abstract final class OfficePdfExport {
       // Borders and fills on empty cells count, as do continuation pages
       // of a marked merged cell.
       for (final cell in sheet.allCells) {
-        if (hasInk(cell) &&
+        if (reservesPrintPage(cell) &&
             !sheet.isColumnHidden(cell.ref.col) &&
             !rowHidden(cell.ref.row)) {
           mark(cell.ref.col, cell.ref.row);
@@ -6358,7 +6367,9 @@ abstract final class OfficePdfExport {
       }
       for (final merge in sheet.merges) {
         final anchor = sheet.cellOrNull(merge.origin);
-        if (anchor != null && hasInk(anchor)) mark(merge.c1, merge.r1);
+        if (anchor != null && reservesPrintPage(anchor)) {
+          mark(merge.c1, merge.r1);
+        }
       }
       for (final table in tables) {
         mark(table.range.maxCol, table.lastMarkedRow);
@@ -8025,9 +8036,21 @@ abstract final class OfficePdfExport {
                     shown.number == null &&
                     usesCompactSourceSans(stored.styleIndex) &&
                     simpleInlineLabel(stored, shown.text);
+                final bandCenteredCalibriLabel =
+                    nativeCalibriBands &&
+                    !rtl &&
+                    merge == null &&
+                    !splitLabel &&
+                    vertical == SmlVAlign.center &&
+                    (align == _TextAlign.auto || align == _TextAlign.left) &&
+                    shown.number == null &&
+                    family == 'calibri' &&
+                    stored.fontSize == 11 &&
+                    simpleInlineLabel(stored, shown.text);
                 final nativePlain =
                     rich.isEmpty &&
-                    (timesSpillCaption ||
+                    (bandCenteredCalibriLabel ||
+                        timesSpillCaption ||
                         scaledSourceSansLabel ||
                         inferredCalibriMergeHeading ||
                         fittedCenteredMerge ||
@@ -8552,6 +8575,9 @@ abstract final class OfficePdfExport {
                           (spanH / (2 * scale) + 2 + 1e-9).floor() * scale,
                         SmlVAlign.center when inferredCalibriMergeHeading =>
                           (y + (spanH + largest * 0.65) / 2).floorToDouble() -
+                              y,
+                        SmlVAlign.center when bandCenteredCalibriLabel =>
+                          (y + (spanH + largest * 0.65) / 2).roundToDouble() -
                               y,
                         SmlVAlign.center
                             when nativeCenteredCalibriCell && spanH == 15 =>
