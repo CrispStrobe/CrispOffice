@@ -482,6 +482,83 @@ void main() {
     expect(x(), 383);
   });
 
+  test(
+    'moving and rewrapping a character-relative picture preserves its position',
+    () {
+      final visual = OfficeVisual(
+        kind: OfficeVisualKind.picture,
+        width: 40,
+        height: 24,
+        offsetX: -42,
+        offsetY: 28,
+        picture: PictureAdjust(
+          wrap: PictureWrap.inFront,
+          horizontalReference: PictureHorizontalReference.character,
+          verticalReference: PictureVerticalReference.line,
+        ),
+      );
+      final picture = WmlVisual(visual: visual);
+      final paragraph = WmlParagraph(
+        inlines: [
+          WmlRun(text: 'Before the anchor '),
+          WmlRun(text: '', inlineVisual: picture),
+          WmlRun(text: 'After'),
+        ],
+      );
+      final controller = WordEditorController(
+        document: WmlDocument(
+          sections: [
+            WmlSection(blocks: [paragraph]),
+          ],
+        ),
+      );
+      addTearDown(controller.dispose);
+
+      (double, double) position() {
+        final box = controller.documentLaidOut.pages.single.frames.single;
+        return (box.x, box.y);
+      }
+
+      controller.selectVisual(picture);
+      final start = position();
+      controller.nudgeSelectedVisual(dx: -8);
+      expect(position(), (start.$1 - 8, start.$2));
+      expect(visual.offsetX, -50);
+      expect(
+        visual.picture.horizontalReference,
+        PictureHorizontalReference.character,
+      );
+      controller.undo();
+      expect(position(), start);
+
+      controller.setSelectedPictureWrap(PictureWrap.behind);
+      expect(position(), start);
+      controller.setSelectedPictureWrap(PictureWrap.square);
+      expect(position(), start);
+      expect(
+        visual.picture.horizontalReference,
+        PictureHorizontalReference.page,
+      );
+      expect(visual.picture.verticalReference, PictureVerticalReference.page);
+      controller.undo();
+      expect(position(), start);
+      expect(
+        visual.picture.horizontalReference,
+        PictureHorizontalReference.character,
+      );
+      expect(visual.picture.verticalReference, PictureVerticalReference.line);
+
+      controller.setSelectedPictureWrap(PictureWrap.inline);
+      expect(visual.picture.horizontalReference, isNull);
+      controller.undo();
+      expect(position(), start);
+      expect(
+        visual.picture.horizontalReference,
+        PictureHorizontalReference.character,
+      );
+    },
+  );
+
   test('cell pictures can switch between inline and floating wraps', () {
     final picture = WmlVisual(
       visual: OfficeVisual(

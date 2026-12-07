@@ -165,15 +165,15 @@ final class OdtReaderImages {
       'anchor-type',
       namespaceUri: odfTextNamespace,
     );
-    final lineAnchored = floating && !inTableCell && anchor == 'char';
-    if (!lineAnchored && anchor != (floating ? 'paragraph' : 'as-char')) {
+    final characterAnchored = floating && !inTableCell && anchor == 'char';
+    if (!characterAnchored && anchor != (floating ? 'paragraph' : 'as-char')) {
       _unsupported();
     }
     final adjustment = _graphicStyle(
       frame.getAttribute('style-name', namespaceUri: _draw),
       floating: floating,
       inTableCell: inTableCell,
-      lineAnchored: lineAnchored,
+      characterAnchored: characterAnchored,
     );
     final width = _dimension(frame.getAttribute('width', namespaceUri: _svg));
     final height = _dimension(frame.getAttribute('height', namespaceUri: _svg));
@@ -281,7 +281,10 @@ final class OdtReaderImages {
       final y = frame.getAttribute('y', namespaceUri: _svg);
       if (adjustment.verticalAlignment == null) {
         final offset = _floatingLength(y, signed: true);
-        visual.offsetY = lineAnchored ? -offset : offset;
+        visual.offsetY =
+            adjustment.verticalReference == PictureVerticalReference.line
+            ? -offset
+            : offset;
       } else if (y != null) {
         _floatingLength(y, signed: true);
       }
@@ -310,7 +313,7 @@ final class OdtReaderImages {
     String? name, {
     required bool floating,
     required bool inTableCell,
-    required bool lineAnchored,
+    required bool characterAnchored,
   }) {
     final values = <String, String>{};
     for (final definition in styles.styleChain('graphic', name)) {
@@ -395,7 +398,7 @@ final class OdtReaderImages {
     if (inheritedAnchor != null &&
         inheritedAnchor != 'paragraph' &&
         inheritedAnchor != 'as-char' &&
-        !(lineAnchored && inheritedAnchor == 'char')) {
+        !(characterAnchored && inheritedAnchor == 'char')) {
       _unsupported();
     }
     zeroLength(_svg, 'x');
@@ -417,16 +420,22 @@ final class OdtReaderImages {
           : switch (horizontalRelative) {
               'page' => PictureHorizontalReference.page,
               'page-content' => PictureHorizontalReference.margin,
+              'char'
+                  when characterAnchored &&
+                      wrap == 'run-through' &&
+                      horizontal == 'from-left' =>
+                PictureHorizontalReference.character,
               _ => null,
             };
+      final lineRelative = characterAnchored && verticalRelative == 'line';
       final verticalAlignment = switch (vertical) {
         'top' =>
-          lineAnchored
+          lineRelative
               ? PictureVerticalAlignment.bottom
               : PictureVerticalAlignment.top,
         'middle' => PictureVerticalAlignment.center,
         'bottom' =>
-          lineAnchored
+          lineRelative
               ? PictureVerticalAlignment.top
               : PictureVerticalAlignment.bottom,
         _ => null,
@@ -438,12 +447,13 @@ final class OdtReaderImages {
           : switch (verticalRelative) {
               'page' => PictureVerticalReference.page,
               'page-content' => PictureVerticalReference.margin,
-              'line' when lineAnchored && wrap == 'run-through' =>
+              'line' when characterAnchored && wrap == 'run-through' =>
                 PictureVerticalReference.line,
               _ => null,
             };
-      if ((lineAnchored &&
-              verticalReference != PictureVerticalReference.line) ||
+      if ((characterAnchored &&
+              verticalReference != PictureVerticalReference.line &&
+              horizontalReference != PictureHorizontalReference.character) ||
           (horizontal != 'from-left' && horizontalAlignment == null) ||
           (!usesDefaultReference && horizontalReference == null) ||
           (vertical != 'from-top' && verticalAlignment == null) ||
@@ -505,7 +515,7 @@ final class OdtReaderImages {
               verticalReference: verticalReference,
               verticalAlignment: verticalAlignment,
               verticalAlignmentUsesWrapDistance:
-                  verticalAlignment != null && !lineAnchored,
+                  verticalAlignment != null && !lineRelative,
               horizontalAlignment: horizontalAlignment,
               horizontalAlignmentUsesWrapDistance: horizontalAlignment != null,
             )
