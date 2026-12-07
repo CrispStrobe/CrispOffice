@@ -95,6 +95,12 @@ void main() {
     );
   }
 
+  test('a fully transparent picture leaves the background visible', () async {
+    final pixels = await _paint(PictureAdjust(transparency: 1));
+    final middle = (20 * 40 + 20) * 4;
+    expect(pixels.sublist(middle, middle + 4), [255, 255, 255, 255]);
+  });
+
   test(
     'picture has one soft shadow instead of stacked hard and soft shadows',
     () async {

@@ -276,7 +276,8 @@ final class OdtReaderImages {
     visual
       ..title = frame.getAttribute('name', namespaceUri: _draw) ?? title ?? ''
       ..picture.flipH = adjustment.flipH
-      ..picture.flipV = adjustment.flipV;
+      ..picture.flipV = adjustment.flipV
+      ..picture.transparency = adjustment.transparency;
     if (inlineRotation) {
       visual.picture.rotationDeg = _readInlineRotation(
         transform,
@@ -669,13 +670,22 @@ final class OdtReaderImages {
       oneOf(_draw, channel, {'0%'});
     }
     oneOf(_draw, 'gamma', {'100%'});
-    oneOf(_draw, 'image-opacity', {'100%'});
+    final opacity = take(_draw, 'image-opacity')?.trim() ?? '100%';
+    if (opacity.length > 32 ||
+        !RegExp(r'^\+?(?:\d+(?:\.\d*)?|\.\d+)%$').hasMatch(opacity)) {
+      _unsupported();
+    }
+    final opacityPercent = double.parse(
+      opacity.substring(0, opacity.length - 1),
+    );
+    if (opacityPercent > 100) _unsupported();
     oneOf(_draw, 'color-inversion', {'false'});
     oneOf(_draw, 'color-mode', {'standard'});
     if (values.isNotEmpty) _unsupported();
     return (adjustment ?? PictureAdjust())
       ..flipH = flipH
-      ..flipV = flipV;
+      ..flipV = flipV
+      ..transparency = 1 - opacityPercent / 100;
   }
 
   static PictureWrapOutline _readContour(
