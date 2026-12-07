@@ -1819,15 +1819,16 @@ abstract final class OfficePdfExport {
         setup.paperSize == 9 &&
         options.marginOverride == null &&
         options.paperOverride == null;
+    final compactArialScreenCache = (gridDefault - 12.8).abs() < 1e-8;
     final refitCompactArialTextRows =
         nativeFittedArialRows &&
         setup.orientation == SmlPageOrientation.portrait &&
-        (gridDefault - 12.8).abs() < 1e-8 &&
+        compactArialScreenCache &&
         !sheet.importedDefaultRowHeightIsCustom;
-    final widthFittedArial13PointCache =
+    final widthFittedFractionalArialRows =
         nativeFittedArialRows &&
         setup.orientation == SmlPageOrientation.portrait &&
-        (gridDefault - 13.2).abs() < 1e-8 &&
+        ((gridDefault - 13.2).abs() < 1e-8 || compactArialScreenCache) &&
         fitWidth == 1 &&
         setup.fitToHeight == 0 &&
         !sheet.importedDefaultRowHeightIsCustom &&
@@ -2497,7 +2498,8 @@ abstract final class OfficePdfExport {
               book.styles?.familyAt(cell.styleIndex)?.toLowerCase() ==
                   'calibri',
         );
-    final fractionalArialBandCache = (gridDefault - 13.2).abs() < 1e-8;
+    final fractionalArialBandCache =
+        (gridDefault - 13.2).abs() < 1e-8 || compactArialScreenCache;
     final scaledArialColumnBands =
         scaledArial10Grid &&
         fixedPrintPercent == 75 &&
@@ -2507,7 +2509,7 @@ abstract final class OfficePdfExport {
         colPts.fold<double>(0, (total, width) => total + width) * .75 >
             pageW - left - right - gutter;
     final fractionalArialProseCache =
-        (gridDefault - 13.2).abs() < 1e-8 &&
+        fractionalArialBandCache &&
         colPts.first * fixedPrintPercent / 100 > pageW - left - right - gutter;
     final scaledArialProseGrid =
         nativeScaledArialRows &&
@@ -4653,18 +4655,20 @@ abstract final class OfficePdfExport {
           return wrappedLabel == true ? 16 : 15;
         }
       }
-      if (widthFittedArial13PointCache &&
+      if (widthFittedFractionalArialRows &&
           explicitHeight &&
           automaticHeight &&
           sheet.rows[row]?.nativeBaselineDescentPx != null) {
         // Reuse the cached line count and project each line to the printer
         // pitch. Measuring a padded box per line makes the fitted sheet taller.
-        final arial9Lines = (points / 11.4).round();
+        final arial9ScreenPitch = compactArialScreenCache ? 11.75 : 11.4;
+        final arial9Lines = (points / arial9ScreenPitch).round();
         final arial10Lines = (points / gridDefault).round();
         final (cachedLines, fontSize) = switch (points) {
           _
               when arial9Lines > 0 &&
-                  (points - arial9Lines * 11.4).abs() < 1e-8 =>
+                  (points - arial9Lines * arial9ScreenPitch).abs() <
+                      (compactArialScreenCache ? .05 + 1e-8 : 1e-8) =>
             (arial9Lines, 9.0),
           _
               when arial10Lines > 0 &&
@@ -4672,7 +4676,7 @@ abstract final class OfficePdfExport {
             (arial10Lines, 10.0),
           _ => (0, 0.0),
         };
-        if (fontSize == 9 && cachedLines <= 3) {
+        if (fontSize == 9 && cachedLines <= 3 && !compactArialScreenCache) {
           return (cachedLines * (nativeLineAdvance(fontSize) + 1)).toDouble();
         }
         if (cachedLines > 0) {
@@ -4712,18 +4716,28 @@ abstract final class OfficePdfExport {
                 richRuns: rich,
                 forceLayout: true,
                 preserveFinalEmptyLine: true,
+                fitTrailingSpaces: compactArialScreenCache && fontSize == 9,
               ),
             );
-            if (requiredLines >= cachedLines) break;
+            if (!compactArialScreenCache && requiredLines >= cachedLines) {
+              break;
+            }
           }
+          // The compact screen cache can wrap fewer lines than the printer.
+          // Keep the short Arial 9 cache as a minimum, and reflow taller rows.
+          final lines = compactArialScreenCache
+              ? fontSize == 9 && cachedLines <= 3
+                    ? math.max(requiredLines, cachedLines)
+                    : requiredLines
+              : math.min(requiredLines, cachedLines);
           return math.min(
             409.5,
-            (math.min(requiredLines, cachedLines) *
-                    (nativeLineAdvance(fontSize) + 1))
-                .toDouble(),
+            (lines * (nativeLineAdvance(fontSize) + 1)).toDouble(),
           );
         }
-        return points.ceilToDouble();
+        return compactArialScreenCache
+            ? points.roundToDouble()
+            : points.ceilToDouble();
       }
       if (scaledArialProseGrid &&
           fractionalArialProseCache &&
@@ -5080,7 +5094,7 @@ abstract final class OfficePdfExport {
         // sheet, even when all its columns inherit a different font pitch.
         // The mixed grid reserves the full Calibri line pitch.
         if (scaledMixedArialCalibriGrid) return 15;
-        if (widthFittedArial13PointCache &&
+        if (widthFittedFractionalArialRows &&
             (area == null ||
                 (sheet.rows[row]?.cells.values.any(
                       (cell) =>
@@ -5100,7 +5114,7 @@ abstract final class OfficePdfExport {
                     false))) {
           // A wrapped Arial label reserves the whole 14-point line box
           // when its row has no explicit height in the worksheet.
-          return gridDefault.ceilToDouble();
+          return (nativeLineAdvance(10) + 1).toDouble();
         }
         if ((nativeScaledArialRows || nativeFittedArialRows) &&
             sheet.importedDefaultRowHeightPx != null) {
@@ -5222,6 +5236,7 @@ abstract final class OfficePdfExport {
       // it at that point. These Arial and fitted Helvetica grids allow two twips.
       final snap = explicitHeight
           ? (refitScaledArialRows ||
+                    widthFittedFractionalArialRows && compactArialScreenCache ||
                     fittedHelvetica && authoredFit && fitHeight > 0
                 ? 0.1
                 : 0.05)
@@ -5269,7 +5284,7 @@ abstract final class OfficePdfExport {
     final double fittedPageWidth = switch (true) {
       _ when singlePageArialLandscapeFit =>
         pageW.roundToDouble() - left.floor() - right.floor() - gutter,
-      _ when widthFittedArialGrid || widthFittedArial13PointCache =>
+      _ when widthFittedArialGrid || widthFittedFractionalArialRows =>
         pageW.floorToDouble() - left.floor() - right.floor() - gutter,
       _ => usableW,
     };
@@ -5321,7 +5336,7 @@ abstract final class OfficePdfExport {
           null
               when singlePageArialLandscapeFit ||
                   widthFittedArialGrid ||
-                  widthFittedArial13PointCache =>
+                  widthFittedFractionalArialRows =>
             fittedPageWidth,
           null when fittedArialPortraitGrid => usableW,
           null when authoredFit && fitHeight > 0 => math.max(
@@ -5343,7 +5358,7 @@ abstract final class OfficePdfExport {
           (fitHeight > 0 ||
               arial12Grid ||
               widthFittedArialGrid ||
-              widthFittedArial13PointCache ||
+              widthFittedFractionalArialRows ||
               snapWidthFitOrigin ||
               inheritedArialLandscapeGrid ||
               fitInferredOversizedColumns)) {
@@ -5781,15 +5796,35 @@ abstract final class OfficePdfExport {
         (authoredFit || hf?.scaleWithDocument == false) &&
         options.marginOverride == null &&
         options.paperOverride == null;
-    double picturePoint(double unit) =>
-        snapUnscaledPictures ? (unit + 1e-9).floorToDouble() : unit;
+    // Scale picture bounds from whole printer points. The fitted landscape
+    // paper uses its upper rounded edge for the footer margin.
+    final snapScaledLandscapePictures =
+        nativeFittedArialRows &&
+        setup.orientation == SmlPageOrientation.landscape &&
+        compactArialScreenCache &&
+        headerFooterScale < 1 &&
+        options.landscapeOverride == null &&
+        options.scalePercentOverride == null;
+    double picturePoint(double unit) {
+      if (snapUnscaledPictures) return (unit + 1e-9).floorToDouble();
+      if (snapScaledLandscapePictures) {
+        return (unit / headerFooterScale + 1e-9).floor() * headerFooterScale;
+      }
+      return unit;
+    }
+
     final pictureLeft = picturePoint(headerLeft);
     final pictureRight = picturePoint(pageW) - picturePoint(headerRight);
     final pictureTop = picturePoint(
       setup == null ? top : setup.headerMarginIn * 72,
     );
+    final picturePageBottom = snapScaledLandscapePictures
+        ? (pageH / headerFooterScale - 1e-9).ceil() * headerFooterScale
+        : snapUnscaledPictures
+        ? pageH.ceilToDouble()
+        : pageH;
     final pictureBottom =
-        (snapUnscaledPictures ? pageH.ceilToDouble() : pageH) -
+        picturePageBottom -
         picturePoint(setup == null ? bottom : setup.footerMarginIn * 72);
     final placedPictures =
         <
@@ -6333,7 +6368,7 @@ abstract final class OfficePdfExport {
           } else if (fittedHelveticaGrid) {
             // Snap the fitted origin inside the margin in unscaled points.
             printLeft = ((left / scale + 1e-9).floor() + 1) * scale;
-          } else if (widthFittedArial13PointCache) {
+          } else if (widthFittedFractionalArialRows) {
             printLeft = ((left.floor() / scale + 1e-9).floor() + 1) * scale;
           } else if (widthFittedArialGrid) {
             printLeft = (left.floor() / scale + 1e-9).floor() * scale;
@@ -6395,7 +6430,7 @@ abstract final class OfficePdfExport {
             math.max(0, scaledRowTop - 1) * scale,
           null when fittedCalibriLandscape => (top / scale).ceil() * scale,
           null
-              when ((widthFittedArialGrid || widthFittedArial13PointCache) &&
+              when ((widthFittedArialGrid || widthFittedFractionalArialRows) &&
                       !setup.centerVertically) ||
                   scaledLegacyArialRows ||
                   scaledCompactCalibriRows =>
@@ -8339,7 +8374,7 @@ abstract final class OfficePdfExport {
                       widthFittedArialGrid && wrap && family == 'arial';
                   final nativeUnicodeHyphenLabel =
                       (onWidthFittedArialGrid ||
-                          widthFittedArial13PointCache &&
+                          widthFittedFractionalArialRows &&
                               wrap &&
                               family == 'arial') &&
                       shown.text.contains('\u2010') &&
@@ -8572,7 +8607,7 @@ abstract final class OfficePdfExport {
                   // does not charge a space at each soft break. A shorter
                   // label still reserves that space when testing a break.
                   final longerCenteredArialLabel =
-                      widthFittedArial13PointCache &&
+                      widthFittedFractionalArialRows &&
                       native &&
                       wrap &&
                       rich.isEmpty &&
@@ -8592,7 +8627,7 @@ abstract final class OfficePdfExport {
                       shown.number == null &&
                       ((rich.isEmpty &&
                               (usesArialWrapInset(stored, family) ||
-                                  widthFittedArial13PointCache &&
+                                  widthFittedFractionalArialRows &&
                                       stored.fontSize == 10 &&
                                       family == 'arial' &&
                                       textVertical == SmlVAlign.center)) ||
@@ -8999,7 +9034,7 @@ abstract final class OfficePdfExport {
                               topCalibriWrap ||
                               (fixedCalibriWrap && native) ||
                               nativeConsolasWrap ||
-                              widthFittedArial13PointCache &&
+                              widthFittedFractionalArialRows &&
                                   fitTrailingSpaces &&
                                   align == _TextAlign.center
                         ? math.max(

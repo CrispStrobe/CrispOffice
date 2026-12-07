@@ -1808,6 +1808,7 @@ void main() {
   for (final (defaultHeight, cachedHeight, printHeight, topMargin, gridTop) in [
     (13.0, 70.0, 70.0, .75, 54.0),
     (13.2, 66.0, 69.0, 30 / 25.4, 85.5),
+    (12.8, 64.0, 69.0, 30 / 25.4, 85.5),
   ]) {
     test(
       'scaled Arial column bands project a $defaultHeight-point cache consistently',
@@ -1904,7 +1905,7 @@ void main() {
             b.y + b.size,
             closeTo(gridTop + (printHeight + 30 - 2) * .75, .001),
           );
-          if (defaultHeight == 13.2) {
+          if (defaultHeight != 13) {
             expect(marks['H']!.x, closeTo(53.25, .001));
             final amounts = pdf
                 .displayList(page)
@@ -2022,43 +2023,74 @@ void main() {
   <cellXfs count="1"><xf fontId="0" xfId="0"/></cellXfs>
   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>''');
-    final sheet = SmlWorksheet(name: 'Fit to width', sheetId: 1)
-      ..pageSetup = SmlPageSetup(
-        paperSize: 9,
-        fitToPage: true,
-        fitToHeight: 0,
-        marginLeftIn: .7,
-        marginRightIn: .7,
-        marginTopIn: .7874,
-        marginBottomIn: .7874,
-      )
-      ..printArea = SmlRange.parse('A1:C53')
-      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(13);
-    for (final (column, width) in [274.0, 375.0, 427.0].indexed) {
-      sheet.setColumnWidth(column, width * 4 / 3);
-    }
-    for (var row = 0; row < 53; row++) {
-      sheet.cell(SmlCellRef(0, row))
-        ..value = 'X'
-        ..fontSize = 10;
-      sheet.rows[row]!.nativeBaselineDescentPx = .2;
-      sheet.importRowHeight(
-        row,
-        SmlWorksheet.rowHeightFromExcel(29.75),
-        automatic: true,
+    for (final (defaultHeight, screenHeight, printHeight) in [
+      (13.0, 29.75, 29.0),
+      (13.2, 22.8, 26.0),
+      (12.8, 23.5, 26.0),
+    ]) {
+      final sheet = SmlWorksheet(name: 'Fit to width', sheetId: 1)
+        ..pageSetup = SmlPageSetup(
+          paperSize: 9,
+          fitToPage: true,
+          fitToHeight: 0,
+          marginLeftIn: .7,
+          marginRightIn: .7,
+          marginTopIn: .7874,
+          marginBottomIn: .7874,
+        )
+        ..printArea = SmlRange.parse('A1:C53')
+        ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(
+          defaultHeight,
+        );
+      for (final (column, width) in [274.0, 375.0, 427.0].indexed) {
+        sheet.setColumnWidth(column, width * 4 / 3);
+      }
+      for (var row = 0; row < 53; row++) {
+        sheet.cell(SmlCellRef(0, row))
+          ..value = 'X'
+          ..fontSize = 10;
+        sheet.rows[row]!.nativeBaselineDescentPx = .2;
+        sheet.importRowHeight(
+          row,
+          SmlWorksheet.rowHeightFromExcel(screenHeight),
+          automatic: true,
+        );
+      }
+      if (defaultHeight == 12.8) {
+        sheet.cellA1('B1')
+          ..value = 'First\nSecond\nThird'
+          ..fontSize = 9
+          ..wrapText = true;
+        sheet.cellA1('A1').fillRgb = 'D0D0D0';
+      }
+      final pdf = PdfFile.open(
+        OfficePrint.workbook(
+          SmlWorkbook(sheets: [sheet], styles: styles),
+          font: font,
+        ),
       );
+      expect(pdf.pageCount, 1);
+      final ops = pdf.displayList(0).ops;
+      final marks = ops
+          .whereType<PdfDrawText>()
+          .where((mark) => mark.text == 'X')
+          .toList();
+      expect(marks, hasLength(53));
+      expect(marks.first.size, closeTo(4.6, .001));
+      expect(marks[2].y - marks[1].y, closeTo(printHeight * .46, .001));
+      if (defaultHeight == 12.8) {
+        final row = ops.whereType<PdfFillPath>().singleWhere(
+          (fill) => fill.color == 0xffd0d0d0,
+        );
+        final ys = row.points
+            .where((point) => point.kind != PdfPathKind.close)
+            .map((point) => point.y);
+        expect(
+          ys.reduce(math.max) - ys.reduce(math.min),
+          closeTo(39 * .46, .001),
+        );
+      }
     }
-    final pdf = PdfFile.open(
-      OfficePrint.workbook(
-        SmlWorkbook(sheets: [sheet], styles: styles),
-        font: font,
-      ),
-    );
-    expect(pdf.pageCount, 1);
-    final marks = pdf.displayList(0).ops.whereType<PdfDrawText>().toList();
-    expect(marks, hasLength(53));
-    expect(marks.first.size, closeTo(4.6, .001));
-    expect(marks[1].y - marks.first.y, closeTo(29 * .46, .001));
   });
 
   test('imported worksheet fits text and cells at the same small scale', () {
@@ -14038,7 +14070,7 @@ void main() {
     expect(glyphs['*']!.size, closeTo(11 * .7, .001));
   });
 
-  test('scaled Arial prose repaginates automatic rows on a 13.2 pt grid', () {
+  test('scaled Arial prose repaginates automatic rows on fractional grids', () {
     final font = SfntFont.parse(
       File(
         '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
@@ -14059,51 +14091,55 @@ void main() {
   </cellXfs>
   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>''');
-    final sheet = SmlWorksheet(name: 'Prose', sheetId: 1)
-      ..pageSetup = SmlPageSetup(paperSize: 9, scale: 70)
-      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(13.2)
-      ..setColumnWidth(0, 1008);
+    for (final defaultHeight in [12.8, 13.2]) {
+      final sheet = SmlWorksheet(name: 'Prose', sheetId: 1)
+        ..pageSetup = SmlPageSetup(paperSize: 9, scale: 70)
+        ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(
+          defaultHeight,
+        )
+        ..setColumnWidth(0, 1008);
 
-    for (final (row, label, height, automatic) in [
-      (0, 'A\nB', 102.0, true),
-      (1, 'C\nG', 40.8, true),
-      (2, 'D', 40.95, false),
-      (3, List.filled(49, 'E').join(' '), 61.2, true),
-      (4, 'F', 21.0, true),
-    ]) {
-      sheet.row(row).nativeBaselineDescentPx = .25;
-      sheet.importRowHeight(
-        row,
-        SmlWorksheet.rowHeightFromExcel(height),
-        automatic: automatic,
-      );
-      sheet.cell(SmlCellRef(0, row))
-        ..styleIndex = 1
-        ..fontSize = 16
-        ..wrapText = true
-        ..fillRgb = 'D0D0D0'
-        ..value = label;
-    }
-    final pdf = PdfFile.open(
-      OfficePrint.workbook(
-        SmlWorkbook(sheets: [sheet], styles: styles),
-        fonts: OfficeFontSet(
-          faces: [OfficeFontFace(font: font, family: 'Arial')],
+      for (final (row, label, height, automatic) in [
+        (0, 'A\nB', 102.0, true),
+        (1, 'C\nG', 40.8, true),
+        (2, 'D', 40.95, false),
+        (3, List.filled(49, 'E').join(' '), 61.2, true),
+        (4, 'F', 21.0, true),
+      ]) {
+        sheet.row(row).nativeBaselineDescentPx = .25;
+        sheet.importRowHeight(
+          row,
+          SmlWorksheet.rowHeightFromExcel(height),
+          automatic: automatic,
+        );
+        sheet.cell(SmlCellRef(0, row))
+          ..styleIndex = 1
+          ..fontSize = 16
+          ..wrapText = true
+          ..fillRgb = 'D0D0D0'
+          ..value = label;
+      }
+      final pdf = PdfFile.open(
+        OfficePrint.workbook(
+          SmlWorkbook(sheets: [sheet], styles: styles),
+          fonts: OfficeFontSet(
+            faces: [OfficeFontFace(font: font, family: 'Arial')],
+          ),
         ),
-      ),
-    );
-    final rowFills = pdf
-        .displayList(0)
-        .ops
-        .whereType<PdfFillPath>()
-        .where((fill) => fill.color == 0xffd0d0d0)
-        .toList();
-    expect(rowFills, hasLength(5));
-    // The penultimate row reserves two lines even though its text paints as one.
-    for (final (row, height) in const [42, 42, 41, 42].indexed) {
-      final current = rowFills[row].points.first.y;
-      final next = rowFills[row + 1].points.first.y;
-      expect((next - current).abs(), closeTo(height * .7, .001));
+      );
+      final rowFills = pdf
+          .displayList(0)
+          .ops
+          .whereType<PdfFillPath>()
+          .where((fill) => fill.color == 0xffd0d0d0)
+          .toList();
+      expect(rowFills, hasLength(5));
+      // The penultimate row reserves two lines even though its text paints as one.
+      for (final (row, height) in const [42, 42, 41, 42].indexed) {
+        final current = rowFills[row].points.first.y;
+        final next = rowFills[row + 1].points.first.y;
+        expect((next - current).abs(), closeTo(height * .7, .001));
+      }
     }
   });
 

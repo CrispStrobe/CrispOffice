@@ -1266,6 +1266,36 @@ ${sharedPosition == null ? '' : '<c:dLbls><c:dLblPos val="$sharedPosition"/></c:
         wider.displayList(0).ops.whereType<PdfDrawImage>().first.width,
         closeTo(56, .01),
       );
+
+      book.styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="$_x">
+  <fonts count="1"><font><sz val="10"/><name val="Arial"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1"><xf fontId="0" xfId="0"/></cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+      sheet
+        ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(12.8)
+        ..cellA1('A1').fontSize = 10;
+      pageSetup
+        ..orientation = SmlPageOrientation.landscape
+        ..fitToHeight = 10
+        ..footerMarginIn += 0.6 / 72;
+      final landscape = PdfFile.open(OfficePrint.workbook(book));
+      final landscapePage = landscape.pageAt(0);
+      final ops = landscape.displayList(0).ops;
+      final scale = ops.whereType<PdfDrawText>().first.size / 10;
+      final scaledFooter = ops.whereType<PdfDrawImage>().last;
+      final printerBottom =
+          ((landscapePage.height / scale).ceil() -
+              (pageSetup.footerMarginIn * 72 / scale).floor()) *
+          scale;
+      expect(scale, lessThan(1));
+      expect(scaledFooter.height, closeTo(30 * scale, .001));
+      expect(
+        scaledFooter.y + scaledFooter.height,
+        closeTo(printerBottom, .001),
+      );
     });
 
     test('text without a section code is centered', () {
