@@ -4706,6 +4706,94 @@ abstract final class OfficePdfExport {
       );
     }
 
+    final scaledCalibriTableGrid =
+        useGridOrigin &&
+        fixedCols &&
+        arial11Grid &&
+        gridDefault == 14 &&
+        !sheet.importedDefaultRowHeightIsCustom &&
+        !fit &&
+        fixedPrintPercent < 100 &&
+        setup.paperSize == 9 &&
+        setup.orientation == SmlPageOrientation.landscape &&
+        !rtl &&
+        options.marginOverride == null &&
+        options.paperOverride == null &&
+        options.landscapeOverride == null;
+
+    bool scaledCalibriTableCell(SmlCell cell) =>
+        (cell.fontSize == 8 || cell.fontSize == 10) &&
+        book.styles?.familyAt(cell.styleIndex)?.trim().toLowerCase() ==
+            'calibri' &&
+        cell.horizontalAlign == SmlHAlign.left &&
+        book.styles?.verticalAlignAt(cell.styleIndex) == SmlVAlign.top &&
+        indentation(cell) > 0;
+
+    double? scaledCalibriTableHeight(
+      int row, {
+      required bool explicit,
+      required bool automatic,
+      required double points,
+    }) {
+      var wrappedLines = 0;
+      for (final cell in sheet.rows[row]?.cells.values ?? const <SmlCell>[]) {
+        final col = cell.ref.col;
+        if (col < minCol ||
+            col > maxCol ||
+            sheet.isColumnHidden(col) ||
+            !hasPrintableValue(cell)) {
+          continue;
+        }
+        final display = _sheetDisplay(book, sheet, cell);
+        if (!scaledCalibriTableCell(cell) ||
+            sheet.mergeAtRef(cell.ref) != null ||
+            !wraps(cell, display.text)) {
+          return null;
+        }
+        final rich = richLabelRuns(cell, display.text, 1, display.color);
+        if (cell.richString != null &&
+            (rich.isEmpty ||
+                rich.any(
+                  (run) =>
+                      run.family?.toLowerCase() != 'calibri' ||
+                      run.size != cell.fontSize ||
+                      run.baselineOffset != 0,
+                ))) {
+          return null;
+        }
+        if (explicit) {
+          wrappedLines = 1;
+          continue;
+        }
+        final lines = rowMeasure.lineCount(
+          display.text,
+          cell.fontSize,
+          family: 'Calibri',
+          bold: cell.fontBold,
+          italic: book.styles?.italicAt(cell.styleIndex) ?? false,
+          // The last column also reserves the edge of the print area
+          // when measuring an uncached row.
+          maxWidth: math.max(
+            1.0,
+            colPts[col - minCol] - indentation(cell) - (col == maxCol ? 8 : 4),
+          ),
+          nativeScale: 1,
+          richRuns: rich,
+          forceLayout: true,
+        );
+        wrappedLines = math.max(wrappedLines, lines);
+      }
+      if (wrappedLines == 0) return null;
+      if (explicit) {
+        // The compact screen cache uses seven points for every eight
+        // printer points. Fixed rows retain their authored height.
+        return automatic
+            ? math.min(409.5, (points * 8 / 7 - 1e-9).ceilToDouble())
+            : points.floorToDouble();
+      }
+      return math.max(gridDefault, wrappedLines * 12.0);
+    }
+
     double printRowHeight(int row) {
       final worksheetDefaultPixels = sheet.effectiveDefaultRowHeightPx;
       final defaultPixels =
@@ -4740,6 +4828,15 @@ abstract final class OfficePdfExport {
       // fractional screen pixel, then rounds its 0.7-point print advance
       // to a whole point, with half points rounding down.
       final automaticHeight = sheet.hasImportedAutomaticRowHeight(row);
+      if (scaledCalibriTableGrid) {
+        final height = scaledCalibriTableHeight(
+          row,
+          explicit: explicitHeight,
+          automatic: automaticHeight,
+          points: _sheetPxToPt(pixels),
+        );
+        if (height != null) return height;
+      }
       if (compactSourceSansGrid) {
         final style = inheritedRowStyle(sheet.rows[row]);
         final sourceSans = style == null
@@ -6139,7 +6236,7 @@ abstract final class OfficePdfExport {
 
     final acrossThenDown = setup?.printAcrossThenDown ?? true;
     final outerBands = acrossThenDown ? rowBands : colBands;
-    final innerBands = acrossThenDown ? colBands : rowBands;
+    var innerBands = acrossThenDown ? colBands : rowBands;
     // This authored print grid keeps the rectangular set of automatic
     // bands, including unmarked pages at the end of the last column band.
     final preserveAutomaticBands =
@@ -6162,6 +6259,7 @@ abstract final class OfficePdfExport {
         controlFrames.isEmpty &&
         pageCount > 1) {
       var lastMarkedPage = 0;
+      var lastMarkedRowBand = 0;
       void mark(int col, int row) {
         final c = _sheetBandIndex(colBands, col - minCol);
         final r = _sheetBandIndex(rowBands, row - minRow);
@@ -6169,6 +6267,7 @@ abstract final class OfficePdfExport {
             ? r * colBands.length + c
             : c * rowBands.length + r;
         lastMarkedPage = math.max(lastMarkedPage, index);
+        lastMarkedRowBand = math.max(lastMarkedRowBand, r);
       }
 
       bool hasInk(SmlCell cell) =>
@@ -6256,7 +6355,21 @@ abstract final class OfficePdfExport {
           }
         }
       }
-      pageCount = lastMarkedPage + 1;
+      if (!acrossThenDown &&
+          authoredRows &&
+          sheet.importedRowPageBreaks.isEmpty &&
+          sheet.importedColumnPageBreaks.isEmpty &&
+          lastMarkedRowBand < rowBands.length - 1) {
+        // A formatting-only tail does not repeat below each automatic
+        // column band. Keep blank bands between marked rows and keep
+        // manual breaks on the original page grid.
+        final lastColumnBand = lastMarkedPage ~/ rowBands.length;
+        final lastRowInColumn = lastMarkedPage % rowBands.length;
+        innerBands = rowBands.sublist(0, lastMarkedRowBand + 1);
+        pageCount = lastColumnBand * innerBands.length + lastRowInColumn + 1;
+      } else {
+        pageCount = lastMarkedPage + 1;
+      }
     }
     void draw(int startPage, int totalPages) {
       for (var pageIndex = 0; pageIndex < pageCount; pageIndex++) {
@@ -6705,6 +6818,8 @@ abstract final class OfficePdfExport {
             scale == 1
                 ? top.floorToDouble()
                 : ((top.floor() / scale + 1e-9).floor() + 1) * scale,
+          null when scaledCalibriTableGrid && !setup.centerVertically =>
+            (top / scale).round() * scale,
           null when snapConsolasMargins => top.floorToDouble(),
           null when inferredPortraitFiraGrid => top.ceilToDouble(),
           null when inheritedArialLandscapeGrid =>
@@ -9103,9 +9218,17 @@ abstract final class OfficePdfExport {
                       native &&
                       (stored.fontSize == 10 || nativeUnicodeHyphenLabel);
                   final proseInset = math.max(3, (stored.fontSize / 4).floor());
+                  final scaledCalibriTableLabel =
+                      scaledCalibriTableGrid &&
+                      native &&
+                      wrap &&
+                      merge == null &&
+                      scaledCalibriTableCell(stored);
                   final leftInset =
                       (native
-                          ? (compactMergedArial
+                          ? (compactMergedArial ||
+                                        scaledCalibriTableLabel &&
+                                            stored.fontSize == 8
                                     ? 1
                                     : scaledArialProse
                                     ? proseInset
@@ -9625,7 +9748,9 @@ abstract final class OfficePdfExport {
                         stored.fontSize == 10,
                     align: align,
                     splitMergeLabel: splitMerge,
-                    lineAdvance: inheritedLargeArialWrap
+                    lineAdvance: scaledCalibriTableLabel
+                        ? (stored.fontSize == 8 ? 11 : 14) * scale
+                        : inheritedLargeArialWrap
                         ? 16 * scale
                         : compactMergedArial
                         ? 11
@@ -9636,7 +9761,9 @@ abstract final class OfficePdfExport {
                         : null,
                     roundTopAscent:
                         clipsCalibriAtRowEdge || fixedCompactCalibriClip,
-                    firstLineBaseline: compactTimesCenter
+                    firstLineBaseline: scaledCalibriTableLabel
+                        ? y + stored.fontSize * scale
+                        : compactTimesCenter
                         ? y.roundToDouble() + 11
                         : clippedCompactCalibriCenter
                         ? y.roundToDouble() + 10

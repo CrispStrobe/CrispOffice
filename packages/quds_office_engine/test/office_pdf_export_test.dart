@@ -10713,6 +10713,128 @@ void main() {
     expect(printWorkbook().pageCount, 6);
   });
 
+  test('automatic down-first pagination drops format-only drawing tails', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf xfId="0" fontId="0"/>
+    <xf xfId="0" fontId="0" applyAlignment="1"><alignment wrapText="1"/></xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Bands with art', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9)
+      ..setColumnWidth(0, 380 * 4 / 3)
+      ..setColumnWidth(1, 380 * 4 / 3)
+      ..cellA1('A1').value = 'First band'
+      ..cellA1('B1').value = 'Second band';
+    sheet
+      ..importRowHeight(
+        130,
+        SmlWorksheet.rowHeightFromExcel(25),
+        automatic: false,
+        authoredAttribute: '25',
+      )
+      ..cellA1('A131').styleIndex = 1;
+    sheet.drawings.add(
+      SmlDrawing(
+        col: 0,
+        row: 1,
+        importedEndMarker: (col: 0, row: 2, colEmu: 127000, rowEmu: 0),
+        visual: OfficeVisual(
+          kind: OfficeVisualKind.picture,
+          imageBytes: PngBytes.studioCard(width: 8, height: 8),
+        ),
+      ),
+    );
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+      ),
+    );
+
+    final pdf = PdfFile.open(OfficePrint.workbook(book));
+    expect(pdf.pageCount, 2);
+    expect(pdf.displayList(0).plainText, contains('First band'));
+    expect(pdf.displayList(1).plainText, contains('Second band'));
+    expect(pdf.displayList(0).ops.whereType<PdfDrawImage>(), hasLength(1));
+
+    book.firstSheet.printArea = SmlRange.parse('A1:B131');
+    expect(_pageCount(OfficePrint.workbook(book)), greaterThan(2));
+  });
+
+  test('landscape Calibri table projects cached rows before scaling', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="11"/><name val="Arial"/></font>
+    <font><sz val="8"/><name val="Calibri"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf xfId="0" fontId="0"/>
+    <xf xfId="0" fontId="1" applyFont="1" applyAlignment="1">
+      <alignment horizontal="left" vertical="top" wrapText="1" indent="2"/>
+    </xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Table', sheetId: 1)
+      ..pageSetup = SmlPageSetup(
+        paperSize: 9,
+        orientation: SmlPageOrientation.landscape,
+        scale: 71,
+      )
+      ..printArea = SmlRange.parse('A1:A5')
+      ..setColumnWidth(0, 240)
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(14);
+    for (final (row, label) in ['A', 'B', 'C', 'D', 'E'].indexed) {
+      sheet.cell(SmlCellRef(0, row))
+        ..value = label
+        ..styleIndex = 1
+        ..fontSize = 8
+        ..wrapText = true
+        ..horizontalAlign = SmlHAlign.left;
+    }
+    for (final (row, points, automatic) in [
+      (1, 21.0, true),
+      (2, 31.5, true),
+      (3, 16.5, false),
+    ]) {
+      sheet.importRowHeight(
+        row,
+        SmlWorksheet.rowHeightFromExcel(points),
+        automatic: automatic,
+        authoredAttribute: '$points',
+      );
+    }
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+      ),
+    );
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final fonts = OfficeFontSet(
+      faces: [
+        OfficeFontFace(font: face, family: 'Arial'),
+        OfficeFontFace(font: face, family: 'Calibri'),
+      ],
+    );
+    final marks = PdfFile.open(
+      OfficePrint.workbook(book, fonts: fonts),
+    ).displayList(0).ops.whereType<PdfDrawText>().toList();
+    expect(marks.map((mark) => mark.text), ['A', 'B', 'C', 'D', 'E']);
+    for (final (i, height) in [14, 24, 36, 16].indexed) {
+      expect(marks[i + 1].y - marks[i].y, closeTo(height * .71, .001));
+    }
+  });
+
   test('trailing blank print pages are omitted from an inferred range', () {
     final sheet = SmlWorksheet(name: 'Form', sheetId: 1)
       ..pageSetup = SmlPageSetup()
@@ -10966,6 +11088,30 @@ void main() {
 
     final saved = SheetSerializer().write(book);
     expect(saved.getPart(drawingUri)!.readBytes(), original);
+
+    drawing.writeText(
+      drawing.readText().replaceFirst(
+        '<a:srgbClr val="CC0000"/>',
+        '<a:schemeClr val="accent1"/>',
+      ),
+    );
+    final themed = SheetDeserializer().readBytes(package.save())
+      ..styles = SmlStyleSheet.parse(
+        '<styleSheet xmlns="${OfficeNamespaces.x}"/>',
+        themeColors: ['000000', 'FFFFFF', '111111', 'EEEEEE', '4F81BD'],
+      );
+    final themedPdf = PdfFile.open(
+      OfficePrint.workbook(themed, options: options),
+    );
+    expect(
+      themedPdf
+          .displayList(0)
+          .ops
+          .whereType<PdfStrokePath>()
+          .map((op) => op.color),
+      contains(0xFF4F81BD),
+    );
+    drawing.writeBytes(original);
 
     List<List<double>> braceInHiddenRows() {
       final imported = SheetDeserializer().readBytes(package.save());
