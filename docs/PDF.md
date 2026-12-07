@@ -965,6 +965,11 @@ cross-platform renderer remain open.
   skipping image XObject decoding. On a 24-page AOT fixture with one image and
   text label per page, median cold text scanning fell from 618 ms to 1.1 ms,
   with the same 24 matches. The measurement excludes opening and painting.
+- Find now reuses folded text across queries and builds highlight offsets only
+  for pages with matches. In a paired Flutter test on an already extracted
+  180-page text fixture, four query refinements took a median 21 ms, down from
+  289 ms. A query returning 8,100 hits took 61 ms, down from 95 ms. The two
+  implementations returned identical matches and highlight boxes on the fixture.
 
 #### Scroll timing for scanned pages
 

@@ -72,6 +72,7 @@ class PdfViewerController extends ChangeNotifier {
   OfficeSurfaceConfig config;
   final VirtualViewport viewport = VirtualViewport();
   PdfTextSelection? selection;
+  final PdfFind _pdfFind = PdfFind();
   final List<PdfFindMark> findMarks = <PdfFindMark>[];
   var findIndex = -1;
   var pageIndex = 0;
@@ -772,7 +773,7 @@ class PdfViewerController extends ChangeNotifier {
     }
     findMarks
       ..clear()
-      ..addAll(PdfFind.search(_lists, query));
+      ..addAll(_pdfFind.find(_lists, query));
     findIndex = findMarks.isEmpty ? -1 : 0;
     _revealFind(history: false);
     return findMarks;
