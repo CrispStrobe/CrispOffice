@@ -3461,6 +3461,7 @@ void main() {
     for (final (variant, side) in [
       ('safe', PictureWrapSide.bothSides),
       ('safe-right', PictureWrapSide.right),
+      ('safe-largest', PictureWrapSide.largest),
     ]) {
       following.picture.wrapSide = side;
       final safeDocx = WordSerializer().writeBytes(source);
@@ -3522,6 +3523,28 @@ void main() {
     );
     expect(obstructed.lines[3].x, 96);
     expect(obstructed.lines[4].x, 96);
+
+    // The small picture would still clear the narrow committed right
+    // band. Largest-side wrapping prefers the left of the original area.
+    rising.width = 100;
+    inlines[0] = run('One\nTwo\n');
+    inlines[3] = run('Three\nFour\n');
+    following.offsetX = -16;
+    final rightOnly = engine.layout(source).pages.single;
+    expect(rightOnly.lines[2].x, 136);
+    expect(
+      rightOnly.frames.singleWhere((frame) => frame.visual == following).x,
+      120,
+    );
+    following.picture.wrapSide = PictureWrapSide.largest;
+    final largest = engine.layout(source).pages.single;
+    expect(largest.lines[2].x, 30);
+    expect(
+      largest.frames.singleWhere((frame) => frame.visual == following).x,
+      14,
+    );
+    expect(largest.lines[3].x, 136);
+    expect(largest.lines[4].x, 136);
   });
 
   test('an upward float wraps earlier text only in its own column', () {
