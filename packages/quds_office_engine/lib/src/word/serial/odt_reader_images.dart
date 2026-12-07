@@ -468,7 +468,7 @@ final class OdtReaderImages {
                 PictureHorizontalReference.paragraphStartMargin,
               'paragraph-end-margin' =>
                 PictureHorizontalReference.paragraphEndMargin,
-              'char' when characterAnchored && wrap == 'run-through' =>
+              'char' when characterAnchored =>
                 PictureHorizontalReference.character,
               _ => null,
             };
@@ -494,12 +494,13 @@ final class OdtReaderImages {
           : switch (verticalRelative) {
               'page' => PictureVerticalReference.page,
               'page-content' => PictureVerticalReference.margin,
-              'line' when characterAnchored && wrap == 'run-through' =>
-                PictureVerticalReference.line,
+              'line' when characterAnchored => PictureVerticalReference.line,
               _ => null,
             };
       if ((characterAnchored &&
               wrap != 'run-through' &&
+              !lineRelative &&
+              horizontalReference != PictureHorizontalReference.character &&
               horizontalReference != PictureHorizontalReference.column &&
               horizontalReference?.isParagraphMargin != true) ||
           (horizontalAlignment == null &&

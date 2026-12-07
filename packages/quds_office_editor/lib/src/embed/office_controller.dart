@@ -9779,12 +9779,14 @@ class WordEditorController extends OfficeController {
         wrap != PictureWrap.inline &&
         sharedAnchor &&
         inBodyParagraph;
+    final detachTextPosition =
+        wrap == PictureWrap.inline || (usedPagePosition && !usesPagePosition);
     final detachLine =
         previousVerticalReference == PictureVerticalReference.line &&
-        !usesPagePosition;
+        detachTextPosition;
     final detachCharacter =
         previousReference == PictureHorizontalReference.character &&
-        !usesPagePosition;
+        detachTextPosition;
     final box =
         toPagePosition ||
             ((detachLine || detachCharacter) && wrap != PictureWrap.inline)
@@ -9798,6 +9800,7 @@ class WordEditorController extends OfficeController {
         visual.picture.horizontalAlignment == null &&
         !previousHorizontalOffsetFromInside &&
         previousReference != PictureHorizontalReference.column &&
+        previousReference != PictureHorizontalReference.character &&
         previousReference?.isSideMargin != true &&
         previousReference?.isParagraphMargin != true;
     final offset = box == null
