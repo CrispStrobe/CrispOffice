@@ -454,13 +454,7 @@ final class OdtReaderImages {
                   when horizontalAlignment == PictureHorizontalAlignment.left ||
                       horizontalAlignment == PictureHorizontalAlignment.right =>
                 PictureHorizontalReference.column,
-              'char'
-                  when characterAnchored &&
-                      wrap == 'run-through' &&
-                      horizontalAlignment !=
-                          PictureHorizontalAlignment.inside &&
-                      horizontalAlignment !=
-                          PictureHorizontalAlignment.outside =>
+              'char' when characterAnchored && wrap == 'run-through' =>
                 PictureHorizontalReference.character,
               _ => null,
             };

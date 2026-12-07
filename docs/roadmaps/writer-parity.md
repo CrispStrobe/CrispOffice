@@ -627,8 +627,15 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   character anchor as text is edited, with the picture edge or center
   positioned at the anchor. Use the same fixture prefix with
   `test_writer_column_separator_live.py --character-picture-alignment`.
-  Inside and outside alignment and character-relative pictures that wrap
-  body text remain open.
+  Inside and outside alignment now follow facing-page parity in both
+  formats. In ODT, LibreOffice also flips the picture edge on even pages.
+  LibreOffice 26.8 renders both character-relative DOCX tokens as left
+  alignment, while CrispOffice keeps the authored alignment. Verify the ODT
+  renderings using `CRISP_WRITER_FACING_PICTURE_FIXTURE` and
+  `test_writer_column_separator_live.py --facing-character-picture-alignment`.
+  Changing an aligned character picture to text wrapping retains its
+  displayed position, and undo restores its alignment and reference.
+  Native character-relative wrapping still needs layout support.
   [DOCX character reference](https://www.datypic.com/sc/ooxml/t-wp_ST_RelFromH.html)
   [ODT character reference](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#attribute-style_horizontal-rel)
   Body pictures in DOCX and ODT also retain left, center, and right

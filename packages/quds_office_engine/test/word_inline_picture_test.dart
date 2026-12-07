@@ -513,6 +513,7 @@ void main() {
     for (final reference in [
       PictureHorizontalReference.page,
       PictureHorizontalReference.margin,
+      PictureHorizontalReference.character,
     ])
       for (final alignment in [
         PictureHorizontalAlignment.inside,
@@ -524,6 +525,9 @@ void main() {
       '${reference.name}-relative ${alignment.name} pictures flip on facing pages',
       () async {
         final pageRelative = reference == PictureHorizontalReference.page;
+        final characterRelative =
+            reference == PictureHorizontalReference.character;
+        final foreground = pageRelative || characterRelative;
         final image = PngBytes.rgba(
           width: 50,
           height: 36,
@@ -554,14 +558,12 @@ void main() {
               inlineVisual: WmlVisual(
                 visual: OfficeVisual(
                   kind: OfficeVisualKind.picture,
-                  offsetY: pageRelative ? 62 : 38,
+                  offsetY: foreground ? 62 : 38,
                   width: 50,
                   height: 36,
                   imageBytes: image,
                   picture: PictureAdjust(
-                    wrap: pageRelative
-                        ? PictureWrap.inFront
-                        : PictureWrap.square,
+                    wrap: foreground ? PictureWrap.inFront : PictureWrap.square,
                     wrapDistL: 3,
                     wrapDistR: 4,
                   ),
@@ -606,7 +608,18 @@ void main() {
         final docx = WordSerializer().writeBytes(odtDocument);
 
         final leftOnOdd = alignment == PictureHorizontalAlignment.inside;
-        double expectedX(bool onLeft, {required bool odtSpacing}) {
+        double expectedX(
+          LaidOutPage page,
+          bool onLeft, {
+          required bool odtSpacing,
+        }) {
+          if (characterRelative) {
+            final glyph = page.lines
+                .singleWhere((line) => line.text == 'Owner')
+                .glyphs
+                .singleWhere((glyph) => glyph.logicalEnd == 'Owner'.length);
+            return glyph.x - glyph.paintDx + glyph.advance - (onLeft ? 0 : 50);
+          }
           if (pageRelative) return onLeft ? 0 : 430;
           return onLeft ? (odtSpacing ? 37 : 34) : (odtSpacing ? 368 : 372);
         }
@@ -626,7 +639,7 @@ void main() {
           expect(pages, hasLength(3));
           for (final (index, page) in pages.indexed) {
             final onLeft = index.isEven == leftOnOdd;
-            final x = expectedX(onLeft, odtSpacing: usesOdtSpacing);
+            final x = expectedX(page, onLeft, odtSpacing: usesOdtSpacing);
             final box = page.frames.single;
             final picture = box.visual!;
             expect(box.isParagraphAnchoredPicture, isTrue);
@@ -635,7 +648,7 @@ void main() {
             expect((box.x, box.y, box.width, box.height), (x, 62, 50, 36));
             expect(
               page.lines.singleWhere((line) => line.text == 'Tail').x,
-              !pageRelative && onLeft ? x + 54 : 34,
+              !foreground && onLeft ? x + 54 : 34,
             );
             picture.width = 70;
           }
@@ -644,7 +657,8 @@ void main() {
             final onLeft = index.isEven == leftOnOdd;
             expect(
               page.frames.single.x,
-              expectedX(onLeft, odtSpacing: usesOdtSpacing) - (onLeft ? 0 : 20),
+              expectedX(page, onLeft, odtSpacing: usesOdtSpacing) -
+                  (onLeft ? 0 : 20),
             );
             page.frames.single.visual!.width = 50;
           }
@@ -677,7 +691,7 @@ void main() {
         expect(shifted.first.frames, isEmpty);
         expect(
           shifted[1].frames.single.x,
-          expectedX(!leftOnOdd, odtSpacing: false),
+          expectedX(shifted[1], !leftOnOdd, odtSpacing: false),
         );
       },
     );

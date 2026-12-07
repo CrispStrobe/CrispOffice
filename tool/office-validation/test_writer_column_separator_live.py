@@ -825,6 +825,14 @@ def verify_character_picture_alignment(args, work):
     )
 
 
+def verify_facing_character_picture_alignment(args, work):
+    verify_picture_positions(
+        args, work, ["character-inside", "character-outside"],
+        text_words={"Owner", "Next", "Tail"},
+        separate_odt_preview=True, pages=3, formats=("odt",),
+    )
+
+
 def verify_column_picture_alignment(args, work):
     words = {"First", "Owner", "Following"}
     verify_picture_positions(
@@ -887,6 +895,7 @@ def main():
     mode.add_argument("--facing-picture-alignment", action="store_true", help="check inside and outside picture alignment on three facing pages")
     mode.add_argument("--character-picture-offsets", action="store_true", help="check positive and negative character-relative picture offsets")
     mode.add_argument("--character-picture-alignment", action="store_true", help="check left, center, and right alignment to a character anchor")
+    mode.add_argument("--facing-character-picture-alignment", action="store_true", help="check inside and outside ODT alignment to a character across facing pages")
     mode.add_argument("--column-picture-alignment", action="store_true", help="check alignment and offsets inside unequal columns")
     mode.add_argument("--cell-picture-flow", action="store_true", help="check the cell containment and First Paragraph options")
     mode.add_argument("--cell-side-wrap", action="store_true", help="check the Square, Tight and Through cells")
@@ -921,6 +930,9 @@ def main():
             return
         if args.character_picture_alignment:
             verify_character_picture_alignment(args, work)
+            return
+        if args.facing_character_picture_alignment:
+            verify_facing_character_picture_alignment(args, work)
             return
         if args.column_picture_alignment:
             verify_column_picture_alignment(args, work)

@@ -9732,6 +9732,7 @@ class WordEditorController extends OfficeController {
     final visual = picture.visual;
     final previousOutline = visual.picture.wrapOutline;
     final previousReference = visual.picture.horizontalReference;
+    final previousHorizontalAlignment = visual.picture.horizontalAlignment;
     final previousVerticalReference = visual.picture.verticalReference;
     final previousVerticalAlignment = visual.picture.verticalAlignment;
     final previousOffset = (visual.offsetX, visual.offsetY);
@@ -9790,6 +9791,7 @@ class WordEditorController extends OfficeController {
               visual.picture.horizontalReference = wrap == PictureWrap.inline
                   ? null
                   : PictureHorizontalReference.page;
+              visual.picture.horizontalAlignment = null;
             }
             if (detachLine) {
               visual.picture.verticalReference = wrap == PictureWrap.inline
@@ -9806,6 +9808,7 @@ class WordEditorController extends OfficeController {
           undoFn: () {
             visual.picture.wrap = previous;
             visual.picture.horizontalReference = previousReference;
+            visual.picture.horizontalAlignment = previousHorizontalAlignment;
             visual.picture.verticalReference = previousVerticalReference;
             visual.picture.verticalAlignment = previousVerticalAlignment;
             visual.picture.wrapOutline = previousOutline;
