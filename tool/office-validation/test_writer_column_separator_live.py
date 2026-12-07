@@ -102,8 +102,7 @@ def convert(soffice, work, *sources):
 
 
 def check_column_positions(crisp, native, expected_words, pdftotext, *,
-                           column_split=None, distinguish_columns=False,
-                           tolerance=0.5, horizontal_exceptions=()):
+                           column_split=None, distinguish_columns=False, tolerance=0.5):
     def page_positions(page):
         words = [
             (word.text, float(word.attrib["xMin"]), float(word.attrib["yMin"]))
@@ -143,10 +142,9 @@ def check_column_positions(crisp, native, expected_words, pdftotext, *,
     ):
         assert actual.keys() == expected.keys() == words
         assert all(
-            abs(actual_y - expected[key][1]) <= tolerance and
-            (key in horizontal_exceptions or
-             abs(actual_x - expected[key][0]) <= tolerance)
-            for key, (actual_x, actual_y) in actual.items()
+            abs(a - b) <= tolerance
+            for key, actual_point in actual.items()
+            for a, b in zip(actual_point, expected[key])
         ), (actual, expected)
 
 
@@ -627,7 +625,9 @@ def verify_nested_lists(args, work):
     print("Both readers match nested list text and marker positions within 0.2 pt.", flush=True)
 
 
-def picture_ink_regions(pdf, pdftoppm, page=1):
+def picture_ink_regions(
+    pdf, pdftoppm, page=1, *, colors=((68, 175, 213), (67, 175, 213)),
+):
     ppm = subprocess.check_output(
         [pdftoppm, "-r", "144", "-f", str(page), "-l", str(page), "-singlefile", str(pdf)],
         timeout=60,
@@ -638,7 +638,8 @@ def picture_ink_regions(pdf, pdftoppm, page=1):
     assert len(pixels) == width * height * 3, pdf
     points = []
     # Writer can encode a fixture as JPEG, shifting red by one level.
-    for color in (bytes((68, 175, 213)), bytes((67, 175, 213))):
+    for rgb in colors:
+        color = bytes(rgb)
         offset = pixels.find(color)
         while offset >= 0:
             if offset % 3 == 0:
@@ -846,21 +847,21 @@ def verify_pinned_earlier_wrap(args, work):
         folder.mkdir()
         convert(args.soffice, folder, source)
         native = folder / f"{source.stem}.pdf"
-        # LibreOffice shifts the other picture's anchor row horizontally.
         check_column_positions(
             crisp, native, [words], args.pdftotext, tolerance=0.2,
-            column_split=0.0, horizontal_exceptions={"Pinned"},
+            column_split=0.0,
         )
-        bounds = []
-        for pdf in (crisp, native):
-            regions = picture_ink_regions(pdf, args.pdftoppm)
-            assert regions, pdf
-            bounds.append((
-                min(region[0] for region in regions), regions[0][1],
-                max(region[2] for region in regions), regions[-1][3],
-            ))
-        assert all(abs(a - b) <= 2 for a, b in zip(*bounds)), (source, bounds)
-        print(f"Matched the surrounding rows and upward picture for {source.name}.", flush=True)
+        for options in ({}, {"colors": ((161, 53, 71),)}):
+            bounds = []
+            for pdf in (crisp, native):
+                regions = picture_ink_regions(pdf, args.pdftoppm, **options)
+                assert regions, (pdf, options)
+                bounds.append((
+                    min(region[0] for region in regions), regions[0][1],
+                    max(region[2] for region in regions), regions[-1][3],
+                ))
+            assert all(abs(a - b) <= 2 for a, b in zip(*bounds)), (source, bounds)
+        print(f"Matched the text and both pictures for {source.name}.", flush=True)
 
 
 def verify_earlier_wrap_row_count(args, work):

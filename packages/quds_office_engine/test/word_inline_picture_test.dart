@@ -3145,12 +3145,12 @@ void main() {
     expect(page.frames.single.y, closeTo(24, 0.01));
   });
 
-  test('an upward float can wrap text on both sides of a pinned row', () async {
+  test('an upward float wraps around a foreground anchor', () async {
     final pinned = OfficeVisual(
       kind: OfficeVisualKind.picture,
       width: 10,
       height: 8,
-      offsetX: 112,
+      offsetX: 70,
       imageBytes: PngBytes.rgba(
         width: 10,
         height: 8,
@@ -3269,7 +3269,7 @@ void main() {
       final page = engine.layout(document).pages.single;
       final lines = page.lines;
       expect(lines.map((line) => line.y), [24, 42, 60, 78, 96, 114, 132]);
-      expect(lines.map((line) => line.x), [96, 96, 30, 96, 96, 30, 30]);
+      expect(lines.map((line) => line.x), [96, 96, 96, 96, 96, 30, 30]);
       expect(lines.take(2).map((line) => line.text).join(' '), upper);
       expect(lines.skip(3).take(2).map((line) => line.text).join(' '), lower);
       expect(lines.first.text, isNot(originalText.first));
@@ -3283,7 +3283,10 @@ void main() {
       final floating = page.frames.singleWhere(
         (frame) => frame.visual?.picture.wrap == PictureWrap.square,
       );
-      expect(foreground.x, closeTo(142, 0.02));
+      expect(foreground.x, closeTo(166, 0.02));
+      expect(foreground.width, closeTo(10, 0.02));
+      expect(foreground.height, closeTo(8, 0.02));
+      expect(foreground.pictureHorizontalOffsetOrigin, 96);
       expect(foreground.y, closeTo(60, 0.02));
       expect(floating.x, closeTo(30, 0.02));
       expect(floating.y, closeTo(24, 0.02));
@@ -3304,10 +3307,28 @@ void main() {
     );
     final edited = engine.layout(source).pages.single.lines;
     expect(edited.map((line) => line.y), [24, 42, 60, 78, 96, 114, 132]);
-    expect(edited.map((line) => line.x), [30, 96, 30, 96, 96, 30, 30]);
+    expect(edited.map((line) => line.x), [30, 96, 96, 96, 96, 30, 30]);
     expect(edited.first.text, 'One two three four five');
     expect(edited.skip(3).take(2).map((line) => line.text).join(' '), lower);
     expect(edited[3].text, isNot(originalText[3]));
+
+    final background = pinned.copy()
+      ..offsetX = 84
+      ..picture.wrap = PictureWrap.behind;
+    source.paragraphs.single.inlines.insert(
+      2,
+      WmlRun(
+        text: '',
+        inlineVisual: WmlVisual(visual: background),
+      ),
+    );
+    final layered = engine.layout(source).pages.single;
+    expect(layered.lines[2].x, 96);
+    for (final (visual, x) in [(pinned, 166), (background, 180)]) {
+      final box = layered.frames.singleWhere((box) => box.visual == visual);
+      expect((box.x, box.y, box.width, box.height), (x, 60, 10, 8));
+      expect(box.pictureHorizontalOffsetOrigin, 96);
+    }
   });
 
   test('an upward float wraps earlier text only in its own column', () {
@@ -3368,19 +3389,25 @@ void main() {
   for (final (label, objectWrap) in [
     ('wide text', null),
     ('an inline picture', PictureWrap.inline),
-    ('a character-anchored picture', PictureWrap.inFront),
+    ('a foreground picture', PictureWrap.inFront),
+    ('a background picture', PictureWrap.behind),
+    ('a character-anchored wrapping picture', PictureWrap.square),
   ]) {
-    test('an upward float preserves a preceding line with $label', () {
+    test('an upward float handles a preceding line with $label', () {
+      final movesWithText =
+          objectWrap == PictureWrap.inFront || objectWrap == PictureWrap.behind;
       final earlierPicture = WmlVisual(
         visual: OfficeVisual(
           kind: OfficeVisualKind.picture,
           width: 15,
           height: 12,
+          offsetY: objectWrap == PictureWrap.square ? 70 : 0,
           picture: PictureAdjust(
             wrap: objectWrap ?? PictureWrap.inline,
-            horizontalReference: objectWrap == PictureWrap.inFront
-                ? PictureHorizontalReference.character
-                : null,
+            horizontalReference: objectWrap == PictureWrap.inline
+                ? null
+                : PictureHorizontalReference.character,
+            verticalReference: PictureVerticalReference.line,
           ),
         ),
       );
@@ -3429,10 +3456,11 @@ void main() {
         ],
       );
       final page = WordLayoutEngine(font: null).layout(document).pages.single;
-      expect(
-        (page.lines.first.x, page.lines.first.y, page.lines.first.boxWidth),
-        (30, 24, 156),
-      );
+      expect((
+        page.lines.first.x,
+        page.lines.first.y,
+        page.lines.first.boxWidth,
+      ), movesWithText ? (136, 24, 50) : (30, 24, 156));
       expect(
         (page.lines.last.text, page.lines.last.x, page.lines.last.y),
         ('Here', 136, 42),
@@ -3448,7 +3476,7 @@ void main() {
                 (box) => identical(box.visual, earlierPicture.visual),
               )
               .x,
-          30,
+          movesWithText ? 136 : 30,
         );
       }
     });
