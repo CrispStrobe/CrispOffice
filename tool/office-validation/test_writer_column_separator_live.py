@@ -898,6 +898,19 @@ def verify_facing_character_picture_offsets(args, work):
     )
 
 
+def verify_page_positioned_character_anchors(args, work):
+    # LibreOffice 26.8 omits these ODT pictures on continuation pages.
+    # CrispOffice's ODT reopen and placement are covered by the fixture test.
+    verify_picture_positions(
+        args, work, ["character-page", "character-margin", "character-binding"],
+        formats=("docx",), picture_pages=(2,), empty_picture_pages=(1,),
+    )
+    verify_picture_positions(
+        args, work, ["paragraph-page"],
+        picture_pages=(1,), empty_picture_pages=(2,),
+    )
+
+
 def verify_column_picture_alignment(args, work):
     words = {"First", "Owner", "Following"}
     verify_picture_positions(
@@ -917,6 +930,7 @@ def verify_column_picture_alignment(args, work):
 def verify_picture_positions(
     args, work, variants, *, text_words=None, separate_odt_preview=False, pages=1,
     docx_text_exceptions=(), formats=("odt", "docx"), picture_pages=None,
+    empty_picture_pages=(),
 ):
     for suffix in formats:
         folder = work / suffix
@@ -938,11 +952,21 @@ def verify_picture_positions(
                     args.pdftotext, tolerance=0.2,
                 )
             for page in picture_pages or range(1, pages + 1):
-                crisp_ink, = picture_ink_regions(crisp, args.pdftoppm, page)
-                native_ink, = picture_ink_regions(native, args.pdftoppm, page)
+                crisp_regions = picture_ink_regions(crisp, args.pdftoppm, page)
+                native_regions = picture_ink_regions(native, args.pdftoppm, page)
+                assert len(crisp_regions) == len(native_regions) == 1, (
+                    source.name, page, crisp_regions, native_regions,
+                )
+                crisp_ink, = crisp_regions
+                native_ink, = native_regions
                 assert all(abs(a - b) <= 2 for a, b in zip(crisp_ink, native_ink)), (
                     source.name, page, crisp_ink, native_ink,
                 )
+            for page in empty_picture_pages:
+                for pdf in (crisp, native):
+                    assert not picture_ink_regions(pdf, args.pdftoppm, page), (
+                        pdf.name, page, "picture on a page without its anchor",
+                    )
             checked = "" if picture_pages is None else (
                 f" on pages {', '.join(map(str, picture_pages))}"
             )
@@ -974,6 +998,7 @@ def main():
     mode.add_argument("--paragraph-margin-picture-position", action="store_true", help="check paragraph margins in unequal columns")
     mode.add_argument("--character-picture-offsets", action="store_true", help="check positive and negative character-relative picture offsets")
     mode.add_argument("--character-picture-alignment", action="store_true", help="check left, center, and right alignment to a character anchor")
+    mode.add_argument("--page-positioned-character-anchors", action="store_true", help="check the owning page of page-positioned character and paragraph pictures")
     mode.add_argument("--facing-character-picture-offsets", action="store_true", help="check signed facing-page offsets relative to the anchor character")
     mode.add_argument("--facing-character-picture-alignment", action="store_true", help="check inside and outside ODT alignment to a character across facing pages")
     mode.add_argument("--column-picture-alignment", action="store_true", help="check alignment and offsets inside unequal columns")
@@ -1025,6 +1050,9 @@ def main():
             return
         if args.character_picture_alignment:
             verify_character_picture_alignment(args, work)
+            return
+        if args.page_positioned_character_anchors:
+            verify_page_positioned_character_anchors(args, work)
             return
         if args.facing_character_picture_offsets:
             verify_facing_character_picture_offsets(args, work)

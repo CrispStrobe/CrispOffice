@@ -9760,6 +9760,7 @@ class WordEditorController extends OfficeController {
     if (previous == wrap && changeAnchor == null && outline == null) return;
     final visual = picture.visual;
     final previousOutline = visual.picture.wrapOutline;
+    final previousCharacterAnchor = visual.picture.anchorToCharacter;
     final previousReference = visual.picture.horizontalReference;
     final previousHorizontalAlignment = visual.picture.horizontalAlignment;
     final previousHorizontalOffsetFromInside =
@@ -9812,6 +9813,12 @@ class WordEditorController extends OfficeController {
         _CallbackCommand(
           executeFn: () {
             visual.picture.wrap = wrap;
+            if (previous == PictureWrap.inline &&
+                usesPagePosition &&
+                canShareAnchor &&
+                inBodyParagraph) {
+              visual.picture.anchorToCharacter = true;
+            }
             if (toPageX) {
               visual.picture.horizontalReference = null;
             }
@@ -9842,6 +9849,7 @@ class WordEditorController extends OfficeController {
           },
           undoFn: () {
             visual.picture.wrap = previous;
+            visual.picture.anchorToCharacter = previousCharacterAnchor;
             visual.picture.horizontalReference = previousReference;
             visual.picture.horizontalAlignment = previousHorizontalAlignment;
             visual.picture.horizontalOffsetFromInside =

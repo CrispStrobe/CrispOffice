@@ -291,6 +291,7 @@ final class OdtReaderImages {
       visual.picture
         ..wrap = adjustment.wrap
         ..wrapSide = adjustment.wrapSide
+        ..anchorToCharacter = adjustment.anchorToCharacter
         ..horizontalReference = adjustment.horizontalReference
         ..verticalReference = adjustment.verticalReference
         ..verticalAlignment = adjustment.verticalAlignment
@@ -498,8 +499,7 @@ final class OdtReaderImages {
               _ => null,
             };
       if ((characterAnchored &&
-              verticalReference != PictureVerticalReference.line &&
-              horizontalReference != PictureHorizontalReference.character &&
+              wrap != 'run-through' &&
               horizontalReference != PictureHorizontalReference.column &&
               horizontalReference?.isParagraphMargin != true) ||
           (horizontalAlignment == null &&
@@ -558,6 +558,7 @@ final class OdtReaderImages {
       adjustment =
           PictureAdjust(
               wrap: adjustedMode,
+              anchorToCharacter: characterAnchored && wrap == 'run-through',
               wrapSide: side,
               horizontalReference: horizontalReference,
               verticalReference: verticalReference,
