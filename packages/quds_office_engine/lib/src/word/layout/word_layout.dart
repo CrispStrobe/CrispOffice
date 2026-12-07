@@ -4845,6 +4845,62 @@ class WordLayoutEngine {
             maxWidth: band.width,
           );
         }
+        // A picture positioned from the line can change its own line if
+        // the anchor still fits in the available band. A character-relative
+        // x would itself move with that band, so leave it to subsequent lines.
+        if (flow != null &&
+            lineAnchors != null &&
+            nextLineAnchor < lineAnchors.length) {
+          bool containsAnchor(int end, int offset) =>
+              offset < end ||
+              (offset == end && end == fragmentEnd && !wrappedFinalEmptyLine);
+          List<LaidOutBox>? ownPictures;
+          var lastOwnAnchor = 0;
+          for (var i = nextLineAnchor; i < lineAnchors.length; i++) {
+            final anchor = lineAnchors[i];
+            if (anchor.breaks > nextFlowBreak ||
+                !containsAnchor(candidate.nextOffset, anchor.offset)) {
+              break;
+            }
+            if (_wrapsPicture(anchor.picture) &&
+                anchor.picture.picture.horizontalReference !=
+                    PictureHorizontalReference.character) {
+              (ownPictures ??= []).add(
+                _paragraphPictureBox(
+                  anchor.picture,
+                  flow,
+                  band.y,
+                  indent: paragraph.properties.indent,
+                ),
+              );
+              lastOwnAnchor = anchor.offset;
+            }
+          }
+          if (ownPictures != null) {
+            final height = heightOfLine(candidate.line);
+            final narrowed = _frameWrapBand(
+              [...wrapBoxes, ...ownPictures],
+              left: left,
+              width: available,
+              y: band.y,
+              height: height,
+              rightToLeft: rtl,
+            );
+            if (narrowed.y == band.y &&
+                (narrowed.left != band.left || narrowed.width < band.width)) {
+              final wrapped = breaker.breakNext(
+                start: wrappedOffset,
+                maxWidth: narrowed.width,
+              );
+              if (containsAnchor(wrapped.nextOffset, lastOwnAnchor) &&
+                  wrapped.line.width <= narrowed.width + 0.001 &&
+                  heightOfLine(wrapped.line) <= height) {
+                band = narrowed;
+                candidate = wrapped;
+              }
+            }
+          }
+        }
         cursorY = band.y;
         lineLeft = band.left;
         lineWidth = band.width;
