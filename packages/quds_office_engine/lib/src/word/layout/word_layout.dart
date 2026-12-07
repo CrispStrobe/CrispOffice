@@ -5060,6 +5060,19 @@ class WordLayoutEngine {
           current[first - 1].y + current[first - 1].height > top) {
         first--;
       }
+      double? committedBottom;
+      bool exclusionReachesPlacedText(int index) {
+        final box = currentFrames[index];
+        if (!_excludesWordText(box)) return false;
+        // The shifted picture can affect future lines. Keep exclusions that
+        // reach already placed text fixed, including in an earlier column.
+        committedBottom ??= current.fold<double>(
+          current.last.y + current.last.height,
+          (bottom, line) => math.max(bottom, line.y + line.height),
+        );
+        return _wrapExclusionTop(box) < committedBottom! - 0.001;
+      }
+
       var replayStart = first;
       var triedRebreak = false;
       for (var i = first; i < current.length - 1; i++) {
@@ -5070,13 +5083,8 @@ class WordLayoutEngine {
           triedRebreak = false;
         }
         final attached = attachedPictureIndices?[earlier];
-        // Moving an exclusion would change the free bands of other rows.
-        // Inline, foreground, and background pictures can follow the text.
-        if ((attached?.any(
-                  (index) => _excludesWordText(currentFrames[index]),
-                ) ??
-                false) ||
-            earlier.glyphs.isEmpty) {
+        if (earlier.glyphs.isEmpty ||
+            attached?.any(exclusionReachesPlacedText) == true) {
           continue;
         }
         final band = earlierWrapBand(
@@ -5574,10 +5582,7 @@ class WordLayoutEngine {
           );
           currentFrames.add(box);
           if (_excludesWordText(box)) {
-            wrapTop = math.min(
-              wrapTop,
-              box.y + (box._wrapGeometry?.top ?? 0) - adjustment.wrapDistT,
-            );
+            wrapTop = math.min(wrapTop, _wrapExclusionTop(box));
           }
           nextLineAnchor++;
         }
@@ -7756,8 +7761,8 @@ class WordLayoutEngine {
       absolute ? section.pageSize.height : section.contentHeight,
     );
     double fitExtent(double size, double limit) {
-      // Small foreground and background images keep their authored footprint.
-      if (absolute && picture.isPicture && size > 0) {
+      // Small pictures keep their authored footprint, including for wrap.
+      if (picture.isPicture && size > 0) {
         return math.min(size, limit);
       }
       return size.clamp(math.min(24, limit), limit);

@@ -148,6 +148,11 @@ bool _floatingPictureTopBottom(LaidOutBox box) =>
     (box.isParagraphAnchoredPicture ||
         box.visual?.picture.hasFixedVerticalReference == true);
 
+double _wrapExclusionTop(LaidOutBox box) {
+  final picture = box.frame == null ? box.visual?.picture : null;
+  return box.y + (box._wrapGeometry?.top ?? 0) - (picture?.wrapDistT ?? 0);
+}
+
 /// Exclude already anchored frames and pictures from subsequent body flow.
 ///
 /// Square wrap uses the widest remaining interval (direction breaks ties).
@@ -179,10 +184,9 @@ _WrapBand _frameWrapBand(
       final distanceBottom = picture?.wrapDistB ?? 0;
       final geometry = box._wrapGeometry;
       final contour = geometry?.contour;
-      var boxTop = box.y + (geometry?.top ?? 0);
-      var boxBottom = box.y + (geometry?.bottom ?? box.height);
-      boxTop -= distanceTop;
-      boxBottom += distanceBottom;
+      final boxTop = box.y + (geometry?.top ?? 0) - distanceTop;
+      final boxBottom =
+          box.y + (geometry?.bottom ?? box.height) + distanceBottom;
       if (boxBottom <= top + 0.001 || boxTop >= top + height - 0.001) {
         continue;
       }
