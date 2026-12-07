@@ -2010,6 +2010,23 @@ abstract final class OfficePdfExport {
         ((!cell.fontBold && sheet.mergeAtRef(cell.ref) == null) ||
             printColumnWidth(cell.ref.col) > pageW - left - right);
 
+    // The fallback face uses whole-point advances for display sizes.
+    // Smaller captions retain their fractional glyph positions.
+    bool usesTimesFallbackPrintGrid(SmlCell cell, String? family) =>
+        customCalibriPrintGrid &&
+        fixedPrintPercent == 100 &&
+        cell.fontSize >= 14 &&
+        family == 'san source pro' &&
+        pack.set
+                .resolve(
+                  0x41,
+                  family: family,
+                  weight: cell.fontBold ? 700 : 400,
+                  italic: book.styles?.italicAt(cell.styleIndex) ?? false,
+                )
+                ?.matches('Times New Roman') ==
+            true;
+
     bool nativeInlineLabel(SmlCell cell, String text) {
       if (!authoredRows || !simpleInlineLabel(cell, text)) return false;
       final vertical = book.styles?.verticalAlignAt(cell.styleIndex);
@@ -2022,7 +2039,8 @@ abstract final class OfficePdfExport {
       // use separate alignment and paint advances.
       return vertical == null ||
           (vertical == SmlVAlign.top &&
-              (native15PointCalibriGrid &&
+              (usesTimesFallbackPrintGrid(cell, family) ||
+                  native15PointCalibriGrid &&
                       ((family == 'calibri' && cell.fontSize == 11) ||
                           usesArial10OnCalibriGrid(cell, family)) ||
                   calibri10Grid &&
@@ -6300,6 +6318,11 @@ abstract final class OfficePdfExport {
                 hf?.scaleWithDocument == true &&
                 !footer &&
                 slot == 0;
+            final scaledSourceSansHeader =
+                compactSourceSansColumns &&
+                textScale < 1 &&
+                !footer &&
+                slot == 1;
             var lines = _sheetPrintLines(
               template,
               initial,
@@ -6311,7 +6334,10 @@ abstract final class OfficePdfExport {
               printTime: printTime,
               locale: book.formulaLocale ?? 'en_US',
               nativeStyleNames:
-                  nativeArialPageBands || useScaledBand || fittedLeftHeader,
+                  nativeArialPageBands ||
+                  useScaledBand ||
+                  fittedLeftHeader ||
+                  scaledSourceSansHeader,
             );
             final usesArial10 = lines
                 .expand((line) => line)
@@ -6392,6 +6418,7 @@ abstract final class OfficePdfExport {
                     nativeArialPageBands ||
                     scaledRightFooter ||
                     scaledLeftHeader ||
+                    scaledSourceSansHeader ||
                     fittedArialHeader ||
                     independentFooter
                 ? textScale
@@ -7783,6 +7810,8 @@ abstract final class OfficePdfExport {
                     nativePlain &&
                     shown.number != null &&
                     align == _TextAlign.right;
+                final fallbackTimesHeading =
+                    nativePlain && usesTimesFallbackPrintGrid(stored, family);
                 var runs = nativePlain
                     ? [plainLabelRun(stored, shown.text, size, color)]
                     : canUseNativeRichMetrics(stored, shown.text)
@@ -7816,7 +7845,9 @@ abstract final class OfficePdfExport {
                   // print zoom. Normal-sized amounts keep the existing inset.
                   final inset = nativeNumeric
                       ? math.max(3, (stored.fontSize / 6 + 0.5).ceil())
-                      : (nativePlain && family == 'aptos narrow' ||
+                      : (nativePlain &&
+                                    (family == 'aptos narrow' ||
+                                        fallbackTimesHeading) ||
                                 nativeCompactCalibriGrid &&
                                     splitLabel &&
                                     family == 'arial' &&
@@ -8240,6 +8271,8 @@ abstract final class OfficePdfExport {
                           nativePlain &&
                                   usesArial10OnCalibriGrid(stored, family)
                               ? 11 * scale
+                              : fallbackTimesHeading && largest >= 22
+                              ? largest - scale
                               : largest,
                         SmlVAlign.center when inferredCalibriMergeHeading =>
                           (y + (spanH + largest * 0.65) / 2).floorToDouble() -

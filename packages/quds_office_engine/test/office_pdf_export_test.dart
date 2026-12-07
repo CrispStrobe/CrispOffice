@@ -3482,6 +3482,67 @@ void main() {
     }
   });
 
+  test(
+    'Times fallback headings keep whole-point advances across print bands',
+    () {
+      final face = SfntFont.parse(
+        File(
+          '../quds_office_editor/fonts/LiberationSerif-Regular.ttf',
+        ).readAsBytesSync(),
+      );
+      final fonts = OfficeFontSet(
+        faces: [OfficeFontFace(font: face, family: 'Times New Roman')],
+      );
+      final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="11"/><name val="Calibri"/></font>
+    <font><sz val="22"/><name val="San source pro"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf xfId="0" fontId="0"/>
+    <xf xfId="0" fontId="1" applyFont="1" applyAlignment="1">
+      <alignment horizontal="left" vertical="top"/>
+    </xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+      final sheet = SmlWorksheet(name: 'Spill', sheetId: 1)
+        ..pageSetup = SmlPageSetup(paperSize: 9)
+        ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15)
+        ..importedDefaultRowHeightIsCustom = true
+        ..importDefaultColumnWidth(baseCharacters: 10, excelWidth: 14.42578125)
+        ..setColumnWidth(0, 340)
+        ..setColumnWidth(1, 340)
+        ..setRowHeight(0, 40);
+      sheet.cellA1('A1')
+        ..value = '${List.filled(19, 'J').join(' ')} End'
+        ..styleIndex = 1
+        ..fontSize = 22
+        ..horizontalAlign = SmlHAlign.left;
+      sheet.cellA1('B2').value = 'Next band';
+      final book = SheetDeserializer().readBytes(
+        SheetSerializer().writeBytes(
+          SmlWorkbook(sheets: [sheet], styles: styles),
+        ),
+      );
+      final pdf = PdfFile.open(OfficePrint.workbook(book, fonts: fonts));
+      expect(pdf.pageCount, 2);
+      for (var page = 0; page < 2; page++) {
+        final marks = pdf
+            .displayList(page)
+            .ops
+            .whereType<PdfDrawText>()
+            .where((glyph) => glyph.text == 'J')
+            .toList();
+        expect(marks.length, greaterThan(1));
+        expect(marks[1].x - marks[0].x, closeTo(15, .001));
+      }
+      expect(pdf.displayList(1).plainText, contains('End'));
+    },
+  );
+
   test('native centered labels keep their center across print bands', () {
     final face = SfntFont.parse(
       File(
@@ -6777,6 +6838,69 @@ void main() {
         closeTo(stored[row], .001),
       );
     }
+  });
+
+  test('scaled Source Sans headers use native style tokens and advances', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="11"/><name val="Calibri"/></font>
+    <font><sz val="9"/><name val="Source Sans Pro"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf xfId="0" fontId="0"/><xf xfId="0" fontId="1" applyFont="1"/>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Header', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9, scale: 37)
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(12)
+      ..headerFooter = SmlHeaderFooter();
+    sheet.cellA1('A1').value = 'Body';
+    final source = SheetSerializer().write(
+      SmlWorkbook(sheets: [sheet], styles: styles),
+    );
+    final part = source.getPart('/xl/worksheets/sheet1.xml')!;
+    part.writeText(
+      part.readText().replaceFirst(
+        '<sheetData',
+        '<cols><col min="1" max="16384" style="1"/></cols><sheetData',
+      ),
+    );
+    final book = SheetDeserializer().read(source);
+    final fonts = OfficeFontSet(
+      faces: [
+        for (final (name, weight) in [('Regular', 400), ('Bold', 700)])
+          OfficeFontFace(
+            family: 'Source Sans Pro',
+            font: SfntFont.parse(
+              File(
+                '../quds_office_editor/fonts/LiberationSans-$name.ttf',
+              ).readAsBytesSync(),
+            ),
+            weight: weight,
+          ),
+      ],
+    );
+    Uint8List printWith(String style) {
+      book.firstSheet.headerFooter = SmlHeaderFooter(
+        headerCenter: '&"Source Sans Pro,$style"&14WWW',
+      );
+      return OfficePrint.workbook(book, fonts: fonts);
+    }
+
+    final localized = printWith('Fett');
+    expect(localized, printWith('Regular'));
+    expect(localized, isNot(printWith('Bold')));
+    final marks = PdfFile.open(localized)
+        .displayList(0)
+        .ops
+        .whereType<PdfDrawText>()
+        .where((glyph) => glyph.text == 'W')
+        .toList();
+    expect(marks, hasLength(3));
+    expect(marks[1].x - marks[0].x, closeTo(13 * .37, .001));
   });
 
   test('fitted portrait rows keep their cached whole-point heights', () {
