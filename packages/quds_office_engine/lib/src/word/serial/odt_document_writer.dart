@@ -2287,10 +2287,7 @@ abstract final class OdtDocumentWriter {
       final inlineRotation = inline && floatingStyle == null;
       if (rotation.isFinite &&
           rotation != 0 &&
-          (inlineRotation ||
-              floatingStyle != null &&
-                  adjustment.horizontalAlignment == null &&
-                  adjustment.verticalAlignment == null)) {
+          (inlineRotation || floatingStyle != null)) {
         final radians = rotation * math.pi / 180;
         final cosine = math.cos(radians);
         final sine = math.sin(radians);
@@ -2307,8 +2304,15 @@ abstract final class OdtDocumentWriter {
                 'translate (${cx.toStringAsFixed(6)}pt ${cy.toStringAsFixed(6)}pt)',
           );
         } else {
-          final x = visual.offsetX + cx - cosine * cx + sine * cy;
-          final y = visual.offsetY + cy - sine * cx - cosine * cy;
+          // An aligned axis gets its position from the graphic style.
+          final offsetX = adjustment.horizontalAlignment == null
+              ? visual.offsetX
+              : 0;
+          final offsetY = adjustment.verticalAlignment == null
+              ? visual.offsetY
+              : 0;
+          final x = offsetX + cx - cosine * cx + sine * cy;
+          final y = offsetY + cy - sine * cx - cosine * cy;
           w.writeAttribute(
             'draw:transform',
             'rotate ($angle) '

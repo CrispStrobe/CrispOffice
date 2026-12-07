@@ -198,10 +198,31 @@ void main() {
     });
   }
 
-  for (final (label, angle, wrap) in [
-    ('clockwise', 30.0, PictureWrap.inFront),
-    ('counterclockwise', -30.0, PictureWrap.square),
-    ('quarter-turn', 90.0, PictureWrap.topAndBottom),
+  for (final (label, angle, wrap, horizontal, vertical) in [
+    ('clockwise', 30.0, PictureWrap.inFront, null, null),
+    ('counterclockwise', -30.0, PictureWrap.square, null, null),
+    ('quarter-turn', 90.0, PictureWrap.topAndBottom, null, null),
+    (
+      'horizontal-alignment',
+      30.0,
+      PictureWrap.inFront,
+      PictureHorizontalAlignment.center,
+      null,
+    ),
+    (
+      'vertical-alignment',
+      -30.0,
+      PictureWrap.inFront,
+      null,
+      PictureVerticalAlignment.center,
+    ),
+    (
+      'both-alignments',
+      90.0,
+      PictureWrap.inFront,
+      PictureHorizontalAlignment.center,
+      PictureVerticalAlignment.center,
+    ),
   ]) {
     test('an ODT floating picture retains its $label rotation', () async {
       final visual = OfficeVisual(
@@ -224,7 +245,11 @@ void main() {
           wrap: wrap,
           rotationDeg: angle,
           horizontalReference: PictureHorizontalReference.column,
-          verticalReference: PictureVerticalReference.line,
+          horizontalAlignment: horizontal,
+          verticalAlignment: vertical,
+          verticalReference: vertical == null
+              ? PictureVerticalReference.line
+              : PictureVerticalReference.page,
           wrapDistT: 0,
           wrapDistB: 3,
           wrapDistL: 0,
@@ -285,14 +310,16 @@ void main() {
         expect(saved.picture.rotationDeg, closeTo(angle, 0.0001));
         expect(saved.picture.wrap, wrap);
         expect(saved.picture.altTitle, 'Editable rotation');
-        expect(saved.offsetX, closeTo(34, 0.001));
-        expect(saved.offsetY, closeTo(43, 0.001));
+        expect(saved.picture.horizontalAlignment, horizontal);
+        expect(saved.picture.verticalAlignment, vertical);
+        expect(saved.offsetX, closeTo(horizontal == null ? 34 : 0, 0.001));
+        expect(saved.offsetY, closeTo(vertical == null ? 43 : 0, 0.001));
         expect((saved.width, saved.height), (48, 24));
         final frame = WordLayoutEngine(
           font: font,
         ).layout(document).pages.single.frames.single;
-        expect(frame.x, closeTo(64, 0.01));
-        expect(frame.y, closeTo(67, 0.01));
+        expect(frame.x, closeTo(horizontal == null ? 64 : 84, 0.01));
+        expect(frame.y, closeTo(vertical == null ? 67 : 102, 0.01));
       }
       final resaved = Platform.environment['CRISP_WRITER_ODT_ROTATION_RESAVED'];
       if (resaved != null) {
@@ -300,8 +327,10 @@ void main() {
         final nativeDocument = await OdtDocumentReader.readBytes(nativeBytes);
         final picture = _pictures(nativeDocument).single.inlineVisual!.visual;
         expect(picture.picture.rotationDeg, closeTo(angle, 0.001));
-        expect(picture.offsetX, closeTo(34, 0.08));
-        expect(picture.offsetY, closeTo(43, 0.08));
+        expect(picture.picture.horizontalAlignment, horizontal);
+        expect(picture.picture.verticalAlignment, vertical);
+        expect(picture.offsetX, closeTo(horizontal == null ? 34 : 0, 0.08));
+        expect(picture.offsetY, closeTo(vertical == null ? 43 : 0, 0.08));
         expect(picture.picture.wrap, wrap);
       }
       final fixture = Platform.environment['CRISP_WRITER_ODT_ROTATION_FIXTURE'];

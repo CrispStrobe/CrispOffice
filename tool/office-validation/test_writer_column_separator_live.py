@@ -1113,6 +1113,7 @@ def main():
     mode.add_argument("--vertical-picture-anchors", action="store_true", help="check page- and margin-relative vertical offsets across picture wrap modes")
     mode.add_argument("--vertical-picture-alignment", action="store_true", help="check top, center and bottom pictures relative to the page and margins")
     mode.add_argument("--measured-picture-wrap", action="store_true", help="check tall text flowing around a picture below its anchor")
+    mode.add_argument("--aligned-odt-rotation", action="store_true", help="compare surrounding text for aligned rotated ODT pictures")
     mode.add_argument("--rotated-top-bottom-wrap", action="store_true", help="compare rotated picture wrap to a flat rectangle at the same bounds")
     mode.add_argument("--pinned-earlier-wrap", action="store_true", help="check reflow before and after another picture's anchor row")
     mode.add_argument("--earlier-wrap-row-count", action="store_true", help="check additional rows above a fixed picture anchor")
@@ -1157,6 +1158,21 @@ def main():
             return
         if args.measured_picture_wrap:
             verify_measured_picture_wrap(args, work)
+            return
+        if args.aligned_odt_rotation:
+            sources = [
+                Path(f"{args.prefix}-{variant}.odt").resolve(strict=True)
+                for variant in ("horizontal-alignment", "vertical-alignment", "both-alignments")
+            ]
+            convert(args.soffice, work, *sources)
+            for source in sources:
+                check_column_positions(
+                    source.with_name(f"{source.stem}-crisp.pdf"),
+                    work / f"{source.stem}.pdf",
+                    [{"Anchor", "Before", "Beside", "Following", "Tail"}],
+                    args.pdftotext, tolerance=0.25,
+                )
+                print(f"Matched surrounding text for {source.name}.", flush=True)
             return
         if args.rotated_top_bottom_wrap:
             verify_picture_positions(

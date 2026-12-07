@@ -294,20 +294,15 @@ final class OdtReaderImages {
       final x = frame.getAttribute('x', namespaceUri: _svg);
       final y = frame.getAttribute('y', namespaceUri: _svg);
       if (transform != null) {
-        if (x != null ||
-            y != null ||
-            adjustment.horizontalAlignment != null ||
-            adjustment.verticalAlignment != null) {
-          _unsupported();
-        }
+        if (x != null || y != null) _unsupported();
         final (rotation, offsetX, offsetY) = _readRotation(
           transform,
           width,
           height,
         );
         visual
-          ..offsetX = offsetX
-          ..offsetY = offsetY
+          ..offsetX = adjustment.horizontalAlignment == null ? offsetX : 0
+          ..offsetY = adjustment.verticalAlignment == null ? offsetY : 0
           ..picture.rotationDeg = rotation;
       } else {
         if (adjustment.horizontalAlignment == null) {
