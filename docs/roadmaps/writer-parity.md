@@ -622,8 +622,13 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   anchor. Set `CRISP_WRITER_CHARACTER_PICTURE_FIXTURE` for
   `test/word_inline_picture_test.dart` and use
   `test_writer_column_separator_live.py --character-picture-offsets`.
-  Character-relative alignment tokens and character-relative pictures that
-  wrap body text remain open.
+  Left, center, and right alignment also round-trip in DOCX and ODT for
+  foreground and background pictures. The alignment follows the drawing's
+  character anchor as text is edited, with the picture edge or center
+  positioned at the anchor. Use the same fixture prefix with
+  `test_writer_column_separator_live.py --character-picture-alignment`.
+  Inside and outside alignment and character-relative pictures that wrap
+  body text remain open.
   [DOCX character reference](https://www.datypic.com/sc/ooxml/t-wp_ST_RelFromH.html)
   [ODT character reference](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#attribute-style_horizontal-rel)
   Body pictures in DOCX and ODT also retain left, center, and right

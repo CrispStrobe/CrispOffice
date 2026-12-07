@@ -1501,13 +1501,25 @@ void main() {
     },
   );
 
-  for (final (label, dx, vertical, expectedY) in [
-    ('right', 40.0, PictureVerticalReference.line, 67.0),
-    ('left', -42.0, PictureVerticalReference.line, 67.0),
-    ('page', 40.0, PictureVerticalReference.page, 24.0),
-    ('margin', 40.0, PictureVerticalReference.margin, 72.0),
+  for (final (label, dx, vertical, expectedY, alignment) in [
+    ('right', 40.0, PictureVerticalReference.line, 67.0, null),
+    ('left', -42.0, PictureVerticalReference.line, 67.0, null),
+    ('page', 40.0, PictureVerticalReference.page, 24.0, null),
+    ('margin', 40.0, PictureVerticalReference.margin, 72.0, null),
+    for (final alignment in [
+      PictureHorizontalAlignment.left,
+      PictureHorizontalAlignment.center,
+      PictureHorizontalAlignment.right,
+    ])
+      (
+        'align-${alignment.name}',
+        0.0,
+        PictureVerticalReference.line,
+        67.0,
+        alignment,
+      ),
   ]) {
-    test('a character-relative $label offset survives DOCX and ODT', () async {
+    test('character picture $label survives DOCX and ODT', () async {
       final picture = WmlVisual(
         visual: OfficeVisual(
           kind: OfficeVisualKind.picture,
@@ -1530,8 +1542,11 @@ void main() {
             },
           ),
           picture: PictureAdjust(
-            wrap: dx < 0 ? PictureWrap.behind : PictureWrap.inFront,
+            wrap: dx < 0 || alignment == PictureHorizontalAlignment.right
+                ? PictureWrap.behind
+                : PictureWrap.inFront,
             verticalReference: vertical,
+            horizontalAlignment: alignment,
           ),
         ),
       );
@@ -1606,6 +1621,7 @@ void main() {
           vertical == PictureVerticalReference.page ? null : vertical,
         );
         expect(draw.offsetX, dx);
+        expect(draw.picture.horizontalAlignment, alignment);
         final page = WordLayoutEngine(font: null).layout(source).pages.single;
         final anchorGlyph = page.lines
             .where((line) => identical(line.sourceParagraph, owner))
@@ -1613,7 +1629,19 @@ void main() {
             .singleWhere((glyph) => glyph.glyph.logicalIndex == prefix.length);
         final box = page.frames.single;
         expect(box.visual, same(draw));
-        expect(box.x, closeTo(anchorGlyph.x - anchorGlyph.paintDx + dx, 1e-8));
+        final shift = switch (alignment) {
+          PictureHorizontalAlignment.center => -box.width / 2,
+          PictureHorizontalAlignment.right => -box.width,
+          _ => dx,
+        };
+        expect(
+          box.x,
+          closeTo(anchorGlyph.x - anchorGlyph.paintDx + shift, 1e-8),
+        );
+        expect(
+          box.pictureHorizontalOffsetOrigin,
+          closeTo(anchorGlyph.x - anchorGlyph.paintDx, 1e-8),
+        );
         expect(box.y, expectedY);
         return box.x;
       }
