@@ -954,6 +954,8 @@ abstract final class WordDrawingIo {
             final mirroredAlignment =
                 horizontalAlignment == PictureHorizontalAlignment.inside ||
                 horizontalAlignment == PictureHorizontalAlignment.outside;
+            final mirroredPosition =
+                mirroredAlignment || horizontalAlignment == null;
             final defaultReference = pageRelative ? 'page' : 'column';
             final usesDefaultReference =
                 horizontalReference == defaultReference &&
@@ -967,9 +969,9 @@ abstract final class WordDrawingIo {
                       PictureHorizontalReference.leftMargin,
                     'rightMargin' when !mirroredAlignment =>
                       PictureHorizontalReference.rightMargin,
-                    'insideMargin' when mirroredAlignment =>
+                    'insideMargin' when mirroredPosition =>
                       PictureHorizontalReference.insideMargin,
-                    'outsideMargin' when mirroredAlignment =>
+                    'outsideMargin' when mirroredPosition =>
                       PictureHorizontalReference.outsideMargin,
                     'column' when !pictureInTableCell =>
                       PictureHorizontalReference.column,

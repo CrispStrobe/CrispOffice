@@ -7401,6 +7401,9 @@ class WordLayoutEngine {
                 (adjustment.horizontalAlignmentUsesWrapDistance
                     ? adjustment.wrapDistR
                     : 0),
+          (null, false)
+              when adjustment.horizontalReference?.isBindingMargin == true =>
+            referenceWidth - width - picture.offsetX,
           (null, _) => picture.offsetX,
         };
   }

@@ -440,9 +440,9 @@ final class OdtReaderImages {
       final relation = wrap == 'run-through' ? 'page' : 'paragraph';
       final horizontalAlignment = PictureHorizontalAlignment.values
           .asNameMap()[horizontal];
-      final mirroredAlignment =
-          horizontalAlignment == PictureHorizontalAlignment.inside ||
-          horizontalAlignment == PictureHorizontalAlignment.outside;
+      final bindingOffset = horizontal == 'from-inside';
+      final mirroredPosition =
+          bindingOffset || horizontalAlignment?.isMirrored == true;
       final usesDefaultReference =
           horizontal == 'from-left' &&
           horizontalRelative == relation &&
@@ -453,11 +453,11 @@ final class OdtReaderImages {
               'page' => PictureHorizontalReference.page,
               'page-content' => PictureHorizontalReference.margin,
               'page-start-margin' =>
-                mirroredAlignment
+                mirroredPosition
                     ? PictureHorizontalReference.insideMargin
                     : PictureHorizontalReference.leftMargin,
               'page-end-margin' =>
-                mirroredAlignment
+                mirroredPosition
                     ? PictureHorizontalReference.outsideMargin
                     : PictureHorizontalReference.rightMargin,
               'paragraph' ||
@@ -499,7 +499,10 @@ final class OdtReaderImages {
               horizontalReference != PictureHorizontalReference.character &&
               horizontalReference != PictureHorizontalReference.column &&
               horizontalReference?.isParagraphMargin != true) ||
-          (horizontal != 'from-left' && horizontalAlignment == null) ||
+          (horizontalAlignment == null &&
+              horizontal != 'from-left' &&
+              !(bindingOffset &&
+                  horizontalReference?.isBindingMargin == true)) ||
           (!usesDefaultReference && horizontalReference == null) ||
           (vertical != 'from-top' && verticalAlignment == null) ||
           (!usesDefaultVerticalReference && verticalReference == null)) {
