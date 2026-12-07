@@ -26,7 +26,7 @@ void main() {
               y: 0,
               width: 40,
               height: 40,
-              bytes: bytes,
+              bytes: bytes.asUnmodifiableView(),
               pixelWidth: width,
               pixelHeight: height,
               hasAlpha: alpha,

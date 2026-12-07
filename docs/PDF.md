@@ -947,6 +947,14 @@ cross-platform renderer remain open.
   isolate. The viewer can paint and respond to scroll events while scans decode.
   Conversion jobs run one at a time to bound simultaneous pixel buffer copies.
   The canvas skips queued conversions for images that have left the viewport.
+- A document caches recent decoded image XObjects by source and opacity. Pages
+  that reuse a picture share the same sample buffer and the canvas can reuse
+  its decoded GPU image. The cache holds up to 48 entries and 32 MiB of
+  samples. Placement, clipping and graphics state still come from each page.
+  A ten-page AOT fixture with one shared 960 × 640 image and soft mask reduced
+  unique decoded sample storage from 23.4 MiB to 2.34 MiB. In a paired run, median
+  cold interpretation of the ten pages fell from 454 ms to 47 ms. These timings
+  cover PDF interpretation separately from Flutter frame timing.
 
 #### Scroll timing for scanned pages
 

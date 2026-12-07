@@ -18,6 +18,7 @@ import '../text/pdf_cff_host.dart';
 import '../text/pdf_std14.dart';
 import '../text/pdf_text_string.dart';
 import '../text/pdf_tounicode.dart';
+import 'pdf_decoded_image_cache.dart';
 import 'pdf_display_list.dart';
 
 typedef _PageContentStream = ({int end, PdfCosRef? ref});
@@ -35,12 +36,15 @@ class PdfInterpreter {
     this.maxFormDepth = 32,
     List<PdfLayer>? layers,
     this.printing = false,
+    this.decodedImages,
     Map<int, bool>? layerStates,
   }) : _layerStatesOverride = layerStates,
        layers = layers ?? const <PdfLayer>[];
 
   /// store API.
   final PdfCosStore store;
+  final PdfDecodedImageCache? decodedImages;
+
   PdfSearchBudget? get _searchBudget => store.reader.searchBudget;
 
   static const _textOperators = {
@@ -817,6 +821,37 @@ class PdfInterpreter {
         : (a: a, b: b, c: c, d: d, tx: tx, ty: ty);
     var pw = w.isFinite && w <= 65535 ? w.round() : 0;
     var ph = h.isFinite && h <= 65535 ? h.round() : 0;
+    final opacity = (frame.fill >> 24) & 0xff;
+    final imageMask = _flag(raw.dict['ImageMask']) || _flag(raw.dict['IM']);
+    // Inline images have no reusable object identity. Stencil pixels also
+    // depend on the current fill color, which is not part of this cache key.
+    final cache = decodedStream == null && !imageMask ? decodedImages : null;
+
+    void paint(PdfDecodedImage image, {bool placeholder = false}) {
+      frame.ops.add(
+        PdfDrawImage(
+          x: x,
+          y: y,
+          width: width,
+          height: height,
+          bytes: image.bytes,
+          jpeg: image.jpeg,
+          placeholder: placeholder,
+          pixelWidth: image.width,
+          pixelHeight: image.height,
+          hasAlpha: image.hasAlpha,
+          softMaskJpeg: image.softMaskJpeg,
+          blend: frame.blend,
+          transform: transform,
+        ),
+      );
+    }
+
+    final cached = cache?.find(raw, opacity);
+    if (cached != null) {
+      paint(cached);
+      return;
+    }
     final bool bilevel = _isBilevelCodec(raw.dict);
     // Bilevel scans are cheap to decode at full size (one bit per pixel) and
     // can then be reduced before the RGBA expansion. Other images obey the
@@ -839,23 +874,19 @@ class PdfInterpreter {
     }
     if (decodedStream == null &&
         pw * ph * 3 > PdfFilters.maxDecodedBytes &&
-        (frame.fill >> 24) & 0xff == 0xff &&
+        opacity == 0xff &&
         _isUnpredictedRgb(raw.dict)) {
       try {
         final image = decodeLargePdfRgb(raw.raw, pw, ph);
-        frame.ops.add(
-          PdfDrawImage(
-            x: x,
-            y: y,
-            width: width,
-            height: height,
-            bytes: image.rgb,
-            pixelWidth: image.width,
-            pixelHeight: image.height,
-            blend: frame.blend,
-            transform: transform,
-          ),
+        final PdfDecodedImage decoded = (
+          bytes: image.rgb,
+          width: image.width,
+          height: image.height,
+          jpeg: false,
+          hasAlpha: false,
+          softMaskJpeg: null,
         );
+        paint(cache?.remember(raw, opacity, decoded) ?? decoded);
         return;
       } on Exception catch (error) {
         developer.log(
@@ -894,8 +925,6 @@ class PdfInterpreter {
         ph = th;
       }
     }
-    final bool imageMask =
-        _flag(raw.dict['ImageMask']) || _flag(raw.dict['IM']);
     final int bpc =
         pdfCosInt(raw.dict['BitsPerComponent']) ?? (imageMask ? 1 : 8);
     final bool invert = _decodeInverts(raw.dict);
@@ -916,8 +945,9 @@ class PdfInterpreter {
         final int n = _colorComponents(raw.dict);
         final bool gray = n == 1 || _isBilevelCodec(raw.dict);
         if (gray) {
-          final int bits =
-              _isBilevelCodec(raw.dict) && pixels.length == pw * ph ? 8 : bpc;
+          final int bits = _isBilevelCodec(raw.dict) && pixels.length == pw * ph
+              ? 8
+              : bpc;
           pixels = _expandGray(pixels, pw, ph, bits, invert: invert);
         } else if (n == 4 && pixels.length == pw * ph * 4) {
           pixels = _cmykToRgb(pixels, pw, ph);
@@ -937,7 +967,7 @@ class PdfInterpreter {
         frame.issues.add(PdfPageRenderIssue.imageStream);
       }
     }
-    final double ca = ((frame.fill >> 24) & 0xFF) / 255.0;
+    final ca = opacity / 255.0;
     if (!jpeg && ca < 0.999 && pixels.isNotEmpty) {
       final PdfDrawImage probe = PdfDrawImage(
         x: 0,
@@ -955,22 +985,19 @@ class PdfInterpreter {
       hasAlpha = true;
     }
     final Uint8List? softMaskJpeg = jpeg ? _smaskJpegBytes(raw.dict) : null;
-    frame.ops.add(
-      PdfDrawImage(
-        x: x,
-        y: y,
-        width: width,
-        height: height,
-        bytes: pixels,
-        jpeg: jpeg,
-        placeholder: decoded.bytes == null || invalidDctMask || w < 1 || h < 1,
-        pixelWidth: pw,
-        pixelHeight: ph,
-        hasAlpha: hasAlpha || softMaskJpeg != null,
-        softMaskJpeg: softMaskJpeg,
-        blend: frame.blend,
-        transform: transform,
-      ),
+    final PdfDecodedImage image = (
+      bytes: pixels,
+      width: pw,
+      height: ph,
+      jpeg: jpeg,
+      hasAlpha: hasAlpha || softMaskJpeg != null,
+      softMaskJpeg: softMaskJpeg,
+    );
+    final placeholder =
+        decoded.bytes == null || invalidDctMask || w < 1 || h < 1;
+    paint(
+      placeholder ? image : cache?.remember(raw, opacity, image) ?? image,
+      placeholder: placeholder,
     );
   }
 
