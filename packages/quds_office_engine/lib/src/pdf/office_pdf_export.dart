@@ -9009,10 +9009,18 @@ abstract final class OfficePdfExport {
                     color,
                     maxWidth: textSpan - leftInset - rightInset,
                     firstLineInset: wrappedFormatInset,
-                    // The fixed mixed-size Arial box reserves two more
-                    // printer points at the trailing edge for line breaking.
-                    lineBreakWidth: centeredFractionalCalibriWrap
+                    // An over-wide ruled column fits one extra printer
+                    // point while keeping the same text origin and clip.
+                    lineBreakWidth:
+                        borderedNote &&
+                            gridDefault == 13 &&
+                            colPts.length == 1 &&
+                            spanW > usableW
+                        ? textSpan - leftInset - rightInset + scale
+                        : centeredFractionalCalibriWrap
                         ? math.max(1.0, textSpan * 23 / 24 - 5)
+                        // The fixed mixed-size Arial box reserves two more
+                        // printer points at the trailing edge.
                         : fixedTopMixedArial
                         ? math.max(
                             1.0,

@@ -4677,12 +4677,25 @@ void main() {
       faces: [OfficeFontFace(font: face, family: 'Arial')],
     );
 
-    for (final (ruled, firstLine) in [(false, 'AAA B C'), (true, 'AAA B')]) {
+    const shortNote = 'AAA B C D';
+    final prefix = 'AAAAA ' * 19;
+    final wideNote = '${prefix}AA B C D';
+    for (final (ruled, margin, width, text, firstLine) in [
+      (false, .7, 45, shortNote, 'AAA B C'),
+      (true, .7, 45, shortNote, 'AAA B'),
+      (true, .3, 742, wideNote, prefix.trimRight()),
+      (true, .7, 742, wideNote, '${prefix}AA'),
+    ]) {
       final sheet = SmlWorksheet(name: 'Notes', sheetId: 1)
-        ..pageSetup = SmlPageSetup(paperSize: 9, scale: 70)
+        ..pageSetup = SmlPageSetup(
+          paperSize: 9,
+          scale: 70,
+          marginLeftIn: margin,
+          marginRightIn: margin,
+        )
         ..printArea = SmlRange.parse('A1:A3')
         ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(13)
-        ..importColumnWidth(0, 45 / 6)
+        ..importColumnWidth(0, width / 6)
         ..importRowHeight(
           1,
           SmlWorksheet.rowHeightFromExcel(40),
@@ -4698,7 +4711,7 @@ void main() {
         ..fontSize = 10;
       sheet.row(1).nativeBaselineDescentPx = .2;
       sheet.cellA1('A2')
-        ..value = 'AAA B C D'
+        ..value = text
         ..styleIndex = 3
         ..fontSize = 10
         ..wrapText = true;
