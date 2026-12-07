@@ -824,6 +824,16 @@ def verify_variable_earlier_wrap(args, work):
     )
 
 
+def verify_measured_picture_wrap(args, work):
+    verify_picture_positions(
+        args, work, ["square", "tight", "through", "top-bottom"],
+        text_words={"Anchor", "Tall", "Tail"},
+    )
+    verify_picture_positions(
+        args, work, ["wide-word"], text_words={"Anchor", "WIDEWORD", "Tail"},
+    )
+
+
 def verify_earlier_wrap_row_count(args, work):
     verify_picture_positions(
         args, work, ["increase"], formats=("docx",),
@@ -1034,6 +1044,7 @@ def main():
     mode.add_argument("--horizontal-picture-alignment", action="store_true", help="check left, center and right pictures relative to the page and margins")
     mode.add_argument("--vertical-picture-anchors", action="store_true", help="check page- and margin-relative vertical offsets across picture wrap modes")
     mode.add_argument("--vertical-picture-alignment", action="store_true", help="check top, center and bottom pictures relative to the page and margins")
+    mode.add_argument("--measured-picture-wrap", action="store_true", help="check tall text flowing around a picture below its anchor")
     mode.add_argument("--earlier-wrap-row-count", action="store_true", help="check additional rows above a fixed picture anchor")
     mode.add_argument("--variable-earlier-wrap", action="store_true", help="check the redistribution of row heights above a picture")
     mode.add_argument("--rebreak-prior-lines", action="store_true", help="check reflow above a picture while its anchor stays on the same row")
@@ -1073,6 +1084,9 @@ def main():
             return
         if args.vertical_picture_alignment:
             verify_vertical_picture_alignment(args, work)
+            return
+        if args.measured_picture_wrap:
+            verify_measured_picture_wrap(args, work)
             return
         if args.earlier_wrap_row_count:
             verify_earlier_wrap_row_count(args, work)

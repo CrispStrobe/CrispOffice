@@ -2434,6 +2434,136 @@ void main() {
     });
   }
 
+  for (final (label, wrap, largeText, exact, clearsPicture) in [
+    ('square', PictureWrap.square, 'Tall', false, false),
+    ('tight', PictureWrap.tight, 'Tall', false, false),
+    ('through', PictureWrap.through, 'Tall', false, false),
+    ('wide-word', PictureWrap.square, 'WIDEWORD', false, true),
+    ('top-bottom', PictureWrap.topAndBottom, 'Tall', false, true),
+    ('exact', PictureWrap.square, 'Tall', true, false),
+  ]) {
+    test('$label wrapping uses the following row’s measured height', () async {
+      final visual = OfficeVisual(
+        kind: OfficeVisualKind.picture,
+        width: 60,
+        height: 24,
+        offsetY: 30,
+        imageBytes: PngBytes.rgba(
+          width: 60,
+          height: 24,
+          plot: (x, y, rgba) {
+            rgba[0] = 68;
+            rgba[1] = 175;
+            rgba[2] = 213;
+            rgba[3] = 255;
+          },
+        ),
+        picture: PictureAdjust(
+          wrap: wrap,
+          verticalReference: PictureVerticalReference.line,
+          wrapDistL: 0,
+          wrapDistR: 6,
+          wrapOutline: wrap == PictureWrap.tight || wrap == PictureWrap.through
+              ? PictureWrapOutline(const [
+                  (x: 0, y: 0),
+                  (x: 21600, y: 0),
+                  (x: 21600, y: 21600),
+                  (x: 0, y: 21600),
+                ])
+              : null,
+        ),
+      );
+      WmlRun run(String text, {int size = 22}) => WmlRun(
+        text: text,
+        properties: WmlRunProps(
+          asciiFont: 'Liberation Sans',
+          fontSizeHalfPoints: size,
+        ),
+      );
+      final author = WmlDocument(
+        sections: [
+          WmlSection(
+            pageSize: const WmlPageSize(width: 216, height: 228),
+            margins: const WmlPageMargins(
+              left: 30,
+              right: 30,
+              top: 24,
+              bottom: 38,
+            ),
+            blocks: [
+              WmlParagraph(
+                properties: WmlParagraphProps(
+                  lineSpacingRule: exact
+                      ? WmlLineSpacingRule.exact
+                      : WmlLineSpacingRule.auto,
+                  lineSpacing: exact ? 13 : 1,
+                  spacingBefore: 0,
+                  spacingAfter: 0,
+                ),
+                inlines: [
+                  WmlRun(
+                    text: '',
+                    inlineVisual: WmlVisual(visual: visual),
+                  ),
+                  run('Anchor\n'),
+                  run(largeText, size: 44),
+                  run('\nTail'),
+                ],
+              ),
+            ],
+          ),
+        ],
+      );
+      final native = WordSerializer().writeBytes(author);
+      final imported = WordDeserializer().readBytes(native);
+      final odt = OdtDocumentWriter.writeBytes(imported);
+      final opened = await OdtDocumentReader.readBytes(odt);
+      final font = SfntFont.parse(
+        File(
+          '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+        ).readAsBytesSync(),
+      );
+      final engine = WordLayoutEngine(font: font);
+      for (final source in [
+        imported,
+        opened,
+        WordDeserializer().readBytes(WordSerializer().writeBytes(opened)),
+      ]) {
+        final page = engine.layout(source).pages.single;
+        expect(page.lines.map((line) => line.text), [
+          'Anchor',
+          largeText,
+          'Tail',
+        ]);
+        final [anchor, tall, tail] = page.lines;
+        final picture = page.frames.single;
+        expect(anchor.y, 24);
+        expect((picture.x, picture.y), (30, 54));
+        expect(tall.x, exact || clearsPicture ? 30 : closeTo(96, 0.02));
+        expect(
+          tall.y,
+          clearsPicture
+              ? closeTo(78, 0.02)
+              : closeTo(anchor.y + anchor.height, 0.001),
+        );
+        expect(tall.height, exact ? 13 : closeTo(2 * anchor.height, 0.001));
+        expect(tail.y, greaterThanOrEqualTo(tall.y + tall.height));
+        expect(tail.x, clearsPicture ? 30 : closeTo(96, 0.02));
+      }
+
+      final fixture =
+          Platform.environment['CRISP_WRITER_MEASURED_WRAP_FIXTURE'];
+      if (fixture != null) {
+        final stem = '$fixture-$label';
+        File('$stem.docx').writeAsBytesSync(native);
+        File('$stem.odt').writeAsBytesSync(odt);
+        File(
+          '$stem-crisp.pdf',
+        ).writeAsBytesSync(OfficePdfExport.word(opened, font: font));
+      }
+    });
+  }
+
   for (final (label, wrap, fromCharacter, verticalOffset) in [
     ('square', PictureWrap.square, false, 36.0),
     ('character', PictureWrap.square, true, 36.0),

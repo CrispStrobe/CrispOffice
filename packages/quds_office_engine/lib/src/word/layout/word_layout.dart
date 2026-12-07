@@ -5174,36 +5174,53 @@ class WordLayoutEngine {
             (tentativePictures.isEmpty
                 ? currentFrames
                 : [...currentFrames, ...tentativePictures]);
-        var band = wrapsFrames
-            ? _frameWrapBand(
-                wrapBoxes,
-                left: left,
-                width: available,
-                y: cursorY,
-                height: lineHeight,
-                rightToLeft: rtl,
-              )
-            : (left: left, width: available, y: cursorY);
-        var candidate =
-            plannedLines?.remove(wrappedOffset) ??
-            breaker.breakNext(start: wrappedOffset, maxWidth: band.width);
-        // An unbreakable word must clear the frame before using the ordinary
-        // oversized-word behavior; it must not paint through a narrow band.
-        if (candidate.line.width > band.width + 0.001 &&
-            band.width < available) {
-          band = _frameWrapBand(
+        var band = (left: left, width: available, y: cursorY);
+        ({BrokenLine line, int nextOffset}) candidate;
+        if (wrapsFrames && wrapBoxes.isNotEmpty) {
+          var height = lineHeight;
+          _WrapBand bandAt(double minimumWidth) => _frameWrapBand(
             wrapBoxes,
-            left: lineOrigin + textLeft + shift,
+            left: left,
             width: available,
             y: cursorY,
-            height: lineHeight,
+            height: height,
             rightToLeft: rtl,
-            minimumWidth: candidate.line.width.clamp(12.0, available),
+            minimumWidth: minimumWidth,
           );
+
+          band = bandAt(12);
           candidate = breaker.breakNext(
             start: wrappedOffset,
             maxWidth: band.width,
           );
+          while (true) {
+            // Clear the frame when a word cannot fit beside it.
+            if (candidate.line.width > band.width + 0.001 &&
+                band.width < available) {
+              band = bandAt(candidate.line.width.clamp(12.0, available));
+              candidate = breaker.breakNext(
+                start: wrappedOffset,
+                maxWidth: band.width,
+              );
+            }
+            // Large runs and inline pictures can extend past the nominal row
+            // and into a float. Use the actual height to find a clear band.
+            final measuredHeight = heightOfLine(candidate.line);
+            if (!(measuredHeight > height)) break;
+            height = measuredHeight;
+            final measuredBand = bandAt(12);
+            if (measuredBand.width != band.width) {
+              candidate = breaker.breakNext(
+                start: wrappedOffset,
+                maxWidth: measuredBand.width,
+              );
+            }
+            band = measuredBand;
+          }
+        } else {
+          candidate =
+              plannedLines?.remove(wrappedOffset) ??
+              breaker.breakNext(start: wrappedOffset, maxWidth: available);
         }
         // A picture can wrap its own line if the adjusted line still
         // contains the anchor and the resulting picture leaves its band free.
