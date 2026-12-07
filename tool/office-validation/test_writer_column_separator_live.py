@@ -800,7 +800,8 @@ def verify_line_picture_anchors(args, work):
 def verify_wrapped_line_picture_anchors(args, work):
     verify_picture_positions(
         args, work, ["square", "character", "tight", "through", "top-bottom",
-                     "owner-square", "owner-tight", "owner-through"],
+                     "owner-square", "owner-tight", "owner-through",
+                     "prior-square", "prior-tight", "prior-through"],
         text_words={"Lead", "Anchor", "Next", "Around", "Clear", "Tail", "Following"},
     )
 
