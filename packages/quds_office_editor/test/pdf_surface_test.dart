@@ -457,21 +457,23 @@ void main() {
           text: 'Scan page $index',
           color: '1565C0',
         );
-      doc.addPage(PdfPage(
-        width: 300,
-        height: 400,
-        content: canvas.toStream(),
-        images: [
-          PdfEmbeddedImage(
-            name: 'Scan',
-            width: 1,
-            height: 1,
-            bytes: Uint8List.fromList([0, index * 50, 25]),
-          ),
-        ],
-      ));
+      doc.addPage(
+        PdfPage(
+          width: 300,
+          height: 400,
+          content: canvas.toStream(),
+          images: [
+            PdfEmbeddedImage(
+              name: 'Scan',
+              width: 1,
+              height: 1,
+              bytes: Uint8List.fromList([0, index * 50, 25]),
+            ),
+          ],
+        ),
+      );
     }
-    final controller = PdfViewerController.fromBytes(doc.save());
+    final controller = PdfEditorController.fromBytes(doc.save());
     addTearDown(controller.dispose);
     final pages = controller.lists.cast<DeferredPdfDisplayList>();
     final marks = controller.find('page 2');
@@ -481,6 +483,43 @@ void main() {
     controller.selectAll();
     expect(controller.copySelection(), contains('Scan page 1'));
     expect(pages.every((page) => !page.isResolved), isTrue);
+    expect(controller.find('scan page').map((mark) => mark.page), [0, 1, 2]);
+    final beforePaint = controller.find('page 1').single.rects;
+    expect(pages[1].ops, isNotEmpty);
+    expect(controller.find('page 1').single.rects, beforePaint);
+    controller.deletePageAt(0);
+    expect(controller.find('page 0'), isEmpty);
+    expect(controller.find('page 1').single.page, 0);
+  });
+
+  test('find maps supplementary characters and text across line breaks', () {
+    const box = PdfBox(llx: 0, lly: 0, urx: 300, ury: 400);
+    final list = PdfDisplayList(
+      page: const PdfPageInfo(index: 0, mediaBox: box, cropBox: box),
+      runs: const [
+        PdfTextRun(text: 'a😀B', x: 10, y: 10, width: 40, height: 12),
+        PdfTextRun(
+          text: 'Cat',
+          x: 10,
+          y: 24,
+          width: 30,
+          height: 12,
+          breakBefore: true,
+        ),
+      ],
+    );
+    final session = PdfFind();
+    expect(session.find([list], '😀').single.rects, [
+      const Rect.fromLTWH(20, 10, 20, 12),
+    ]);
+    final crossing = session.find([list], 'b\ncat').single;
+    expect(crossing.firstRun, 0);
+    expect(crossing.lastRun, 1);
+    expect(crossing.rects, [
+      const Rect.fromLTWH(40, 10, 10, 12),
+      const Rect.fromLTWH(10, 24, 30, 12),
+    ]);
+    expect(session.find([list], 'cat').single.preview, 'a😀b cat');
   });
 
   test('find highlights the matching span on its page only', () {
