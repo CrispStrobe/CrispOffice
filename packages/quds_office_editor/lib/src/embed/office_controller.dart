@@ -9826,6 +9826,7 @@ class WordEditorController extends OfficeController {
                   ? null
                   : PictureHorizontalReference.page;
               visual.picture.horizontalAlignment = null;
+              visual.picture.horizontalOffsetFromInside = false;
             }
             if (detachLine) {
               visual.picture.verticalReference = wrap == PictureWrap.inline

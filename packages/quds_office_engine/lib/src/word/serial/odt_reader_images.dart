@@ -472,9 +472,7 @@ final class OdtReaderImages {
               _ => null,
             };
       final supportedInsideOffset =
-          bindingOffset &&
-          horizontalReference != null &&
-          horizontalReference != PictureHorizontalReference.character;
+          bindingOffset && horizontalReference != null;
       final lineRelative = characterAnchored && verticalRelative == 'line';
       final verticalAlignment = switch (vertical) {
         'top' =>

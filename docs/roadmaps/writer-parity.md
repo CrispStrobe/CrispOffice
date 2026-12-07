@@ -677,6 +677,16 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   `test_writer_column_separator_live.py --facing-character-picture-alignment`.
   Changing an aligned character picture to text wrapping retains its
   displayed position, and undo restores its alignment and reference.
+  Character-relative ODT offsets also preserve `from-inside` positioning.
+  On odd pages the offset starts at the character anchor. On even pages
+  the picture's right edge is offset from that anchor. DOCX export resolves
+  the current signed offset relative to the character, so the picture
+  continues to follow text edits. Later DOCX repagination keeps that offset.
+  Dragging or changing to text wrapping resolves the position on the current
+  page, and undo restores the mirrored anchor. Use the same fixture prefix
+  with `test_writer_column_separator_live.py --facing-character-picture-offsets`.
+  LibreOffice 26.8 reads the ODT offset from the same edge on every page.
+  The live comparison covers the odd ODT pages and all DOCX pages.
   Native character-relative wrapping still needs layout support.
   [DOCX character reference](https://www.datypic.com/sc/ooxml/t-wp_ST_RelFromH.html)
   [ODT character reference](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#attribute-style_horizontal-rel)
