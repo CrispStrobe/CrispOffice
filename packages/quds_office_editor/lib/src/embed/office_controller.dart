@@ -7970,28 +7970,25 @@ class WordEditorController extends OfficeController {
           .where((box) => identical(box.visual, visual))
           .firstOrNull;
       if (box != null) {
-        final marginX =
-            moveAlignedX &&
-            adjustment.horizontalReference == PictureHorizontalReference.margin;
         final marginY =
             moveAlignedY &&
             adjustment.verticalReference == PictureVerticalReference.margin;
-        WmlPageMargins? margins;
-        if (marginX || marginY) {
+        var marginTop = 0.0;
+        if (marginY) {
           final host = _inlinePictureHost(picture!);
           final section = host == null
               ? sectionAtCaret
               : document.sections[document.sectionIndexOf(host.paragraph)];
-          margins = section.margins;
+          marginTop = section.margins.top;
         }
         if (moveAlignedX) {
-          x = box.x - (marginX ? margins!.left : 0);
+          x = box.x - (box.pictureHorizontalOffsetOrigin ?? 0);
           adjustment.horizontalAlignment = null;
         }
         if (moveAlignedY) {
           y = adjustment.verticalReference == PictureVerticalReference.line
               ? adjustment.verticalAlignment!.offsetFromLineTop(box.height)
-              : box.y - (marginY ? margins!.top : 0);
+              : box.y - marginTop;
           adjustment.verticalAlignment = null;
         }
       }
@@ -9763,13 +9760,14 @@ class WordEditorController extends OfficeController {
               .where((item) => identical(item.visual, visual))
               .firstOrNull
         : null;
-    final aligned = visual.picture.horizontalAlignment != null;
+    final toPageX =
+        toPagePosition &&
+        visual.picture.horizontalAlignment == null &&
+        previousReference != PictureHorizontalReference.column;
     final offset = box == null
         ? previousOffset
         : (
-            (toPagePosition && !aligned) || detachCharacter
-                ? box.x
-                : previousOffset.$1,
+            toPageX || detachCharacter ? box.x : previousOffset.$1,
             previousVerticalReference == null || detachLine
                 ? box.y
                 : previousOffset.$2,
@@ -9779,7 +9777,7 @@ class WordEditorController extends OfficeController {
         _CallbackCommand(
           executeFn: () {
             visual.picture.wrap = wrap;
-            if (toPagePosition && !aligned) {
+            if (toPageX) {
               visual.picture.horizontalReference = null;
             }
             if (keepPagePosition) {

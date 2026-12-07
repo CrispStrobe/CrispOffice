@@ -297,6 +297,8 @@ final class OdtReaderImages {
         ..verticalAlignmentUsesWrapDistance =
             adjustment.verticalAlignmentUsesWrapDistance
         ..horizontalAlignment = adjustment.horizontalAlignment
+        ..horizontalAlignmentUsesParagraphIndent =
+            adjustment.horizontalAlignmentUsesParagraphIndent
         ..horizontalAlignmentUsesWrapDistance =
             adjustment.horizontalAlignmentUsesWrapDistance
         ..wrapOnlyFirstParagraph = adjustment.wrapOnlyFirstParagraph
@@ -414,12 +416,19 @@ final class OdtReaderImages {
       final horizontalAlignment = PictureHorizontalAlignment.values
           .asNameMap()[horizontal];
       final usesDefaultReference =
-          horizontal == 'from-left' && horizontalRelative == relation;
+          horizontal == 'from-left' &&
+          horizontalRelative == relation &&
+          !(characterAnchored && horizontalRelative == 'paragraph');
       final horizontalReference = usesDefaultReference || inTableCell
           ? null
           : switch (horizontalRelative) {
               'page' => PictureHorizontalReference.page,
               'page-content' => PictureHorizontalReference.margin,
+              'paragraph' => PictureHorizontalReference.column,
+              'paragraph-content'
+                  when horizontalAlignment == PictureHorizontalAlignment.left ||
+                      horizontalAlignment == PictureHorizontalAlignment.right =>
+                PictureHorizontalReference.column,
               'char'
                   when characterAnchored &&
                       wrap == 'run-through' &&
@@ -453,7 +462,8 @@ final class OdtReaderImages {
             };
       if ((characterAnchored &&
               verticalReference != PictureVerticalReference.line &&
-              horizontalReference != PictureHorizontalReference.character) ||
+              horizontalReference != PictureHorizontalReference.character &&
+              horizontalReference != PictureHorizontalReference.column) ||
           (horizontal != 'from-left' && horizontalAlignment == null) ||
           (!usesDefaultReference && horizontalReference == null) ||
           (vertical != 'from-top' && verticalAlignment == null) ||
@@ -518,6 +528,8 @@ final class OdtReaderImages {
                   verticalAlignment != null && !lineRelative,
               horizontalAlignment: horizontalAlignment,
               horizontalAlignmentUsesWrapDistance: horizontalAlignment != null,
+              horizontalAlignmentUsesParagraphIndent:
+                  horizontalRelative == 'paragraph-content',
             )
             ..wrapDistT = distance('top')
             ..wrapDistB = distance('bottom')

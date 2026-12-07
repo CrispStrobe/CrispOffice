@@ -940,6 +940,8 @@ abstract final class WordDrawingIo {
                 : switch (horizontalReference) {
                     'page' => PictureHorizontalReference.page,
                     'margin' => PictureHorizontalReference.margin,
+                    'column' when !pictureInTableCell =>
+                      PictureHorizontalReference.column,
                     'character'
                         when pageRelative &&
                             !pictureInTableCell &&
