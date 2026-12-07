@@ -790,6 +790,13 @@ def verify_vertical_picture_alignment(args, work):
     )
 
 
+def verify_line_picture_anchors(args, work):
+    verify_picture_positions(
+        args, work, ["down", "up", "top", "center", "bottom"],
+        text_words={"First", "Lead", "Owner", "Before", "Following"},
+    )
+
+
 def verify_picture_positions(
     args, work, variants, *, text_words=None, separate_odt_preview=False,
 ):
@@ -834,6 +841,7 @@ def main():
     mode.add_argument("--horizontal-picture-alignment", action="store_true", help="check left, center and right pictures relative to the page and margins")
     mode.add_argument("--vertical-picture-anchors", action="store_true", help="check page- and margin-relative vertical offsets across picture wrap modes")
     mode.add_argument("--vertical-picture-alignment", action="store_true", help="check top, center and bottom pictures relative to the page and margins")
+    mode.add_argument("--line-picture-anchors", action="store_true", help="check offsets and alignment of pictures anchored to a text line")
     mode.add_argument("--cell-picture-flow", action="store_true", help="check the cell containment and First Paragraph options")
     mode.add_argument("--cell-side-wrap", action="store_true", help="check the Square, Tight and Through cells")
     mode.add_argument("--cell-pictures", action="store_true", help="check the pictures anchored inside table cells")
@@ -855,6 +863,9 @@ def main():
             return
         if args.vertical_picture_alignment:
             verify_vertical_picture_alignment(args, work)
+            return
+        if args.line_picture_anchors:
+            verify_line_picture_anchors(args, work)
             return
         if args.cell_picture_flow:
             verify_cell_picture_flow(args, work)

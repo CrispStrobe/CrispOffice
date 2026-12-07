@@ -2254,9 +2254,15 @@ abstract final class OdtDocumentWriter {
     if (bytes != null && bytes.isNotEmpty) {
       final path = layout.addMedia(bytes);
       w.writeStartElement('frame', prefix: 'draw');
+      final lineAnchored =
+          visual.picture.verticalReference == PictureVerticalReference.line;
       w.writeAttribute(
         'text:anchor-type',
-        floatingStyle == null ? 'as-char' : 'paragraph',
+        floatingStyle == null
+            ? 'as-char'
+            : lineAnchored
+            ? 'char'
+            : 'paragraph',
       );
       if (floatingStyle != null) {
         w.writeAttribute('draw:style-name', floatingStyle);
@@ -2264,7 +2270,10 @@ abstract final class OdtDocumentWriter {
           w.writeAttribute('svg:x', '${visual.offsetX.toStringAsFixed(2)}pt');
         }
         if (visual.picture.verticalAlignment == null) {
-          w.writeAttribute('svg:y', '${visual.offsetY.toStringAsFixed(2)}pt');
+          final offsetY = lineAnchored && visual.offsetY != 0
+              ? -visual.offsetY
+              : visual.offsetY;
+          w.writeAttribute('svg:y', '${offsetY.toStringAsFixed(2)}pt');
         }
       }
       w.writeAttribute('draw:name', layout.pictureName(visual.title));
@@ -4103,7 +4112,12 @@ class _OdtLayout {
       PictureWrap.behind || PictureWrap.inFront => 'run-through',
       _ => null,
     };
-    if (wrap == null) return null;
+    final lineAnchored =
+        picture.verticalReference == PictureVerticalReference.line;
+    if (wrap == null ||
+        (lineAnchored && (inTableCell || wrap != 'run-through'))) {
+      return null;
+    }
     final relation = wrap == 'run-through' ? 'page' : 'paragraph';
     final horizontalRelation = switch (picture.horizontalReference) {
       PictureHorizontalReference.page => 'page',
@@ -4113,10 +4127,14 @@ class _OdtLayout {
     final verticalRelation = switch (picture.verticalReference) {
       PictureVerticalReference.page => 'page',
       PictureVerticalReference.margin => 'page-content',
+      PictureVerticalReference.line => 'line',
       null => relation,
     };
     final horizontalPosition = picture.horizontalAlignment?.name ?? 'from-left';
+    // LibreOffice's line-relative ODF coordinates increase upward.
     final verticalPosition = switch (picture.verticalAlignment) {
+      PictureVerticalAlignment.top when lineAnchored => 'bottom',
+      PictureVerticalAlignment.bottom when lineAnchored => 'top',
       PictureVerticalAlignment.center => 'middle',
       final alignment => alignment?.name ?? 'from-top',
     };

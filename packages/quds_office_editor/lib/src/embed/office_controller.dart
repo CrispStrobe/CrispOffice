@@ -7882,8 +7882,6 @@ class WordEditorController extends OfficeController {
             );
           }
           offset += inline.text.length;
-        } else if (inline is WmlBreak) {
-          offset++;
         }
       }
     }
@@ -7991,7 +7989,9 @@ class WordEditorController extends OfficeController {
           adjustment.horizontalAlignment = null;
         }
         if (moveAlignedY) {
-          y = box.y - (marginY ? margins!.top : 0);
+          y = adjustment.verticalReference == PictureVerticalReference.line
+              ? adjustment.verticalAlignment!.offsetFromLineTop(box.height)
+              : box.y - (marginY ? margins!.top : 0);
           adjustment.verticalAlignment = null;
         }
       }
@@ -9732,6 +9732,7 @@ class WordEditorController extends OfficeController {
     final previousOutline = visual.picture.wrapOutline;
     final previousReference = visual.picture.horizontalReference;
     final previousVerticalReference = visual.picture.verticalReference;
+    final previousVerticalAlignment = visual.picture.verticalAlignment;
     final previousOffset = (visual.offsetX, visual.offsetY);
     final usedPagePosition =
         previous == PictureWrap.behind || previous == PictureWrap.inFront;
@@ -9744,7 +9745,10 @@ class WordEditorController extends OfficeController {
         wrap != PictureWrap.inline &&
         sharedAnchor &&
         inBodyParagraph;
-    final box = toPagePosition
+    final detachLine =
+        previousVerticalReference == PictureVerticalReference.line &&
+        !usesPagePosition;
+    final box = toPagePosition || (detachLine && wrap != PictureWrap.inline)
         ? documentLaidOut.pages
               .expand((page) => page.frames)
               .where((item) => identical(item.visual, visual))
@@ -9754,8 +9758,10 @@ class WordEditorController extends OfficeController {
     final offset = box == null
         ? previousOffset
         : (
-            aligned ? previousOffset.$1 : box.x,
-            previousVerticalReference == null ? box.y : previousOffset.$2,
+            toPagePosition && !aligned ? box.x : previousOffset.$1,
+            previousVerticalReference == null || detachLine
+                ? box.y
+                : previousOffset.$2,
           );
     _coalescingNotifications(() {
       commands.commit(
@@ -9771,6 +9777,12 @@ class WordEditorController extends OfficeController {
               visual.picture.verticalReference ??=
                   PictureVerticalReference.page;
             }
+            if (detachLine) {
+              visual.picture.verticalReference = wrap == PictureWrap.inline
+                  ? null
+                  : PictureVerticalReference.page;
+              visual.picture.verticalAlignment = null;
+            }
             visual.picture.wrapOutline = outline ?? previousOutline;
             visual.offsetX = offset.$1;
             visual.offsetY = offset.$2;
@@ -9781,6 +9793,7 @@ class WordEditorController extends OfficeController {
             visual.picture.wrap = previous;
             visual.picture.horizontalReference = previousReference;
             visual.picture.verticalReference = previousVerticalReference;
+            visual.picture.verticalAlignment = previousVerticalAlignment;
             visual.picture.wrapOutline = previousOutline;
             visual.offsetX = previousOffset.$1;
             visual.offsetY = previousOffset.$2;
