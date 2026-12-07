@@ -752,6 +752,15 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   resaves the files to check the angles and dimensions. LibreOffice
   preserves the editable rotation but clips the two rotated examples in
   its PDF rendering.
+  ODT retains editable horizontal and vertical picture flips for inline
+  and floating frames, including pictures with rotation. The source raster
+  also survives ODT and DOCX round trips. Generate the four cases with
+  `CRISP_WRITER_ODT_FLIP_FIXTURE` in `test/odt_reader_images_test.dart`.
+  Run `test_writer_column_separator_live.py --odt-picture-flips` against
+  the prefix to compare the four color quadrants of the horizontal inline
+  fixture in CrispOffice and LibreOffice. In the live comparison LibreOffice
+  dropped the vertical flip in the floating fixture and rendered both rotated
+  fixtures differently. Page-dependent mirroring remains open.
   Generate `CRISP_WRITER_REBREAK_PRIOR_FIXTURE` and use
   `test_writer_column_separator_live.py --rebreak-prior-lines`.
   Generate `CRISP_WRITER_VARIABLE_WRAP_HEIGHT_FIXTURE` and use
