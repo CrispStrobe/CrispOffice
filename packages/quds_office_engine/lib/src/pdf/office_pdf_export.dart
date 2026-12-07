@@ -2494,6 +2494,18 @@ abstract final class OfficePdfExport {
         options.paperOverride == null &&
         options.scalePercentOverride == null;
     final nativeScaledArialRows = scaledArial10Grid && fixedPrintPercent == 70;
+    final fractionalPortraitArialCache =
+        useGridOrigin &&
+        !fit &&
+        normalFontFamily == 'arial' &&
+        normalFont?.sizePoints == 10 &&
+        (gridDefault - 13.2).abs() < 1e-8 &&
+        setup.paperSize == 9 &&
+        setup.orientation == SmlPageOrientation.portrait &&
+        !sheet.importedDefaultRowHeightIsCustom &&
+        options.marginOverride == null &&
+        options.paperOverride == null &&
+        options.scalePercentOverride == null;
     final scaledMixedArialCalibriGrid =
         nativeScaledArialRows &&
         (gridDefault - 14.4).abs() < 1e-8 &&
@@ -2928,6 +2940,61 @@ abstract final class OfficePdfExport {
           largestPopulatedFont = math.max(largestPopulatedFont, cell.fontSize);
         } else if (cell.fontSize > (largestBlank?.fontSize ?? 0)) {
           largestBlank = cell;
+        }
+      }
+      if (fractionalPortraitArialCache &&
+          sourceRow?.nativeBaselineDescentPx != null &&
+          !hasThickBorder) {
+        if (nativeScaledArialRows &&
+            (stored - 12.45).abs() < 1e-8 &&
+            largestPopulatedFont == 0 &&
+            (largestBlank?.fontSize ?? 0) <= 10) {
+          // A blank line in this fractional cache still occupies a full
+          // Arial printer line before scaling.
+          return nativeLineAdvance(10).toDouble();
+        }
+        if (fixedPrintPercent == 100 &&
+            cells.values.every(
+              (cell) =>
+                  book.styles?.familyAt(cell.styleIndex)?.toLowerCase() ==
+                  'arial',
+            )) {
+          final content = cells.values.where((cell) => cell.hasContent);
+          if (stored == 21 &&
+              largestPopulatedFont == 16 &&
+              content.every(
+                (cell) =>
+                    !wraps(cell, cell.asString) &&
+                    !cell.asString.contains('\n') &&
+                    cell.richString == null,
+              )) {
+            return nativeLineAdvance(16).toDouble();
+          }
+          if ((stored - 2 * gridDefault).abs() < 1e-8 &&
+              largestPopulatedFont == 10 &&
+              content.any((cell) => wraps(cell, cell.asString)) &&
+              content.every(
+                (cell) =>
+                    cell.fontSize == 10 &&
+                    book.styles?.verticalAlignAt(cell.styleIndex) ==
+                        SmlVAlign.center &&
+                    cell.richString == null,
+              )) {
+            return (2 * nativeLineAdvance(10) + 2).toDouble();
+          }
+          if ((stored - 13.8).abs() < 1e-8 &&
+              largestPopulatedFont <= 10 &&
+              largestBlank?.fontSize == 11 &&
+              content.every(
+                (cell) =>
+                    !wraps(cell, cell.asString) &&
+                    !cell.asString.contains('\n') &&
+                    cell.richString == null,
+              )) {
+            // The blank style sets the line pitch without adding padding
+            // above this single-line worksheet cache.
+            return nativeLineAdvance(11).toDouble();
+          }
         }
       }
       if (aptosNarrow12Grid &&
@@ -9806,7 +9873,8 @@ abstract final class OfficePdfExport {
               // On reduced print grids the preview starts on a whole point.
               // Its extent uses half points, including trailing clearance.
               final snapPreview = nativeAnchor && scale < 1;
-              final raster = OfficeEmfBitmap.decode(preview.readBytes());
+              final raster = OfficeEmfBitmap.decodePreview(preview.readBytes());
+              final halfPoint = scale / 2;
               // A square preview in a square frame fills the printer
               // allocation, including the final point on each axis.
               final useFullFrame =
@@ -9817,7 +9885,6 @@ abstract final class OfficePdfExport {
               final previewY = snapPreview && !useFullFrame
                   ? (y / scale).round() * scale
                   : y;
-              final halfPoint = scale / 2;
               double previewExtent(double frameExtent) {
                 if (useFullFrame) return frameExtent;
                 final extent = frameExtent - topInset;
@@ -9828,7 +9895,38 @@ abstract final class OfficePdfExport {
 
               final previewWidth = previewExtent(width);
               final previewHeight = previewExtent(height);
-              if (previewWidth > 0 && previewHeight > 0 && raster != null) {
+              if (snapPreview &&
+                  raster != null &&
+                  raster.width != raster.height &&
+                  raster.background == 0xffffff &&
+                  raster.dib.width > 1 &&
+                  raster.dib.height > 1 &&
+                  (width - height * raster.width / raster.height).abs() <
+                      halfPoint - 1e-8) {
+                // The native printer projects the opaque canvas to whole
+                // points and samples its DIB independently of the background.
+                final dx = (width / scale).round() * scale / raster.width;
+                final dy = (height / scale).round() * scale / raster.height;
+                sink.canvas.fillRect(x, y, width, height, 'FFFFFF');
+                final imageName = sink.nextImageName();
+                sink.images.add(
+                  PdfEmbeddedImage(
+                    name: imageName,
+                    width: raster.dib.width - 1,
+                    height: raster.dib.height - 1,
+                    bytes: raster.samplePrintDib(),
+                  ),
+                );
+                sink.canvas.drawImage(
+                  imageName,
+                  x + raster.dib.x * dx,
+                  previewY + raster.dib.y * dy,
+                  raster.dib.width * dx,
+                  raster.dib.height * dy,
+                );
+              } else if (previewWidth > 0 &&
+                  previewHeight > 0 &&
+                  raster != null) {
                 final imageName = sink.nextImageName();
                 sink.images.add(
                   PdfEmbeddedImage(

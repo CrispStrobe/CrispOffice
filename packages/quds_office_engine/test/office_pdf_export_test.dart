@@ -5556,6 +5556,61 @@ void main() {
     expect(runs[2].y - runs[1].y, closeTo(13 * .7, .01));
   });
 
+  test('fractional Arial row caches retain the native printer line pitch', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="10"/><name val="Arial"/></font>
+    <font><sz val="11"/><name val="Arial"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf xfId="0" fontId="0"/>
+    <xf xfId="0" fontId="1" applyFont="1"/>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+
+    double markerDistance({required bool scaled}) {
+      final sheet = SmlWorksheet(name: 'Rows', sheetId: 1)
+        ..pageSetup = SmlPageSetup(paperSize: 9, scale: scaled ? 70 : 100)
+        ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(13.2)
+        ..printArea = SmlRange.parse('A1:B3');
+      sheet.cellA1('A1')
+        ..value = 'First'
+        ..fontSize = 10;
+      sheet.cellA1('A3')
+        ..value = 'Last'
+        ..fontSize = 10;
+      if (!scaled) {
+        sheet.cellA1('A2')
+          ..value = 1
+          ..fontSize = 10;
+        sheet.cellA1('B2')
+          ..styleIndex = 1
+          ..fontSize = 11;
+      }
+      sheet.importRowHeight(
+        1,
+        SmlWorksheet.rowHeightFromExcel(scaled ? 12.45 : 13.8),
+        automatic: true,
+      );
+      sheet.row(1).nativeBaselineDescentPx = .25;
+      final book = SheetDeserializer().readBytes(
+        SheetSerializer().writeBytes(
+          SmlWorkbook(sheets: [sheet], styles: styles),
+        ),
+      );
+      final runs = PdfFile.open(
+        OfficePrint.workbook(book, font: font),
+      ).displayList(0).runs;
+      return runs.last.y - runs.first.y;
+    }
+
+    expect(markerDistance(scaled: false), closeTo(27, .01));
+    expect(markerDistance(scaled: true), closeTo(26 * .7, .01));
+  });
+
   test('scaled Arial and Calibri grids print default rows at 15 points', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">
