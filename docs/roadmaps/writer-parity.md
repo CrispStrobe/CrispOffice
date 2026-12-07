@@ -603,15 +603,20 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   LibreOffice matches both ODT cases and the DOCX binding-side offset, but
   treats DOCX `outsideMargin` offsets as content offsets.
   ODT paragraph start and end margins now position body pictures in the
-  strips between the column edges and
-  paragraph text. The reference follows unequal columns and mirrors when
-  the alignment mirrors. Moving a picture keeps the physical paragraph
-  margin on that page, and undo restores the mirrored reference.
-  DOCX export resolves the displayed position to a fixed column offset.
-  The editor uses its current layout for that conversion, including on
-  background saves. Generate `CRISP_WRITER_PARAGRAPH_MARGIN_PICTURE_FIXTURE`
-  with `test/word_inline_picture_test.dart` and run
-  `test_writer_column_separator_live.py --paragraph-margin-picture-position`.
+  strips between the column edges and paragraph text. The reference follows
+  unequal columns and mirrors when the position mirrors. DOCX export resolves
+  these anchors to a fixed column offset.
+  ODT also preserves fixed offsets measured from the inside edge of the
+  page, its text area, a column, the indented text area, or a paragraph margin.
+  Even pages measure the offset from the right edge. A horizontal drag
+  converts the picture to a left-edge offset from the displayed area, and
+  undo restores the mirrored anchor. DOCX export fixes the position using the
+  current layout, including on background saves. Later repagination in DOCX
+  can change which page the anchor lands on without mirroring that offset.
+  Generate `CRISP_WRITER_PARAGRAPH_MARGIN_PICTURE_FIXTURE` with
+  `test/word_inline_picture_test.dart`. Run
+  `test_writer_column_separator_live.py --paragraph-margin-picture-position`
+  or `--facing-picture-offsets` for the mirrored offsets.
   [DOCX horizontal references](https://www.datypic.com/sc/ooxml/t-wp_ST_RelFromH.html)
   [ODT horizontal references](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#a_20_299_style_horizontal-rel)
   [DOCX horizontal alignment](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.wordprocessing.horizontalalignment)
