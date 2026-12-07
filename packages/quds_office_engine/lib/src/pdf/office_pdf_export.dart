@@ -1824,6 +1824,15 @@ abstract final class OfficePdfExport {
         setup.orientation == SmlPageOrientation.portrait &&
         (gridDefault - 12.8).abs() < 1e-8 &&
         !sheet.importedDefaultRowHeightIsCustom;
+    final widthFittedArial13PointCache =
+        nativeFittedArialRows &&
+        setup.orientation == SmlPageOrientation.portrait &&
+        (gridDefault - 13.2).abs() < 1e-8 &&
+        fitWidth == 1 &&
+        setup.fitToHeight == 0 &&
+        !sheet.importedDefaultRowHeightIsCustom &&
+        options.landscapeOverride == null &&
+        options.scalePercentOverride == null;
     final singlePageArialLandscapeFit =
         nativeFittedArialRows &&
         setup.orientation == SmlPageOrientation.landscape &&
@@ -4547,6 +4556,70 @@ abstract final class OfficePdfExport {
           return wrappedLabel == true ? 16 : 15;
         }
       }
+      if (widthFittedArial13PointCache &&
+          explicitHeight &&
+          automaticHeight &&
+          sheet.rows[row]?.nativeBaselineDescentPx != null) {
+        // Reuse the cached line count and project each line to the printer
+        // pitch. Measuring a padded box per line makes the fitted sheet taller.
+        final arial9Lines = (points / 11.4).round();
+        if (arial9Lines > 0 && (points - arial9Lines * 11.4).abs() < 1e-8) {
+          return math.min(
+            409.5,
+            (arial9Lines * (nativeLineAdvance(9) + 1)).toDouble(),
+          );
+        }
+        final arial10Lines = (points / gridDefault).round();
+        if (arial10Lines > 0 &&
+            (points - arial10Lines * gridDefault).abs() < 1e-8) {
+          final cells = sheet.rows[row]!.cells.values;
+          final allSingleLines =
+              arial10Lines == 2 &&
+              cells.every((cell) {
+                final col = cell.ref.col;
+                if (!cell.hasContent ||
+                    col < minCol ||
+                    col > maxCol ||
+                    sheet.isColumnHidden(col) ||
+                    !wraps(cell, cell.asString)) {
+                  return true;
+                }
+                final shown = _sheetDisplay(book, sheet, cell);
+                final merge = sheet.mergeAtRef(cell.ref);
+                final end = math.min(maxCol, merge?.c1 ?? col);
+                var width = 0.0;
+                for (var c = col; c <= end; c++) {
+                  width += colPts[c - minCol];
+                }
+                if (shown.text.contains('\n') || shown.text.contains('\r')) {
+                  return false;
+                }
+                final rich = richLabelRuns(cell, shown.text, 1, shown.color);
+                if (rich.isEmpty && cell.richString != null) return false;
+                final measured = rich.isEmpty
+                    ? worksheetRunWidth(
+                        plainLabelRun(
+                          cell,
+                          shown.text,
+                          cell.fontSize,
+                          shown.color,
+                        ),
+                        1,
+                      )
+                    : rich.fold<double>(
+                        0,
+                        (sum, run) => sum + worksheetRunWidth(run, 1),
+                      );
+                return measured <= width - 5 - indentation(cell);
+              });
+          return math.min(
+            409.5,
+            ((allSingleLines ? 1 : arial10Lines) * (nativeLineAdvance(10) + 1))
+                .toDouble(),
+          );
+        }
+        return points.ceilToDouble();
+      }
       if ((widthFittedArialGrid || scaledArialProseGrid) &&
           explicitHeight &&
           pixels > 0) {
@@ -5041,7 +5114,7 @@ abstract final class OfficePdfExport {
     final double fittedPageWidth = switch (true) {
       _ when singlePageArialLandscapeFit =>
         pageW.roundToDouble() - left.floor() - right.floor() - gutter,
-      _ when widthFittedArialGrid =>
+      _ when widthFittedArialGrid || widthFittedArial13PointCache =>
         pageW.floorToDouble() - left.floor() - right.floor() - gutter,
       _ => usableW,
     };
@@ -5090,7 +5163,10 @@ abstract final class OfficePdfExport {
             : usableW;
         final width = switch (options.fitOverride) {
           true => usableW - 0.01,
-          null when singlePageArialLandscapeFit || widthFittedArialGrid =>
+          null
+              when singlePageArialLandscapeFit ||
+                  widthFittedArialGrid ||
+                  widthFittedArial13PointCache =>
             fittedPageWidth,
           null when fittedArialPortraitGrid => usableW,
           null when authoredFit && fitHeight > 0 => math.max(
@@ -5112,6 +5188,7 @@ abstract final class OfficePdfExport {
           (fitHeight > 0 ||
               arial12Grid ||
               widthFittedArialGrid ||
+              widthFittedArial13PointCache ||
               snapWidthFitOrigin ||
               inheritedArialLandscapeGrid ||
               fitInferredOversizedColumns)) {
@@ -6095,6 +6172,8 @@ abstract final class OfficePdfExport {
           } else if (fittedHelveticaGrid) {
             // Snap the fitted origin inside the margin in unscaled points.
             printLeft = ((left / scale + 1e-9).floor() + 1) * scale;
+          } else if (widthFittedArial13PointCache) {
+            printLeft = ((left.floor() / scale + 1e-9).floor() + 1) * scale;
           } else if (widthFittedArialGrid) {
             printLeft = (left.floor() / scale + 1e-9).floor() * scale;
           } else if (snapScaledArialOrigin ||
@@ -6147,7 +6226,8 @@ abstract final class OfficePdfExport {
             scaledRowTop * scale,
           null when fittedCalibriLandscape => (top / scale).ceil() * scale,
           null
-              when (widthFittedArialGrid && !setup.centerVertically) ||
+              when ((widthFittedArialGrid || widthFittedArial13PointCache) &&
+                      !setup.centerVertically) ||
                   scaledLegacyArialRows ||
                   scaledCompactCalibriRows =>
             (top.floor() / scale - 1e-9).ceil() * scale,

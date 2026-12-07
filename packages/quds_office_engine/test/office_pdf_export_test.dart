@@ -12449,6 +12449,67 @@ void main() {
     expect(firstLine.last.x - firstLine.first.x, closeTo(expectedWidth, .001));
   });
 
+  test('width-fitted Arial rows project cached line heights', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="10"/><name val="Arial"/></font>
+    <font><sz val="9"/><name val="Arial"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf xfId="0" fontId="0" applyAlignment="1">
+      <alignment vertical="top" wrapText="1"/>
+    </xf>
+    <xf xfId="0" fontId="1" applyFont="1" applyAlignment="1">
+      <alignment vertical="top" wrapText="1"/>
+    </xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Wrap', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9, fitToPage: true, fitToHeight: 0)
+      ..printArea = SmlRange.parse('A1:B5')
+      ..setColumnWidth(0, 100)
+      ..setColumnWidth(1, 150)
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(13.2);
+    for (final (row, label, cachedHeight, styleIndex) in [
+      (0, 'Simple', 26.4, 0),
+      (1, 'First\nSecond', 26.4, 0),
+      (2, 'First\nSecond', 22.8, 1),
+      (3, 'First\nSecond\nThird', 34.2, 1),
+      (4, 'Last', 13.8, 0),
+    ]) {
+      sheet.row(row).nativeBaselineDescentPx = .25;
+      sheet.importRowHeight(
+        row,
+        SmlWorksheet.rowHeightFromExcel(cachedHeight),
+        automatic: true,
+      );
+      sheet.cell(SmlCellRef(0, row))
+        ..styleIndex = styleIndex
+        ..fontSize = styleIndex == 1 ? 9 : 10
+        ..value = label;
+      sheet.cell(SmlCellRef(1, row))
+        ..fontSize = 10
+        ..value = 'X';
+    }
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+        font: font,
+      ),
+    );
+    final baselines = [
+      for (final op in pdf.displayList(0).ops.whereType<PdfDrawText>())
+        if (op.text == 'X') op.y,
+    ];
+    expect(baselines, hasLength(5));
+    for (final (row, expected) in const [14, 28, 26, 39].indexed) {
+      expect(baselines[row + 1] - baselines[row], closeTo(expected, .001));
+    }
+  });
+
   final consolasPrintStyles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">
   <fonts count="2">
