@@ -884,6 +884,20 @@ def verify_facing_character_picture_alignment(args, work):
     )
 
 
+def verify_facing_character_picture_offsets(args, work):
+    variants = [f"character-{sign}-offset" for sign in ("positive", "negative")]
+    words = {"Owner", "Next", "Tail"}
+    # LibreOffice interprets character-relative ODT offsets from the same
+    # edge on even pages. Its DOCX importer places the resolved offsets.
+    verify_picture_positions(
+        args, work, variants, text_words=words, pages=3,
+        formats=("odt",), picture_pages=(1, 3),
+    )
+    verify_picture_positions(
+        args, work, variants, text_words=words, pages=3, formats=("docx",),
+    )
+
+
 def verify_column_picture_alignment(args, work):
     words = {"First", "Owner", "Following"}
     verify_picture_positions(
@@ -902,7 +916,7 @@ def verify_column_picture_alignment(args, work):
 
 def verify_picture_positions(
     args, work, variants, *, text_words=None, separate_odt_preview=False, pages=1,
-    docx_text_exceptions=(), formats=("odt", "docx"),
+    docx_text_exceptions=(), formats=("odt", "docx"), picture_pages=None,
 ):
     for suffix in formats:
         folder = work / suffix
@@ -923,13 +937,16 @@ def verify_picture_positions(
                     crisp, native, [text_words] * pages,
                     args.pdftotext, tolerance=0.2,
                 )
-            for page in range(1, pages + 1):
+            for page in picture_pages or range(1, pages + 1):
                 crisp_ink, = picture_ink_regions(crisp, args.pdftoppm, page)
                 native_ink, = picture_ink_regions(native, args.pdftoppm, page)
                 assert all(abs(a - b) <= 2 for a, b in zip(crisp_ink, native_ink)), (
                     source.name, page, crisp_ink, native_ink,
                 )
-            print(f"Matched picture geometry for {source.name}.", flush=True)
+            checked = "" if picture_pages is None else (
+                f" on pages {', '.join(map(str, picture_pages))}"
+            )
+            print(f"Matched picture geometry for {source.name}{checked}.", flush=True)
 
 
 def main():
@@ -957,6 +974,7 @@ def main():
     mode.add_argument("--paragraph-margin-picture-position", action="store_true", help="check paragraph margins in unequal columns")
     mode.add_argument("--character-picture-offsets", action="store_true", help="check positive and negative character-relative picture offsets")
     mode.add_argument("--character-picture-alignment", action="store_true", help="check left, center, and right alignment to a character anchor")
+    mode.add_argument("--facing-character-picture-offsets", action="store_true", help="check signed facing-page offsets relative to the anchor character")
     mode.add_argument("--facing-character-picture-alignment", action="store_true", help="check inside and outside ODT alignment to a character across facing pages")
     mode.add_argument("--column-picture-alignment", action="store_true", help="check alignment and offsets inside unequal columns")
     mode.add_argument("--cell-picture-flow", action="store_true", help="check the cell containment and First Paragraph options")
@@ -1007,6 +1025,9 @@ def main():
             return
         if args.character_picture_alignment:
             verify_character_picture_alignment(args, work)
+            return
+        if args.facing_character_picture_offsets:
+            verify_facing_character_picture_offsets(args, work)
             return
         if args.facing_character_picture_alignment:
             verify_facing_character_picture_alignment(args, work)

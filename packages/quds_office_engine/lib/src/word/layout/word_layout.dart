@@ -7347,6 +7347,12 @@ class WordLayoutEngine {
       width,
       flow.pageIndex,
     );
+    final docxOrigin =
+        characterX ??
+        (paragraphMargin ||
+                horizontalReference == PictureHorizontalReference.column
+            ? flow.originX
+            : normalX);
     return _visualBox(
       picture,
       x,
@@ -7356,11 +7362,7 @@ class WordLayoutEngine {
       paragraphAnchor: true,
       horizontalOffsetOrigin: horizontalOrigin,
       docxHorizontalOffset: picture.picture.needsDocxHorizontalOffset
-          ? x -
-                (paragraphMargin ||
-                        horizontalReference == PictureHorizontalReference.column
-                    ? flow.originX
-                    : normalX)
+          ? x - docxOrigin
           : null,
     );
   }

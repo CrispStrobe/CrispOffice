@@ -482,12 +482,14 @@ void main() {
     expect(x(), 383);
   });
 
-  for (final alignment in [
-    null,
-    PictureHorizontalAlignment.center,
-    PictureHorizontalAlignment.outside,
+  for (final (alignment, mirroredOffset) in [
+    (null, false),
+    (PictureHorizontalAlignment.center, false),
+    (PictureHorizontalAlignment.outside, false),
+    (null, true),
   ]) {
-    test('rewrapping a character picture preserves position ($alignment)', () {
+    final label = mirroredOffset ? 'mirrored offset' : '$alignment';
+    test('rewrapping a character picture preserves position ($label)', () {
       final visual = OfficeVisual(
         kind: OfficeVisualKind.picture,
         width: 40,
@@ -498,11 +500,13 @@ void main() {
           wrap: PictureWrap.inFront,
           horizontalReference: PictureHorizontalReference.character,
           horizontalAlignment: alignment,
+          horizontalOffsetFromInside: mirroredOffset,
           verticalReference: PictureVerticalReference.line,
         ),
       );
       final picture = WmlVisual(visual: visual);
       final paragraph = WmlParagraph(
+        properties: WmlParagraphProps(pageBreakBefore: mirroredOffset),
         inlines: [
           WmlRun(text: 'Before the anchor '),
           WmlRun(text: '', inlineVisual: picture),
@@ -512,14 +516,20 @@ void main() {
       final controller = WordEditorController(
         document: WmlDocument(
           sections: [
-            WmlSection(blocks: [paragraph]),
+            WmlSection(
+              blocks: [
+                if (mirroredOffset)
+                  WmlParagraph(inlines: [WmlRun(text: 'First page')]),
+                paragraph,
+              ],
+            ),
           ],
         ),
       );
       addTearDown(controller.dispose);
 
       (double, double) position() {
-        final box = controller.documentLaidOut.pages.single.frames.single;
+        final box = controller.documentLaidOut.pages.last.frames.single;
         return (box.x, box.y);
       }
 
@@ -528,7 +538,7 @@ void main() {
       final anchorX = controller
           .documentLaidOut
           .pages
-          .single
+          .last
           .frames
           .single
           .pictureHorizontalOffsetOrigin!;
@@ -536,6 +546,7 @@ void main() {
       expect(position(), (start.$1 - 8, start.$2));
       expect(visual.offsetX, closeTo(start.$1 - 8 - anchorX, 0.001));
       expect(visual.picture.horizontalAlignment, isNull);
+      expect(visual.picture.horizontalOffsetFromInside, isFalse);
       expect(
         visual.picture.horizontalReference,
         PictureHorizontalReference.character,
@@ -543,12 +554,14 @@ void main() {
       controller.undo();
       expect(position(), start);
       expect(visual.picture.horizontalAlignment, alignment);
+      expect(visual.picture.horizontalOffsetFromInside, mirroredOffset);
 
       controller.setSelectedPictureWrap(PictureWrap.behind);
       expect(position(), start);
       controller.setSelectedPictureWrap(PictureWrap.square);
       expect(position(), start);
       expect(visual.picture.horizontalAlignment, isNull);
+      expect(visual.picture.horizontalOffsetFromInside, isFalse);
       expect(
         visual.picture.horizontalReference,
         PictureHorizontalReference.page,
@@ -557,6 +570,7 @@ void main() {
       controller.undo();
       expect(position(), start);
       expect(visual.picture.horizontalAlignment, alignment);
+      expect(visual.picture.horizontalOffsetFromInside, mirroredOffset);
       expect(
         visual.picture.horizontalReference,
         PictureHorizontalReference.character,
@@ -566,9 +580,11 @@ void main() {
       controller.setSelectedPictureWrap(PictureWrap.inline);
       expect(visual.picture.horizontalReference, isNull);
       expect(visual.picture.horizontalAlignment, isNull);
+      expect(visual.picture.horizontalOffsetFromInside, isFalse);
       controller.undo();
       expect(position(), start);
       expect(visual.picture.horizontalAlignment, alignment);
+      expect(visual.picture.horizontalOffsetFromInside, mirroredOffset);
       expect(
         visual.picture.horizontalReference,
         PictureHorizontalReference.character,
