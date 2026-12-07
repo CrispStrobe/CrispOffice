@@ -1810,6 +1810,13 @@ abstract final class OfficePdfExport {
 
     final aptosNarrow12Grid =
         normalFontFamily == 'aptos narrow' && normalFont?.sizePoints == 12;
+    final compactAptosCalibriRows =
+        useGridOrigin &&
+        aptosNarrow12Grid &&
+        storedGridDefault == 12.75 &&
+        !fit &&
+        fixedPrintPercent == 100 &&
+        !sheet.importedDefaultRowHeightIsCustom;
     final projectsAptosNarrowCache =
         authoredRows &&
         aptosNarrow12Grid &&
@@ -4885,6 +4892,25 @@ abstract final class OfficePdfExport {
       // fractional screen pixel, then rounds its 0.7-point print advance
       // to a whole point, with half points rounding down.
       final automaticHeight = sheet.hasImportedAutomaticRowHeight(row);
+      final sourceRow = sheet.rows[row];
+      if (compactAptosCalibriRows &&
+          automaticHeight &&
+          sourceRow != null &&
+          sourceRow.nativeBaselineDescentPx != null &&
+          sourceRow.nativeLayout?.thickTop != true &&
+          sourceRow.nativeLayout?.thickBottom != true &&
+          sourceRow.cells.values.any((cell) => cell.hasContent) &&
+          sourceRow.cells.values.every(
+            (cell) =>
+                !cell.hasContent ||
+                (cell.fontSize == 10 &&
+                    book.styles?.familyAt(cell.styleIndex)?.toLowerCase() ==
+                        'calibri'),
+          )) {
+        // This compact Aptos grid stores automatic Calibri row heights in
+        // screen points. Use the printer pitch without changing the saved grid.
+        return projectScreenRowHeight(_sheetPxToPt(pixels));
+      }
       if (scaledCalibriTableGrid) {
         final height = scaledCalibriTableHeight(
           row,

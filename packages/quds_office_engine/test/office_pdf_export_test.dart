@@ -8969,6 +8969,51 @@ void main() {
     expect(printedPages(), 4);
   });
 
+  test('compact Aptos grid projects cached Calibri print rows', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="12"/><name val="Aptos Narrow"/></font>
+    <font><sz val="10"/><name val="Calibri"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2"><xf fontId="0" xfId="0"/><xf fontId="1" xfId="0"/></cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Rows', sheetId: 1)
+      ..pageSetup = SmlPageSetup()
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(12.75);
+
+    const heights = [16.0, 16.0, 30.0, 30.0];
+    const labels = ['Alpha', 'Bravo', 'Charlie', 'Delta'];
+    for (final (row, label) in labels.indexed) {
+      sheet.row(row).nativeBaselineDescentPx = .2;
+      sheet.importRowHeight(
+        row,
+        SmlWorksheet.rowHeightFromExcel(heights[row]),
+        automatic: row < 3,
+      );
+      sheet.cellA1('A${row + 1}')
+        ..styleIndex = 1
+        ..fontSize = 10
+        ..value = label;
+    }
+
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+        font: font,
+      ),
+    );
+    final glyphs = pdf.displayList(0).ops.whereType<PdfDrawText>();
+    double baseline(String label) =>
+        glyphs.firstWhere((mark) => mark.text.startsWith(label[0])).y;
+
+    expect(baseline('Bravo') - baseline('Alpha'), closeTo(15, .001));
+    expect(baseline('Charlie') - baseline('Bravo'), closeTo(28, .001));
+    expect(baseline('Delta') - baseline('Charlie'), closeTo(30, .001));
+  });
+
   group('unscaled Calibri worksheet note heights', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">
