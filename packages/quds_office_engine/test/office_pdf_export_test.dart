@@ -8784,6 +8784,33 @@ void main() {
     expect(pdf.displayList(3).runs, isEmpty);
   });
 
+  test('an empty text-search area does not reserve a print page', () {
+    final sheet = SmlWorksheet(name: 'Bands', sheetId: 1)
+      ..pageSetup = SmlPageSetup()
+      ..setColumnWidth(0, 400)
+      ..setColumnWidth(1, 400);
+    sheet.cellA1('A1').value = 'Text';
+    sheet.cellA1('B1').value = 'Right';
+    sheet.cellA1('A80').value = 'Lower left';
+    final rule = SmlConditionalRule(
+      range: SmlRange.parse('A1:A1'),
+      additionalRanges: [SmlRange.parse('B80:B81')],
+      kind: SmlConditionalKind.contains,
+      formula: 'Text',
+      formula2: 'NOT(ISERROR(SEARCH("Text",A1)))',
+      importedTextCriterion: 'Text',
+    );
+    sheet.conditionalFormats.add(rule);
+
+    int printedPages() => PdfFile.open(
+      OfficePrint.workbook(SmlWorkbook(sheets: [sheet]), font: font),
+    ).pageCount;
+
+    expect(printedPages(), 3);
+    rule.formula2 = r'NOT(ISERROR(SEARCH("Text",$A$1)))';
+    expect(printedPages(), 4);
+  });
+
   group('unscaled Calibri worksheet note heights', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">

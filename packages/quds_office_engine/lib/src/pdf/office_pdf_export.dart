@@ -15,6 +15,7 @@ import '../opc/opc_archive.dart';
 import '../opc/relationships.dart';
 import '../opc/repair/office_repair.dart';
 import '../sheet/formula/formula_eval.dart';
+import '../sheet/model/sml_analysis.dart' show SmlConditionalKind;
 import '../sheet/model/sml_conditional_format.dart';
 import '../sheet/model/sml_workbook.dart';
 import '../sheet/serial/sheet_print_controls.dart';
@@ -6421,11 +6422,31 @@ abstract final class OfficePdfExport {
         }
       }
       for (final rule in sheet.paintedConditionalFormats) {
+        // A literal search of the target cell cannot paint an empty area.
+        // Predicates that can inspect other cells still reserve their range.
+        final needle = rule.formula.replaceAll('"', '""');
+        final ownCellSearch =
+            rule.kind == SmlConditionalKind.contains &&
+            rule.importedTextCriterion == rule.formula &&
+            needle.isNotEmpty &&
+            !needle.contains(RegExp(r'[~*?]')) &&
+            rule.formula2 ==
+                'NOT(ISERROR(SEARCH("$needle",${rule.formulaAnchor.a1})))';
         for (final range in rule.ranges) {
           if (range.maxCol >= minCol &&
               range.minCol <= maxCol &&
               range.maxRow >= minRow &&
-              range.minRow <= maxRow) {
+              range.minRow <= maxRow &&
+              (!ownCellSearch ||
+                  sheet.rows.entries.any(
+                    (entry) =>
+                        entry.key >= range.minRow &&
+                        entry.key <= range.maxRow &&
+                        entry.value.cells.values.any(
+                          (cell) =>
+                              cell.hasContent && range.containsRef(cell.ref),
+                        ),
+                  ))) {
             mark(
               math.min(range.maxCol, maxCol),
               math.min(range.maxRow, maxRow),
