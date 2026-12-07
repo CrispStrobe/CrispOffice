@@ -1485,6 +1485,64 @@ void main() {
     expect(third.y - second.y, closeTo(13 * .84, .01));
   });
 
+  test('width-fitted Arial print areas reserve space for wrapped rows', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="10"/><name val="Arial"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf fontId="0" xfId="0" applyAlignment="1"><alignment vertical="top"/></xf>
+    <xf fontId="0" xfId="0" applyAlignment="1"><alignment wrapText="1"/></xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Print area', sheetId: 1)
+      ..pageSetup = SmlPageSetup(
+        paperSize: 9,
+        fitToPage: true,
+        fitToHeight: 0,
+        printGridlines: true,
+      )
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(13.2)
+      ..printArea = SmlRange.parse('A1:B4')
+      ..setColumnWidth(0, 350 * 4 / 3)
+      ..setColumnWidth(1, 400 * 4 / 3)
+      ..setRowHeight(2, SmlWorksheet.rowHeightFromExcel(24));
+    for (final (row, label) in ['X', 'Y', 'Z', 'W'].indexed) {
+      sheet.cell(SmlCellRef(0, row))
+        ..value = label
+        ..fontSize = 10;
+    }
+    for (final row in [0, 2]) {
+      sheet.cell(SmlCellRef(1, row))
+        ..value = 'Wrapped label'
+        ..styleIndex = 1
+        ..fontSize = 10
+        ..wrapText = true;
+    }
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+        font: font,
+      ),
+    );
+    expect(pdf.pageCount, 1);
+    final scale =
+        pdf.displayList(0).ops.whereType<PdfDrawText>().first.size / 10;
+    final content = pdf.store.streamBytes(pdf.pageDict(0)['Contents'])!;
+    final frames = RegExp(
+      r'([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+) re\s+S',
+    ).allMatches(String.fromCharCodes(content)).toList();
+    expect(frames, isNotEmpty);
+    final firstColumn = frames.first.group(1);
+    expect(
+      frames
+          .where((frame) => frame.group(1) == firstColumn)
+          .map((frame) => double.parse(frame.group(4)!) / scale),
+      [closeTo(14, .01), closeTo(13, .01), closeTo(24, .01), closeTo(13, .01)],
+    );
+  });
+
   test('fitted landscape Arial headings refit mixed-size wrapped text', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">

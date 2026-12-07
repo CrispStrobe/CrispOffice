@@ -5080,7 +5080,26 @@ abstract final class OfficePdfExport {
         // sheet, even when all its columns inherit a different font pitch.
         // The mixed grid reserves the full Calibri line pitch.
         if (scaledMixedArialCalibriGrid) return 15;
-        if (widthFittedArial13PointCache && area == null) {
+        if (widthFittedArial13PointCache &&
+            (area == null ||
+                (sheet.rows[row]?.cells.values.any(
+                      (cell) =>
+                          cell.ref.col >= minCol &&
+                          cell.ref.col <= maxCol &&
+                          !sheet.isColumnHidden(cell.ref.col) &&
+                          cell.value is String &&
+                          cell.hasContent &&
+                          cell.fontSize == 10 &&
+                          book.styles
+                                  ?.familyAt(cell.styleIndex)
+                                  ?.toLowerCase() ==
+                              'arial' &&
+                          sheet.mergeAtRef(cell.ref) == null &&
+                          wraps(cell, cell.asString),
+                    ) ??
+                    false))) {
+          // A wrapped Arial label reserves the whole 14-point line box
+          // when its row has no explicit height in the worksheet.
           return gridDefault.ceilToDouble();
         }
         if ((nativeScaledArialRows || nativeFittedArialRows) &&
