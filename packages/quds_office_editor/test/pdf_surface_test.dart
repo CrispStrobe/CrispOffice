@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -441,6 +443,44 @@ void main() {
     expect(boxes, hasLength(3));
     expect(boxes.every((({int page, Rect rect}) box) => box.page == 0), isTrue);
     expect(boxes[1].rect.width, greaterThan(200));
+  });
+
+  test('find and select all leave offscreen picture pages deferred', () {
+    final doc = PdfDocument();
+    for (var index = 0; index < 3; index++) {
+      final canvas = PdfCanvas(300, 400)
+        ..drawImage('Scan', 12, 40, 280, 300)
+        ..showLatin(
+          x: 10,
+          y: 20,
+          fontSize: 12,
+          text: 'Scan page $index',
+          color: '1565C0',
+        );
+      doc.addPage(PdfPage(
+        width: 300,
+        height: 400,
+        content: canvas.toStream(),
+        images: [
+          PdfEmbeddedImage(
+            name: 'Scan',
+            width: 1,
+            height: 1,
+            bytes: Uint8List.fromList([0, index * 50, 25]),
+          ),
+        ],
+      ));
+    }
+    final controller = PdfViewerController.fromBytes(doc.save());
+    addTearDown(controller.dispose);
+    final pages = controller.lists.cast<DeferredPdfDisplayList>();
+    final marks = controller.find('page 2');
+    expect(marks.single.page, 2);
+    expect(marks.single.rects, isNotEmpty);
+    expect(pages.every((page) => !page.isResolved), isTrue);
+    controller.selectAll();
+    expect(controller.copySelection(), contains('Scan page 1'));
+    expect(pages.every((page) => !page.isResolved), isTrue);
   });
 
   test('find highlights the matching span on its page only', () {

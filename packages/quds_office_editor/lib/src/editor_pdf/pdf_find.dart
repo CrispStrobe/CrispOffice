@@ -40,7 +40,7 @@ abstract final class PdfFind {
     }
     final List<PdfFindMark> hits = <PdfFindMark>[];
     for (int page = 0; page < lists.length; page++) {
-      final List<PdfTextRun> runs = lists[page].runs;
+      final List<PdfTextRun> runs = lists[page].selectableRuns;
       if (runs.isEmpty) {
         continue;
       }

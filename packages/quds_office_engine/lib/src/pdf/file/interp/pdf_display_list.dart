@@ -45,6 +45,10 @@ class PdfDisplayList {
   /// Extractable / selectable text in visual order.
   final List<PdfTextRun> runs;
 
+  /// Selectable text. Deferred pages may prepare it without painting images.
+  List<PdfTextRun> get selectableRuns => runs;
+
+
   /// hotspots API.
   final List<PdfHotspot> hotspots;
 

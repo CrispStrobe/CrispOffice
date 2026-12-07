@@ -147,7 +147,7 @@ class PdfTextSelection {
     final int p0 = n.anchor.page.clamp(0, lists.length - 1);
     final int p1 = n.extent.page.clamp(0, lists.length - 1);
     for (int p = p0; p <= p1; p++) {
-      final List<PdfTextRun> runs = lists[p].runs;
+      final List<PdfTextRun> runs = lists[p].selectableRuns;
       if (runs.isEmpty) {
         continue;
       }
@@ -224,7 +224,7 @@ class PdfTextSelection {
     if (page < 0 || page >= lists.length) {
       return false;
     }
-    final List<PdfTextRun> runs = lists[page].runs;
+    final List<PdfTextRun> runs = lists[page].selectableRuns;
     if (n.extent.run < 0 || n.extent.run >= runs.length) {
       return false;
     }
@@ -237,7 +237,7 @@ class PdfTextSelection {
     if (n.anchor.page < 0 || n.anchor.page >= lists.length) {
       return null;
     }
-    final List<PdfTextRun> runs = lists[n.anchor.page].runs;
+    final List<PdfTextRun> runs = lists[n.anchor.page].selectableRuns;
     if (n.anchor.run < 0 || n.anchor.run >= runs.length) {
       return null;
     }
@@ -256,7 +256,7 @@ class PdfTextSelection {
     final int p0 = n.anchor.page.clamp(0, lists.length - 1);
     final int p1 = n.extent.page.clamp(0, lists.length - 1);
     for (int p = p0; p <= p1; p++) {
-      final List<PdfTextRun> runs = lists[p].runs;
+      final List<PdfTextRun> runs = lists[p].selectableRuns;
       if (runs.isEmpty) {
         continue;
       }

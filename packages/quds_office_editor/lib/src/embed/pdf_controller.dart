@@ -663,7 +663,7 @@ class PdfViewerController extends ChangeNotifier {
         redactions: masks,
         lists: [
           for (final list in pageLists)
-            PdfDisplayList(page: list.page, runs: list.runs),
+            PdfDisplayList(page: list.page, runs: list.selectableRuns),
         ],
       ), debugLabel: 'Read PDF structure');
     });
@@ -738,7 +738,7 @@ class PdfViewerController extends ChangeNotifier {
           PdfTextHit(page: end.page, run: end.run, offset: 0),
         );
         if (from < 0 || to > 0) return null;
-        final length = lists[page].runs[run].text.length;
+        final length = lists[page].selectableRuns[run].text.length;
         return (from == 0 ? start.offset : 0, to == 0 ? end.offset : length);
       });
       if (text.isEmpty) continue;
@@ -833,13 +833,13 @@ class PdfViewerController extends ChangeNotifier {
     var first = -1;
     var last = -1;
     for (int i = 0; i < _lists.length; i++) {
-      if (_lists[i].runs.isNotEmpty) {
+      if (_lists[i].selectableRuns.isNotEmpty) {
         first = i;
         break;
       }
     }
     for (int i = _lists.length - 1; i >= 0; i--) {
-      if (_lists[i].runs.isNotEmpty) {
+      if (_lists[i].selectableRuns.isNotEmpty) {
         last = i;
         break;
       }
@@ -849,7 +849,7 @@ class PdfViewerController extends ChangeNotifier {
       notifyListeners();
       return;
     }
-    final List<PdfTextRun> end = _lists[last].runs;
+    final List<PdfTextRun> end = _lists[last].selectableRuns;
     selection = PdfTextSelection(
       anchor: PdfTextHit(page: first, run: 0, offset: 0),
       extent: PdfTextHit(
