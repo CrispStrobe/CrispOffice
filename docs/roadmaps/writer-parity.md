@@ -594,7 +594,16 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   `test_writer_column_separator_live.py --binding-margin-picture-position`.
   LibreOffice 26.8 matches the ODT variants and the DOCX inside-aligned
   binding-margin variant. It renders the other DOCX pairings differently.
-  Binding-margin offsets and paragraph margin strips remain open.
+  Binding-margin offsets remain open. ODT paragraph start and end margins
+  now position body pictures in the strips between the column edges and
+  paragraph text. The reference follows unequal columns and mirrors when
+  the alignment mirrors. Moving a picture keeps the physical paragraph
+  margin on that page, and undo restores the mirrored reference.
+  DOCX export resolves the displayed position to a fixed column offset.
+  The editor uses its current layout for that conversion, including on
+  background saves. Generate `CRISP_WRITER_PARAGRAPH_MARGIN_PICTURE_FIXTURE`
+  with `test/word_inline_picture_test.dart` and run
+  `test_writer_column_separator_live.py --paragraph-margin-picture-position`.
   [DOCX horizontal references](https://www.datypic.com/sc/ooxml/t-wp_ST_RelFromH.html)
   [ODT horizontal references](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#a_20_299_style_horizontal-rel)
   [DOCX horizontal alignment](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.wordprocessing.horizontalalignment)

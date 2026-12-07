@@ -1733,6 +1733,7 @@ class WordEditorController extends OfficeController {
     final Uint8List bytes = WordSerializer().writeBytes(
       document,
       password: password,
+      paragraphMarginOffsets: documentLaidOut.paragraphMarginPictureOffsets(),
     );
     markClean();
     return bytes;
@@ -1743,7 +1744,11 @@ class WordEditorController extends OfficeController {
   Future<Uint8List> saveBytesAsync({String? password}) {
     commitPendingEdits();
     WordTableFormulas.refresh(document);
-    return OfficeIsolateSave.word(document, password: password);
+    return OfficeIsolateSave.word(
+      document,
+      password: password,
+      paragraphMarginOffsets: documentLaidOut.paragraphMarginPictureOffsets(),
+    );
   }
 
   /// Host opens web / file targets. Internal anchors stay in the editor.
@@ -7988,9 +7993,12 @@ class WordEditorController extends OfficeController {
         }
         if (moveAlignedX) {
           x = box.x - (box.pictureHorizontalOffsetOrigin ?? 0);
-          adjustment.horizontalAlignment = null;
-          adjustment.horizontalReference = adjustment.horizontalReference
-              ?.onPage(pageIndex);
+          adjustment
+            ..horizontalReference = adjustment.horizontalReference?.onPage(
+              pageIndex,
+              mirrored: adjustment.horizontalAlignment?.isMirrored == true,
+            )
+            ..horizontalAlignment = null;
         }
         if (moveAlignedY) {
           y = adjustment.verticalReference == PictureVerticalReference.line
@@ -9775,7 +9783,8 @@ class WordEditorController extends OfficeController {
         toPagePosition &&
         visual.picture.horizontalAlignment == null &&
         previousReference != PictureHorizontalReference.column &&
-        previousReference?.isSideMargin != true;
+        previousReference?.isSideMargin != true &&
+        previousReference?.isParagraphMargin != true;
     final offset = box == null
         ? previousOffset
         : (

@@ -655,6 +655,92 @@ void main() {
   }
 
   test(
+    'a moved paragraph-margin picture keeps its placement on save',
+    () async {
+      final visual = OfficeVisual(
+        kind: OfficeVisualKind.picture,
+        width: 40,
+        height: 24,
+        offsetY: 66,
+        imageBytes: PngBytes.rgba(
+          width: 2,
+          height: 2,
+          plot: (x, y, rgba) => rgba[3] = 255,
+        ),
+        picture: PictureAdjust(
+          wrap: PictureWrap.inFront,
+          horizontalReference: PictureHorizontalReference.paragraphStartMargin,
+          horizontalAlignment: PictureHorizontalAlignment.inside,
+        ),
+      );
+      final picture = WmlVisual(visual: visual);
+      final controller = WordEditorController(
+        document: WmlDocument(
+          sections: [
+            WmlSection(
+              pageSize: const WmlPageSize(width: 480, height: 228),
+              margins: const WmlPageMargins(
+                left: 30,
+                right: 42,
+                top: 24,
+                bottom: 38,
+              ),
+              blocks: [
+                WmlParagraph(inlines: [WmlRun(text: 'Before')]),
+                WmlParagraph(
+                  properties: WmlParagraphProps(
+                    pageBreakBefore: true,
+                    indent: const WmlIndent(left: 20, right: 50),
+                  ),
+                  inlines: [
+                    WmlRun(text: 'Owner'),
+                    WmlRun(text: '', inlineVisual: picture),
+                  ],
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+      addTearDown(controller.dispose);
+      double x() => controller.documentLaidOut.pages.last.frames.single.x;
+      controller.selectVisual(picture);
+      expect(x(), 398);
+      controller.nudgeSelectedVisual(dx: -14);
+      expect(x(), 384);
+      expect(
+        visual.picture.horizontalReference,
+        PictureHorizontalReference.paragraphEndMargin,
+      );
+      expect(visual.offsetX, -4);
+      for (final bytes in [
+        controller.saveBytes(),
+        await controller.saveBytesAsync(),
+      ]) {
+        final doc = WordDeserializer().readBytes(bytes);
+        final box = WordLayoutEngine(
+          font: null,
+        ).layout(doc).pages.last.frames.single;
+        expect(box.x, 384);
+        expect(
+          box.visual!.picture.horizontalReference,
+          PictureHorizontalReference.column,
+        );
+      }
+      controller.undo();
+      expect(x(), 398);
+      expect(
+        visual.picture.horizontalReference,
+        PictureHorizontalReference.paragraphStartMargin,
+      );
+      expect(
+        visual.picture.horizontalAlignment,
+        PictureHorizontalAlignment.inside,
+      );
+    },
+  );
+
+  test(
     'moving a column-aligned image uses that column and undo restores alignment',
     () {
       final visual = OfficeVisual(

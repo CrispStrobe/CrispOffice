@@ -358,7 +358,9 @@ void main() {
                 PictureHorizontalReference.leftMargin ||
                 PictureHorizontalReference.rightMargin ||
                 PictureHorizontalReference.insideMargin ||
-                PictureHorizontalReference.outsideMargin,
+                PictureHorizontalReference.outsideMargin ||
+                PictureHorizontalReference.paragraphStartMargin ||
+                PictureHorizontalReference.paragraphEndMargin,
             _,
           ) =>
             throw StateError('This fixture checks page positions.'),
@@ -864,6 +866,188 @@ void main() {
         }
       });
     }
+  }
+
+  for (final (label, reference, alignment, dx) in [
+    (
+      'start-center',
+      PictureHorizontalReference.paragraphStartMargin,
+      PictureHorizontalAlignment.center,
+      0.0,
+    ),
+    (
+      'start-offset',
+      PictureHorizontalReference.paragraphStartMargin,
+      null,
+      -12.0,
+    ),
+    (
+      'end-right',
+      PictureHorizontalReference.paragraphEndMargin,
+      PictureHorizontalAlignment.right,
+      0.0,
+    ),
+    ('end-offset', PictureHorizontalReference.paragraphEndMargin, null, 5.0),
+    (
+      'start-inside',
+      PictureHorizontalReference.paragraphStartMargin,
+      PictureHorizontalAlignment.inside,
+      0.0,
+    ),
+    (
+      'end-outside',
+      PictureHorizontalReference.paragraphEndMargin,
+      PictureHorizontalAlignment.outside,
+      0.0,
+    ),
+  ]) {
+    test(
+      'a $label paragraph-margin picture keeps its placement across formats',
+      () async {
+        final image = PngBytes.rgba(
+          width: 40,
+          height: 24,
+          plot: (x, y, rgba) {
+            rgba[0] = 68;
+            rgba[1] = 175;
+            rgba[2] = 213;
+            rgba[3] = 255;
+          },
+        );
+        final document = WmlDocument(
+          sections: [
+            WmlSection(
+              pageSize: const WmlPageSize(width: 480, height: 228),
+              margins: const WmlPageMargins(
+                left: 30,
+                right: 30,
+                top: 24,
+                bottom: 38,
+              ),
+              columnCount: 2,
+              textColumns: const [
+                (relativeWidth: 160, startIndent: 0.0, endIndent: 20.0),
+                (relativeWidth: 260, startIndent: 0.0, endIndent: 0.0),
+              ],
+              balanceColumns: false,
+              blocks: [
+                for (var index = 0; index < 2; index++) ...[
+                  WmlParagraph(
+                    properties: WmlParagraphProps(pageBreakBefore: index != 0),
+                    inlines: [WmlRun(text: 'First')],
+                  ),
+                  WmlParagraph(
+                    properties: WmlParagraphProps(
+                      columnBreakBefore: true,
+                      lineSpacingRule: WmlLineSpacingRule.exact,
+                      lineSpacing: 18,
+                      spacingBefore: 0,
+                      spacingAfter: 0,
+                      indent: const WmlIndent(
+                        left: 60,
+                        right: 70,
+                        firstLine: 10,
+                      ),
+                    ),
+                    inlines: [
+                      WmlRun(text: 'Owner'),
+                      WmlRun(
+                        text: '',
+                        inlineVisual: WmlVisual(
+                          visual: OfficeVisual(
+                            kind: OfficeVisualKind.picture,
+                            imageBytes: image,
+                            width: 40,
+                            height: 24,
+                            offsetX: dx,
+                            offsetY: 66,
+                            picture: PictureAdjust(
+                              wrap: PictureWrap.inFront,
+                              horizontalReference: reference,
+                              horizontalAlignment: alignment,
+                              wrapDistL: 0,
+                              wrapDistR: 0,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ],
+        );
+        final odt = OdtDocumentWriter.writeBytes(document);
+        final opened = await OdtDocumentReader.readBytes(odt);
+        final docx = WordSerializer().writeBytes(opened);
+        final converted = WordDeserializer().readBytes(docx);
+        bool leftStrip(int page) =>
+            (reference == PictureHorizontalReference.paragraphStartMargin) !=
+            (alignment?.isMirrored == true && page.isOdd);
+
+        for (final (source, keepsReference) in [
+          (opened, true),
+          (
+            await OdtDocumentReader.readBytes(
+              OdtDocumentWriter.writeBytes(opened),
+            ),
+            true,
+          ),
+          (converted, false),
+        ]) {
+          final pages = WordLayoutEngine(font: null).layout(source).pages;
+          expect(pages, hasLength(2));
+          for (final (index, page) in pages.indexed) {
+            final left = leftStrip(index);
+            final origin = left ? 190.0 : 380.0;
+            final available = (left ? 60.0 : 70.0) - 40;
+            final x =
+                origin +
+                switch (alignment) {
+                  PictureHorizontalAlignment.center => available / 2,
+                  PictureHorizontalAlignment.right => available,
+                  PictureHorizontalAlignment.inside =>
+                    index.isEven ? 0 : available,
+                  PictureHorizontalAlignment.outside =>
+                    index.isEven ? available : 0,
+                  _ => dx,
+                };
+            final box = page.frames.single;
+            final props = box.visual!.picture;
+            expect(
+              props.horizontalReference,
+              keepsReference ? reference : PictureHorizontalReference.column,
+            );
+            expect(
+              props.horizontalAlignment,
+              keepsReference ? alignment : null,
+            );
+            expect((box.x, box.y, box.width, box.height), (x, 66, 40, 24));
+            expect(
+              box.pictureHorizontalOffsetOrigin,
+              keepsReference ? origin : 190,
+            );
+          }
+        }
+
+        final prefix = Platform
+            .environment['CRISP_WRITER_PARAGRAPH_MARGIN_PICTURE_FIXTURE'];
+        if (prefix != null) {
+          final stem = '$prefix-$label';
+          File('$stem.odt').writeAsBytesSync(odt);
+          File('$stem.docx').writeAsBytesSync(docx);
+          final font = SfntFont.parse(
+            File(
+              '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+            ).readAsBytesSync(),
+          );
+          File(
+            '$stem-crisp.pdf',
+          ).writeAsBytesSync(OfficePdfExport.word(opened, font: font));
+        }
+      },
+    );
   }
 
   for (final (label, alignment, wrap, indented) in [

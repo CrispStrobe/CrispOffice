@@ -44,7 +44,9 @@ enum PictureHorizontalReference {
   leftMargin,
   rightMargin,
   insideMargin,
-  outsideMargin;
+  outsideMargin,
+  paragraphStartMargin,
+  paragraphEndMargin;
 
   /// Whether this reference is a strip between the text area and page edge.
   bool get isSideMargin =>
@@ -53,10 +55,19 @@ enum PictureHorizontalReference {
   /// Whether this margin changes sides with page parity.
   bool get isBindingMargin => this == insideMargin || this == outsideMargin;
 
+  /// Whether this area lies between the column edge and the paragraph text.
+  bool get isParagraphMargin =>
+      this == paragraphStartMargin || this == paragraphEndMargin;
+
   /// Resolves a binding margin on a zero-based physical page index.
-  PictureHorizontalReference onPage(int pageIndex) => switch (this) {
+  PictureHorizontalReference onPage(
+    int pageIndex, {
+    bool mirrored = false,
+  }) => switch (this) {
     insideMargin => pageIndex.isEven ? leftMargin : rightMargin,
     outsideMargin => pageIndex.isEven ? rightMargin : leftMargin,
+    paragraphStartMargin when mirrored && pageIndex.isOdd => paragraphEndMargin,
+    paragraphEndMargin when mirrored && pageIndex.isOdd => paragraphStartMargin,
     _ => this,
   };
 }
@@ -79,7 +90,16 @@ enum PictureVerticalAlignment {
 }
 
 /// Horizontal alignment of a floating picture within its explicit base.
-enum PictureHorizontalAlignment { left, center, right, inside, outside }
+enum PictureHorizontalAlignment {
+  left,
+  center,
+  right,
+  inside,
+  outside;
+
+  /// Whether alignment swaps on facing pages.
+  bool get isMirrored => this == inside || this == outside;
+}
 
 typedef PictureWrapPoint = ({int x, int y});
 
@@ -324,7 +344,8 @@ class PictureAdjust {
   bool get followsAnchorLine =>
       verticalReference == PictureVerticalReference.line ||
       horizontalReference == PictureHorizontalReference.character ||
-      (horizontalReference == PictureHorizontalReference.column &&
+      ((horizontalReference == PictureHorizontalReference.column ||
+              horizontalReference?.isParagraphMargin == true) &&
           (wrap == PictureWrap.inFront || wrap == PictureWrap.behind));
 
   /// Use the ODT frame margin when aligning to the left or right edge.

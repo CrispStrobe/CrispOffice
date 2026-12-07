@@ -4188,6 +4188,9 @@ class _OdtLayout {
       PictureHorizontalReference.insideMargin => 'page-start-margin',
       PictureHorizontalReference.rightMargin ||
       PictureHorizontalReference.outsideMargin => 'page-end-margin',
+      PictureHorizontalReference.paragraphStartMargin =>
+        'paragraph-start-margin',
+      PictureHorizontalReference.paragraphEndMargin => 'paragraph-end-margin',
       PictureHorizontalReference.character => 'char',
       PictureHorizontalReference.column =>
         picture.horizontalAlignmentUsesParagraphIndent
