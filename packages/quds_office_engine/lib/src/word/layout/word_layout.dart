@@ -376,14 +376,16 @@ class LaidOutLine {
   double get boxWidth => _boxWidth;
   double _boxWidth;
 
+  double _xInWrapBand(_WrapBand band) =>
+      band.left +
+      switch (justification) {
+        WmlJustification.center => (band.width - width) / 2,
+        WmlJustification.right => band.width - width,
+        _ => 0.0,
+      };
+
   void _moveToWrapBand(_WrapBand band, {required bool rightToLeft}) {
-    final newX =
-        band.left +
-        switch (justification) {
-          WmlJustification.center => (band.width - width) / 2,
-          WmlJustification.right => band.width - width,
-          _ => 0.0,
-        };
+    final newX = _xInWrapBand(band);
     final dx = newX - x;
     for (final glyph in glyphs) {
       glyph.x += dx;
@@ -5073,6 +5075,103 @@ class WordLayoutEngine {
         return _wrapExclusionTop(box) < committedBottom! - 0.001;
       }
 
+      bool canMoveExclusion(
+        LaidOutBox shifted,
+        LaidOutLine owner,
+        _WrapBand ownerBand,
+      ) {
+        final picture = shifted.visual!.picture;
+        if (!_wrapsPicture(shifted.visual) ||
+            picture.wrapSide != PictureWrapSide.bothSides) {
+          return false;
+        }
+        final boxes = [shifted];
+        final top = _wrapExclusionTop(shifted);
+        final bottom =
+            shifted.y +
+            (shifted._wrapGeometry?.bottom ?? shifted.height) +
+            picture.wrapDistB;
+        for (final row in current) {
+          if (row.glyphs.isEmpty ||
+              row.y + row.height <= top + 0.001 ||
+              row.y >= bottom - 0.001) {
+            continue;
+          }
+          // List markers can occupy space outside the row's text area.
+          if (row.isParagraphStart && row.listLabel != null) return false;
+          final left = identical(row, owner)
+              ? ownerBand.left
+              : row.boxWidth > 0
+              ? row.boxX
+              : row.x;
+          final width = identical(row, owner)
+              ? ownerBand.width
+              : row.boxWidth > 0
+              ? row.boxWidth
+              : row.width;
+          if (width <= 0) continue;
+          final clear = _frameWrapBand(
+            boxes,
+            left: left,
+            width: width,
+            y: row.y,
+            height: row.height,
+            rightToLeft: false,
+            minimumWidth: width,
+          );
+          if (clear.y != row.y ||
+              (clear.left - left).abs() > 0.001 ||
+              clear.width < width - 0.001) {
+            return false;
+          }
+        }
+        return true;
+      }
+
+      void moveEarlierLine(
+        LaidOutLine line,
+        _WrapBand band,
+        List<int>? attached, {
+        bool checkPlacedText = false,
+      }) {
+        final dx = line._xInWrapBand(band) - line.x;
+        if (attached != null && dx != 0) {
+          final replacements = <(int, LaidOutBox)>[];
+          for (final index in attached) {
+            final box = currentFrames[index];
+            if (!box.isParagraphAnchoredPicture) continue;
+            final shifted = _paragraphPictureBox(
+              box.visual!,
+              flow!,
+              line.y,
+              indent: paragraph.properties.indent,
+              characterX: box.pictureHorizontalOffsetOrigin! + dx,
+            );
+            if (checkPlacedText &&
+                exclusionReachesPlacedText(index) &&
+                !canMoveExclusion(shifted, line, band)) {
+              return;
+            }
+            replacements.add((index, shifted));
+          }
+          for (final (index, box) in replacements) {
+            currentFrames[index] = box;
+          }
+          for (final index in attached) {
+            final box = currentFrames[index];
+            if (!box.isParagraphAnchoredPicture) box.x += dx;
+          }
+        }
+        line._moveToWrapBand(band, rightToLeft: paraRtl);
+      }
+
+      _WrapBand bandFor(LaidOutLine line) => earlierWrapBand(
+        first: line.isParagraphStart,
+        y: line.y,
+        height: line.height,
+      );
+
+      List<LaidOutLine>? deferred;
       var replayStart = first;
       var triedRebreak = false;
       for (var i = first; i < current.length - 1; i++) {
@@ -5083,15 +5182,12 @@ class WordLayoutEngine {
           triedRebreak = false;
         }
         final attached = attachedPictureIndices?[earlier];
-        if (earlier.glyphs.isEmpty ||
-            attached?.any(exclusionReachesPlacedText) == true) {
+        if (earlier.glyphs.isEmpty) continue;
+        if (attached?.any(exclusionReachesPlacedText) == true) {
+          (deferred ??= []).add(earlier);
           continue;
         }
-        final band = earlierWrapBand(
-          first: earlier.isParagraphStart,
-          y: earlier.y,
-          height: earlier.height,
-        );
+        final band = bandFor(earlier);
         if (band.y != earlier.y) continue;
         if (band.width < earlier.width) {
           if (wrapOffsets != null && !boundary && !triedRebreak) {
@@ -5109,24 +5205,24 @@ class WordLayoutEngine {
           }
         } else if (band.left != earlier.boxX ||
             band.width != earlier.boxWidth) {
-          final oldX = earlier.x;
-          earlier._moveToWrapBand(band, rightToLeft: paraRtl);
-          final dx = earlier.x - oldX;
-          if (attached != null && dx != 0) {
-            for (final index in attached) {
-              final box = currentFrames[index];
-              if (box.isParagraphAnchoredPicture) {
-                currentFrames[index] = _paragraphPictureBox(
-                  box.visual!,
-                  flow!,
-                  earlier.y,
-                  indent: paragraph.properties.indent,
-                  characterX: box.pictureHorizontalOffsetOrigin! + dx,
-                );
-              } else {
-                box.x += dx;
-              }
-            }
+          moveEarlierLine(earlier, band, attached);
+        }
+      }
+
+      // Other rows have already wrapped around the new picture. Use their
+      // resulting text areas to check the proposed exclusion before moving it.
+      if (deferred != null) {
+        for (final earlier in deferred) {
+          final band = bandFor(earlier);
+          if (band.y == earlier.y &&
+              band.width >= earlier.width &&
+              (band.left != earlier.boxX || band.width != earlier.boxWidth)) {
+            moveEarlierLine(
+              earlier,
+              band,
+              attachedPictureIndices?[earlier],
+              checkPlacedText: true,
+            );
           }
         }
       }

@@ -701,6 +701,12 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   the later exclusion and the text it wraps at their original horizontal
   positions. The live comparison checks the text beside the picture
   relative to its right edge in both renderers.
+  A picture that allows text on both sides can also move within the
+  vertical span of committed rows. Writer first lays out the surrounding
+  rows, then checks that the moved exclusion leaves their existing text
+  areas clear. The matching fixture uses two overlapping pictures and
+  preserves the rows' horizontal bands. LibreOffice follows the anchor in
+  the ODT fixture and retains the picture's former x in DOCX.
   Generate `CRISP_WRITER_REBREAK_PRIOR_FIXTURE` and use
   `test_writer_column_separator_live.py --rebreak-prior-lines`.
   Generate `CRISP_WRITER_VARIABLE_WRAP_HEIGHT_FIXTURE` and use

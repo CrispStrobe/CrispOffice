@@ -3450,6 +3450,72 @@ void main() {
       rotated.frames.singleWhere((frame) => frame.visual == following).x,
       50,
     );
+
+    following
+      ..offsetX = -20
+      ..offsetY = 30
+      ..picture.rotationDeg = 0
+      ..picture.wrapSide = PictureWrapSide.bothSides;
+    // Make the overlapping picture visible in the PDF without changing
+    // the full rectangular exclusion of this Square-wrapped picture.
+    rising.imageBytes = PngBytes.rgba(
+      width: 60,
+      height: 90,
+      plot: (x, y, rgba) {
+        rgba[0] = 68;
+        rgba[1] = 175;
+        rgba[2] = 213;
+        rgba[3] = 255;
+        if (x >= 44 && y >= 62 && y <= 77) rgba[3] = 0;
+      },
+    );
+    final safeDocx = WordSerializer().writeBytes(source);
+    final safeImported = WordDeserializer().readBytes(safeDocx);
+    final safeOdt = OdtDocumentWriter.writeBytes(safeImported);
+    final safeOpened = await OdtDocumentReader.readBytes(safeOdt);
+    for (final document in [
+      safeImported,
+      safeOpened,
+      WordDeserializer().readBytes(WordSerializer().writeBytes(safeOpened)),
+    ]) {
+      final page = engine.layout(document).pages.single;
+      final shifted = page.frames.singleWhere(
+        (frame) =>
+            frame.visual?.picture.horizontalReference ==
+            PictureHorizontalReference.character,
+      );
+      expect(page.lines.map((line) => (line.x, line.y)), [
+        (96, 24),
+        (96, 42),
+        (96, 60),
+        (96, 78),
+        (96, 96),
+        (30, 114),
+        (30, 132),
+      ]);
+      expect(shifted.x, closeTo(76, 0.02));
+      expect(shifted.y, closeTo(90, 0.02));
+      expect(shifted.pictureHorizontalOffsetOrigin, 96);
+    }
+    if (fixture != null) {
+      File('$fixture-safe.docx').writeAsBytesSync(safeDocx);
+      File('$fixture-safe.odt').writeAsBytesSync(safeOdt);
+      File(
+        '$fixture-safe-crisp.pdf',
+      ).writeAsBytesSync(OfficePdfExport.word(safeOpened, font: font));
+    }
+
+    // Moving the same exclusion into the established right-hand band
+    // would invalidate those rows. Keep both the owner and picture in place.
+    following.offsetX = 5;
+    final obstructed = engine.layout(source).pages.single;
+    expect(obstructed.lines[2].x, 30);
+    expect(
+      obstructed.frames.singleWhere((frame) => frame.visual == following).x,
+      35,
+    );
+    expect(obstructed.lines[3].x, 96);
+    expect(obstructed.lines[4].x, 96);
   });
 
   test('an upward float wraps earlier text only in its own column', () {
