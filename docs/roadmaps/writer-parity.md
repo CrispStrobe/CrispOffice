@@ -687,9 +687,12 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   bound the replay. Text on either side can rebreak independently when it
   fits its original space. Generate `CRISP_WRITER_PINNED_WRAP_FIXTURE` and
   use `test_writer_column_separator_live.py --pinned-earlier-wrap` to
-  compare the surrounding rows and upward picture in DOCX and ODT.
-  LibreOffice shifts the character anchor row horizontally. CrispOffice
-  keeps its original position.
+  compare the text and both pictures in DOCX and ODT. An earlier row can
+  shift horizontally when its existing text fits beside the upward picture.
+  Foreground and background drawings anchored to characters on that row
+  move with it. Small drawings in these layers retain their authored width
+  and height. Rows with a character-anchored text exclusion still bound
+  the replay and keep their original position.
   Generate `CRISP_WRITER_REBREAK_PRIOR_FIXTURE` and use
   `test_writer_column_separator_live.py --rebreak-prior-lines`.
   Generate `CRISP_WRITER_VARIABLE_WRAP_HEIGHT_FIXTURE` and use

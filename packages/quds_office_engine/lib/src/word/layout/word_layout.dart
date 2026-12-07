@@ -4903,13 +4903,13 @@ class WordLayoutEngine {
         lineAnchors?.any((anchor) => canReachEarlierLine(anchor.picture)) ==
             true;
     final wrapOffsets = trackWrapOffsets ? <int>[] : null;
-    Set<LaidOutLine>? characterAnchorLines;
+    Map<LaidOutLine, List<int>>? characterPictureIndices;
     Set<LaidOutLine>? protectedWrapLines;
 
     void startWrapFragment() {
       wrapStart = current.length;
       wrapOffsets?.clear();
-      characterAnchorLines?.clear();
+      characterPictureIndices?.clear();
       protectedWrapLines?.clear();
     }
 
@@ -5076,12 +5076,15 @@ class WordLayoutEngine {
           replayStart = i + 1;
           triedRebreak = false;
         }
-        // A line with a character-anchored object also owns its horizontal
-        // position. Leave it intact until both can be reflowed together.
-        if ((wrapOffsets == null || boundary) &&
-            (characterAnchorLines?.contains(earlier) == true ||
-                earlier.glyphs.isEmpty ||
-                hasInlinePicture(earlier))) {
+        final attached = characterPictureIndices?[earlier];
+        // Moving an exclusion would change the free bands of other rows.
+        // Foreground and background drawings only need to follow the text.
+        if ((attached?.any(
+                  (index) => _excludesWordText(currentFrames[index]),
+                ) ??
+                false) ||
+            earlier.glyphs.isEmpty ||
+            ((wrapOffsets == null || boundary) && hasInlinePicture(earlier))) {
           continue;
         }
         final band = earlierWrapBand(
@@ -5106,7 +5109,21 @@ class WordLayoutEngine {
           }
         } else if (band.left != earlier.boxX ||
             band.width != earlier.boxWidth) {
+          final oldX = earlier.x;
           earlier._moveToWrapBand(band, rightToLeft: paraRtl);
+          final dx = earlier.x - oldX;
+          if (attached != null && dx != 0) {
+            for (final index in attached) {
+              final box = currentFrames[index];
+              currentFrames[index] = _paragraphPictureBox(
+                box.visual!,
+                flow!,
+                earlier.y,
+                indent: paragraph.properties.indent,
+                characterX: box.pictureHorizontalOffsetOrigin! + dx,
+              );
+            }
+          }
         }
       }
     }
@@ -5550,7 +5567,9 @@ class WordLayoutEngine {
               adjustment.horizontalReference ==
               PictureHorizontalReference.character;
           if (fromCharacter) {
-            (characterAnchorLines ??= {}).add(laid);
+            ((characterPictureIndices ??= {})[laid] ??= []).add(
+              currentFrames.length,
+            );
           }
           final box = _paragraphPictureBox(
             anchor.picture,
@@ -7742,11 +7761,16 @@ class WordLayoutEngine {
           : y,
       absolute ? section.pageSize.height : section.contentHeight,
     );
-    final double width = picture.width.clamp(math.min(24, maxWidth), maxWidth);
-    final double height = picture.height.clamp(
-      math.min(24, maxHeight),
-      maxHeight,
-    );
+    double fitExtent(double size, double limit) {
+      // Small foreground and background images keep their authored footprint.
+      if (absolute && picture.isPicture && size > 0) {
+        return math.min(size, limit);
+      }
+      return size.clamp(math.min(24, limit), limit);
+    }
+
+    final width = fitExtent(picture.width, maxWidth);
+    final height = fitExtent(picture.height, maxHeight);
     final x = _pictureX(
       picture,
       horizontalOrigin,
