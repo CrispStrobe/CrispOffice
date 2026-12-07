@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:image/image.dart' as raster;
 import 'package:quds_office_engine/quds_office_engine.dart';
 import 'package:test/test.dart';
 
@@ -4259,6 +4260,90 @@ void main() {
     final String ascii = _ascii(pdf);
     expect(ascii, contains('/SMask'));
     expect(ascii, contains('/ColorSpace /DeviceGray'));
+  });
+
+  test('Word print applies picture tone without changing PNG alpha', () {
+    final png = PngBytes.rgba(
+      width: 8,
+      height: 4,
+      plot: (x, y, rgba) {
+        rgba[0] = 40;
+        rgba[1] = 110;
+        rgba[2] = 220;
+        rgba[3] = x < 4 ? 255 : 128;
+      },
+    );
+    final document = WmlDocument(
+      sections: [
+        WmlSection(
+          blocks: [
+            WmlVisual(
+              visual: OfficeVisual(
+                kind: OfficeVisualKind.picture,
+                width: 80,
+                height: 40,
+                imageBytes: png,
+                picture: PictureAdjust(brightness: 0.2, contrast: 1.3),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+    final bytes = OfficePrint.word(document, font: font);
+    final image = PdfFile.open(
+      bytes,
+    ).displayList(0).ops.whereType<PdfDrawImage>().single;
+    expect(image.hasAlpha, isTrue);
+    expect(image.bytes.sublist(0, 4), [103, 194, 255, 255]);
+    expect(image.bytes.sublist(4 * 4, 5 * 4), [103, 194, 255, 128]);
+    expect(PdfImageCodec.decode(png)!.rgb.sublist(0, 3), [40, 110, 220]);
+    final prefix = Platform.environment['CRISP_WRITER_PICTURE_TONE_FIXTURE'];
+    if (prefix != null) File('$prefix-png.pdf').writeAsBytesSync(bytes);
+  });
+
+  test('Word print applies picture tone to JPEG in embedded orientation', () {
+    final pixels = raster.Image(width: 8, height: 4);
+    for (final pixel in pixels) {
+      pixel
+        ..r = pixel.x < 4 ? 40 : 200
+        ..g = pixel.x < 4 ? 110 : 160
+        ..b = pixel.x < 4 ? 220 : 90;
+    }
+    final encoded = raster.encodeJpg(pixels, quality: 100);
+    final exif = raster.ExifData()..imageIfd.orientation = 6;
+    final oriented = raster.injectJpgExif(encoded, exif)!;
+    final decoded = raster
+        .decodeJpg(encoded)!
+        .getBytes(order: raster.ChannelOrder.rgb);
+    final picture = OfficeVisual(
+      kind: OfficeVisualKind.picture,
+      width: 80,
+      height: 40,
+      imageBytes: oriented,
+    );
+    final document = WmlDocument(
+      sections: [
+        WmlSection(blocks: [WmlVisual(visual: picture)]),
+      ],
+    );
+    final original = OfficePrint.word(document, font: font);
+    expect(_ascii(original), contains('/DCTDecode'));
+    picture.picture
+      ..brightness = -0.3
+      ..contrast = 0.7;
+    final adjusted = OfficePrint.word(document, font: font);
+    final image = PdfFile.open(
+      adjusted,
+    ).displayList(0).ops.whereType<PdfDrawImage>().single;
+    expect((image.pixelWidth, image.pixelHeight), (8, 4));
+    expect(image.jpeg, isFalse);
+    expect(image.bytes, [
+      for (final value in decoded) (value * 0.7 - 76.5).clamp(0, 255).round(),
+    ]);
+    expect(raster.decodeJpgExif(oriented)!.imageIfd.orientation, 6);
+    final prefix = Platform.environment['CRISP_WRITER_PICTURE_TONE_FIXTURE'];
+    if (prefix != null) File('$prefix-jpeg.pdf').writeAsBytesSync(adjusted);
   });
 
   test('keeps a distinct image XObject for each picture', () {

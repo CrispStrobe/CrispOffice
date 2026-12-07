@@ -772,6 +772,13 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   and a fully transparent inline picture with LibreOffice. Set
   `CRISP_WRITER_ODT_OPACITY_RESAVED` to the resaved fixture prefix to check
   the editable opacity on import.
+  Writer print and PDF export apply the same picture brightness and contrast
+  as the editor. RGB adjustment leaves PNG alpha intact. JPEG data passes
+  through unchanged at default settings. An adjusted JPEG is embedded as
+  losslessly compressed RGB in its original PDF orientation. Generate the
+  print fixtures with `CRISP_WRITER_PICTURE_TONE_FIXTURE` in
+  `test/office_pdf_export_test.dart` and verify their rendered colors with
+  `test_writer_column_separator_live.py --picture-tone`.
   Generate `CRISP_WRITER_REBREAK_PRIOR_FIXTURE` and use
   `test_writer_column_separator_live.py --rebreak-prior-lines`.
   Generate `CRISP_WRITER_VARIABLE_WRAP_HEIGHT_FIXTURE` and use

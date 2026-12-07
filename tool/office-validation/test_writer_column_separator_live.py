@@ -725,6 +725,24 @@ def verify_odt_picture_opacity(args, work):
         print(f"Matched picture opacity and PNG alpha for {source.name}.", flush=True)
 
 
+def verify_picture_tone(args):
+    fixtures = {
+        "png": ((103, 194, 255), (178, 224, 255)),
+        "jpeg": ((0, 1, 78), (64, 35, 0)),
+    }
+    for extension, expected in fixtures.items():
+        pdf = Path(f"{args.prefix}-{extension}.pdf").resolve(strict=True)
+        width, _, pixels = page_pixels(pdf, args.pdftoppm)
+        # Sample each half away from the seam and the picture border.
+        for x, rgb in zip((180, 260), expected):
+            offset = (180 * width + x) * 3
+            rendered = tuple(pixels[offset:offset + 3])
+            assert all(abs(a - b) <= 2 for a, b in zip(rendered, rgb)), (
+                pdf, x, rendered, rgb,
+            )
+        print(f"Matched adjusted picture colors in {pdf.name}.", flush=True)
+
+
 def verify_cell_pictures(args, work):
     source = Path(f"{args.prefix}.odt").resolve(strict=True)
     docx = work / "docx"
@@ -1173,6 +1191,7 @@ def main():
     mode.add_argument("--vertical-picture-alignment", action="store_true", help="check top, center and bottom pictures relative to the page and margins")
     mode.add_argument("--measured-picture-wrap", action="store_true", help="check tall text flowing around a picture below its anchor")
     mode.add_argument("--odt-picture-opacity", action="store_true", help="compare partially and fully transparent ODT pictures")
+    mode.add_argument("--picture-tone", action="store_true", help="check adjusted PNG and JPEG colors on Word print PDFs")
     mode.add_argument("--odt-picture-flips", action="store_true", help="compare a horizontally flipped inline ODT picture")
     mode.add_argument("--aligned-odt-rotation", action="store_true", help="compare surrounding text for aligned rotated ODT pictures")
     mode.add_argument("--rotated-top-bottom-wrap", action="store_true", help="compare rotated picture wrap to a flat rectangle at the same bounds")
@@ -1203,6 +1222,9 @@ def main():
     mode.add_argument("--shared-picture", action="store_true", help="check the picture anchored in authored text")
     parser.add_argument("prefix", type=Path, help="CRISP_WRITER_COLUMN_RULE_FIXTURE path")
     args = parser.parse_args()
+    if args.picture_tone:
+        verify_picture_tone(args)
+        return
     crisp = Path(f"{args.prefix}-crisp.pdf")
     with tempfile.TemporaryDirectory(prefix="crisp-writer-column-rule-live-") as directory:
         work = Path(directory)
