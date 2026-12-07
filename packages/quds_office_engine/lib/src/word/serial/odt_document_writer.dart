@@ -4169,7 +4169,10 @@ class _OdtLayout {
     if (wrap == null ||
         ((lineRelative || characterRelative) &&
             (inTableCell || wrap != 'run-through')) ||
-        (characterRelative && picture.horizontalAlignment != null)) {
+        (characterRelative &&
+            (picture.horizontalAlignment == PictureHorizontalAlignment.inside ||
+                picture.horizontalAlignment ==
+                    PictureHorizontalAlignment.outside))) {
       return null;
     }
     final relation = wrap == 'run-through' ? 'page' : 'paragraph';

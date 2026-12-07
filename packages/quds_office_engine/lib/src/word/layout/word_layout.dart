@@ -7278,7 +7278,8 @@ class WordLayoutEngine {
       _pictureX(
         picture,
         characterX ?? (referenceX + (useParagraphIndent ? indent.left : 0)),
-        maxWidth,
+        // Character alignment uses the anchor position as a zero-width reference.
+        characterX == null ? maxWidth : 0,
         width,
         flow.pageIndex,
       ),

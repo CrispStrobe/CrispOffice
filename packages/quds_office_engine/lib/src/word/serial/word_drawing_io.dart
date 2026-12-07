@@ -945,7 +945,10 @@ abstract final class WordDrawingIo {
                     'character'
                         when pageRelative &&
                             !pictureInTableCell &&
-                            horizontalAlignment == null =>
+                            horizontalAlignment !=
+                                PictureHorizontalAlignment.inside &&
+                            horizontalAlignment !=
+                                PictureHorizontalAlignment.outside =>
                       PictureHorizontalReference.character,
                     _ => null,
                   };
