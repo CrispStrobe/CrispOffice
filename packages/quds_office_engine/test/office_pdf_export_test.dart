@@ -285,6 +285,66 @@ void main() {
     expect(pdf.displayList(1).ops.whereType<PdfDrawImage>(), hasLength(1));
   });
 
+  test('whitespace does not create an extra inferred worksheet print page', () {
+    final sheet = SmlWorksheet(name: 'Space', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9, scale: 65);
+    sheet.cellA1('A1').value = 'First page';
+    sheet.cellA1('A150').value = ' ';
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(SmlWorkbook(sheets: [sheet])),
+    );
+    expect(book.firstSheet.cellA1('A150').value, ' ');
+    final pdf = PdfFile.open(OfficePrint.workbook(book));
+    expect(pdf.pageCount, 1);
+    expect(pdf.displayList(0).plainText, contains('First page'));
+  });
+
+  test('an inherited row fill can print on its own horizontal page', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="11"/><name val="Calibri"/></font>
+    <font><b/><sz val="11"/><name val="Calibri"/></font>
+  </fonts>
+  <fills count="2">
+    <fill><patternFill patternType="none"/></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FF336699"/></patternFill></fill>
+  </fills>
+  <cellStyleXfs count="1"><xf fontId="0" fillId="0"/></cellStyleXfs>
+  <cellXfs count="3">
+    <xf xfId="0" fontId="0" fillId="0"/>
+    <xf xfId="0" fontId="0" fillId="1" applyFill="1"/>
+    <xf xfId="0" fontId="1" fillId="0" applyFont="1"/>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Row fill', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9)
+      ..setColumnWidth(0, 200)
+      ..setColumnWidth(1, 200)
+      ..setColumnWidth(2, 400);
+    sheet.cellA1('A1').value = 'First page';
+    sheet.cellA1('C2')
+      ..styleIndex = 2
+      ..fontBold = true;
+    sheet.row(7).nativeLayout = (
+      styleIndex: 1,
+      customFormat: true,
+      thickTop: false,
+      thickBottom: false,
+    );
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+      ),
+    );
+    final bytes = OfficePrint.workbook(book);
+    final pdf = PdfFile.open(bytes);
+    expect(pdf.pageCount, 2);
+    expect(pdf.displayList(1).plainText.trim(), isEmpty);
+    expect(_inflated(bytes).last, contains('0.200 0.400 0.600 rg'));
+  });
+
   test('XLSX print uses supported SVG artwork and retains its PNG preview', () {
     final sheet = SmlWorksheet(name: 'Cover', sheetId: 1)
       ..pageSetup = SmlPageSetup()

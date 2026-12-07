@@ -1593,6 +1593,17 @@ abstract final class OfficePdfExport {
           drawing.offsetY.isFinite;
     }
 
+    int? inheritedRowStyle(SmlRow? row) {
+      final layout = row?.nativeLayout;
+      return layout?.customFormat == true ? layout?.styleIndex : null;
+    }
+
+    bool hasPrintableValue(SmlCell cell) {
+      final value = cell.value;
+      return cell.hasContent &&
+          (!useGridOrigin || value is! String || value.trim().isNotEmpty);
+    }
+
     final area = sheet.printArea;
     final fixedCols =
         area != null &&
@@ -1604,6 +1615,8 @@ abstract final class OfficePdfExport {
     var maxCol = fixedCols ? area.maxCol : 0;
     var minRow = area?.minRow ?? 0;
     var maxRow = fixedRows ? area.maxRow : 0;
+    int? lastInheritedFillRow;
+    var lastStoredColumn = 0;
     if (!fixedCols || !fixedRows) {
       var found = false;
       void include(int c0, int r0, int c1, int r1) {
@@ -1641,7 +1654,10 @@ abstract final class OfficePdfExport {
         if (sheet.isColumnHidden(cell.ref.col) || rowHidden(cell.ref.row)) {
           continue;
         }
-        if (cell.hasContent ||
+        if (useGridOrigin && area == null) {
+          lastStoredColumn = math.max(lastStoredColumn, cell.ref.col);
+        }
+        if (hasPrintableValue(cell) ||
             (options.useWorksheetPageSetup &&
                 (nativeStyledArialRows ||
                     cell.fillRgb.isNotEmpty ||
@@ -1659,6 +1675,24 @@ abstract final class OfficePdfExport {
             (row) => math.max(row, cell.ref.row),
             ifAbsent: () => cell.ref.row,
           );
+        }
+      }
+      if (found && useGridOrigin && area == null) {
+        // A native row fill can continue through unpopulated cells within
+        // the stored column extent, even on a separate horizontal page.
+        for (final row in sheet.rows.values) {
+          final style = inheritedRowStyle(row);
+          if (style != null &&
+              !rowHidden(row.index) &&
+              (book.styles?.fillAt(style).isNotEmpty ?? false)) {
+            lastInheritedFillRow = math.max(
+              lastInheritedFillRow ?? 0,
+              row.index,
+            );
+          }
+        }
+        if (lastInheritedFillRow case final row?) {
+          include(0, 0, lastStoredColumn, row);
         }
       }
       for (final drawing in sheet.drawings) {
@@ -2252,11 +2286,6 @@ abstract final class OfficePdfExport {
       return width;
     }
 
-    int? inheritedRowStyle(SmlRow? row) {
-      final layout = row?.nativeLayout;
-      return layout?.customFormat == true ? layout?.styleIndex : null;
-    }
-
     String baseCellFill(int col, int row, SmlCell? cell) {
       final style = inheritedRowStyle(sheet.rows[row]);
       final explicit =
@@ -2316,7 +2345,7 @@ abstract final class OfficePdfExport {
       // Unwrapped labels in an inferred print area can extend the printable
       // range. This applies to both fitted and fixed-scale worksheet jobs.
       for (final cell in sheet.allCells) {
-        if (!cell.hasContent ||
+        if (!hasPrintableValue(cell) ||
             sheet.isColumnHidden(cell.ref.col) ||
             rowHidden(cell.ref.row)) {
           continue;
@@ -6067,11 +6096,12 @@ abstract final class OfficePdfExport {
       }
 
       bool hasInk(SmlCell cell) =>
-          cell.hasContent ||
+          hasPrintableValue(cell) ||
           (cell.fillRgb.isNotEmpty && cell.fillRgb.toUpperCase() != 'FFFFFF') ||
           cell.borderRgb.isNotEmpty ||
           book.styles?.bordersAt(cell.styleIndex) != null;
 
+      if (lastInheritedFillRow case final row?) mark(lastStoredColumn, row);
       // Preserve every intervening page, including manual break bands.
       // Borders and fills on empty cells count, as do continuation pages
       // of a marked merged cell.
