@@ -727,15 +727,22 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   `test_writer_column_separator_live.py --rotated-top-bottom-wrap` to
   compare CrispOffice's rotated picture and text with LibreOffice's
   rendering of a flat rectangle at the same bounds.
-  ODT now preserves editable rotation on floating pictures positioned
-  with offsets. Writer reads and writes LibreOffice's rotation followed
+  ODT preserves editable rotation on floating pictures positioned
+  with offsets, alignment, or one of each. An aligned axis takes its
+  position from the graphic style. The offset axis keeps its authored
+  position through ODT and DOCX round trips. Writer reads and writes
+  LibreOffice's rotation followed
   by translation and converts between the stored top-left point and the
   layout's center of rotation. Generate `CRISP_WRITER_ODT_ROTATION_FIXTURE`
   with `test/odt_reader_images_test.dart`. Set
   `CRISP_WRITER_ODT_ROTATION_RESAVED` to the fixture prefix after
   LibreOffice resaves it to check the imported angle and offsets.
   LibreOffice preserves those values on save and renders the line-relative
-  examples at different vertical positions.
+  examples at different vertical positions. Use
+  `test_writer_column_separator_live.py --aligned-odt-rotation` to check
+  the surrounding text for horizontal alignment, vertical alignment, and
+  both together. LibreOffice preserves the editable alignment and angle
+  on save. Its picture rendering differs in all three aligned fixtures.
   Inline ODT pictures also retain center rotation through ODT and DOCX
   round trips. Writer gives the rotated footprint its own width in the
   line and places its bottom on the text baseline. Generate
@@ -744,8 +751,7 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   `CRISP_WRITER_INLINE_ROTATION_RESAVED` to the prefix after LibreOffice
   resaves the files to check the angles and dimensions. LibreOffice
   preserves the editable rotation but clips the two rotated examples in
-  its PDF rendering. Rotation combined with explicit alignment remains
-  open.
+  its PDF rendering.
   Generate `CRISP_WRITER_REBREAK_PRIOR_FIXTURE` and use
   `test_writer_column_separator_live.py --rebreak-prior-lines`.
   Generate `CRISP_WRITER_VARIABLE_WRAP_HEIGHT_FIXTURE` and use
