@@ -7556,6 +7556,138 @@ void main() {
     );
   });
 
+  test('Calibri data rows refit their fractional single-line print cache', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="3">
+    <font><sz val="11"/><name val="Calibri"/></font>
+    <font><sz val="12"/><name val="Calibri"/></font>
+    <font><sz val="12"/><name val="Times New Roman"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="4">
+    <xf xfId="0" fontId="0"/>
+    <xf xfId="0" fontId="1" applyFont="1"/>
+    <xf xfId="0" fontId="0" applyAlignment="1"><alignment wrapText="1"/></xf>
+    <xf xfId="0" fontId="2" applyFont="1" applyAlignment="1"><alignment wrapText="1"/></xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    List<double> positions() {
+      final sheet = SmlWorksheet(name: 'Table', sheetId: 1)
+        ..pageSetup = SmlPageSetup(paperSize: 9)
+        ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15)
+        ..setColumnWidth(0, 100)
+        ..setColumnWidth(1, 150)
+        ..setColumnWidth(2, 100);
+      sheet.cellA1('A1')
+        ..styleIndex = 3
+        ..value = 'Heading';
+      for (var row = 1; row <= 4; row++) {
+        sheet.cell(SmlCellRef(0, row)).value = 'Marker';
+        sheet.cell(SmlCellRef(1, row))
+          ..styleIndex = 1
+          ..fontSize = 12
+          ..value = 42;
+        sheet.cell(SmlCellRef(2, row))
+          ..styleIndex = 2
+          ..wrapText = true
+          ..value = 'OK';
+        sheet.row(row).nativeLayout = (
+          styleIndex: 0,
+          customFormat: true,
+          thickTop: false,
+          thickBottom: false,
+        );
+      }
+      for (var row = 0; row <= 4; row++) {
+        sheet.row(row).nativeBaselineDescentPx = .25;
+        sheet.importRowHeight(
+          row,
+          SmlWorksheet.rowHeightFromExcel(15.75),
+          automatic: true,
+        );
+      }
+      final book = SheetDeserializer().readBytes(
+        SheetSerializer().writeBytes(
+          SmlWorkbook(sheets: [sheet], styles: styles),
+        ),
+      );
+      return PdfFile.open(OfficePrint.workbook(book))
+          .displayList(0)
+          .runs
+          .where((run) => run.text == 'Marker')
+          .map((run) => run.y)
+          .toList();
+    }
+
+    final markers = positions();
+    expect(markers, hasLength(4));
+    expect(markers[1] - markers[0], closeTo(15, .01));
+    expect(markers[3] - markers[2], closeTo(15, .01));
+  });
+
+  test('wrapped Times table headings reserve the trailing printer point', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="11"/><name val="Calibri"/></font>
+    <font><b/><sz val="12"/><name val="Times New Roman"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf xfId="0" fontId="0"/>
+    <xf xfId="0" fontId="1" applyFont="1" applyAlignment="1">
+      <alignment horizontal="left" vertical="center" wrapText="1"/>
+    </xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Table', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9)
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15)
+      ..setColumnWidth(0, 65 / .75)
+      ..importRowHeight(
+        0,
+        SmlWorksheet.rowHeightFromExcel(31.5),
+        automatic: true,
+      );
+    sheet.row(0).nativeBaselineDescentPx = .25;
+    sheet.cellA1('A1')
+      ..styleIndex = 1
+      ..fontBold = true
+      ..fontSize = 12
+      ..horizontalAlign = SmlHAlign.left
+      ..wrapText = true
+      ..value = 'l3_2_awayplace';
+    final serif = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSerif-Bold.ttf',
+      ).readAsBytesSync(),
+    );
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+      ),
+    );
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(
+        book,
+        fonts: OfficeFontSet(
+          primary: serif,
+          faces: [
+            OfficeFontFace(font: serif, family: 'Times New Roman', weight: 700),
+          ],
+        ),
+      ),
+    );
+    final lines = <double, StringBuffer>{};
+    for (final run in pdf.displayList(0).runs) {
+      (lines[run.y] ??= StringBuffer()).write(run.text);
+    }
+    expect(lines.values.map((line) => line.toString()), ['l3_2_away', 'place']);
+  });
+
   test('Calibri automatic row caches convert to printer line heights', () {
     final face = SfntFont.parse(
       File(

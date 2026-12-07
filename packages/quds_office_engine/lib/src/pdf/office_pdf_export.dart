@@ -3654,12 +3654,34 @@ abstract final class OfficePdfExport {
         return null;
       }
       final thickBottom = native?.thickBottom == true;
+      if (!inferredPrintCache &&
+          !thickBottom &&
+          row == 0 &&
+          (stored == 15.75 || stored == 31.5) &&
+          source.cells.values.any((cell) => cell.hasContent) &&
+          source.cells.values.every(
+            (cell) =>
+                !cell.hasContent ||
+                (cell.fontSize == 12 &&
+                    book.styles?.familyAt(cell.styleIndex)?.toLowerCase() ==
+                        'times new roman' &&
+                    cell.richString == null &&
+                    wraps(cell, cell.asString)),
+          )) {
+        return stored.floorToDouble();
+      }
+      final compactDataRow =
+          !inferredPrintCache &&
+          native?.customFormat == true &&
+          !thickBottom &&
+          stored == 15.75;
       if (stored != 16 &&
           stored != 17 &&
           stored != 19 &&
           stored != 19.5 &&
           stored != 20 &&
           stored != 21 &&
+          !compactDataRow &&
           !(quarterPointCalibriCache &&
               (stored == 15.75 || stored == 16.5 || stored == 18.75))) {
         return null;
@@ -3668,9 +3690,34 @@ abstract final class OfficePdfExport {
       for (final cell in source.cells.values) {
         if (book.styles?.familyAt(cell.styleIndex)?.trim().toLowerCase() !=
                 'calibri' ||
-            cell.richString != null ||
-            (cell.hasContent && wraps(cell, cell.asString))) {
+            cell.richString != null) {
           return null;
+        }
+        if (cell.hasContent && wraps(cell, cell.asString)) {
+          final col = cell.ref.col;
+          if (!compactDataRow || sheet.mergeAtRef(cell.ref) != null) {
+            return null;
+          }
+          if (col >= minCol && col <= maxCol && !sheet.isColumnHidden(col)) {
+            final shown = _sheetDisplay(book, sheet, cell);
+            final run = plainLabelRun(
+              cell,
+              shown.text,
+              cell.fontSize,
+              shown.color,
+            );
+            final insets = textFormatInsets(cell, cell.fontSize, 1);
+            final width =
+                colPts[col - minCol] -
+                4 -
+                indentation(cell) -
+                insets.leading -
+                insets.trailing;
+            if (shown.text.contains('\n') ||
+                worksheetRunWidth(run, 1) > width + 1e-8) {
+              return null;
+            }
+          }
         }
         largest = math.max(largest, cell.fontSize);
       }
@@ -9088,6 +9135,20 @@ abstract final class OfficePdfExport {
                             scale,
                           ) <=
                           textSpan - leftInset - rightInset;
+                  final wrappedTimesHeader =
+                      nativeCalibriPrintRows &&
+                      native &&
+                      r == 0 &&
+                      spanH == 31 &&
+                      wrap &&
+                      !rtl &&
+                      merge == null &&
+                      rich.isEmpty &&
+                      textVertical == SmlVAlign.center &&
+                      align == _TextAlign.left &&
+                      family == 'times new roman' &&
+                      stored.fontSize == 12 &&
+                      stored.fontBold;
                   // This scaled grid reserves one point for the trailing
                   // rule when wrapping a top-aligned Arial caption.
                   final borderedArialWrap =
@@ -9247,6 +9308,7 @@ abstract final class OfficePdfExport {
                               inheritedArialCenter ||
                               borderedArialWrap ||
                               narrowArialHeading ||
+                              wrappedTimesHeader ||
                               compactCalibriCaption ||
                               unbrokenCalibriWrap ||
                               topCalibriWrap ||
