@@ -1661,6 +1661,9 @@ abstract final class OfficePdfExport {
             (options.useWorksheetPageSetup &&
                 (nativeStyledArialRows ||
                     cell.fillRgb.isNotEmpty ||
+                    (!cell.hasExplicitFillColorEdit &&
+                        book.styles?.nativeCellFillAt(cell.styleIndex) !=
+                            null) ||
                     cell.borderRgb.isNotEmpty ||
                     book.styles?.bordersAt(cell.styleIndex) != null))) {
           include(cell.ref.col, cell.ref.row, cell.ref.col, cell.ref.row);
@@ -6154,6 +6157,8 @@ abstract final class OfficePdfExport {
       bool hasInk(SmlCell cell) =>
           hasPrintableValue(cell) ||
           (cell.fillRgb.isNotEmpty && cell.fillRgb.toUpperCase() != 'FFFFFF') ||
+          (!cell.hasExplicitFillColorEdit &&
+              book.styles?.nativeCellFillAt(cell.styleIndex) != null) ||
           cell.borderRgb.isNotEmpty ||
           book.styles?.bordersAt(cell.styleIndex) != null;
 
@@ -6760,13 +6765,14 @@ abstract final class OfficePdfExport {
           sink.canvas.stroke();
         }
 
-        void paintGray125(
+        void paintCellPattern(
           double x,
           double y,
           double width,
           double height,
-          ({String foreground, String background}) pattern,
-        ) {
+          ({String foreground, String background}) pattern, {
+          bool diagonal = false,
+        }) {
           final start = math.max(x, printedLeft);
           final end = math.min(x + width, printedLeft + printedWidth);
           final top = math.max(0.0, y);
@@ -6783,14 +6789,15 @@ abstract final class OfficePdfExport {
           canvas.save();
           canvas.clipRect(start, top, end - start, bottom - top);
           canvas.setFillColor(pattern.foreground);
-          // The printer tiles one-point dots on alternating rows. Anchor
-          // their phase to the page so neighboring cells share one pattern.
+          // Anchor the one-point tile samples to the page so neighboring
+          // cells share a continuous hatch or stipple.
+          final first = (pageH - bottom).floor();
           for (
-            var row = (pageH - bottom).floor() | 1;
+            var row = diagonal ? first : first | 1;
             row < pageH - top;
-            row += 2
+            row += diagonal ? 1 : 2
           ) {
-            final offset = (row + 1) % 4;
+            final offset = (diagonal ? 3 - row : row + 1) % 4;
             final dotY = pageH - row - 1;
             for (
               var col = ((start - offset) / 4).floor() * 4 + offset;
@@ -6804,6 +6811,32 @@ abstract final class OfficePdfExport {
           canvas.restore();
         }
 
+        void paintCellGradient(
+          double x,
+          double y,
+          double width,
+          double height,
+          SmlLinearCellFill gradient,
+        ) {
+          final angle = gradient.degrees * math.pi / 180;
+          final dx = math.cos(angle);
+          final dy = math.sin(angle);
+          final halfSpan = (dx.abs() + dy.abs()) / 2;
+          final canvas = sink.canvas;
+          canvas.save();
+          canvas.clipRect(x, y, width, height);
+          canvas.translate(x, y);
+          canvas.scaleAround(0, 0, width, height);
+          canvas.paintAxialGradient((
+            x1: 0.5 - dx * halfSpan,
+            y1: 0.5 - dy * halfSpan,
+            x2: 0.5 + dx * halfSpan,
+            y2: 0.5 + dy * halfSpan,
+            stops: gradient.stops,
+          ));
+          canvas.restore();
+        }
+
         void paintCellFrame(
           double x,
           double y,
@@ -6811,12 +6844,20 @@ abstract final class OfficePdfExport {
           double spanH,
           SmlCell? stored,
           String fill, {
+          SmlNativeCellFill? nativeFill,
           ({String foreground, String background})? gray125,
           required bool hideGridLeft,
           required bool hideGridRight,
         }) {
-          if (gray125 != null) {
-            paintGray125(x, y, spanW, spanH, gray125);
+          if (nativeFill case final SmlLightDownFill hatch) {
+            paintCellPattern(x, y, spanW, spanH, (
+              foreground: hatch.foreground,
+              background: hatch.background,
+            ), diagonal: true);
+          } else if (nativeFill case final SmlLinearCellFill gradient) {
+            paintCellGradient(x, y, spanW, spanH, gradient);
+          } else if (gray125 != null) {
+            paintCellPattern(x, y, spanW, spanH, gray125);
           } else if (fill.isNotEmpty) {
             sink.canvas.fillRect(x, y, spanW, spanH, fill);
           }
@@ -7243,6 +7284,12 @@ abstract final class OfficePdfExport {
                 clipToBand();
               }
               if (c >= firstCol && c <= lastCol) {
+                final nativeStyle =
+                    conditional.fillRgb == null &&
+                        stored != null &&
+                        !stored.hasExplicitFillColorEdit
+                    ? stored.styleIndex
+                    : null;
                 paintCellFrame(
                   x,
                   y,
@@ -7251,12 +7298,12 @@ abstract final class OfficePdfExport {
                   stored,
                   conditional.fillRgb ??
                       baseCellFill(anchor, anchorRow, stored),
-                  gray125:
-                      conditional.fillRgb == null &&
-                          stored != null &&
-                          !stored.hasExplicitFillColorEdit
-                      ? book.styles?.gray125At(stored.styleIndex)
-                      : null,
+                  nativeFill: nativeStyle == null
+                      ? null
+                      : book.styles?.nativeCellFillAt(nativeStyle),
+                  gray125: nativeStyle == null
+                      ? null
+                      : book.styles?.gray125At(nativeStyle),
                   hideGridLeft: coveredGridBoundaries.contains(anchor),
                   hideGridRight: coveredGridBoundaries.contains(
                     (merge?.c1 ?? c) + 1,

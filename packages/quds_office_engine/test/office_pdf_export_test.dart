@@ -4811,6 +4811,66 @@ void main() {
     expect(content, contains('0.875 0.875 0.875 rg'));
   });
 
+  test(
+    'worksheet PDF paints an imported diagonal hatch and linear gradient',
+    () {
+      final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fills count="3">
+    <fill><patternFill patternType="none"/></fill>
+    <fill><patternFill patternType="lightDown">
+      <fgColor auto="1"/><bgColor rgb="FFC0504D"/>
+    </patternFill></fill>
+    <fill><gradientFill degree="90">
+      <stop position="0"><color rgb="FF4F81BD"/></stop>
+      <stop position="0.5"><color rgb="FFFFFFFF"/></stop>
+      <stop position="1"><color rgb="FFC0504D"/></stop>
+    </gradientFill></fill>
+  </fills>
+  <cellStyleXfs count="1"><xf fillId="0"/></cellStyleXfs>
+  <cellXfs count="3"><xf fillId="0"/><xf fillId="1"/><xf fillId="2"/></cellXfs>
+</styleSheet>''');
+      final sheet = SmlWorksheet(name: 'Fills', sheetId: 1)
+        ..pageSetup = SmlPageSetup()
+        ..setColumnWidth(0, 60);
+      sheet.cellA1('A1')
+        ..styleIndex = 1
+        ..fillRgb = 'C0504D'
+        ..hasExplicitFillColorEdit = false;
+      sheet.cellA1('A2').styleIndex = 2;
+      sheet.cellA1('A3')
+        ..styleIndex = 2
+        ..fillRgb = '00FF00';
+      sheet.cellA1('A50')
+        ..styleIndex = 2
+        ..fillRgb = '';
+      final workbook = SmlWorkbook(sheets: [sheet], styles: styles);
+      final bytes = OfficePrint.workbook(
+        workbook,
+        options: const PdfSheetPrintOptions(
+          useWorksheetPageSetup: true,
+          paperOverride: (width: 120, height: 120),
+          marginOverride: 12,
+        ),
+      );
+      final pdf = PdfFile.open(bytes);
+      expect(pdf.pageCount, 1);
+      final content = String.fromCharCodes(
+        pdf.store.streamBytes(pdf.pageDict(0)['Contents'])!,
+      );
+      final hatch = RegExp(
+        r'^([.0-9]+) ([.0-9]+) 1 1 re$',
+        multiLine: true,
+      ).allMatches(content).toList();
+      expect(hatch, isNotEmpty);
+      expect(hatch.every((dot) => double.parse(dot[2]!) < 27), isTrue);
+      expect(content, contains('0.753 0.314 0.302 rg'));
+      expect(RegExp(r'/Sh\d+ sh').allMatches(content), hasLength(1));
+      expect(String.fromCharCodes(bytes), contains('/ShadingType 2'));
+      expect(content, contains('0 1 0 rg'));
+    },
+  );
+
   test('whole-point Arial notes reserve break spaces between ruled rows', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">
