@@ -8668,6 +8668,60 @@ void main() {
     );
   });
 
+  test('fixed merged Calibri rows project to the native print grid', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf fontId="0" xfId="0"/>
+    <xf fontId="0" xfId="0" applyAlignment="1"><alignment wrapText="1"/></xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Bands', sheetId: 1)
+      ..pageSetup = SmlPageSetup(marginTopIn: 20 / 25.4)
+      ..printArea = SmlRange.parse('A1:C2')
+      ..hasImportedWorksheetView = true
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(14.4)
+      ..setColumnWidth(0, 100)
+      ..setColumnWidth(1, 150)
+      ..setColumnWidth(2, 650)
+      ..merges.add(SmlMerge.parse('A1:B1'));
+    sheet.row(0).nativeBaselineDescentPx = .3;
+    sheet.importRowHeight(
+      0,
+      SmlWorksheet.rowHeightFromExcel(30),
+      automatic: false,
+    );
+    sheet.cellA1('A1')
+      ..styleIndex = 1
+      ..fontSize = 11
+      ..wrapText = true
+      ..value = 'Heading\nSecond line';
+    sheet.cellA1('A2')
+      ..fontSize = 11
+      ..value = 'Next';
+
+    double followingRowBaseline() {
+      final pdf = PdfFile.open(
+        OfficePrint.workbook(SmlWorkbook(sheets: [sheet], styles: styles)),
+      );
+      return pdf
+          .displayList(0)
+          .runs
+          .firstWhere((run) => run.text.startsWith('N'))
+          .y;
+    }
+
+    final projected = followingRowBaseline();
+    sheet.hasImportedWorksheetView = false;
+    expect(
+      followingRowBaseline() - projected,
+      closeTo(30 - 28 + (20 / 25.4 * 72 - 56), .001),
+    );
+  });
+
   group('unscaled Calibri worksheet note heights', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">

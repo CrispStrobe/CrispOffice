@@ -2847,6 +2847,23 @@ abstract final class OfficePdfExport {
     bool usesNativeCalibriCache(int row) =>
         nativeCalibriBands && sheet.rows[row]?.nativeBaselineDescentPx != null;
 
+    // Fixed-height, merged Calibri labels share the printer's row pitch
+    // and whole-point top origin across the worksheet's column bands.
+    final projectedMergedCalibriRows = <int>{
+      if (nativeCalibriBands && sheet.hasImportedWorksheetView)
+        for (final row in sheet.rowHeights.keys)
+          if (usesNativeCalibriCache(row) &&
+              !sheet.hasImportedAutomaticRowHeight(row) &&
+              (sheet.rows[row]?.cells.values.any((cell) {
+                    final merge = sheet.mergeAtRef(cell.ref);
+                    return merge != null &&
+                        merge.r0 == merge.r1 &&
+                        hasWrappedCalibri11(cell);
+                  }) ??
+                  false))
+            row,
+    };
+
     bool nativeRowsAtCalibriLimit(int row) =>
         usesNativeCalibriCache(row) &&
         sheet.hasImportedAutomaticRowHeight(row) &&
@@ -4944,6 +4961,9 @@ abstract final class OfficePdfExport {
           return refitted;
         }
       }
+      if (projectedMergedCalibriRows.contains(row)) {
+        return projectScreenRowHeight(_sheetPxToPt(pixels));
+      }
       if (nativeCalibriPrintRows &&
           (sheet.hasImportedWorksheetView || viewlessCalibriHeightCache) &&
           explicitHeight &&
@@ -6839,6 +6859,10 @@ abstract final class OfficePdfExport {
           null
               when shortCalibriNativeRows.isNotEmpty &&
                   setup?.centerVertically == false =>
+            top.floorToDouble(),
+          null
+              when setup?.centerVertically == false &&
+                  projectedMergedCalibriRows.isNotEmpty =>
             top.floorToDouble(),
           null when compactArialColumnRows => top.floorToDouble(),
           null
