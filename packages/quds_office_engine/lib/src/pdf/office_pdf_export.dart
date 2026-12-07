@@ -8568,6 +8568,24 @@ abstract final class OfficePdfExport {
                                 scale
                           : 3 * cellInset) +
                       leadingIndent;
+                  // A centered label that already exceeds the cell width
+                  // does not charge a space at each soft break. A shorter
+                  // label still reserves that space when testing a break.
+                  final longerCenteredArialLabel =
+                      widthFittedArial13PointCache &&
+                      native &&
+                      wrap &&
+                      rich.isEmpty &&
+                      shown.number == null &&
+                      family == 'arial' &&
+                      stored.fontSize == 10 &&
+                      textVertical == SmlVAlign.center &&
+                      align == _TextAlign.center &&
+                      worksheetRunWidth(
+                            plainLabelRun(stored, shown.text, size, color),
+                            scale,
+                          ) >
+                          textSpan;
                   final fitTrailingSpaces =
                       native &&
                       wrap &&
@@ -8782,9 +8800,24 @@ abstract final class OfficePdfExport {
                   final trailingNativeInset = calibriLeadingBreak
                       ? math.max(nativeRightInset, 3)
                       : nativeRightInset;
-                  final rightInset =
+                  var rightInset =
                       (native ? trailingNativeInset * scale : 3 * cellInset) +
                       trailingIndent;
+                  if (native &&
+                      bandWrappedArial &&
+                      fractionalArialBandCache &&
+                      trailingSpacer != null) {
+                    // A wrapped amount paints a space for the format
+                    // placeholder but aligns to the reserved glyph width.
+                    final run = plainLabelRun(stored, '', size, color);
+                    rightInset +=
+                        worksheetGlyphAdvance(
+                          run,
+                          trailingSpacer.runes.single,
+                          scale,
+                        ) -
+                        worksheetGlyphAdvance(run, 0x20, scale);
+                  }
                   // The native default row centers a short Times
                   // label on a whole-point print baseline.
                   final compactTimesCenter =
@@ -9130,7 +9163,7 @@ abstract final class OfficePdfExport {
                             textVertical == SmlVAlign.bottom) ||
                         (fixedScaledArialBottom &&
                             (gridDefault != 13 || borderedNote)) ||
-                        fitTrailingSpaces ||
+                        fitTrailingSpaces && !longerCenteredArialLabel ||
                         fitCalibriBreakSpace ||
                         calibriLeadingBreak,
                     // A line ending at an authored hyphen can use the

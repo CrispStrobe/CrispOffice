@@ -1485,6 +1485,60 @@ void main() {
     expect(third.y - second.y, closeTo(13 * .84, .01));
   });
 
+  test('centered Arial wrap reserves break spaces only for short labels', () {
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="10"/><name val="Arial"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1"><xf fontId="0" xfId="0" applyAlignment="1">
+    <alignment horizontal="center" vertical="center" wrapText="1"/>
+  </xf></cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final metrics = FontMetrics(font: face, fontSizePoints: 10);
+    final firstLineWidth = 'AAAA BBBB'.runes.fold(
+      0,
+      (width, cp) => width + metrics.characterWidth(cp).round(),
+    );
+    final sheet = SmlWorksheet(name: 'Wrap', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9, fitToPage: true, fitToHeight: 0)
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(13.2)
+      ..printArea = SmlRange.parse('A1:A2')
+      ..setColumnWidth(0, (firstLineWidth + 5) * 4 / 3)
+      ..setRowHeight(0, SmlWorksheet.rowHeightFromExcel(52))
+      ..setRowHeight(1, SmlWorksheet.rowHeightFromExcel(52));
+    for (final (row, label) in ['AAAA BBBB CCCCC', 'AAAA BBBBI'].indexed) {
+      sheet.cell(SmlCellRef(0, row))
+        ..value = label
+        ..fontSize = 10
+        ..horizontalAlign = SmlHAlign.center
+        ..wrapText = true;
+    }
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+        fonts: OfficeFontSet(
+          faces: [OfficeFontFace(font: face, family: 'Arial')],
+        ),
+      ),
+    );
+    final lines = <double, StringBuffer>{};
+    for (final mark in pdf.displayList(0).ops.whereType<PdfDrawText>()) {
+      lines.putIfAbsent(mark.y, StringBuffer.new).write(mark.text);
+    }
+    expect(lines.values.map((line) => line.toString().trim()), [
+      'AAAA BBBB',
+      'CCCCC',
+      'AAAA',
+      'BBBBI',
+    ]);
+  });
+
   test('width-fitted Arial print areas reserve space for wrapped rows', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">
@@ -1765,17 +1819,27 @@ void main() {
         );
         final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">
-  <numFmts count="1"><numFmt numFmtId="165" formatCode="0;0;0;_-@_-"/></numFmts>
+  <numFmts count="3">
+    <numFmt numFmtId="165" formatCode="0;0;0;_-@_-"/>
+    <numFmt numFmtId="166" formatCode="_-* 0.00&quot; €&quot;_-"/>
+    <numFmt numFmtId="167" formatCode="_-* 0.00&quot; €&quot;_W"/>
+  </numFmts>
   <fonts count="2">
     <font><sz val="10"/><name val="Arial"/></font>
     <font><sz val="11"/><name val="Arial"/></font>
   </fonts>
   <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
-  <cellXfs count="2">
+  <cellXfs count="4">
     <xf fontId="0" xfId="0" applyAlignment="1">
       <alignment vertical="top" wrapText="1"/>
     </xf>
     <xf fontId="1" xfId="0" numFmtId="165" applyAlignment="1">
+      <alignment wrapText="1"/>
+    </xf>
+    <xf fontId="1" xfId="0" numFmtId="166" applyAlignment="1">
+      <alignment wrapText="1"/>
+    </xf>
+    <xf fontId="1" xfId="0" numFmtId="167" applyAlignment="1">
       <alignment wrapText="1"/>
     </xf>
   </cellXfs>
@@ -1788,7 +1852,7 @@ void main() {
             marginTopIn: topMargin,
             marginLeftIn: 18 / 25.4,
           )
-          ..printArea = SmlRange.parse('A1:B2')
+          ..printArea = SmlRange.parse('A1:B4')
           ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(
             defaultHeight,
           )
@@ -1809,6 +1873,13 @@ void main() {
             ..value = 'A\nB'
             ..fontSize = 11
             ..wrapText = true;
+          for (final row in [2, 3]) {
+            sheet.cell(SmlCellRef(column, row))
+              ..styleIndex = row
+              ..value = 123.45
+              ..fontSize = 11
+              ..wrapText = true;
+          }
         }
         sheet.rows[0]!.nativeBaselineDescentPx = .2;
         final pdf = PdfFile.open(
@@ -1835,6 +1906,21 @@ void main() {
           );
           if (defaultHeight == 13.2) {
             expect(marks['H']!.x, closeTo(53.25, .001));
+            final amounts = pdf
+                .displayList(page)
+                .ops
+                .whereType<PdfDrawText>()
+                .where((mark) => mark.text.contains('€'))
+                .toList();
+            expect(amounts, hasLength(2));
+            final metrics = FontMetrics(font: font, fontSizePoints: 11);
+            final spacerDifference =
+                metrics.characterWidth(0x57).round() -
+                metrics.characterWidth(0x2d).round();
+            expect(
+              amounts[0].x - amounts[1].x,
+              closeTo(spacerDifference * .75, .001),
+            );
           }
         }
       },
