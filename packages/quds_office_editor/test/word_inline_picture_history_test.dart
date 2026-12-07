@@ -356,6 +356,67 @@ void main() {
     expect(position(), (398, 158));
   });
 
+  test('moving and rewrapping a line-relative picture can be undone', () {
+    final visual = OfficeVisual(
+      kind: OfficeVisualKind.picture,
+      width: 40,
+      height: 24,
+      offsetX: 180,
+      picture: PictureAdjust(
+        wrap: PictureWrap.inFront,
+        verticalReference: PictureVerticalReference.line,
+        verticalAlignment: PictureVerticalAlignment.center,
+      ),
+    );
+    final picture = WmlVisual(visual: visual);
+    final paragraph = WmlParagraph(
+      properties: WmlParagraphProps(
+        lineSpacing: 18,
+        lineSpacingRule: WmlLineSpacingRule.exact,
+      ),
+      inlines: [
+        WmlRun(text: 'Before'),
+        WmlBreak(WmlBreakType.page),
+        WmlRun(text: 'After'),
+        WmlRun(text: '', inlineVisual: picture),
+      ],
+    );
+    final controller = WordEditorController(
+      document: WmlDocument(
+        sections: [
+          WmlSection(blocks: [paragraph]),
+        ],
+      ),
+    );
+    addTearDown(controller.dispose);
+
+    double y() =>
+        controller.documentLaidOut.pages.expand((page) => page.frames).single.y;
+    final start = y();
+    controller.selectVisual(picture);
+    expect(controller.caret.logicalIndex, 'BeforeAfter'.length);
+    controller.nudgeSelectedVisual(dy: 5);
+    expect(y(), start + 5);
+    expect(visual.offsetY, -7);
+    expect(visual.picture.verticalAlignment, isNull);
+    expect(visual.picture.verticalReference, PictureVerticalReference.line);
+    controller.undo();
+    expect(y(), start);
+    expect(visual.picture.verticalAlignment, PictureVerticalAlignment.center);
+
+    controller.setSelectedPictureWrap(PictureWrap.behind);
+    expect(y(), start);
+    expect(visual.picture.verticalReference, PictureVerticalReference.line);
+    controller.setSelectedPictureWrap(PictureWrap.square);
+    expect(y(), start);
+    expect(visual.picture.verticalReference, PictureVerticalReference.page);
+    expect(visual.picture.verticalAlignment, isNull);
+    controller.undo();
+    expect(y(), start);
+    expect(visual.picture.verticalReference, PictureVerticalReference.line);
+    expect(visual.picture.verticalAlignment, PictureVerticalAlignment.center);
+  });
+
   test('cell pictures can switch between inline and floating wraps', () {
     final picture = WmlVisual(
       visual: OfficeVisual(

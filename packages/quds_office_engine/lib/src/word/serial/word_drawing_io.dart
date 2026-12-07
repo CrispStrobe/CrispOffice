@@ -953,6 +953,8 @@ abstract final class WordDrawingIo {
                 : switch (verticalReference) {
                     'page' => PictureVerticalReference.page,
                     'margin' => PictureVerticalReference.margin,
+                    'line' when pageRelative && !pictureInTableCell =>
+                      PictureVerticalReference.line,
                     _ => null,
                   };
             final hasHorizontalPosition = horizontalAlignment == null

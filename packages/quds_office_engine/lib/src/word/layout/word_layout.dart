@@ -1577,7 +1577,7 @@ class WordLayoutEngine {
       bottom = math.max(bottom, line.y + line.height);
     }
     for (final frame in frames) {
-      // A fixed page offset does not extend the body flow.
+      // Explicitly positioned pictures do not extend the body flow.
       if (!frame.isNoteContent &&
           frame.kind != LaidOutBoxKind.columnSep &&
           frame.visual?.picture.verticalReference == null) {
@@ -3896,6 +3896,7 @@ class WordLayoutEngine {
     // the baseline once the line is placed.
     Map<int, OfficeVisual>? pictures;
     List<OfficeVisual>? paragraphPictures;
+    List<({int offset, int breaks, OfficeVisual picture})>? linePictures;
     Map<int, ({String text, int end, double scale, bool note})>? labels;
     var hasCapitalizedRuns = false;
     List<_InlineFlowBreak>? inlineFlowBreaks;
@@ -3907,7 +3908,9 @@ class WordLayoutEngine {
           final last = inlineFlowBreaks?.lastOrNull;
           if (type == WmlBreakType.column ||
               type == WmlBreakType.page &&
-                  last != (offset: offset, type: type)) {
+                  (last != (offset: offset, type: type) ||
+                      linePictures?.lastOrNull?.breaks ==
+                          inlineFlowBreaks?.length)) {
             (inlineFlowBreaks ??= []).add((offset: offset, type: type));
           }
         }
@@ -3915,7 +3918,17 @@ class WordLayoutEngine {
         final WmlVisual? picture = inline.inlineVisual;
         if (inline.paragraphAnchoredPicture case final anchor?) {
           if (allowBreak && flow != null) {
-            (paragraphPictures ??= []).add(anchor.visual);
+            final picture = anchor.visual;
+            if (picture.picture.verticalReference ==
+                PictureVerticalReference.line) {
+              (linePictures ??= []).add((
+                offset: offset,
+                breaks: inlineFlowBreaks?.length ?? 0,
+                picture: picture,
+              ));
+            } else {
+              (paragraphPictures ??= []).add(picture);
+            }
           }
         } else if (picture != null) {
           (pictures ??= {})[offset] = picture.visual;
@@ -3938,7 +3951,9 @@ class WordLayoutEngine {
     }
     final flowBreaks = inlineFlowBreaks ?? const <_InlineFlowBreak>[];
     final trailingPageBreak =
-        flowBreaks.lastOrNull == (offset: text.length, type: WmlBreakType.page);
+        flowBreaks.lastOrNull ==
+            (offset: text.length, type: WmlBreakType.page) &&
+        linePictures?.lastOrNull?.breaks != flowBreaks.length;
     final movesMark =
         trailingPageBreak &&
         _layoutDoc?.sourceSplitPageBreakAndParagraphMark == true;
@@ -3952,7 +3967,8 @@ class WordLayoutEngine {
         : 0;
     final startsAfterPageBreak =
         firstBreak < breakCount &&
-        flowBreaks[firstBreak] == (offset: 0, type: WmlBreakType.page);
+        flowBreaks[firstBreak] == (offset: 0, type: WmlBreakType.page) &&
+        (linePictures?.firstOrNull?.breaks ?? flowBreaks.length) > firstBreak;
     final firstTextBreak = firstBreak + (startsAfterPageBreak ? 1 : 0);
     if (startsAfterPageBreak &&
         columnContinuation == null &&
@@ -4657,14 +4673,29 @@ class WordLayoutEngine {
     var lineNumber = columnContinuation?.line ?? 0;
     var segmentStartLine = lineNumber;
     var wrappedOffset = columnContinuation?.offset ?? 0;
+    final lineAnchors = linePictures;
+    var nextLineAnchor = 0;
+    if (lineAnchors != null && columnContinuation != null) {
+      final start = wrapBreaker == null
+          ? broken[lineNumber].logicalStart
+          : wrappedOffset;
+      while (nextLineAnchor < lineAnchors.length) {
+        final anchor = lineAnchors[nextLineAnchor];
+        if (anchor.offset >= start && anchor.breaks >= nextFlowBreak) break;
+        nextLineAnchor++;
+      }
+    }
     List<LaidOutBox> tentativePictures = const [];
     (int, int)? pictureColumn;
     bool fragmentEndsWithBlankLine() {
       if (fragmentStart == fragmentEnd) {
         // Consecutive and trailing column breaks leave an editable blank
         // fragment, as they do when exchanged as ODT paragraphs.
-        return nextFlowBreak > 0 &&
-            flowBreaks[nextFlowBreak - 1].type == WmlBreakType.column;
+        final anchor = lineAnchors?.elementAtOrNull(nextLineAnchor);
+        return (nextFlowBreak > 0 &&
+                flowBreaks[nextFlowBreak - 1].type == WmlBreakType.column) ||
+            (anchor?.offset == fragmentStart &&
+                anchor?.breaks == nextFlowBreak);
       }
       if (fragmentEnd == text.length) return hasTrailingEmptyLine;
       if (flowBreaks[nextFlowBreak].type != WmlBreakType.column) return false;
@@ -4833,7 +4864,7 @@ class WordLayoutEngine {
               tentativePictures.any(
                 (box) =>
                     _excludesWordText(box) &&
-                    box.visual?.picture.verticalReference == null &&
+                    box.visual?.picture.hasFixedVerticalReference != true &&
                     box.y + box.height > bodyBottom(idx),
               ) ||
               (_minimumNotes(noteIds, section, idx) > 0 &&
@@ -5060,6 +5091,30 @@ class WordLayoutEngine {
         laid._baseline = (leading: baselineLeading, ascent: baselineAscent);
       }
       current.add(laid);
+      if (lineAnchors != null && nextLineAnchor < lineAnchors.length) {
+        final isLastLine = wrapBreaker == null
+            ? lineNumber + 1 == broken.length
+            : nextOffset == fragmentEnd && !wrappedFinalEmptyLine;
+        final end = wrapBreaker != null
+            ? nextOffset
+            : isLastLine
+            ? text.length
+            : broken[lineNumber + 1].logicalStart;
+        // A zero-width anchor at a soft-wrap boundary follows the next line.
+        // On an authored break, the source run's order decides which side owns it.
+        while (nextLineAnchor < lineAnchors.length) {
+          final anchor = lineAnchors[nextLineAnchor];
+          if (anchor.breaks > nextFlowBreak ||
+              anchor.offset > end ||
+              (anchor.offset == end && !isLastLine)) {
+            break;
+          }
+          currentFrames.add(
+            _paragraphPictureBox(anchor.picture, flow!, cursorY),
+          );
+          nextLineAnchor++;
+        }
+      }
       if (inlinePictures != null) {
         for (final LaidOutGlyph placed in laid.glyphs) {
           final OfficeVisual? picture =
@@ -7031,7 +7086,7 @@ class WordLayoutEngine {
       math.min(24, heightLimit),
       heightLimit,
     );
-    if (absolute || visual.picture.verticalReference != null) {
+    if (absolute || visual.picture.hasFixedVerticalReference) {
       currentFrames.add(
         _visualBox(
           visual,
@@ -7123,7 +7178,10 @@ class WordLayoutEngine {
     final (referenceY, maxHeight) = _pictureVerticalBounds(
       picture,
       section,
-      absolute ? 0 : y,
+      absolute &&
+              picture.picture.verticalReference != PictureVerticalReference.line
+          ? 0
+          : y,
       absolute ? section.pageSize.height : section.contentHeight,
     );
     final double width = picture.width.clamp(math.min(24, maxWidth), maxWidth);
@@ -7166,7 +7224,7 @@ class WordLayoutEngine {
       section.margins.top,
       section.contentHeight,
     ),
-    null => (defaultY, defaultHeight),
+    PictureVerticalReference.line || null => (defaultY, defaultHeight),
   };
 
   static double _pictureX(
@@ -7196,22 +7254,29 @@ class WordLayoutEngine {
     double referenceY,
     double referenceHeight,
     double height,
-  ) =>
-      referenceY +
-      switch (picture.picture.verticalAlignment) {
-        PictureVerticalAlignment.top =>
-          picture.picture.verticalAlignmentUsesWrapDistance
-              ? picture.picture.wrapDistT
-              : 0,
-        PictureVerticalAlignment.center => (referenceHeight - height) / 2,
-        PictureVerticalAlignment.bottom =>
-          referenceHeight -
-              height -
-              (picture.picture.verticalAlignmentUsesWrapDistance
-                  ? picture.picture.wrapDistB
-                  : 0),
-        null => picture.offsetY,
-      };
+  ) {
+    final adjustment = picture.picture;
+    if (adjustment.verticalReference == PictureVerticalReference.line) {
+      return referenceY +
+          (adjustment.verticalAlignment?.offsetFromLineTop(height) ??
+              picture.offsetY);
+    }
+    return referenceY +
+        switch (adjustment.verticalAlignment) {
+          PictureVerticalAlignment.top =>
+            picture.picture.verticalAlignmentUsesWrapDistance
+                ? picture.picture.wrapDistT
+                : 0,
+          PictureVerticalAlignment.center => (referenceHeight - height) / 2,
+          PictureVerticalAlignment.bottom =>
+            referenceHeight -
+                height -
+                (picture.picture.verticalAlignmentUsesWrapDistance
+                    ? picture.picture.wrapDistB
+                    : 0),
+          null => picture.offsetY,
+        };
+  }
 
   LaidOutBox _visualBox(
     OfficeVisual visual,

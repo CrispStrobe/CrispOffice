@@ -588,10 +588,20 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   preserves alignment and can shift the rendered edge by the clearance.
   Use the same fixture prefix with
   `test_writer_column_separator_live.py --vertical-picture-alignment`.
-  Line-relative positioning and rewrapping text laid out before the picture's
-  anchor remain open.
   [DOCX vertical alignment](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.wordprocessing.verticalalignment)
   [ODT vertical alignment](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#attribute-style_vertical-pos)
+  For body pictures in front of or behind text, DOCX line-relative offsets
+  and top, center, and bottom alignment now follow the line containing the
+  drawing, including after line wraps and page breaks. ODT uses the
+  character-anchor convention implemented by LibreOffice, with the line
+  offset sign and the top/bottom tokens converted on import and export.
+  Use `CRISP_WRITER_LINE_PICTURE_FIXTURE` with
+  `test/word_inline_picture_test.dart` and
+  `test_writer_column_separator_live.py --line-picture-anchors`.
+  Line-relative positions that also wrap text, auxiliary stories, and
+  rewrapping text laid out before an anchor remain open.
+  [DOCX line reference](https://www.datypic.com/sc/ooxml/t-wp_ST_RelFromV.html)
+  [ODT line-anchor convention](https://issues.oasis-open.org/browse/OFFICE-4128)
   Column balancing moves shared picture anchors with their paragraphs
   and paints each picture only on its original page. Square, Tight, Through,
   and Top and Bottom wrapping fixtures preserve the picture in PDF and

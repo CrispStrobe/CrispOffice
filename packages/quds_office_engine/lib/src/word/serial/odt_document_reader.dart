@@ -838,8 +838,8 @@ final class _OdtReader {
       }
       if (node is! XmlElement) continue;
       if (_is(node, odfDrawingNamespace, 'frame')) {
-        final floating =
-            _attr(node, 'anchor-type', odfTextNamespace) == 'paragraph';
+        final anchor = _attr(node, 'anchor-type', odfTextNamespace);
+        final floating = anchor == 'paragraph' || anchor == 'char';
         if (floating && !allowParagraphPictures) _unsupported(node);
         final visual = images.read(
           node,

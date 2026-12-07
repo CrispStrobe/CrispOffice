@@ -38,11 +38,22 @@ enum PictureWrapSide { bothSides, left, right, largest }
 /// A horizontal base outside the anchor's own column.
 enum PictureHorizontalReference { page, margin }
 
-/// Origin for an explicit vertical offset on the page.
-enum PictureVerticalReference { page, margin }
+/// Origin for the vertical position of a floating picture.
+enum PictureVerticalReference { page, margin, line }
 
 /// Vertical alignment of a floating picture within its explicit base.
-enum PictureVerticalAlignment { top, center, bottom }
+enum PictureVerticalAlignment {
+  top,
+  center,
+  bottom;
+
+  /// A line-relative alignment places the selected point of the image at the line top.
+  double offsetFromLineTop(double height) => switch (this) {
+    top => 0,
+    center => -height / 2,
+    bottom => -height,
+  };
+}
 
 /// Horizontal alignment of a floating picture within its explicit base.
 enum PictureHorizontalAlignment { left, center, right }
@@ -268,8 +279,13 @@ class PictureAdjust {
   /// Authored page or margin base. Null uses the wrap mode's default base.
   PictureHorizontalReference? horizontalReference;
 
-  /// Authored page or margin base. Null uses the wrap mode's default base.
+  /// Authored base. Null uses the wrap mode's default base.
   PictureVerticalReference? verticalReference;
+
+  /// Whether this picture has an explicit position against the page geometry.
+  bool get hasFixedVerticalReference =>
+      verticalReference == PictureVerticalReference.page ||
+      verticalReference == PictureVerticalReference.margin;
 
   /// When set, the picture is aligned within its reference instead of using offsetY.
   PictureVerticalAlignment? verticalAlignment;

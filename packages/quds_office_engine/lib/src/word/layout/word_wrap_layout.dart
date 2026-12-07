@@ -146,7 +146,7 @@ bool _excludesWordText(LaidOutBox box) =>
 bool _floatingPictureTopBottom(LaidOutBox box) =>
     box.visual?.picture.wrap == PictureWrap.topAndBottom &&
     (box.isParagraphAnchoredPicture ||
-        box.visual?.picture.verticalReference != null);
+        box.visual?.picture.hasFixedVerticalReference == true);
 
 /// Exclude already anchored frames and pictures from subsequent body flow.
 ///

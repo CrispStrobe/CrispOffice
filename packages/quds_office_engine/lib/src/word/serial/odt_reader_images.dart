@@ -165,11 +165,15 @@ final class OdtReaderImages {
       'anchor-type',
       namespaceUri: odfTextNamespace,
     );
-    if (anchor != (floating ? 'paragraph' : 'as-char')) _unsupported();
+    final lineAnchored = floating && !inTableCell && anchor == 'char';
+    if (!lineAnchored && anchor != (floating ? 'paragraph' : 'as-char')) {
+      _unsupported();
+    }
     final adjustment = _graphicStyle(
       frame.getAttribute('style-name', namespaceUri: _draw),
       floating: floating,
       inTableCell: inTableCell,
+      lineAnchored: lineAnchored,
     );
     final width = _dimension(frame.getAttribute('width', namespaceUri: _svg));
     final height = _dimension(frame.getAttribute('height', namespaceUri: _svg));
@@ -276,7 +280,8 @@ final class OdtReaderImages {
       }
       final y = frame.getAttribute('y', namespaceUri: _svg);
       if (adjustment.verticalAlignment == null) {
-        visual.offsetY = _floatingLength(y, signed: true);
+        final offset = _floatingLength(y, signed: true);
+        visual.offsetY = lineAnchored ? -offset : offset;
       } else if (y != null) {
         _floatingLength(y, signed: true);
       }
@@ -305,6 +310,7 @@ final class OdtReaderImages {
     String? name, {
     required bool floating,
     required bool inTableCell,
+    required bool lineAnchored,
   }) {
     final values = <String, String>{};
     for (final definition in styles.styleChain('graphic', name)) {
@@ -388,7 +394,8 @@ final class OdtReaderImages {
     final inheritedAnchor = take(odfTextNamespace, 'anchor-type');
     if (inheritedAnchor != null &&
         inheritedAnchor != 'paragraph' &&
-        inheritedAnchor != 'as-char') {
+        inheritedAnchor != 'as-char' &&
+        !(lineAnchored && inheritedAnchor == 'char')) {
       _unsupported();
     }
     zeroLength(_svg, 'x');
@@ -413,9 +420,15 @@ final class OdtReaderImages {
               _ => null,
             };
       final verticalAlignment = switch (vertical) {
-        'top' => PictureVerticalAlignment.top,
+        'top' =>
+          lineAnchored
+              ? PictureVerticalAlignment.bottom
+              : PictureVerticalAlignment.top,
         'middle' => PictureVerticalAlignment.center,
-        'bottom' => PictureVerticalAlignment.bottom,
+        'bottom' =>
+          lineAnchored
+              ? PictureVerticalAlignment.top
+              : PictureVerticalAlignment.bottom,
         _ => null,
       };
       final usesDefaultVerticalReference =
@@ -425,9 +438,13 @@ final class OdtReaderImages {
           : switch (verticalRelative) {
               'page' => PictureVerticalReference.page,
               'page-content' => PictureVerticalReference.margin,
+              'line' when lineAnchored && wrap == 'run-through' =>
+                PictureVerticalReference.line,
               _ => null,
             };
-      if ((horizontal != 'from-left' && horizontalAlignment == null) ||
+      if ((lineAnchored &&
+              verticalReference != PictureVerticalReference.line) ||
+          (horizontal != 'from-left' && horizontalAlignment == null) ||
           (!usesDefaultReference && horizontalReference == null) ||
           (vertical != 'from-top' && verticalAlignment == null) ||
           (!usesDefaultVerticalReference && verticalReference == null)) {
@@ -487,7 +504,8 @@ final class OdtReaderImages {
               horizontalReference: horizontalReference,
               verticalReference: verticalReference,
               verticalAlignment: verticalAlignment,
-              verticalAlignmentUsesWrapDistance: verticalAlignment != null,
+              verticalAlignmentUsesWrapDistance:
+                  verticalAlignment != null && !lineAnchored,
               horizontalAlignment: horizontalAlignment,
               horizontalAlignmentUsesWrapDistance: horizontalAlignment != null,
             )
