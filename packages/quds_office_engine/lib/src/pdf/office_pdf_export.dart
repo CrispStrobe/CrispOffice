@@ -1628,11 +1628,12 @@ abstract final class OfficePdfExport {
 
       // Formatting alone does not extend an inferred plain grid. Keep the
       // stored row extent when worksheet adornments may paint in the grid.
+      // Native one-cell pictures supply their own bounds below.
       // A repeated page header or footer does not extend the body range.
       final keepFormattedExtent =
           showGridlines ||
           showHeadings ||
-          sheet.drawings.isNotEmpty ||
+          sheet.drawings.any((drawing) => !nativeOneCellPicture(drawing)) ||
           printShapes.isNotEmpty ||
           printControls.isNotEmpty;
       final lastFormattedRows = <int, int>{};

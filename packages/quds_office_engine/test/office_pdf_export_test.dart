@@ -236,6 +236,55 @@ void main() {
     expect(_inflated(OfficePrint.workbook(book)).join(), contains('/Im1 Do'));
   });
 
+  test('native one-cell pictures do not print font-only spacer rows', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="11"/><name val="Calibri"/></font>
+    <font><b/><sz val="11"/><name val="Calibri"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf xfId="0" fontId="0"/>
+    <xf xfId="0" fontId="1" applyFont="1"/>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Pictures', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9)
+      ..setColumnWidth(0, 300)
+      ..setColumnWidth(1, 300)
+      ..setColumnWidth(2, 300);
+    sheet.cellA1('A1').value = 'First band';
+    sheet.cellA1('C1').value = 'Second band';
+    sheet.setRowHeight(100, 25);
+    sheet.cellA1('A101')
+      ..styleIndex = 1
+      ..fontBold = true;
+    sheet.drawings.add(
+      SmlDrawing(
+        col: 2,
+        row: 1,
+        visual: OfficeVisual(
+          kind: OfficeVisualKind.picture,
+          width: 40,
+          height: 40,
+          imageBytes: PngBytes.studioCard(width: 8, height: 8),
+        ),
+      ),
+    );
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+      ),
+    );
+    expect(book.firstSheet.drawings.single.importedOneCellPicture, isTrue);
+    final pdf = PdfFile.open(OfficePrint.workbook(book));
+    expect(pdf.pageCount, 2);
+    expect(pdf.displayList(1).plainText, contains('Second band'));
+    expect(pdf.displayList(1).ops.whereType<PdfDrawImage>(), hasLength(1));
+  });
+
   test('XLSX print uses supported SVG artwork and retains its PNG preview', () {
     final sheet = SmlWorksheet(name: 'Cover', sheetId: 1)
       ..pageSetup = SmlPageSetup()
