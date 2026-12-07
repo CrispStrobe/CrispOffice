@@ -666,8 +666,9 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   Bottom exclusion can move the row below the picture. Exact line spacing
   uses the authored row height. Generate `CRISP_WRITER_MEASURED_WRAP_FIXTURE`
   and use `test_writer_column_separator_live.py --measured-picture-wrap`
-  to compare mixed-font Square, Tight, Through, Top and Bottom, and wide
-  word fixtures with LibreOffice in both formats.
+  to compare mixed-font Square, Tight, Through, and Top and Bottom
+  fixtures, a wide word, and exact spacing with LibreOffice in both
+  formats.
   Square, Tight, and Through can also wrap the anchor line when the
   available text band still contains its anchor. For horizontal positions
   relative to a character, the layout verifies that the band remains free

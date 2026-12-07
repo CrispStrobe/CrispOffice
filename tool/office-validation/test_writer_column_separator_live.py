@@ -826,7 +826,7 @@ def verify_variable_earlier_wrap(args, work):
 
 def verify_measured_picture_wrap(args, work):
     verify_picture_positions(
-        args, work, ["square", "tight", "through", "top-bottom"],
+        args, work, ["square", "tight", "through", "top-bottom", "exact"],
         text_words={"Anchor", "Tall", "Tail"},
     )
     verify_picture_positions(
