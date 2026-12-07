@@ -286,6 +286,7 @@ abstract final class WordDrawingIo {
     required String relationshipId,
     required OfficeVisual visual,
     required int docPrId,
+    double paragraphLeftIndent = 0,
   }) {
     final int cx = sizeToEmu(visual.width);
     final int cy = sizeToEmu(visual.height);
@@ -295,7 +296,13 @@ abstract final class WordDrawingIo {
         ? adj.altDescription
         : (adj.altTitle.isNotEmpty ? adj.altTitle : name);
     w.writeStartElement('drawing', prefix: 'w');
-    _writeAnchorOrInline(w, visual: visual, cx: cx, cy: cy);
+    _writeAnchorOrInline(
+      w,
+      visual: visual,
+      paragraphLeftIndent: paragraphLeftIndent,
+      cx: cx,
+      cy: cy,
+    );
     w.writeEmptyElement(
       'extent',
       prefix: 'wp',
@@ -374,6 +381,7 @@ abstract final class WordDrawingIo {
   static void _writeAnchorOrInline(
     XmlWriter w, {
     required OfficeVisual visual,
+    double paragraphLeftIndent = 0,
     required int cx,
     required int cy,
   }) {
@@ -410,7 +418,14 @@ abstract final class WordDrawingIo {
       alignment == null ? 'posOffset' : 'align',
       prefix: 'wp',
     );
-    w.writeText(alignment?.name ?? '${offsetToEmu(visual.offsetX)}');
+    // DOCX measures a column offset from its edge. Translate an ODT offset
+    // measured from the indented text area to keep the picture in place.
+    final offsetX =
+        adj.horizontalReference == PictureHorizontalReference.column &&
+            adj.horizontalAlignmentUsesParagraphIndent
+        ? visual.offsetX + paragraphLeftIndent
+        : visual.offsetX;
+    w.writeText(alignment?.name ?? '${offsetToEmu(offsetX)}');
     w.writeEndElement();
     w.writeEndElement();
     w.writeStartElement('positionV', prefix: 'wp');

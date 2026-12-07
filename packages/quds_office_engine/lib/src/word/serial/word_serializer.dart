@@ -1002,6 +1002,7 @@ class WordSerializer {
       _writeRun(
         w,
         inline,
+        paragraphLeftIndent: paragraph.properties.indent.left,
         formatting: revisions
             .where(
               (r) =>
@@ -1073,6 +1074,7 @@ class WordSerializer {
       _writeRun(
         w,
         run,
+        paragraphLeftIndent: paragraph.properties.indent.left,
         revisions: persistent ? const [] : tracked,
         formatting: formatting,
         deleted: tracked.lastOrNull?.kind == WmlRevisionKind.delete,
@@ -1136,6 +1138,7 @@ class WordSerializer {
   void _writeRun(
     XmlWriter w,
     WmlRun inline, {
+    double paragraphLeftIndent = 0,
     List<WmlRevision> revisions = const [],
     WmlRevision? formatting,
     bool deleted = false,
@@ -1189,6 +1192,7 @@ class WordSerializer {
         relationshipId: pictureId,
         visual: picture.visual,
         docPrId: _docPrId++,
+        paragraphLeftIndent: paragraphLeftIndent,
       );
     } else if (inline.noteRefId != null) {
       w.writeEmptyElement(

@@ -307,7 +307,7 @@ class PictureAdjust {
   /// Use the ODT frame margin when aligning to the left or right edge.
   bool horizontalAlignmentUsesWrapDistance;
 
-  /// Use the ODT paragraph text area's indents for left and right alignment.
+  /// Position the picture relative to the ODT paragraph's indented text area.
   bool horizontalAlignmentUsesParagraphIndent;
   PictureWrapOutline? wrapOutline;
 

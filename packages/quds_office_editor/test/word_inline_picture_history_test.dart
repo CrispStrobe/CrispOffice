@@ -631,8 +631,9 @@ void main() {
       expect(x(), 380);
       controller.nudgeSelectedVisual(dx: -15);
       expect(x(), 365);
-      expect(visual.offsetX, 115);
+      expect(visual.offsetX, 95);
       expect(visual.picture.horizontalAlignment, isNull);
+      expect(visual.picture.horizontalAlignmentUsesParagraphIndent, isTrue);
       expect(
         visual.picture.horizontalReference,
         PictureHorizontalReference.column,
