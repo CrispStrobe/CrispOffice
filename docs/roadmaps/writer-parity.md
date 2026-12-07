@@ -696,6 +696,9 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   position. Undo restores the inline anchor.
   Generate `CRISP_WRITER_PAGE_CHARACTER_FIXTURE` and use
   `test_writer_column_separator_live.py --page-positioned-character-anchors`.
+  LibreOffice 26.8 omits the ODT character-anchored pictures on continuation
+  pages in these fixtures. It renders all DOCX variants and the ODT
+  paragraph-anchored control on the expected pages.
   Native character-relative wrapping still needs layout support.
   [DOCX character reference](https://www.datypic.com/sc/ooxml/t-wp_ST_RelFromH.html)
   [ODT character reference](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#attribute-style_horizontal-rel)
