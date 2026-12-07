@@ -2486,11 +2486,12 @@ abstract final class OfficePdfExport {
               book.styles?.familyAt(cell.styleIndex)?.toLowerCase() ==
                   'calibri',
         );
+    final fractionalArialBandCache = (gridDefault - 13.2).abs() < 1e-8;
     final scaledArialColumnBands =
         scaledArial10Grid &&
         fixedPrintPercent == 75 &&
         setup.orientation == SmlPageOrientation.portrait &&
-        gridDefault == 13 &&
+        (gridDefault == 13 || fractionalArialBandCache) &&
         colPts.length > 1 &&
         colPts.fold<double>(0, (total, width) => total + width) * .75 >
             pageW - left - right - gutter;
@@ -4720,7 +4721,27 @@ abstract final class OfficePdfExport {
           sheet.rows[row]?.nativeBaselineDescentPx != null) {
         // A saved automatic row must have the same height on every
         // horizontal page, independently of the visible wrapped labels.
-        return (points + 1e-9).floorToDouble();
+        if (!fractionalArialBandCache) return (points + 1e-9).floorToDouble();
+        final lines = (points / gridDefault).round();
+        final cells = sheet.rows[row]!.cells.values.where(
+          (cell) => cell.hasContent && !sheet.isColumnHidden(cell.ref.col),
+        );
+        if (lines > 1 &&
+            (points - lines * gridDefault).abs() < 1e-8 &&
+            cells.isNotEmpty &&
+            cells.every(
+              (cell) =>
+                  cell.fontSize == 10 &&
+                  book.styles?.familyAt(cell.styleIndex)?.toLowerCase() ==
+                      'arial' &&
+                  book.styles?.verticalAlignAt(cell.styleIndex) ==
+                      SmlVAlign.top &&
+                  wraps(cell, cell.asString),
+            )) {
+          // Top-aligned labels use a whole-point line pitch and reserve
+          // an extra point between lines of the fractional screen cache.
+          return (lines * (nativeLineAdvance(10) + 1) - 1).toDouble();
+        }
       }
       if (nativeCustomArialGrid && pixels > 0) {
         // This fixed row grid has a 15-point print pitch. Its imported
@@ -6069,11 +6090,17 @@ abstract final class OfficePdfExport {
                         (sum, height) => sum + height * lineStep,
                       )
                 : bandEdge;
+            // The unscaled header and the fractional Arial print grid
+            // begin one printer point inside the header margins.
+            final scaledLeftHeaderInset =
+                textScale == 1 ||
+                    scaledArialColumnBands && fractionalArialBandCache
+                ? 1
+                : 0;
             if (scaledLeftHeader) {
-              // The unscaled header begins one point inside its margins.
-              final inset = textScale == 1 ? 1 : 0;
               y =
-                  ((edge / textScale).floor() + inset) * textScale +
+                  ((edge / textScale).floor() + scaledLeftHeaderInset) *
+                      textScale +
                   heights.first;
             }
             if (fittedArialHeader) {
@@ -6146,8 +6173,7 @@ abstract final class OfficePdfExport {
                             textScale -
                         totalWidth
                   : scaledLeftHeader
-                  ? ((headerLeft / textScale).floor() +
-                            (textScale == 1 ? 1 : 0)) *
+                  ? ((headerLeft / textScale).floor() + scaledLeftHeaderInset) *
                         textScale
                   : fittedArialHeader
                   ? (inheritedArialLandscapeGrid
@@ -6267,6 +6293,8 @@ abstract final class OfficePdfExport {
             printLeft = ((left.floor() / scale + 1e-9).floor() + 1) * scale;
           } else if (widthFittedArialGrid) {
             printLeft = (left.floor() / scale + 1e-9).floor() * scale;
+          } else if (scaledArialColumnBands && fractionalArialBandCache) {
+            printLeft = (left / scale - 1e-9).ceil() * scale;
           } else if (snapScaledArialOrigin ||
               scaledArialColumnBands ||
               inheritedArialLandscapeGrid ||
@@ -6313,6 +6341,8 @@ abstract final class OfficePdfExport {
           null when inferredPortraitFiraGrid => top.ceilToDouble(),
           null when inheritedArialLandscapeGrid =>
             (top.floor() / scale).floor() * scale,
+          null when scaledArialColumnBands && fractionalArialBandCache =>
+            (top / scale - 1e-9).ceil() * scale,
           null when nativeScaledArialRows || scaledArialColumnBands =>
             scaledRowTop * scale,
           null when fittedCalibriLandscape => (top / scale).ceil() * scale,

@@ -1623,15 +1623,19 @@ void main() {
     },
   );
 
-  test(
-    'scaled Arial column bands retain row heights and the opening spacer',
-    () {
-      final font = SfntFont.parse(
-        File(
-          '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
-        ).readAsBytesSync(),
-      );
-      final styles = SmlStyleSheet.parse('''
+  for (final (defaultHeight, cachedHeight, printHeight, topMargin, gridTop) in [
+    (13.0, 70.0, 70.0, .75, 54.0),
+    (13.2, 66.0, 69.0, 30 / 25.4, 85.5),
+  ]) {
+    test(
+      'scaled Arial column bands project a $defaultHeight-point cache consistently',
+      () {
+        final font = SfntFont.parse(
+          File(
+            '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+          ).readAsBytesSync(),
+        );
+        final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">
   <numFmts count="1"><numFmt numFmtId="165" formatCode="0;0;0;_-@_-"/></numFmts>
   <fonts count="2">
@@ -1649,50 +1653,65 @@ void main() {
   </cellXfs>
   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>''');
-      final sheet = SmlWorksheet(name: 'Bands', sheetId: 1)
-        ..pageSetup = SmlPageSetup(paperSize: 9, scale: 75, marginTopIn: .75)
-        ..printArea = SmlRange.parse('A1:B2')
-        ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(13)
-        ..importRowHeight(
-          0,
-          SmlWorksheet.rowHeightFromExcel(70),
-          automatic: true,
-        )
-        ..setRowHeight(1, SmlWorksheet.rowHeightFromExcel(30.5));
-      for (var column = 0; column < 2; column++) {
-        sheet.setColumnWidth(column, 420 * 4 / 3);
-        sheet.cell(SmlCellRef(column, 0))
-          ..value = 'H'
-          ..fontSize = 10
-          ..wrapText = true;
-        sheet.cell(SmlCellRef(column, 1))
-          ..styleIndex = 1
-          ..value = 'A\nB'
-          ..fontSize = 11
-          ..wrapText = true;
-      }
-      sheet.rows[0]!.nativeBaselineDescentPx = .2;
-      final pdf = PdfFile.open(
-        OfficePrint.workbook(
-          SmlWorkbook(sheets: [sheet], styles: styles),
-          fonts: OfficeFontSet(
-            faces: [OfficeFontFace(font: font, family: 'Arial')],
+        final sheet = SmlWorksheet(name: 'Bands', sheetId: 1)
+          ..pageSetup = SmlPageSetup(
+            paperSize: 9,
+            scale: 75,
+            marginTopIn: topMargin,
+            marginLeftIn: 18 / 25.4,
+          )
+          ..printArea = SmlRange.parse('A1:B2')
+          ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(
+            defaultHeight,
+          )
+          ..importRowHeight(
+            0,
+            SmlWorksheet.rowHeightFromExcel(cachedHeight),
+            automatic: true,
+          )
+          ..setRowHeight(1, SmlWorksheet.rowHeightFromExcel(30.5));
+        for (var column = 0; column < 2; column++) {
+          sheet.setColumnWidth(column, 420 * 4 / 3);
+          sheet.cell(SmlCellRef(column, 0))
+            ..value = 'H'
+            ..fontSize = 10
+            ..wrapText = true;
+          sheet.cell(SmlCellRef(column, 1))
+            ..styleIndex = 1
+            ..value = 'A\nB'
+            ..fontSize = 11
+            ..wrapText = true;
+        }
+        sheet.rows[0]!.nativeBaselineDescentPx = .2;
+        final pdf = PdfFile.open(
+          OfficePrint.workbook(
+            SmlWorkbook(sheets: [sheet], styles: styles),
+            fonts: OfficeFontSet(
+              faces: [OfficeFontFace(font: font, family: 'Arial')],
+            ),
           ),
-        ),
-      );
-      expect(pdf.pageCount, 2);
-      for (var page = 0; page < pdf.pageCount; page++) {
-        final marks = {
-          for (final mark in pdf.displayList(page).ops.whereType<PdfDrawText>())
-            mark.text: mark,
-        };
-        final a = marks['A']!;
-        final b = marks['B']!;
-        expect(a.x - b.x, closeTo(4 * .75, .001));
-        expect(b.y + b.size, closeTo(54 + (70 + 30 - 2) * .75, .001));
-      }
-    },
-  );
+        );
+        expect(pdf.pageCount, 2);
+        for (var page = 0; page < pdf.pageCount; page++) {
+          final marks = {
+            for (final mark
+                in pdf.displayList(page).ops.whereType<PdfDrawText>())
+              mark.text: mark,
+          };
+          final a = marks['A']!;
+          final b = marks['B']!;
+          expect(a.x - b.x, closeTo(4 * .75, .001));
+          expect(
+            b.y + b.size,
+            closeTo(gridTop + (printHeight + 30 - 2) * .75, .001),
+          );
+          if (defaultHeight == 13.2) {
+            expect(marks['H']!.x, closeTo(53.25, .001));
+          }
+        }
+      },
+    );
+  }
 
   test('top-aligned print headings use the size of each wrapped line', () {
     final face = SfntFont.parse(
