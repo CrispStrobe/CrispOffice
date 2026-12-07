@@ -24,6 +24,43 @@ void main() {
     controller.dispose();
   });
 
+  testWidgets('viewer interprets visible pages as it navigates', (
+    tester,
+  ) async {
+    final doc = PdfDocument();
+    for (var index = 0; index < 12; index++) {
+      final canvas = PdfCanvas(300, 400);
+      canvas.showLatin(
+        x: 10,
+        y: 20,
+        fontSize: 12,
+        text: 'Page $index',
+        color: '1565C0',
+      );
+      canvas.endText();
+      doc.addPage(PdfPage(width: 300, height: 400, content: canvas.toStream()));
+    }
+    final controller = PdfViewerController.fromBytes(doc.save());
+    final pages = controller.lists.cast<DeferredPdfDisplayList>();
+    expect(pages.every((list) => !list.isResolved), isTrue);
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: QudsPdfViewer(controller: controller),
+      ),
+    );
+    expect(pages[0].isResolved, isTrue);
+    expect(pages[5].isResolved, isFalse);
+    expect(pages[10].isResolved, isFalse);
+    controller.goToPage(10);
+    await tester.pump();
+    expect(pages[10].isResolved, isTrue);
+    expect(pages[10].plainText, 'Page 10');
+    expect(pages[5].isResolved, isFalse);
+    await tester.pumpWidget(const SizedBox.shrink());
+    controller.dispose();
+  });
+
   test('editor highlight then save grows the package', () {
     final PdfDocument doc = PdfDocument();
     final PdfCanvas canvas = PdfCanvas(300, 400);
