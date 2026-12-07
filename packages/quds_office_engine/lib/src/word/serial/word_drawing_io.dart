@@ -942,13 +942,7 @@ abstract final class WordDrawingIo {
                     'margin' => PictureHorizontalReference.margin,
                     'column' when !pictureInTableCell =>
                       PictureHorizontalReference.column,
-                    'character'
-                        when pageRelative &&
-                            !pictureInTableCell &&
-                            horizontalAlignment !=
-                                PictureHorizontalAlignment.inside &&
-                            horizontalAlignment !=
-                                PictureHorizontalAlignment.outside =>
+                    'character' when pageRelative && !pictureInTableCell =>
                       PictureHorizontalReference.character,
                     _ => null,
                   };

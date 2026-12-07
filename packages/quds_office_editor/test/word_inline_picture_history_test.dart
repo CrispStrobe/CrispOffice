@@ -482,9 +482,12 @@ void main() {
     expect(x(), 383);
   });
 
-  test(
-    'moving and rewrapping a character-relative picture preserves its position',
-    () {
+  for (final alignment in [
+    null,
+    PictureHorizontalAlignment.center,
+    PictureHorizontalAlignment.outside,
+  ]) {
+    test('rewrapping a character picture preserves position ($alignment)', () {
       final visual = OfficeVisual(
         kind: OfficeVisualKind.picture,
         width: 40,
@@ -494,6 +497,7 @@ void main() {
         picture: PictureAdjust(
           wrap: PictureWrap.inFront,
           horizontalReference: PictureHorizontalReference.character,
+          horizontalAlignment: alignment,
           verticalReference: PictureVerticalReference.line,
         ),
       );
@@ -521,20 +525,30 @@ void main() {
 
       controller.selectVisual(picture);
       final start = position();
+      final anchorX = controller
+          .documentLaidOut
+          .pages
+          .single
+          .frames
+          .single
+          .pictureHorizontalOffsetOrigin!;
       controller.nudgeSelectedVisual(dx: -8);
       expect(position(), (start.$1 - 8, start.$2));
-      expect(visual.offsetX, -50);
+      expect(visual.offsetX, closeTo(start.$1 - 8 - anchorX, 0.001));
+      expect(visual.picture.horizontalAlignment, isNull);
       expect(
         visual.picture.horizontalReference,
         PictureHorizontalReference.character,
       );
       controller.undo();
       expect(position(), start);
+      expect(visual.picture.horizontalAlignment, alignment);
 
       controller.setSelectedPictureWrap(PictureWrap.behind);
       expect(position(), start);
       controller.setSelectedPictureWrap(PictureWrap.square);
       expect(position(), start);
+      expect(visual.picture.horizontalAlignment, isNull);
       expect(
         visual.picture.horizontalReference,
         PictureHorizontalReference.page,
@@ -542,6 +556,7 @@ void main() {
       expect(visual.picture.verticalReference, PictureVerticalReference.page);
       controller.undo();
       expect(position(), start);
+      expect(visual.picture.horizontalAlignment, alignment);
       expect(
         visual.picture.horizontalReference,
         PictureHorizontalReference.character,
@@ -550,14 +565,16 @@ void main() {
 
       controller.setSelectedPictureWrap(PictureWrap.inline);
       expect(visual.picture.horizontalReference, isNull);
+      expect(visual.picture.horizontalAlignment, isNull);
       controller.undo();
       expect(position(), start);
+      expect(visual.picture.horizontalAlignment, alignment);
       expect(
         visual.picture.horizontalReference,
         PictureHorizontalReference.character,
       );
-    },
-  );
+    });
+  }
 
   test(
     'moving a column-aligned image uses that column and undo restores alignment',
