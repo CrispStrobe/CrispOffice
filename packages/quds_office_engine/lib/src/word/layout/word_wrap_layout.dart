@@ -168,9 +168,11 @@ _WrapBand _frameWrapBand(
   required bool rightToLeft,
   double minimumWidth = 12,
   bool enforceWrapSide = false,
-  _WrapInterval? sideReference,
+  _WrapInterval? unwrappedArea,
 }) {
   final right = left + width;
+  final referenceLeft = unwrappedArea?.left ?? left;
+  final referenceRight = unwrappedArea?.right ?? right;
   var top = y;
   while (true) {
     List<_WrapInterval>? intervals;
@@ -195,7 +197,7 @@ _WrapBand _frameWrapBand(
 
       if (box.frame?.wrap == WmlFrameWrap.topBottom ||
           _floatingPictureTopBottom(box)) {
-        if (box.x + box.width > left && box.x < right) {
+        if (box.x + box.width > referenceLeft && box.x < referenceRight) {
           intervals = const [];
           nextBottom = math.min(nextBottom, boxBottom);
         }
@@ -222,8 +224,6 @@ _WrapBand _frameWrapBand(
         contourRight = occupied.map((band) => band.right).reduce(math.max);
       }
       final side = picture?.wrapSide ?? PictureWrapSide.bothSides;
-      final referenceLeft = sideReference?.left ?? left;
-      final referenceRight = sideReference?.right ?? right;
       if (side == PictureWrapSide.largest &&
           (contourRight <= referenceLeft || contourLeft >= referenceRight)) {
         continue;

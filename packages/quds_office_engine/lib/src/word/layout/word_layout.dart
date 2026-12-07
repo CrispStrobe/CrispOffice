@@ -5084,7 +5084,9 @@ class WordLayoutEngine {
         _WrapBand ownerBand,
       ) {
         final picture = shifted.visual!.picture;
-        if (!_wrapsPicture(shifted.visual)) return false;
+        final needsFullWidth =
+            _floatingPictureTopBottom(shifted) ||
+            picture.wrapSide == PictureWrapSide.largest;
         final boxes = [shifted];
         final top = _wrapExclusionTop(shifted);
         final bottom =
@@ -5110,14 +5112,15 @@ class WordLayoutEngine {
               ? row.boxWidth
               : row.width;
           if (width <= 0) continue;
-          _WrapInterval? sideReference;
-          if (picture.wrapSide == PictureWrapSide.largest) {
-            // The chosen side depends on the unwrapped paragraph width.
-            // That geometry is available for this fragment's rows.
+          _WrapInterval? unwrappedArea;
+          if (needsFullWidth) {
+            // Top and Bottom clears the whole area. Largest Side also uses
+            // the unwrapped width when deciding which side is available.
+            // This fragment is the one whose original width is known.
             if (index < wrapStart) return false;
             final first = row.isParagraphStart;
             final left = wrapLeft(first);
-            sideReference = (
+            unwrappedArea = (
               left: left,
               right: left + (first ? firstLineWidth : maxWidth),
             );
@@ -5131,7 +5134,7 @@ class WordLayoutEngine {
             rightToLeft: false,
             minimumWidth: width,
             enforceWrapSide: true,
-            sideReference: sideReference,
+            unwrappedArea: unwrappedArea,
           );
           if (clear.y != row.y ||
               (clear.left - left).abs() > 0.001 ||
