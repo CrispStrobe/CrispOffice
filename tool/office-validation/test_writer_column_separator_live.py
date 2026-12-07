@@ -839,7 +839,13 @@ def verify_column_picture_alignment(args, work):
         args, work, ["left", "center", "right", "offset"], text_words=words,
     )
     verify_picture_positions(
-        args, work, ["indented"], text_words=words, formats=("odt",),
+        args, work, ["indented", "indented-left", "indented-center",
+                     "indented-inside", "indented-outside"],
+        text_words=words, formats=("odt",),
+    )
+    verify_picture_positions(
+        args, work, ["indented-offset", "indented-negative-offset"],
+        text_words=words,
     )
 
 

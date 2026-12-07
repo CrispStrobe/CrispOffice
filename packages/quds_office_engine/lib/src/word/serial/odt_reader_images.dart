@@ -449,11 +449,8 @@ final class OdtReaderImages {
           : switch (horizontalRelative) {
               'page' => PictureHorizontalReference.page,
               'page-content' => PictureHorizontalReference.margin,
-              'paragraph' => PictureHorizontalReference.column,
-              'paragraph-content'
-                  when horizontalAlignment == PictureHorizontalAlignment.left ||
-                      horizontalAlignment == PictureHorizontalAlignment.right =>
-                PictureHorizontalReference.column,
+              'paragraph' ||
+              'paragraph-content' => PictureHorizontalReference.column,
               'char' when characterAnchored && wrap == 'run-through' =>
                 PictureHorizontalReference.character,
               _ => null,

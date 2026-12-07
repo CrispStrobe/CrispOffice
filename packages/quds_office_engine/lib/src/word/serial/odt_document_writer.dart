@@ -4177,11 +4177,7 @@ class _OdtLayout {
       PictureHorizontalReference.margin => 'page-content',
       PictureHorizontalReference.character => 'char',
       PictureHorizontalReference.column =>
-        picture.horizontalAlignmentUsesParagraphIndent &&
-                (picture.horizontalAlignment ==
-                        PictureHorizontalAlignment.left ||
-                    picture.horizontalAlignment ==
-                        PictureHorizontalAlignment.right)
+        picture.horizontalAlignmentUsesParagraphIndent
             ? 'paragraph-content'
             : 'paragraph',
       null => relation,

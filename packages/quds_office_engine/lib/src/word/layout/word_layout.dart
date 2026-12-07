@@ -7252,10 +7252,10 @@ class WordLayoutEngine {
     );
     final useParagraphIndent =
         picture.picture.horizontalAlignmentUsesParagraphIndent &&
-        (picture.picture.horizontalAlignment ==
-                PictureHorizontalAlignment.left ||
-            picture.picture.horizontalAlignment ==
-                PictureHorizontalAlignment.right);
+        picture.picture.horizontalReference ==
+            PictureHorizontalReference.column;
+    final horizontalOrigin =
+        characterX ?? (referenceX + (useParagraphIndent ? indent.left : 0));
     final maxWidth = useParagraphIndent
         ? math.max(1.0, referenceWidth - indent.left - indent.right)
         : referenceWidth;
@@ -7277,7 +7277,7 @@ class WordLayoutEngine {
       picture,
       _pictureX(
         picture,
-        characterX ?? (referenceX + (useParagraphIndent ? indent.left : 0)),
+        horizontalOrigin,
         // Character alignment uses the anchor position as a zero-width reference.
         characterX == null ? maxWidth : 0,
         width,
@@ -7287,7 +7287,7 @@ class WordLayoutEngine {
       width,
       height,
       paragraphAnchor: true,
-      horizontalOffsetOrigin: characterX ?? referenceX,
+      horizontalOffsetOrigin: horizontalOrigin,
     );
   }
 

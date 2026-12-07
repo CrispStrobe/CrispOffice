@@ -703,16 +703,43 @@ void main() {
     ('right', PictureHorizontalAlignment.right, PictureWrap.square, false),
     ('offset', null, PictureWrap.inFront, false),
     ('indented', PictureHorizontalAlignment.right, PictureWrap.inFront, true),
+    (
+      'indented-left',
+      PictureHorizontalAlignment.left,
+      PictureWrap.inFront,
+      true,
+    ),
+    (
+      'indented-center',
+      PictureHorizontalAlignment.center,
+      PictureWrap.inFront,
+      true,
+    ),
+    (
+      'indented-inside',
+      PictureHorizontalAlignment.inside,
+      PictureWrap.inFront,
+      true,
+    ),
+    (
+      'indented-outside',
+      PictureHorizontalAlignment.outside,
+      PictureWrap.inFront,
+      true,
+    ),
+    ('indented-offset', null, PictureWrap.inFront, true),
+    ('indented-negative-offset', null, PictureWrap.inFront, true),
   ]) {
     test(
       'a $label image follows an unequal column through editing and saves',
       () async {
         final foreground = wrap == PictureWrap.inFront;
+        final offset = label == 'indented-negative-offset' ? -12.0 : 18.0;
         final visual = OfficeVisual(
           kind: OfficeVisualKind.picture,
           width: 50,
           height: 36,
-          offsetX: alignment == null ? 18 : 0,
+          offsetX: alignment == null ? offset : 0,
           offsetY: foreground ? 66 : 42,
           imageBytes: PngBytes.rgba(
             width: 50,
@@ -836,14 +863,20 @@ void main() {
           );
           final page = WordLayoutEngine(font: null).layout(source).pages.single;
           final box = page.frames.single;
+          final leftIndent = usesIndent ? 20 : 0;
           final x = switch (alignment) {
-            PictureHorizontalAlignment.left => 190,
-            PictureHorizontalAlignment.center => 295,
-            PictureHorizontalAlignment.right => usesIndent ? 370 : 400,
-            _ => 208,
+            PictureHorizontalAlignment.left ||
+            PictureHorizontalAlignment.inside => 190 + leftIndent,
+            PictureHorizontalAlignment.center => usesIndent ? 290 : 295,
+            PictureHorizontalAlignment.right ||
+            PictureHorizontalAlignment.outside => usesIndent ? 370 : 400,
+            null => 190 + offset + (indented ? 20 : 0),
           };
           expect((box.x, box.y, box.width, box.height), (x, 66, 50, 36));
-          expect(box.pictureHorizontalOffsetOrigin, 190);
+          expect(box.pictureHorizontalOffsetOrigin, 190 + leftIndent);
+          if (alignment == null) {
+            expect(image.offsetX, offset + (indented && !usesIndent ? 20 : 0));
+          }
           image.width = 70;
           final resized = WordLayoutEngine(
             font: null,
@@ -853,7 +886,8 @@ void main() {
             x -
                 switch (alignment) {
                   PictureHorizontalAlignment.center => 10,
-                  PictureHorizontalAlignment.right => 20,
+                  PictureHorizontalAlignment.right ||
+                  PictureHorizontalAlignment.outside => 20,
                   _ => 0,
                 },
           );
@@ -865,7 +899,9 @@ void main() {
         if (prefix != null) {
           final stem = '$prefix-$label';
           File('$stem.odt').writeAsBytesSync(odt);
-          if (!indented) File('$stem.docx').writeAsBytesSync(docx);
+          if (!indented || alignment == null) {
+            File('$stem.docx').writeAsBytesSync(docx);
+          }
           final font = SfntFont.parse(
             File(
               '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
@@ -885,12 +921,14 @@ void main() {
         final moved = WordLayoutEngine(
           font: null,
         ).layout(source).pages.single.frames.single;
-        expect(moved.pictureHorizontalOffsetOrigin, 30);
+        expect(moved.pictureHorizontalOffsetOrigin, indented ? 50 : 30);
         expect(moved.x, switch (alignment) {
-          PictureHorizontalAlignment.left => 30,
-          PictureHorizontalAlignment.center => 75,
-          PictureHorizontalAlignment.right => indented ? 90 : 120,
-          _ => 48,
+          PictureHorizontalAlignment.left ||
+          PictureHorizontalAlignment.inside => indented ? 50 : 30,
+          PictureHorizontalAlignment.center => indented ? 70 : 75,
+          PictureHorizontalAlignment.right ||
+          PictureHorizontalAlignment.outside => indented ? 90 : 120,
+          null => (indented ? 50 : 30) + offset,
         });
       },
     );

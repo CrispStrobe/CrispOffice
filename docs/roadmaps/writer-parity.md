@@ -644,9 +644,12 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   actual column, including after a break within its paragraph. Resizing
   uses the destination column width. Horizontal movement starts at the
   displayed edge and undo restores alignment. Native ODT's paragraph
-  text-area alignment respects indents within ODT. Saving to DOCX keeps
-  the alignment relative to the column edges, which can move the picture
-  by the paragraph indent. Generate `CRISP_WRITER_COLUMN_PICTURE_FIXTURE`
+  text-area reference honors indents for all alignment modes and signed
+  offsets. A horizontal drag keeps the text-area reference when it turns an
+  alignment into an offset. Saving a fixed offset to DOCX translates it
+  to the column origin to preserve the displayed position. DOCX keeps
+  alignment tokens relative to the column edges, so a picture with live
+  alignment can shift when exported. Generate `CRISP_WRITER_COLUMN_PICTURE_FIXTURE`
   with `test/word_inline_picture_test.dart` and check both formats with
   `test_writer_column_separator_live.py --column-picture-alignment`.
   Editable ODT import and export preserve independent LibreOffice
