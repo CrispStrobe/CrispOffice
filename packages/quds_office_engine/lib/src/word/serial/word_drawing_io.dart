@@ -946,6 +946,9 @@ abstract final class WordDrawingIo {
             );
             final pageRelative =
                 wrap == PictureWrap.behind || wrap == PictureWrap.inFront;
+            final mirroredAlignment =
+                horizontalAlignment == PictureHorizontalAlignment.inside ||
+                horizontalAlignment == PictureHorizontalAlignment.outside;
             final defaultReference = pageRelative ? 'page' : 'column';
             final usesDefaultReference =
                 horizontalReference == defaultReference &&
@@ -955,6 +958,10 @@ abstract final class WordDrawingIo {
                 : switch (horizontalReference) {
                     'page' => PictureHorizontalReference.page,
                     'margin' => PictureHorizontalReference.margin,
+                    'leftMargin' when !mirroredAlignment =>
+                      PictureHorizontalReference.leftMargin,
+                    'rightMargin' when !mirroredAlignment =>
+                      PictureHorizontalReference.rightMargin,
                     'column' when !pictureInTableCell =>
                       PictureHorizontalReference.column,
                     'character' when pageRelative && !pictureInTableCell =>
