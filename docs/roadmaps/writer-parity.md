@@ -670,14 +670,16 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   wraps following text. Generate `CRISP_WRITER_CHARACTER_LINE_WRAP_FIXTURE`
   and run `test_writer_column_separator_live.py --character-anchor-line-wrap`
   for the character-relative comparisons.
-  Pictures positioned above their anchor can also move earlier text aside
-  in the same paragraph and column. An earlier line moves only when its
-  existing glyphs fit beside the picture at the same height. Its line breaks,
-  caret geometry and list marker remain consistent. A line containing an
-  inline picture or another character-anchored object keeps its placement
-  until both can be reflowed together. Rebreaking earlier lines, reflowing
-  earlier paragraphs, and supporting these anchors in auxiliary stories
-  remain open.
+  Pictures positioned above their anchor can move earlier text aside
+  in the same paragraph and column. If an earlier line is too wide, the
+  layout can rebreak the earlier text within its existing rows. It accepts
+  that replay only when it consumes the same source range at the original
+  row heights, so the anchor position is preserved. Lines with inline or
+  anchored objects and note references are kept out of the replay.
+  Generate `CRISP_WRITER_REBREAK_PRIOR_FIXTURE` and use
+  `test_writer_column_separator_live.py --rebreak-prior-lines`.
+  Reflow that changes row heights, moves the anchor, crosses a paragraph
+  boundary, or occurs in an auxiliary story remains open.
   [DOCX line reference](https://www.datypic.com/sc/ooxml/t-wp_ST_RelFromV.html)
   [ODT line-anchor convention](https://issues.oasis-open.org/browse/OFFICE-4128)
   Body pictures in front of or behind text also preserve signed horizontal
