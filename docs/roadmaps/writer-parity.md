@@ -761,6 +761,17 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   fixture in CrispOffice and LibreOffice. In the live comparison LibreOffice
   dropped the vertical flip in the floating fixture and rendered both rotated
   fixtures differently. Page-dependent mirroring remains open.
+  ODT preserves editable opacity for inline and floating pictures, including
+  fully transparent pictures and pictures with a flip. PNG alpha and the
+  original image bytes survive ODT and DOCX round trips. Writer PDF output
+  composites picture opacity with PNG alpha and leaves a fully transparent
+  picture's reserved space clear. Generate the fixtures with
+  `CRISP_WRITER_ODT_OPACITY_FIXTURE` in `test/odt_reader_images_test.dart`.
+  Run `test_writer_column_separator_live.py --odt-picture-opacity` against
+  the prefix to compare partially transparent inline and floating pictures
+  and a fully transparent inline picture with LibreOffice. Set
+  `CRISP_WRITER_ODT_OPACITY_RESAVED` to the resaved fixture prefix to check
+  the editable opacity on import.
   Generate `CRISP_WRITER_REBREAK_PRIOR_FIXTURE` and use
   `test_writer_column_separator_live.py --rebreak-prior-lines`.
   Generate `CRISP_WRITER_VARIABLE_WRAP_HEIGHT_FIXTURE` and use

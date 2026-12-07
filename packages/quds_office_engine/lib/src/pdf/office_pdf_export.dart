@@ -1204,6 +1204,12 @@ abstract final class OfficePdfExport {
     if (logicalText != null) sink.canvas.beginActualText(logicalText);
     for (var i = 0; i < line.glyphs.length;) {
       final glyph = line.glyphs[i];
+      // The laid-out picture supplies the ink. Its replacement character
+      // reserves a position in the text, even when the picture is transparent.
+      if (glyph.glyph.codePoint == 0xfffc) {
+        i++;
+        continue;
+      }
       final actualText = logicalText == null ? glyph.actualText : null;
       var end = i + 1;
       if (actualText != null) {

@@ -290,7 +290,7 @@ abstract final class OfficePdfVisuals {
       canvas.fill();
       canvas.restore();
     }
-    if (adj.transparency > 0.001) {
+    if (adj.transparency > 0) {
       canvas.save();
       canvas.setAlpha(1 - adj.transparency);
     }
@@ -316,7 +316,7 @@ abstract final class OfficePdfVisuals {
     } else {
       canvas.drawImage(name, x, y, w, h);
     }
-    if (adj.transparency > 0.001) {
+    if (adj.transparency > 0) {
       // Picture transparency affects its pixels, not the authored border.
       // Restore the caller's state rather than assuming it was fully opaque.
       canvas.restore();

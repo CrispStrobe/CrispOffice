@@ -8049,8 +8049,8 @@ class WordLayoutEngine {
       y: y,
       width: width,
       height: height,
-      fillColor: 'FFFFFF',
-      strokeColor: '8FAADC',
+      fillColor: visual.isPicture ? null : 'FFFFFF',
+      strokeColor: visual.isPicture ? '' : '8FAADC',
       kind: visual.isDiagram
           ? LaidOutBoxKind.diagram
           : visual.kind == OfficeVisualKind.picture

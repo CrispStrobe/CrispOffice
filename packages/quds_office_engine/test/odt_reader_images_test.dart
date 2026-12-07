@@ -93,13 +93,19 @@ List<WmlRun> _pictures(WmlDocument document) => [
 ];
 
 void main() {
-  for (final (label, inline, flipH, flipV, rotation) in [
-    ('inline-horizontal', true, true, false, 0.0),
-    ('floating-vertical', false, false, true, 0.0),
-    ('inline-both-rotated', true, true, true, 90.0),
-    ('floating-both-rotated', false, true, true, -30.0),
+  for (final (label, inline, flipH, flipV, rotation, transparency) in [
+    ('inline-horizontal', true, true, false, 0.0, 0.0),
+    ('floating-vertical', false, false, true, 0.0, 0.0),
+    ('inline-both-rotated', true, true, true, 90.0, 0.0),
+    ('floating-both-rotated', false, true, true, -30.0, 0.0),
+    ('inline-opacity', true, false, false, 0.0, 0.5),
+    ('floating-opacity', false, false, false, 0.0, 0.25),
+    ('invisible-opacity', true, false, false, 0.0, 1.0),
+    ('flipped-opacity', true, true, false, 0.0, 0.00025),
   ]) {
-    test('ODT preserves $label picture flips', () async {
+    final hasOpacity = transparency > 0;
+    final effect = hasOpacity ? 'picture opacity' : 'picture flips';
+    test('ODT preserves $label $effect', () async {
       final image = PngBytes.rgba(
         width: 40,
         height: 24,
@@ -107,7 +113,7 @@ void main() {
           rgba[0] = x < 20 ? 68 : 183;
           rgba[1] = y < 12 ? 175 : 53;
           rgba[2] = 213;
-          rgba[3] = 255;
+          rgba[3] = hasOpacity && y >= 12 ? 128 : 255;
         },
       );
       final picture = OfficeVisual(
@@ -122,6 +128,7 @@ void main() {
           flipH: flipH,
           flipV: flipV,
           rotationDeg: rotation,
+          transparency: transparency,
           horizontalReference: inline
               ? null
               : PictureHorizontalReference.column,
@@ -175,6 +182,7 @@ void main() {
       ]) {
         final saved = _pictures(document).single.inlineVisual!.visual;
         expect(saved.imageBytes, image);
+        expect(saved.picture.transparency, closeTo(transparency, 0.00001));
         expect((saved.picture.flipH, saved.picture.flipV), (flipH, flipV));
         expect(saved.picture.rotationDeg, closeTo(rotation, 0.0001));
         expect(
@@ -182,32 +190,86 @@ void main() {
           inline ? PictureWrap.inline : PictureWrap.inFront,
         );
       }
-      final resaved = Platform.environment['CRISP_WRITER_ODT_FLIP_RESAVED'];
-      if (resaved != null && label == 'inline-horizontal') {
+      final resaved =
+          Platform.environment[hasOpacity
+              ? 'CRISP_WRITER_ODT_OPACITY_RESAVED'
+              : 'CRISP_WRITER_ODT_FLIP_RESAVED'];
+      if (resaved != null &&
+          (label == 'inline-horizontal' || label == 'inline-opacity')) {
         final imported = await OdtDocumentReader.readBytes(
           File('$resaved-$label.odt').readAsBytesSync(),
         );
         final saved = _pictures(imported).single.inlineVisual!.visual;
-        expect(saved.picture.flipH, isTrue);
-        expect(saved.picture.flipV, isFalse);
+        expect(saved.picture.flipH, flipH);
+        expect(saved.picture.flipV, flipV);
+        expect(saved.picture.transparency, closeTo(transparency, 0.00001));
         expect(saved.picture.wrap, PictureWrap.inline);
         expect(saved.width, closeTo(40, 0.1));
         expect(saved.height, closeTo(24, 0.1));
       }
-      final fixture = Platform.environment['CRISP_WRITER_ODT_FLIP_FIXTURE'];
-      if (fixture != null) {
+      final fixture =
+          Platform.environment[hasOpacity
+              ? 'CRISP_WRITER_ODT_OPACITY_FIXTURE'
+              : 'CRISP_WRITER_ODT_FLIP_FIXTURE'];
+      if (fixture != null || transparency == 1) {
         final font = SfntFont.parse(
           File(
             '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
           ).readAsBytesSync(),
         );
-        File('$fixture-$label.odt').writeAsBytesSync(bytes);
-        File(
-          '$fixture-$label-crisp.pdf',
-        ).writeAsBytesSync(OfficePdfExport.word(opened, font: font));
+        final pdf = OfficePdfExport.word(opened, font: font);
+        if (transparency == 1) {
+          final display = PdfFile.open(pdf).displayList(0);
+          expect(display.error, isNull);
+          expect(display.ops.whereType<PdfStrokePath>(), isEmpty);
+          expect(display.ops.whereType<PdfFillPath>(), hasLength(1));
+          expect(display.plainText, isNot(contains('\uFFFC')));
+          expect(display.plainText, contains('Before'));
+          expect(display.plainText, contains('After'));
+        }
+        if (fixture != null) {
+          File('$fixture-$label.odt').writeAsBytesSync(bytes);
+          File('$fixture-$label-crisp.pdf').writeAsBytesSync(pdf);
+        }
       }
     });
   }
+
+  test(
+    'ODT validates picture opacity and applies child style overrides',
+    () async {
+      Uint8List withOpacity(String value) => _odt(
+        '<text:p>${_image(frameAttributes: 'draw:style-name="Child"')}</text:p>',
+        styles:
+            '<style:style style:name="Parent" style:family="graphic">'
+            '<style:graphic-properties draw:image-opacity="25.5%"/>'
+            '</style:style>'
+            '<style:style style:name="Child" style:family="graphic" '
+            'style:parent-style-name="Parent">'
+            '<style:graphic-properties $value/>'
+            '</style:style>',
+      );
+      for (final (attributes, transparency) in [
+        ('', 0.745),
+        ('draw:image-opacity="100%"', 0.0),
+      ]) {
+        final document = await OdtDocumentReader.readBytes(
+          withOpacity(attributes),
+        );
+        final picture = _pictures(document).single.inlineVisual!.visual.picture;
+        expect(picture.transparency, closeTo(transparency, 0.00001));
+      }
+      for (final invalid in ['-1%', '100.1%', 'NaN%', '0.5']) {
+        await expectLater(
+          OdtDocumentReader.readBytes(
+            withOpacity('draw:image-opacity="$invalid"'),
+          ),
+          throwsA(isA<UnsupportedError>()),
+          reason: invalid,
+        );
+      }
+    },
+  );
 
   test('ODT rejects page-dependent picture flips', () async {
     final bytes = _odt(

@@ -13930,7 +13930,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                 _t('Transparency', StudioStrings.de('Transparency'), 'شفافية'),
                 visual.picture.transparency,
                 0,
-                0.85,
+                1,
                 '${(visual.picture.transparency * 100).round()}%',
                 (double v) => _mutateVisual(
                   (OfficeVisual vis) => vis.picture.transparency = v,

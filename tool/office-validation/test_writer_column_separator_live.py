@@ -633,9 +633,7 @@ def verify_nested_lists(args, work):
     print("Both readers match nested list text and marker positions within 0.2 pt.", flush=True)
 
 
-def picture_ink_regions(
-    pdf, pdftoppm, page=1, *, colors=((68, 175, 213), (67, 175, 213)),
-):
+def page_pixels(pdf, pdftoppm, page=1):
     ppm = subprocess.check_output(
         [pdftoppm, "-r", "144", "-f", str(page), "-l", str(page), "-singlefile", str(pdf)],
         timeout=60,
@@ -644,6 +642,13 @@ def picture_ink_regions(
     assert magic == b"P6" and maximum == b"255", pdf
     width, height = map(int, dimensions.split())
     assert len(pixels) == width * height * 3, pdf
+    return width, height, pixels
+
+
+def picture_ink_regions(
+    pdf, pdftoppm, page=1, *, colors=((68, 175, 213), (67, 175, 213)),
+):
+    width, _, pixels = page_pixels(pdf, pdftoppm, page)
     points = []
     # Writer can encode a fixture as JPEG, shifting red by one level.
     for rgb in colors:
@@ -678,6 +683,46 @@ def verify_odt_picture_flips(args, work):
             rgb, crisp_region, native_region,
         )
     print("Matched all four quadrants of the horizontally flipped inline picture.", flush=True)
+
+
+def verify_odt_picture_opacity(args, work):
+    inline_samples = ((140, 55), (180, 55), (140, 81), (180, 81))
+    fixtures = (
+        ("inline-opacity", 0.5, inline_samples),
+        ("floating-opacity", 0.75, ((330, 127), (375, 127), (330, 152), (375, 152))),
+        ("invisible-opacity", 0, inline_samples),
+    )
+    sources = [
+        Path(f"{args.prefix}-{label}.odt").resolve(strict=True)
+        for label, _, _ in fixtures
+    ]
+    convert(args.soffice, work, *sources)
+    source_pixels = (
+        (68, 175, 213, 255), (183, 175, 213, 255),
+        (68, 53, 213, 128), (183, 53, 213, 128),
+    )
+    for source, (_, opacity, samples) in zip(sources, fixtures):
+        for pdf in (
+            source.with_name(f"{source.stem}-crisp.pdf"),
+            work / f"{source.stem}.pdf",
+        ):
+            width, height, pixels = page_pixels(pdf, args.pdftoppm)
+            assert (width, height) == (432, 456), (pdf, width, height)
+            for (x, y), (*rgb, alpha) in zip(samples, source_pixels):
+                coverage = opacity * alpha / 255
+                expected = tuple(round(v * coverage + 255 * (1 - coverage)) for v in rgb)
+                offset = (y * width + x) * 3
+                rendered = tuple(pixels[offset:offset + 3])
+                assert all(abs(a - b) <= 2 for a, b in zip(rendered, expected)), (
+                    pdf, x, y, rendered, expected,
+                )
+            if opacity == 0:
+                # Check the whole inline frame and its edges for placeholder ink.
+                white_row = bytes([255]) * (3 * (213 - 129))
+                for y in range(46, 98):
+                    start = (y * width + 129) * 3
+                    assert pixels[start:start + len(white_row)] == white_row, (pdf, y)
+        print(f"Matched picture opacity and PNG alpha for {source.name}.", flush=True)
 
 
 def verify_cell_pictures(args, work):
@@ -1127,6 +1172,7 @@ def main():
     mode.add_argument("--vertical-picture-anchors", action="store_true", help="check page- and margin-relative vertical offsets across picture wrap modes")
     mode.add_argument("--vertical-picture-alignment", action="store_true", help="check top, center and bottom pictures relative to the page and margins")
     mode.add_argument("--measured-picture-wrap", action="store_true", help="check tall text flowing around a picture below its anchor")
+    mode.add_argument("--odt-picture-opacity", action="store_true", help="compare partially and fully transparent ODT pictures")
     mode.add_argument("--odt-picture-flips", action="store_true", help="compare a horizontally flipped inline ODT picture")
     mode.add_argument("--aligned-odt-rotation", action="store_true", help="compare surrounding text for aligned rotated ODT pictures")
     mode.add_argument("--rotated-top-bottom-wrap", action="store_true", help="compare rotated picture wrap to a flat rectangle at the same bounds")
@@ -1173,6 +1219,9 @@ def main():
             return
         if args.measured_picture_wrap:
             verify_measured_picture_wrap(args, work)
+            return
+        if args.odt_picture_opacity:
+            verify_odt_picture_opacity(args, work)
             return
         if args.odt_picture_flips:
             verify_odt_picture_flips(args, work)
