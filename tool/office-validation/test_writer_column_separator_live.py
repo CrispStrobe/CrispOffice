@@ -808,8 +808,9 @@ def verify_wrapped_line_picture_anchors(args, work):
 def verify_character_anchor_line_wrap(args, work):
     verify_picture_positions(
         args, work, ["square", "tight", "through"],
-        text_words={"Lead", "Anchor", "Alpha", "Bravo", "Charlie", "Next",
+        text_words={"Lead", "Anchor Alpha", "Bravo Charlie", "Next",
                     "Around", "Clear", "Tail"},
+        group_text_lines=True,
     )
 
 
@@ -946,7 +947,7 @@ def verify_column_picture_alignment(args, work):
 def verify_picture_positions(
     args, work, variants, *, text_words=None, separate_odt_preview=False, pages=1,
     docx_text_exceptions=(), formats=("odt", "docx"), picture_pages=None,
-    empty_picture_pages=(),
+    empty_picture_pages=(), group_text_lines=False,
 ):
     for suffix in formats:
         folder = work / suffix
@@ -966,6 +967,7 @@ def verify_picture_positions(
                 check_column_positions(
                     crisp, native, [text_words] * pages,
                     args.pdftotext, tolerance=0.2,
+                    column_split=0.0 if group_text_lines else None,
                 )
             for page in picture_pages or range(1, pages + 1):
                 crisp_regions = picture_ink_regions(crisp, args.pdftoppm, page)
