@@ -14003,6 +14003,53 @@ void main() {
     },
   );
 
+  test('fixed scaled Arial print rows reserve a terminal blank line', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="10"/><name val="Arial"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1">
+    <xf fontId="0" xfId="0" applyAlignment="1">
+      <alignment vertical="bottom" wrapText="1"/>
+    </xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Notes', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9, scale: 70)
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(13)
+      ..printArea = SmlRange.parse('A1:A2')
+      ..setColumnWidth(0, 360)
+      ..importRowHeight(
+        0,
+        SmlWorksheet.rowHeightFromExcel(409.25),
+        automatic: false,
+      );
+    sheet.row(0).nativeBaselineDescentPx = .15;
+    final cell = sheet.cellA1('A1')
+      ..fontSize = 10
+      ..wrapText = true;
+    sheet.cellA1('A2').value = 'Following row';
+    final workbook = SmlWorkbook(sheets: [sheet], styles: styles);
+    final text = [...List.filled(31, 'Note'), 'Last line'].join('\n');
+
+    (double, double) baselines(String value) {
+      cell.value = value;
+      final marks = PdfFile.open(
+        OfficePrint.workbook(workbook),
+      ).displayList(0).ops.whereType<PdfDrawText>();
+      return (
+        marks.firstWhere((mark) => mark.text.startsWith('L')).y,
+        marks.firstWhere((mark) => mark.text.startsWith('F')).y,
+      );
+    }
+
+    final (last, following) = baselines(text);
+    final (lastWithBlank, followingWithBlank) = baselines('$text\n');
+    expect(last - lastWithBlank, closeTo(13 * .7, .001));
+    expect(followingWithBlank, closeTo(following, .001));
+  });
+
   test('scaled Arial prose adds leading only to the raised text line', () {
     final font = SfntFont.parse(
       File(

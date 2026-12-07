@@ -9144,6 +9144,9 @@ abstract final class OfficePdfExport {
                         : fixedCalibriMergedNote
                         ? (spanH / 14).ceil()
                         : null,
+                    reserveTerminalBlank:
+                        fixedScaledArialBottom &&
+                        _sheetPxToPt(sheet.rowHeightAt(r)) >= 409,
                     centeredMixedWorksheetMetrics: centeredMixedArial,
                     topMixedWorksheetMetrics:
                         topMixedArial || fixedTopMixedArial,
@@ -12383,6 +12386,7 @@ class _PageSink {
     double? authoredLineBottom,
     bool anchorWrappedBottom = false,
     int? maxWrappedLines,
+    bool reserveTerminalBlank = false,
     bool centeredMixedWorksheetMetrics = false,
     bool topMixedWorksheetMetrics = false,
     double? mixedWorksheetTop,
@@ -12475,7 +12479,16 @@ class _PageSink {
           authoredLineBottom != null &&
           (anchorWrappedBottom ||
               lines.length == '\n'.allMatches(text).length + 1)) {
-        cy = authoredLineBottom - (lines.length - 1) * advance;
+        // The capped native row can retain a single authored blank at its
+        // bottom edge even when the visible lines fill the clip budget.
+        final terminalBlank =
+            reserveTerminalBlank &&
+            text.endsWith('\n') &&
+            laidOutLines.length == lines.length + 1 &&
+            laidOutLines.last.glyphs.isEmpty;
+        cy =
+            authoredLineBottom -
+            (lines.length - (terminalBlank ? 0 : 1)) * advance;
       } else if (mixedBaselines == null && cellBox != null) {
         final font = pack.fontFor(
           0x41,
