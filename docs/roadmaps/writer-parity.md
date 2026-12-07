@@ -672,9 +672,9 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   for the character-relative comparisons.
   Pictures positioned above their anchor can move earlier text aside
   in the same paragraph and column. If an earlier line is too wide, the
-  layout can rebreak that text while retaining the number of rows and
-  the source range before the anchor. Individual row heights can change
-  when their combined height still leaves the anchor in the same place.
+  layout can rebreak the same source range before the anchor. The row
+  count and individual heights can change within the original vertical
+  extent, so the anchor stays in place.
   Lines with inline or anchored objects and note references stay outside
   the replay. Generate `CRISP_WRITER_REBREAK_PRIOR_FIXTURE` and use
   `test_writer_column_separator_live.py --rebreak-prior-lines`.
@@ -682,8 +682,13 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   `--variable-earlier-wrap` for the mixed-font DOCX comparison. LibreOffice
   adds a row when rendering the mixed-font ODT fixture. CrispOffice keeps
   the anchor position through ODT save and reopen.
-  Reflow that changes the row count, moves the anchor, crosses a paragraph
-  boundary, or occurs in an auxiliary story remains open.
+  Generate `CRISP_WRITER_WRAP_ROW_COUNT_FIXTURE` and use
+  `--earlier-wrap-row-count` for the DOCX case where two tall rows become
+  two short rows and one tall row. CrispOffice retains the five text rows
+  and their coordinates through ODT and DOCX round trips. LibreOffice
+  inserts a blank row above the text for the ODT fixture.
+  Reflow that moves the anchor, crosses a paragraph boundary, or occurs
+  in an auxiliary story remains open.
   [DOCX line reference](https://www.datypic.com/sc/ooxml/t-wp_ST_RelFromV.html)
   [ODT line-anchor convention](https://issues.oasis-open.org/browse/OFFICE-4128)
   Body pictures in front of or behind text also preserve signed horizontal

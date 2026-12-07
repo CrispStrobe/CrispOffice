@@ -2877,6 +2877,128 @@ void main() {
     );
   }
 
+  test('an upward float can add earlier rows within the same height', () async {
+    final visual = OfficeVisual(
+      kind: OfficeVisualKind.picture,
+      width: 100,
+      height: 24,
+      imageBytes: PngBytes.rgba(
+        width: 100,
+        height: 24,
+        plot: (x, y, rgba) {
+          rgba[0] = 68;
+          rgba[1] = 175;
+          rgba[2] = 213;
+          rgba[3] = 255;
+        },
+      ),
+      picture: PictureAdjust(
+        wrap: PictureWrap.inFront,
+        verticalReference: PictureVerticalReference.line,
+        wrapDistL: 0,
+        wrapDistR: 6,
+      ),
+    );
+    WmlRun run(String text, {int size = 22}) => WmlRun(
+      text: text,
+      properties: WmlRunProps(
+        asciiFont: 'Liberation Sans',
+        fontSizeHalfPoints: size,
+      ),
+    );
+    final source = WmlDocument(
+      sections: [
+        WmlSection(
+          pageSize: const WmlPageSize(width: 216, height: 228),
+          margins: const WmlPageMargins(
+            left: 30,
+            right: 30,
+            top: 24,
+            bottom: 38,
+          ),
+          blocks: [
+            WmlParagraph(
+              properties: WmlParagraphProps(
+                lineSpacingRule: WmlLineSpacingRule.auto,
+                lineSpacing: 1,
+                spacingBefore: 0,
+                spacingAfter: 0,
+                widowControl: false,
+              ),
+              inlines: [
+                run('One two three four '),
+                run('TALL BOLD', size: 44),
+                run('\n'),
+                WmlRun(
+                  text: '',
+                  inlineVisual: WmlVisual(visual: visual),
+                ),
+                run('Anchor\nTail'),
+              ],
+            ),
+          ],
+        ),
+      ],
+    );
+    final font = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final engine = WordLayoutEngine(font: font);
+    final original = engine.layout(source).pages.single.lines;
+    expect(original.map((line) => line.text), [
+      'One two three four TALL',
+      'BOLD',
+      'Anchor',
+      'Tail',
+    ]);
+    final shortHeight = original.last.height;
+    expect(original.first.height, closeTo(2 * shortHeight, 0.001));
+    expect(original[1].height, closeTo(original.first.height, 0.001));
+    final anchorY = original[2].y;
+    visual
+      ..height = 2 * shortHeight - 0.5
+      ..offsetY = 24 - anchorY
+      ..picture.wrap = PictureWrap.square;
+
+    final docx = WordSerializer().writeBytes(source);
+    final imported = WordDeserializer().readBytes(docx);
+    final odt = OdtDocumentWriter.writeBytes(imported);
+    final opened = await OdtDocumentReader.readBytes(odt);
+    for (final document in [
+      source,
+      imported,
+      opened,
+      WordDeserializer().readBytes(WordSerializer().writeBytes(opened)),
+    ]) {
+      final page = engine.layout(document).pages.single;
+      expect(page.lines.map((line) => line.text), [
+        'One two',
+        'three four',
+        'TALL BOLD',
+        'Anchor',
+        'Tail',
+      ]);
+      expect(page.lines.map((line) => line.x), [136, 136, 30, 30, 30]);
+      expect(page.lines[1].y, closeTo(24 + shortHeight, 0.001));
+      expect(page.lines[2].y, closeTo(24 + 2 * shortHeight, 0.001));
+      expect(page.lines[3].y, closeTo(anchorY, 0.001));
+      expect(page.lines.last.y, closeTo(original.last.y, 0.001));
+      expect(page.frames.single.x, closeTo(30, 0.01));
+      expect(page.frames.single.y, closeTo(24, 0.01));
+    }
+
+    final fixture = Platform.environment['CRISP_WRITER_WRAP_ROW_COUNT_FIXTURE'];
+    if (fixture != null) {
+      File('$fixture-increase.docx').writeAsBytesSync(docx);
+      File('$fixture-increase.odt').writeAsBytesSync(odt);
+      File(
+        '$fixture-increase-crisp.pdf',
+      ).writeAsBytesSync(OfficePdfExport.word(opened, font: font));
+    }
+  });
+
   test('an upward float wraps earlier text only in its own column', () {
     final picture = WmlVisual(
       visual: OfficeVisual(
