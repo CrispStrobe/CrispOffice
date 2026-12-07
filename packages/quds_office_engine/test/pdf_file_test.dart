@@ -607,6 +607,42 @@ void main() {
     expect(deferred.last.isResolved, isFalse);
   });
 
+  test('deferred PDF text retains image ActualText and run geometry', () {
+    final canvas = PdfCanvas(300, 400)
+      ..showLatin(x: 10, y: 25, fontSize: 12, text: 'Before', color: '1565C0')
+      ..beginActualText('Diagram caption')
+      ..drawImage('Diagram', 18, 30, 80, 60)
+      ..endActualText()
+      ..showLatin(x: 10, y: 100, fontSize: 12, text: 'After', color: '1565C0');
+    final document = PdfDocument()
+      ..addPage(PdfPage(
+        width: 300,
+        height: 400,
+        content: canvas.toStream(),
+        images: [
+          PdfEmbeddedImage(
+            name: 'Diagram',
+            width: 1,
+            height: 1,
+            bytes: Uint8List.fromList([20, 40, 100]),
+          ),
+        ],
+      ));
+    final file = PdfFile.open(document.save());
+    final page = file.deferredDisplayLists().single as DeferredPdfDisplayList;
+    final runs = page.selectableRuns;
+    expect(runs.map((run) => run.text), ['Before', 'Diagram caption', 'After']);
+    expect(page.selectableRuns, same(runs));
+    expect(page.isResolved, isFalse);
+
+    (String, double, double, double, double, bool) geometry(PdfTextRun run) =>
+        (run.text, run.x, run.y, run.width, run.height, run.breakBefore);
+    expect(page.runs.map(geometry), runs.map(geometry));
+    expect(page.ops.whereType<PdfDrawImage>(), hasLength(1));
+    expect(page.isResolved, isTrue);
+    expect(page.selectableRuns, same(page.runs));
+  });
+
   test('encrypted Rev2 opens with password and fails without', () {
     final Uint8List bytes = encryptedRev2Pdf('secret');
     expect(

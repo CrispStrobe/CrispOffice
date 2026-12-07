@@ -960,6 +960,11 @@ cross-platform renderer remain open.
   use. A 24-page, 6.8 MB image-heavy AOT fixture took a median 22 ms to open
   and prepare the starting page, compared with 515 ms when interpreting every
   page on open. The measurement ends before Flutter rasterizes the first page.
+- Find, Select All and reading order use a text pass for pages that have not
+  been rendered. It keeps selectable text positions and image ActualText while
+  skipping image XObject decoding. On a 24-page AOT fixture with one image and
+  text label per page, median cold text scanning fell from 618 ms to 1.1 ms,
+  with the same 24 matches. The measurement excludes opening and painting.
 
 #### Scroll timing for scanned pages
 

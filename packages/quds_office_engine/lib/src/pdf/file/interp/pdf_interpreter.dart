@@ -36,6 +36,7 @@ class PdfInterpreter {
     this.maxFormDepth = 32,
     List<PdfLayer>? layers,
     this.printing = false,
+    this.paintImages = true,
     this.decodedImages,
     Map<int, bool>? layerStates,
   }) : _layerStatesOverride = layerStates,
@@ -82,6 +83,10 @@ class PdfInterpreter {
 
   /// Whether annotation appearances follow their print flags.
   final bool printing;
+
+  /// Whether to decode and emit image paint operations.
+  final bool paintImages;
+
 
   final Map<int, bool>? _layerStatesOverride;
 
@@ -786,7 +791,7 @@ class PdfInterpreter {
       return;
     }
     frame.recordImageActualText();
-    if (_searchBudget != null) return;
+    if (_searchBudget != null || !paintImages) return;
     _paintImage(raw, frame);
   }
 
@@ -1745,7 +1750,7 @@ class PdfInterpreter {
     if (raw == null) return false;
     if (frame.hidden) return true;
     frame.recordImageActualText();
-    if (_searchBudget != null) return true;
+    if (_searchBudget != null || !paintImages) return true;
 
     final stream = PdfCosStream(dict, raw);
     final decoded =

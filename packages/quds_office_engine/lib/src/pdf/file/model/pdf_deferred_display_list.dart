@@ -6,17 +6,31 @@ final class DeferredPdfDisplayList extends PdfDisplayList {
     required PdfFile file,
     required super.page,
     PdfDisplayList? resolved,
+    List<PdfTextRun>? selectableRuns,
   }) : _file = file,
        _resolved = resolved,
+       _selectableRuns = selectableRuns,
        super(ops: const [], runs: const [], hotspots: const []);
 
   final PdfFile _file;
   PdfDisplayList? _resolved;
+  List<PdfTextRun>? _selectableRuns;
 
   /// Whether this page's content has been interpreted.
   bool get isResolved => _resolved != null;
 
-  PdfDisplayList get _content => _resolved ??= _file.displayList(page.index);
+  PdfDisplayList get _content {
+    final resolved = _resolved ??= _file.displayList(page.index);
+    _selectableRuns = null;
+    return resolved;
+  }
+
+  @override
+  List<PdfTextRun> get selectableRuns =>
+      _resolved?.runs ??
+      (_selectableRuns ??= _file
+          ._displayList(page.index, printing: false, paintImages: false)
+          .runs);
 
   @override
   List<PdfPaintOp> get ops => _content.ops;
@@ -35,5 +49,10 @@ final class DeferredPdfDisplayList extends PdfDisplayList {
 
   @override
   PdfDisplayList withPage(PdfPageInfo page) =>
-      DeferredPdfDisplayList._(file: _file, page: page, resolved: _resolved);
+      DeferredPdfDisplayList._(
+        file: _file,
+        page: page,
+        resolved: _resolved,
+        selectableRuns: _selectableRuns,
+      );
 }

@@ -657,12 +657,16 @@ class PdfFile {
     return _displayList(pageIndex, printing: true);
   }
 
-  PdfDisplayList _displayList(int pageIndex, {required bool printing}) {
+  PdfDisplayList _displayList(
+    int pageIndex, {
+    required bool printing,
+    bool paintImages = true,
+  }) {
     final index = pageIndex.clamp(0, _pages.length - 1);
     final PdfPageRec rec = _pages[index];
     final List<PdfHotspot> spots = <PdfHotspot>[
       for (final PdfAnnot annot
-          in printing ? const <PdfAnnot>[] : annotsOn(index))
+          in printing || !paintImages ? const <PdfAnnot>[] : annotsOn(index))
         if (annot.uri != null ||
             annot.goToPage != null ||
             annot.layerAction != null)
@@ -697,6 +701,7 @@ class PdfFile {
         preview,
         layers: layers,
         printing: printing,
+        paintImages: paintImages,
         decodedImages: identical(preview, store) ? _decodedImages : null,
         layerStates: printing ? _printLayerStates() : null,
       ).interpret(page: rec.info, pageDict: rec.dict, hotspots: spots);
