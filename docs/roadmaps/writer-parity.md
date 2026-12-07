@@ -781,6 +781,12 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   `test_writer_column_separator_live.py --picture-tone`.
   On desktop the PDF writer uses native lossless compression for RGB image
   and alpha streams. Browser builds use the portable encoder.
+  Writer print also inflates standard PNG scanlines with native zlib on
+  desktop and reconstructs filtered rows in place across platforms. The
+  decoder checks the declared row length and preserves RGB, indexed and
+  grayscale transparency. Packed, 16-bit and interlaced PNGs continue
+  through the image decoder and are converted to 8-bit PDF samples.
+  The VM and browser checks live in `test/pdf_filter_expansion_test.dart`.
   Generate `CRISP_WRITER_REBREAK_PRIOR_FIXTURE` and use
   `test_writer_column_separator_live.py --rebreak-prior-lines`.
   Generate `CRISP_WRITER_VARIABLE_WRAP_HEIGHT_FIXTURE` and use
