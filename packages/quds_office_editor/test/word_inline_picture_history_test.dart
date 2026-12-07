@@ -208,6 +208,77 @@ void main() {
     expect(adjustment.horizontalAlignment, isNull);
   });
 
+  for (final reference in [null, PictureVerticalReference.margin]) {
+    test(
+      'a ${reference?.name ?? 'page'} vertical offset survives wrap changes',
+      () {
+        final visual = OfficeVisual(
+          kind: OfficeVisualKind.picture,
+          width: 40,
+          height: 24,
+          offsetX: 100,
+          offsetY: 72,
+          picture: PictureAdjust(
+            wrap: PictureWrap.inFront,
+            verticalReference: reference,
+          ),
+        );
+        final picture = WmlVisual(visual: visual);
+        final paragraph = WmlParagraph(
+          inlines: [
+            WmlRun(text: 'Owner'),
+            WmlRun(text: '', inlineVisual: picture),
+          ],
+        );
+        final controller = WordEditorController(
+          document: WmlDocument(
+            sections: [
+              WmlSection(
+                margins: const WmlPageMargins(
+                  left: 30,
+                  right: 36,
+                  top: 24,
+                  bottom: 30,
+                ),
+                blocks: [
+                  WmlParagraph(inlines: [WmlRun(text: 'Before')]),
+                  paragraph,
+                ],
+              ),
+            ],
+          ),
+        );
+        addTearDown(controller.dispose);
+
+        double x() => controller.documentLaidOut.pages.single.frames.single.x;
+        double y() => controller.documentLaidOut.pages.single.frames.single.y;
+        final expectedY = reference == null ? 72 : 96;
+        controller.selectVisual(picture);
+        expect(y(), expectedY);
+        controller.setSelectedPictureWrap(PictureWrap.square);
+        expect(x(), 100);
+        expect(y(), expectedY);
+        expect(
+          visual.picture.verticalReference,
+          reference ?? PictureVerticalReference.page,
+        );
+        controller.setSelectedPictureWrap(PictureWrap.behind);
+        expect(x(), 100);
+        expect(y(), expectedY);
+        controller.undo();
+        expect(y(), expectedY);
+        controller.undo();
+        expect(y(), expectedY);
+        expect(visual.picture.verticalReference, reference);
+
+        controller.nudgeSelectedVisual(dy: -5);
+        expect(y(), expectedY - 5);
+        controller.undo();
+        expect(y(), expectedY);
+      },
+    );
+  }
+
   test('cell pictures can switch between inline and floating wraps', () {
     final picture = WmlVisual(
       visual: OfficeVisual(

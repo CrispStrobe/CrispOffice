@@ -565,10 +565,23 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   wrapping clearance can shift by that clearance when reopened in the
   other format. Use the same fixture prefix with
   `test_writer_column_separator_live.py --horizontal-picture-alignment`.
-  Inside/outside, character-relative alignment, and additional vertical
-  position modes remain open.
+  Inside/outside and character-relative horizontal alignment remain open.
   [DOCX horizontal alignment](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.wordprocessing.horizontalalignment)
   [ODT horizontal alignment and relation](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#attribute-style_horizontal-pos)
+  Body pictures also retain explicit vertical offsets relative to the page
+  or top page margin in DOCX and ODT. Square, Top and Bottom, In Front of
+  Text, and Behind Text fixtures keep those offsets after reopening. An
+  anchor that moves to another page retains the same y-coordinate, and an
+  image extending into the bottom margin stays on its owner's page. Switching
+  wraps preserves the page position. Set `CRISP_WRITER_VERTICAL_PICTURE_FIXTURE`
+  for `test/word_inline_picture_test.dart` and use
+  `test_writer_column_separator_live.py --vertical-picture-anchors`.
+  LibreOffice matches the image placement within 1 pt and the surrounding
+  text within 0.2 pt in these fixtures. Vertical alignment, line-relative
+  positioning, and rewrapping text laid out before the picture's anchor
+  remain open.
+  [DOCX vertical reference](https://www.datypic.com/sc/ooxml/t-wp_ST_RelFromV.html)
+  [ODT vertical relation](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#attribute-style_vertical-rel)
   Column balancing moves shared picture anchors with their paragraphs
   and paints each picture only on its original page. Square, Tight, Through,
   and Top and Bottom wrapping fixtures preserve the picture in PDF and

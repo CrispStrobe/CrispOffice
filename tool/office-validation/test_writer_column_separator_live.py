@@ -763,6 +763,25 @@ def verify_horizontal_picture_anchors(args, work, *, aligned=False):
         for reference in ("page", "margin")
         for alignment in (("left", "center", "right") if aligned else ("",))
     ]
+    verify_picture_positions(
+        args, work, variants,
+        text_words=None if aligned else {"First", "Owner", "Following"},
+        separate_odt_preview=aligned,
+    )
+
+
+def verify_vertical_picture_anchors(args, work):
+    verify_picture_positions(
+        args, work,
+        ["page-square", "margin-square", "margin-topAndBottom",
+         "margin-inFront", "margin-behind"],
+        text_words={"First", "Lead", "Owner", "Following", "Last"},
+    )
+
+
+def verify_picture_positions(
+    args, work, variants, *, text_words=None, separate_odt_preview=False,
+):
     for suffix in ("odt", "docx"):
         folder = work / suffix
         folder.mkdir()
@@ -772,12 +791,12 @@ def verify_horizontal_picture_anchors(args, work, *, aligned=False):
         ]
         convert(args.soffice, folder, *sources)
         for source in sources:
-            tag = "-odt" if aligned and suffix == "odt" else ""
+            tag = "-odt" if separate_odt_preview and suffix == "odt" else ""
             crisp = source.with_name(f"{source.stem}{tag}-crisp.pdf")
             native = folder / f"{source.stem}.pdf"
-            if not aligned:
+            if text_words is not None:
                 check_column_positions(
-                    crisp, native, [{"First", "Owner", "Following"}],
+                    crisp, native, [text_words],
                     args.pdftotext, tolerance=0.2,
                 )
             crisp_ink, = picture_ink_regions(crisp, args.pdftoppm)
@@ -802,6 +821,7 @@ def main():
     mode.add_argument("--section-balance", action="store_true", help="check balanced and sequential ODT sections")
     mode.add_argument("--horizontal-picture-anchors", action="store_true", help="check page- and margin-relative pictures in two columns")
     mode.add_argument("--horizontal-picture-alignment", action="store_true", help="check left, center and right pictures relative to the page and margins")
+    mode.add_argument("--vertical-picture-anchors", action="store_true", help="check page- and margin-relative vertical offsets across picture wrap modes")
     mode.add_argument("--cell-picture-flow", action="store_true", help="check the cell containment and First Paragraph options")
     mode.add_argument("--cell-side-wrap", action="store_true", help="check the Square, Tight and Through cells")
     mode.add_argument("--cell-pictures", action="store_true", help="check the pictures anchored inside table cells")
@@ -817,6 +837,9 @@ def main():
             verify_horizontal_picture_anchors(
                 args, work, aligned=args.horizontal_picture_alignment,
             )
+            return
+        if args.vertical_picture_anchors:
+            verify_vertical_picture_anchors(args, work)
             return
         if args.cell_picture_flow:
             verify_cell_picture_flow(args, work)

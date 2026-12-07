@@ -38,6 +38,9 @@ enum PictureWrapSide { bothSides, left, right, largest }
 /// A horizontal base outside the anchor's own column.
 enum PictureHorizontalReference { page, margin }
 
+/// Origin for an explicit vertical offset on the page.
+enum PictureVerticalReference { page, margin }
+
 /// Horizontal alignment of a floating picture within its explicit base.
 enum PictureHorizontalAlignment { left, center, right }
 
@@ -199,6 +202,7 @@ class PictureAdjust {
     this.wrap = PictureWrap.inline,
     this.wrapSide = PictureWrapSide.bothSides,
     this.horizontalReference,
+    this.verticalReference,
     this.horizontalAlignment,
     this.horizontalAlignmentUsesWrapDistance = false,
     this.wrapOutline,
@@ -258,6 +262,9 @@ class PictureAdjust {
 
   /// Authored page or margin base. Null uses the wrap mode's default base.
   PictureHorizontalReference? horizontalReference;
+
+  /// Authored page or margin base. Null uses the wrap mode's default base.
+  PictureVerticalReference? verticalReference;
 
   /// When set, the picture is aligned within its reference instead of using offsetX.
   PictureHorizontalAlignment? horizontalAlignment;
@@ -348,6 +355,7 @@ class PictureAdjust {
           wrap: wrap,
           wrapSide: wrapSide,
           horizontalReference: horizontalReference,
+          verticalReference: verticalReference,
           horizontalAlignment: horizontalAlignment,
           horizontalAlignmentUsesWrapDistance:
               horizontalAlignmentUsesWrapDistance,
@@ -383,6 +391,7 @@ class PictureAdjust {
     wrap = PictureWrap.inline;
     wrapSide = PictureWrapSide.bothSides;
     horizontalReference = null;
+    verticalReference = null;
     horizontalAlignment = null;
     horizontalAlignmentUsesWrapDistance = false;
     wrapOutline = null;
@@ -2079,6 +2088,7 @@ class OfficeVisual {
   bool canAnchorInTableCellWith(PictureWrap wrap) =>
       isPicture &&
       picture.horizontalReference == null &&
+      picture.verticalReference == null &&
       picture.horizontalAlignment == null &&
       switch (wrap) {
         PictureWrap.square ||

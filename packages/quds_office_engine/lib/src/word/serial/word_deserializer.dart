@@ -2819,7 +2819,9 @@ class WordDeserializer {
         paragraph.text.trim().isEmpty &&
         paragraph.properties.numId == null &&
         !pictures.any(
-          (drawing) => drawing.visual.picture.horizontalReference != null,
+          (drawing) =>
+              drawing.visual.picture.horizontalReference != null ||
+              drawing.visual.picture.verticalReference != null,
         )) {
       // The block-picture writer uses a bare host. Preserve that representation
       // and the pending sequence of mixed drawings when there is no text.

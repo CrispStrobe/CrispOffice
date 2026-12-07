@@ -282,6 +282,7 @@ final class OdtReaderImages {
         ..wrap = adjustment.wrap
         ..wrapSide = adjustment.wrapSide
         ..horizontalReference = adjustment.horizontalReference
+        ..verticalReference = adjustment.verticalReference
         ..horizontalAlignment = adjustment.horizontalAlignment
         ..horizontalAlignmentUsesWrapDistance =
             adjustment.horizontalAlignmentUsesWrapDistance
@@ -406,10 +407,17 @@ final class OdtReaderImages {
               'page-content' => PictureHorizontalReference.margin,
               _ => null,
             };
+      final verticalReference = verticalRelative == relation || inTableCell
+          ? null
+          : switch (verticalRelative) {
+              'page' => PictureVerticalReference.page,
+              'page-content' => PictureVerticalReference.margin,
+              _ => null,
+            };
       if ((horizontal != 'from-left' && horizontalAlignment == null) ||
           (!usesDefaultReference && horizontalReference == null) ||
           vertical != 'from-top' ||
-          verticalRelative != relation) {
+          (verticalRelative != relation && verticalReference == null)) {
         _unsupported();
       }
       // The layer value applies only to run-through wrap. LibreOffice
@@ -464,6 +472,7 @@ final class OdtReaderImages {
               wrap: adjustedMode,
               wrapSide: side,
               horizontalReference: horizontalReference,
+              verticalReference: verticalReference,
               horizontalAlignment: horizontalAlignment,
               horizontalAlignmentUsesWrapDistance: horizontalAlignment != null,
             )

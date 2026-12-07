@@ -1577,7 +1577,10 @@ class WordLayoutEngine {
       bottom = math.max(bottom, line.y + line.height);
     }
     for (final frame in frames) {
-      if (!frame.isNoteContent && frame.kind != LaidOutBoxKind.columnSep) {
+      // A fixed page offset does not extend the body flow.
+      if (!frame.isNoteContent &&
+          frame.kind != LaidOutBoxKind.columnSep &&
+          frame.visual?.picture.verticalReference == null) {
         bottom = math.max(bottom, frame.y + frame.height);
       }
     }
@@ -4830,6 +4833,7 @@ class WordLayoutEngine {
               tentativePictures.any(
                 (box) =>
                     _excludesWordText(box) &&
+                    box.visual?.picture.verticalReference == null &&
                     box.y + box.height > bodyBottom(idx),
               ) ||
               (_minimumNotes(noteIds, section, idx) > 0 &&
@@ -7015,19 +7019,24 @@ class WordLayoutEngine {
         ? bounds(0, section.pageSize.width)
         : bounds(originX ?? section.margins.left, maxW);
     var width = fittedWidth(referenceWidth);
-    final double heightLimit = absolute
-        ? section.pageSize.height
-        : maxHeightOverride ?? section.contentHeight;
+    final (referenceY, heightLimit) = _pictureVerticalBounds(
+      visual,
+      section,
+      0,
+      absolute
+          ? section.pageSize.height
+          : maxHeightOverride ?? section.contentHeight,
+    );
     final double height = visual.height.clamp(
       math.min(24, heightLimit),
       heightLimit,
     );
-    if (absolute) {
+    if (absolute || visual.picture.verticalReference != null) {
       currentFrames.add(
         _visualBox(
           visual,
           _pictureX(visual, referenceX, referenceWidth, width),
-          visual.offsetY,
+          referenceY + visual.offsetY,
           width,
           height,
         ),
@@ -7111,14 +7120,17 @@ class WordLayoutEngine {
       absolute ? 0 : flow.originX,
       absolute ? section.pageSize.width : flow.colWidth,
     );
-    final maxHeight = absolute
-        ? flow.section.pageSize.height
-        : flow.section.contentHeight;
+    final (referenceY, maxHeight) = _pictureVerticalBounds(
+      picture,
+      section,
+      absolute ? 0 : y,
+      absolute ? section.pageSize.height : section.contentHeight,
+    );
     final double width = picture.width.clamp(math.min(24, maxWidth), maxWidth);
     return _visualBox(
       picture,
       _pictureX(picture, referenceX, maxWidth, width),
-      (absolute ? 0 : y) + picture.offsetY,
+      referenceY + picture.offsetY,
       width,
       picture.height.clamp(math.min(24, maxHeight), maxHeight),
       paragraphAnchor: true,
@@ -7137,6 +7149,20 @@ class WordLayoutEngine {
       section.contentWidth,
     ),
     null => (defaultX, defaultWidth),
+  };
+
+  static (double, double) _pictureVerticalBounds(
+    OfficeVisual picture,
+    WmlSection section,
+    double defaultY,
+    double defaultHeight,
+  ) => switch (picture.picture.verticalReference) {
+    PictureVerticalReference.page => (0, section.pageSize.height),
+    PictureVerticalReference.margin => (
+      section.margins.top,
+      section.contentHeight,
+    ),
+    null => (defaultY, defaultHeight),
   };
 
   static double _pictureX(
