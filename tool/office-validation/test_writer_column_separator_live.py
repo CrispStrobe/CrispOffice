@@ -666,6 +666,20 @@ def picture_ink_regions(
     return regions
 
 
+def verify_odt_picture_flips(args, work):
+    source = Path(f"{args.prefix}-inline-horizontal.odt").resolve(strict=True)
+    convert(args.soffice, work, source)
+    crisp = source.with_name(f"{source.stem}-crisp.pdf")
+    native = work / f"{source.stem}.pdf"
+    for rgb in ((68, 175, 213), (183, 175, 213), (68, 53, 213), (183, 53, 213)):
+        crisp_region, = picture_ink_regions(crisp, args.pdftoppm, colors=(rgb,))
+        native_region, = picture_ink_regions(native, args.pdftoppm, colors=(rgb,))
+        assert all(abs(a - b) <= 2 for a, b in zip(crisp_region, native_region)), (
+            rgb, crisp_region, native_region,
+        )
+    print("Matched all four quadrants of the horizontally flipped inline picture.", flush=True)
+
+
 def verify_cell_pictures(args, work):
     source = Path(f"{args.prefix}.odt").resolve(strict=True)
     docx = work / "docx"
@@ -1113,6 +1127,7 @@ def main():
     mode.add_argument("--vertical-picture-anchors", action="store_true", help="check page- and margin-relative vertical offsets across picture wrap modes")
     mode.add_argument("--vertical-picture-alignment", action="store_true", help="check top, center and bottom pictures relative to the page and margins")
     mode.add_argument("--measured-picture-wrap", action="store_true", help="check tall text flowing around a picture below its anchor")
+    mode.add_argument("--odt-picture-flips", action="store_true", help="compare a horizontally flipped inline ODT picture")
     mode.add_argument("--aligned-odt-rotation", action="store_true", help="compare surrounding text for aligned rotated ODT pictures")
     mode.add_argument("--rotated-top-bottom-wrap", action="store_true", help="compare rotated picture wrap to a flat rectangle at the same bounds")
     mode.add_argument("--pinned-earlier-wrap", action="store_true", help="check reflow before and after another picture's anchor row")
@@ -1158,6 +1173,9 @@ def main():
             return
         if args.measured_picture_wrap:
             verify_measured_picture_wrap(args, work)
+            return
+        if args.odt_picture_flips:
+            verify_odt_picture_flips(args, work)
             return
         if args.aligned_odt_rotation:
             sources = [

@@ -2279,10 +2279,11 @@ abstract final class OdtDocumentWriter {
             ? 'char'
             : 'paragraph',
       );
-      if (floatingStyle != null) {
-        w.writeAttribute('draw:style-name', floatingStyle);
-      }
       final adjustment = visual.picture;
+      final style =
+          floatingStyle ??
+          (visual.isPicture ? layout.inlinePictureStyle(adjustment) : null);
+      if (style != null) w.writeAttribute('draw:style-name', style);
       final rotation = adjustment.rotationDeg.remainder(360);
       final inlineRotation = inline && floatingStyle == null;
       if (rotation.isFinite &&
@@ -3664,6 +3665,14 @@ class _OdtSectionStart {
         };
 }
 
+String? _pictureMirror(PictureAdjust picture) =>
+    switch ((picture.flipH, picture.flipV)) {
+      (false, false) => null,
+      (true, false) => 'horizontal',
+      (false, true) => 'vertical',
+      (true, true) => 'horizontal vertical',
+    };
+
 class _OdtLayout {
   _OdtLayout(
     this.document, {
@@ -4180,6 +4189,21 @@ class _OdtLayout {
   }
 
   static const _contourPictureParentStyle = 'QudsPictureContour';
+  final _inlinePictureStyles = <String, String>{};
+
+  String? inlinePictureStyle(PictureAdjust picture) {
+    final mirror = _pictureMirror(picture);
+    if (mirror == null) return null;
+    return _inlinePictureStyles.putIfAbsent(mirror, () {
+      final name = 'InlinePicture${_inlinePictureStyles.length + 1}';
+      _styleBuffers.add(
+        '<style:style style:name="$name" style:family="graphic">'
+        '<style:graphic-properties style:mirror="$mirror"/></style:style>',
+      );
+      return name;
+    });
+  }
+
   final _floatingPictureStyles = <String, String>{};
   bool _hasPictureContours = false;
 
@@ -4254,6 +4278,8 @@ class _OdtLayout {
       'style:vertical-pos="$verticalPosition" style:vertical-rel="$verticalRelation" '
       'style:wrap="$wrap" draw:fill="none"',
     );
+    final mirror = _pictureMirror(picture);
+    if (mirror != null) properties.write(' style:mirror="$mirror"');
     if (inTableCell) {
       properties.write(' style:flow-with-text="true"');
       if (picture.wrapOnlyFirstParagraph &&

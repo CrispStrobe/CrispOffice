@@ -150,7 +150,7 @@ final class OdtReaderImages {
   }) {
     final transform = frame.getAttribute('transform', namespaceUri: _draw);
     final inlineRotation = !floating && transform != null;
-    if (inlineRotation &&
+    if (!floating &&
         !{
           null,
           '0',
@@ -159,13 +159,7 @@ final class OdtReaderImages {
     }
     _attributes(frame, {
       odfTextNamespace: {'anchor-type'},
-      _draw: {
-        'name',
-        'style-name',
-        'transform',
-        if (floating || inlineRotation) 'z-index',
-        if (floating) 'text-style-name',
-      },
+      _draw: {'name', 'style-name', 'transform', 'z-index', 'text-style-name'},
       _svg: {
         'width',
         'height',
@@ -186,7 +180,6 @@ final class OdtReaderImages {
       floating: floating,
       inTableCell: inTableCell,
       characterAnchored: characterAnchored,
-      inlineRotation: inlineRotation,
     );
     final width = _dimension(frame.getAttribute('width', namespaceUri: _svg));
     final height = _dimension(frame.getAttribute('height', namespaceUri: _svg));
@@ -225,8 +218,8 @@ final class OdtReaderImages {
     }
     if (image == null) _unsupported();
     final contourMode =
-        adjustment?.wrap == PictureWrap.tight ||
-        adjustment?.wrap == PictureWrap.through;
+        adjustment.wrap == PictureWrap.tight ||
+        adjustment.wrap == PictureWrap.through;
     if (contourMode != (contour != null)) _unsupported();
     _attributes(image, {
       _xlink: {'href', 'type', 'show', 'actuate'},
@@ -236,7 +229,7 @@ final class OdtReaderImages {
     if (!_xmlWhitespace(image.text)) _unsupported();
     if (fallback.isNotEmpty) {
       // LibreOffice saves an empty fallback paragraph under the raster.
-      if (!floating || fallback.length != 1) _unsupported();
+      if (fallback.length != 1) _unsupported();
       final paragraph = fallback.single;
       if (paragraph.namespaceUri != odfTextNamespace ||
           paragraph.localName != 'p' ||
@@ -280,8 +273,10 @@ final class OdtReaderImages {
         'ODT picture MIME type does not match its bytes.',
       );
     }
-    visual.title =
-        frame.getAttribute('name', namespaceUri: _draw) ?? title ?? '';
+    visual
+      ..title = frame.getAttribute('name', namespaceUri: _draw) ?? title ?? ''
+      ..picture.flipH = adjustment.flipH
+      ..picture.flipV = adjustment.flipV;
     if (inlineRotation) {
       visual.picture.rotationDeg = _readInlineRotation(
         transform,
@@ -289,7 +284,7 @@ final class OdtReaderImages {
         height,
       );
     }
-    if (adjustment != null) {
+    if (floating) {
       final outline = contour == null ? null : _readContour(contour, visual);
       final x = frame.getAttribute('x', namespaceUri: _svg);
       final y = frame.getAttribute('y', namespaceUri: _svg);
@@ -346,12 +341,11 @@ final class OdtReaderImages {
     return visual;
   }
 
-  PictureAdjust? _graphicStyle(
+  PictureAdjust _graphicStyle(
     String? name, {
     required bool floating,
     required bool inTableCell,
     required bool characterAnchored,
-    required bool inlineRotation,
   }) {
     final values = <String, String>{};
     for (final definition in styles.styleChain('graphic', name)) {
@@ -573,9 +567,6 @@ final class OdtReaderImages {
       oneOf(_fo, 'border', {'none'});
       oneOf(_fo, 'background-color', {'transparent'});
       zeroLength(_fo, 'padding');
-      oneOf(_draw, 'wrap-influence-on-position', {'once-concurrent'});
-      oneOf(_loext, 'decorative', {'false'});
-      oneOf(_loext, 'allow-overlap', {'true'});
       final margin = take(_fo, 'margin');
       double distance(String side) {
         final value = take(_fo, 'margin-$side') ?? margin;
@@ -613,21 +604,21 @@ final class OdtReaderImages {
             ..wrapDistR = distance('right');
     } else {
       if ((horizontal != null || horizontalRelative != null) &&
-          !(inheritedAnchor == 'paragraph' &&
-              horizontal == 'center' &&
-              horizontalRelative == 'paragraph')) {
+          !(horizontalRelative == 'paragraph' &&
+              (horizontal == 'from-left' ||
+                  (inheritedAnchor == 'paragraph' &&
+                      horizontal == 'center')))) {
         _unsupported();
       }
       if ((vertical != null || verticalRelative != null) &&
           !(inheritedAnchor == 'paragraph' &&
               vertical == 'top' &&
               verticalRelative == 'paragraph') &&
-          !(inlineRotation &&
-              vertical == 'top' &&
-              verticalRelative == 'baseline')) {
+          !(vertical == 'top' && verticalRelative == 'baseline')) {
         _unsupported();
       }
       oneOf(_style, 'wrap', {'dynamic', 'none'});
+      oneOf(_style, 'run-through', {'background'});
       oneOf(_style, 'wrap-contour', {'false'});
       for (final side in ['top', 'bottom', 'left', 'right']) {
         zeroLength(_fo, 'margin-$side');
@@ -650,9 +641,22 @@ final class OdtReaderImages {
       '0',
       if (cellFloat) ...{'true', '1'},
     });
+    oneOf(_draw, 'wrap-influence-on-position', {'once-concurrent'});
+    oneOf(_loext, 'decorative', {'false'});
+    oneOf(_loext, 'allow-overlap', {'true'});
     oneOf(_fo, 'wrap-option', {'no-wrap'});
 
-    oneOf(_style, 'mirror', {'none'});
+    final mirror = take(
+      _style,
+      'mirror',
+    )?.trim().replaceAll(RegExp(r'\s+'), ' ');
+    final (flipH, flipV) = switch (mirror) {
+      null || 'none' => (false, false),
+      'horizontal' => (true, false),
+      'vertical' => (false, true),
+      'horizontal vertical' || 'vertical horizontal' => (true, true),
+      _ => _unsupported(),
+    };
     final clip = take(_fo, 'clip');
     if (clip != null) {
       final match = RegExp(r'^rect\(([^()]*)\)$').firstMatch(clip);
@@ -669,7 +673,9 @@ final class OdtReaderImages {
     oneOf(_draw, 'color-inversion', {'false'});
     oneOf(_draw, 'color-mode', {'standard'});
     if (values.isNotEmpty) _unsupported();
-    return adjustment;
+    return (adjustment ?? PictureAdjust())
+      ..flipH = flipH
+      ..flipV = flipV;
   }
 
   static PictureWrapOutline _readContour(
