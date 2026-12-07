@@ -787,6 +787,11 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   grayscale transparency. Packed, 16-bit and interlaced PNGs continue
   through the image decoder and are converted to 8-bit PDF samples.
   The VM and browser checks live in `test/pdf_filter_expansion_test.dart`.
+  Writer print and PDF export reuse image and transparency resources when
+  the same raster appears more than once. Each placement keeps its own
+  crop, scale, rotation, border and opacity. Distinct picture tone settings
+  get their own image resources. The Word PDF tests cover resource reuse
+  within a page and across pages with separately loaded copies of the image.
   Generate `CRISP_WRITER_REBREAK_PRIOR_FIXTURE` and use
   `test_writer_column_separator_live.py --rebreak-prior-lines`.
   Generate `CRISP_WRITER_VARIABLE_WRAP_HEIGHT_FIXTURE` and use
