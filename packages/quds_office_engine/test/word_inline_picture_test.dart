@@ -2276,6 +2276,164 @@ void main() {
     });
   }
 
+  for (final (label, followsText, foreground, horizontal, vertical, expectedX)
+      in [
+        ('character-page', true, true, null, null, 260.0),
+        (
+          'character-margin',
+          true,
+          false,
+          PictureHorizontalReference.margin,
+          PictureVerticalReference.margin,
+          290.0,
+        ),
+        (
+          'character-binding',
+          true,
+          true,
+          PictureHorizontalReference.insideMargin,
+          PictureVerticalReference.page,
+          440.0,
+        ),
+        ('paragraph-page', false, true, null, null, 260.0),
+      ]) {
+    test('a $label picture keeps its anchor page and position', () async {
+      final image = PngBytes.rgba(
+        width: 40,
+        height: 24,
+        plot: (x, y, rgba) {
+          rgba[0] = 68;
+          rgba[1] = 175;
+          rgba[2] = 213;
+          rgba[3] = 255;
+        },
+      );
+      final prefixText = List.filled(11, 'Before\n').join();
+      final document = WmlDocument(
+        sections: [
+          WmlSection(
+            pageSize: const WmlPageSize(width: 480, height: 228),
+            margins: const WmlPageMargins(
+              left: 30,
+              right: 48,
+              top: 24,
+              bottom: 38,
+            ),
+            blocks: [
+              WmlParagraph(
+                properties: WmlParagraphProps(
+                  lineSpacingRule: WmlLineSpacingRule.exact,
+                  lineSpacing: 18,
+                  widowControl: false,
+                  spacingBefore: 0,
+                  spacingAfter: 0,
+                ),
+                inlines: [
+                  WmlRun(text: prefixText),
+                  WmlRun(
+                    inlineVisual: WmlVisual(
+                      visual: OfficeVisual(
+                        kind: OfficeVisualKind.picture,
+                        width: 40,
+                        height: 24,
+                        imageBytes: image,
+                        offsetX:
+                            horizontal ==
+                                PictureHorizontalReference.insideMargin
+                            ? 0
+                            : 260,
+                        offsetY: vertical == PictureVerticalReference.margin
+                            ? 28
+                            : 52,
+                        picture: PictureAdjust(
+                          wrap: foreground
+                              ? PictureWrap.inFront
+                              : PictureWrap.behind,
+                          anchorToCharacter: followsText,
+                          horizontalReference: horizontal,
+                          horizontalAlignment:
+                              horizontal ==
+                                  PictureHorizontalReference.insideMargin
+                              ? PictureHorizontalAlignment.inside
+                              : null,
+                          verticalReference: vertical,
+                        ),
+                      ),
+                    ),
+                    text: '',
+                  ),
+                  WmlRun(text: 'Anchor'),
+                ],
+              ),
+            ],
+          ),
+        ],
+      );
+      final odt = OdtDocumentWriter.writeBytes(document);
+      final opened = await OdtDocumentReader.readBytes(odt);
+      final docx = WordSerializer().writeBytes(opened);
+      final docxDocument = WordDeserializer().readBytes(docx);
+      for (final (source, characterAnchor) in [
+        (document, followsText),
+        (opened, followsText),
+        (
+          await OdtDocumentReader.readBytes(
+            OdtDocumentWriter.writeBytes(opened),
+          ),
+          followsText,
+        ),
+        (docxDocument, true),
+        (
+          await OdtDocumentReader.readBytes(
+            OdtDocumentWriter.writeBytes(docxDocument),
+          ),
+          true,
+        ),
+      ]) {
+        final pages = WordLayoutEngine(font: null).layout(source).pages;
+        expect(pages, hasLength(2));
+        final anchor = pages.last.lines.singleWhere(
+          (line) => line.text == 'Anchor',
+        );
+        expect(anchor.pageIndex, 1);
+        expect(pages[followsText ? 0 : 1].frames, isEmpty);
+        final picture = pages[followsText ? 1 : 0].frames.single;
+        expect(picture.visual!.picture.anchorToCharacter, characterAnchor);
+        expect(picture.visual!.picture.horizontalReference, horizontal);
+        expect(
+          (picture.x, picture.y, picture.width, picture.height),
+          (expectedX, 52, 40, 24),
+        );
+      }
+
+      final prefix =
+          Platform.environment['CRISP_WRITER_PAGE_CHARACTER_FIXTURE'];
+      if (prefix != null) {
+        final stem = '$prefix-$label';
+        File('$stem.odt').writeAsBytesSync(odt);
+        File('$stem.docx').writeAsBytesSync(docx);
+        final font = SfntFont.parse(
+          File(
+            '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+          ).readAsBytesSync(),
+        );
+        File(
+          '$stem-crisp.pdf',
+        ).writeAsBytesSync(OfficePdfExport.word(opened, font: font));
+      }
+
+      final owner = opened.paragraphs.single;
+      WmlRunEdit.replaceRange(owner, 0, prefixText.length, 'Short ');
+      final page = WordLayoutEngine(font: null).layout(opened).pages.single;
+      expect(page.lines.single.text, 'Short Anchor');
+      expect(
+        page.frames.single.x,
+        horizontal == PictureHorizontalReference.insideMargin ? 0 : expectedX,
+      );
+      expect(page.frames.single.y, 52);
+    });
+  }
+
   test('a wrapped DOCX line-relative picture retains its block fallback', () {
     final package = _package();
     final part = package.getPart('/word/document.xml')!;

@@ -687,6 +687,13 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   with `test_writer_column_separator_live.py --facing-character-picture-offsets`.
   LibreOffice 26.8 reads the ODT offset from the same edge on every page.
   The live comparison covers the odd ODT pages and all DOCX pages.
+  A character-anchored foreground or background picture now uses the page
+  containing its drawing run even when both coordinates are relative to the
+  page or its margins. ODT preserves the character anchor and DOCX uses the
+  drawing run for ownership. An ODT paragraph-anchored picture stays with
+  the first page of its paragraph, including when exported to DOCX.
+  Generate `CRISP_WRITER_PAGE_CHARACTER_FIXTURE` and use
+  `test_writer_column_separator_live.py --page-positioned-character-anchors`.
   Native character-relative wrapping still needs layout support.
   [DOCX character reference](https://www.datypic.com/sc/ooxml/t-wp_ST_RelFromH.html)
   [ODT character reference](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#attribute-style_horizontal-rel)

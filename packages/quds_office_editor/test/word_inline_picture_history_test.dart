@@ -482,6 +482,59 @@ void main() {
     expect(x(), 383);
   });
 
+  test('floating an inline picture preserves its page and undo history', () {
+    final visual = OfficeVisual(
+      kind: OfficeVisualKind.picture,
+      width: 40,
+      height: 24,
+      imageBytes: PngBytes.rgba(
+        width: 2,
+        height: 2,
+        plot: (x, y, rgba) => rgba[3] = 255,
+      ),
+    );
+    final picture = WmlVisual(visual: visual);
+    final owner = WmlParagraph(
+      inlines: [
+        WmlRun(text: 'Before'),
+        WmlBreak(WmlBreakType.page),
+        WmlRun(text: '\uFFFC', inlineVisual: picture),
+        WmlRun(text: 'After'),
+      ],
+    );
+    final controller = WordEditorController(
+      document: WmlDocument(
+        sections: [
+          WmlSection(blocks: [owner]),
+        ],
+      ),
+    );
+    addTearDown(controller.dispose);
+
+    List<LaidOutPage> getPages() => controller.documentLaidOut.pages;
+    expect(getPages().first.frames, isEmpty);
+    final inline = getPages().last.frames.single;
+    controller.selectVisual(picture);
+    controller.setSelectedPictureWrap(PictureWrap.inFront);
+    expect(visual.picture.anchorToCharacter, isTrue);
+    expect(getPages().first.frames, isEmpty);
+    final floating = getPages().last.frames.single;
+    expect((floating.x, floating.y), (inline.x, inline.y));
+    final saved = WordDeserializer().readBytes(controller.saveBytes());
+    final reopened = WordLayoutEngine(font: null).layout(saved).pages;
+    expect(reopened.first.frames, isEmpty);
+    expect(
+      reopened.last.frames.single.visual!.picture.anchorToCharacter,
+      isTrue,
+    );
+    controller.undo();
+    expect(visual.picture.anchorToCharacter, isFalse);
+    expect(owner.text, 'Before\uFFFCAfter');
+    controller.redo();
+    expect(visual.picture.anchorToCharacter, isTrue);
+    expect(getPages().last.frames.single.x, floating.x);
+  });
+
   for (final (alignment, mirroredOffset) in [
     (null, false),
     (PictureHorizontalAlignment.center, false),

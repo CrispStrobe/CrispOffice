@@ -1016,6 +1016,7 @@ abstract final class WordDrawingIo {
                 hasVerticalPosition &&
                 (usesDefaultVerticalReference ||
                     explicitVerticalReference != null)) {
+              adj.anchorToCharacter = pageRelative && !pictureInTableCell;
               adj.horizontalReference = explicitReference;
               adj.verticalReference = explicitVerticalReference;
               adj.verticalAlignment = verticalAlignment;
