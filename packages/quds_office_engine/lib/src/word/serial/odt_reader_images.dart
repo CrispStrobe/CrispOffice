@@ -440,6 +440,9 @@ final class OdtReaderImages {
       final relation = wrap == 'run-through' ? 'page' : 'paragraph';
       final horizontalAlignment = PictureHorizontalAlignment.values
           .asNameMap()[horizontal];
+      final mirroredAlignment =
+          horizontalAlignment == PictureHorizontalAlignment.inside ||
+          horizontalAlignment == PictureHorizontalAlignment.outside;
       final usesDefaultReference =
           horizontal == 'from-left' &&
           horizontalRelative == relation &&
@@ -449,6 +452,10 @@ final class OdtReaderImages {
           : switch (horizontalRelative) {
               'page' => PictureHorizontalReference.page,
               'page-content' => PictureHorizontalReference.margin,
+              'page-start-margin' when !mirroredAlignment =>
+                PictureHorizontalReference.leftMargin,
+              'page-end-margin' when !mirroredAlignment =>
+                PictureHorizontalReference.rightMargin,
               'paragraph' ||
               'paragraph-content' => PictureHorizontalReference.column,
               'char' when characterAnchored && wrap == 'run-through' =>

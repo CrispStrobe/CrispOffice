@@ -7090,8 +7090,13 @@ class WordLayoutEngine {
     final bool absolute =
         visual.picture.wrap == PictureWrap.behind ||
         visual.picture.wrap == PictureWrap.inFront;
-    double fittedWidth(double limit) =>
-        visual.width.clamp(math.min(24, limit), limit);
+    double fittedWidth(double referenceWidth) {
+      final limit = visual.picture.horizontalReference?.isSideMargin == true
+          ? section.pageSize.width
+          : referenceWidth;
+      return visual.width.clamp(math.min(24, limit), limit);
+    }
+
     (double, double) bounds(double x, double width) =>
         _pictureHorizontalBounds(visual, section, x, width);
     final pageHorizontal =
@@ -7256,9 +7261,12 @@ class WordLayoutEngine {
             PictureHorizontalReference.column;
     final horizontalOrigin =
         characterX ?? (referenceX + (useParagraphIndent ? indent.left : 0));
-    final maxWidth = useParagraphIndent
+    final alignmentWidth = useParagraphIndent
         ? math.max(1.0, referenceWidth - indent.left - indent.right)
         : referenceWidth;
+    final maxWidth = picture.picture.horizontalReference?.isSideMargin == true
+        ? section.pageSize.width
+        : alignmentWidth;
     final (referenceY, maxHeight) = _pictureVerticalBounds(
       picture,
       section,
@@ -7279,7 +7287,7 @@ class WordLayoutEngine {
         picture,
         horizontalOrigin,
         // Character alignment uses the anchor position as a zero-width reference.
-        characterX == null ? maxWidth : 0,
+        characterX == null ? alignmentWidth : 0,
         width,
         flow.pageIndex,
       ),
@@ -7301,6 +7309,11 @@ class WordLayoutEngine {
     PictureHorizontalReference.margin => (
       section.margins.left,
       section.contentWidth,
+    ),
+    PictureHorizontalReference.leftMargin => (0, section.margins.left),
+    PictureHorizontalReference.rightMargin => (
+      section.pageSize.width - section.margins.right,
+      section.margins.right,
     ),
     PictureHorizontalReference.character ||
     PictureHorizontalReference.column ||

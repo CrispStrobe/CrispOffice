@@ -577,6 +577,71 @@ void main() {
   }
 
   test(
+    'a page-side picture keeps its reference through rewrapping and undo',
+    () {
+      final visual = OfficeVisual(
+        kind: OfficeVisualKind.picture,
+        width: 40,
+        height: 24,
+        offsetY: 66,
+        picture: PictureAdjust(
+          wrap: PictureWrap.inFront,
+          horizontalReference: PictureHorizontalReference.rightMargin,
+          horizontalAlignment: PictureHorizontalAlignment.center,
+        ),
+      );
+      final picture = WmlVisual(visual: visual);
+      final controller = WordEditorController(
+        document: WmlDocument(
+          sections: [
+            WmlSection(
+              pageSize: const WmlPageSize(width: 480, height: 228),
+              margins: const WmlPageMargins(
+                left: 30,
+                right: 42,
+                top: 24,
+                bottom: 38,
+              ),
+              blocks: [
+                WmlParagraph(
+                  inlines: [
+                    WmlRun(text: 'Owner'),
+                    WmlRun(text: '', inlineVisual: picture),
+                  ],
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+      addTearDown(controller.dispose);
+      double x() => controller.documentLaidOut.pages.single.frames.single.x;
+      controller.selectVisual(picture);
+      expect(x(), 439);
+      controller.nudgeSelectedVisual(dx: -10);
+      expect(x(), 429);
+      expect(visual.offsetX, -9);
+      expect(visual.picture.horizontalAlignment, isNull);
+      controller.setSelectedPictureWrap(PictureWrap.square);
+      expect(x(), 429);
+      controller.setSelectedPictureWrap(PictureWrap.inFront);
+      expect(x(), 429);
+      expect(
+        visual.picture.horizontalReference,
+        PictureHorizontalReference.rightMargin,
+      );
+      controller.undo();
+      controller.undo();
+      controller.undo();
+      expect(x(), 439);
+      expect(
+        visual.picture.horizontalAlignment,
+        PictureHorizontalAlignment.center,
+      );
+    },
+  );
+
+  test(
     'moving a column-aligned image uses that column and undo restores alignment',
     () {
       final visual = OfficeVisual(

@@ -4168,13 +4168,21 @@ class _OdtLayout {
         picture.horizontalReference == PictureHorizontalReference.character;
     if (wrap == null ||
         ((lineRelative || characterRelative) &&
-            (inTableCell || wrap != 'run-through'))) {
+            (inTableCell || wrap != 'run-through')) ||
+        (picture.horizontalReference?.isSideMargin == true &&
+            (inTableCell ||
+                picture.horizontalAlignment ==
+                    PictureHorizontalAlignment.inside ||
+                picture.horizontalAlignment ==
+                    PictureHorizontalAlignment.outside))) {
       return null;
     }
     final relation = wrap == 'run-through' ? 'page' : 'paragraph';
     final horizontalRelation = switch (picture.horizontalReference) {
       PictureHorizontalReference.page => 'page',
       PictureHorizontalReference.margin => 'page-content',
+      PictureHorizontalReference.leftMargin => 'page-start-margin',
+      PictureHorizontalReference.rightMargin => 'page-end-margin',
       PictureHorizontalReference.character => 'char',
       PictureHorizontalReference.column =>
         picture.horizontalAlignmentUsesParagraphIndent

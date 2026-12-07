@@ -9764,7 +9764,8 @@ class WordEditorController extends OfficeController {
     final toPageX =
         toPagePosition &&
         visual.picture.horizontalAlignment == null &&
-        previousReference != PictureHorizontalReference.column;
+        previousReference != PictureHorizontalReference.column &&
+        previousReference?.isSideMargin != true;
     final offset = box == null
         ? previousOffset
         : (

@@ -354,7 +354,9 @@ void main() {
         final expectedX = switch ((reference, alignment)) {
           (
             PictureHorizontalReference.character ||
-                PictureHorizontalReference.column,
+                PictureHorizontalReference.column ||
+                PictureHorizontalReference.leftMargin ||
+                PictureHorizontalReference.rightMargin,
             _,
           ) =>
             throw StateError('This fixture checks page positions.'),
@@ -695,6 +697,155 @@ void main() {
         );
       },
     );
+  }
+
+  for (final reference in [
+    PictureHorizontalReference.leftMargin,
+    PictureHorizontalReference.rightMargin,
+  ]) {
+    for (final alignment in [
+      null,
+      PictureHorizontalAlignment.left,
+      PictureHorizontalAlignment.center,
+      PictureHorizontalAlignment.right,
+    ]) {
+      final label = '${reference.name}-${alignment?.name ?? 'offset'}';
+      test('a $label picture keeps its page-side reference', () async {
+        final left = reference == PictureHorizontalReference.leftMargin;
+        final origin = left ? 0.0 : 422.0;
+        final marginWidth = left ? 34.0 : 58.0;
+        final image = PngBytes.rgba(
+          width: 28,
+          height: 24,
+          plot: (x, y, rgba) {
+            rgba[0] = 68;
+            rgba[1] = 175;
+            rgba[2] = 213;
+            rgba[3] = 255;
+          },
+        );
+        final template = WmlDocument(
+          sections: [
+            WmlSection(
+              pageSize: const WmlPageSize(width: 480, height: 228),
+              margins: const WmlPageMargins(
+                left: 34,
+                right: 58,
+                top: 24,
+                bottom: 38,
+              ),
+              blocks: [
+                for (var index = 0; index < 2; index++) ...[
+                  WmlParagraph(
+                    properties: WmlParagraphProps(
+                      pageBreakBefore: index != 0,
+                      lineSpacing: 18,
+                      lineSpacingRule: WmlLineSpacingRule.exact,
+                      spacingBefore: 0,
+                      spacingAfter: 0,
+                    ),
+                    inlines: [
+                      WmlRun(text: 'Owner'),
+                      WmlRun(
+                        text: '',
+                        inlineVisual: WmlVisual(
+                          visual: OfficeVisual(
+                            kind: OfficeVisualKind.picture,
+                            imageBytes: image,
+                            width: 28,
+                            height: 24,
+                            offsetX: alignment == null ? 5 : 0,
+                            offsetY: 62,
+                            picture: PictureAdjust(
+                              wrap: left
+                                  ? PictureWrap.inFront
+                                  : PictureWrap.behind,
+                              wrapDistL: 0,
+                              wrapDistR: 0,
+                              horizontalReference: reference,
+                              horizontalAlignment: alignment,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  WmlParagraph(inlines: [WmlRun(text: 'Next')]),
+                ],
+              ],
+            ),
+          ],
+        );
+        final imported = WordDeserializer().readBytes(
+          WordSerializer().writeBytes(template),
+        );
+        final odt = OdtDocumentWriter.writeBytes(imported);
+        final reopened = await OdtDocumentReader.readBytes(odt);
+        final docx = WordSerializer().writeBytes(reopened);
+        final x =
+            origin +
+            switch (alignment) {
+              PictureHorizontalAlignment.center => (marginWidth - 28) / 2,
+              PictureHorizontalAlignment.right => marginWidth - 28,
+              PictureHorizontalAlignment.left => 0,
+              _ => 5,
+            };
+        for (final document in [
+          imported,
+          reopened,
+          await OdtDocumentReader.readBytes(
+            OdtDocumentWriter.writeBytes(reopened),
+          ),
+          WordDeserializer().readBytes(docx),
+        ]) {
+          final pages = WordLayoutEngine(font: null).layout(document).pages;
+          expect(pages, hasLength(2));
+          for (final page in pages) {
+            final box = page.frames.single;
+            final props = box.visual!.picture;
+            expect(box.isParagraphAnchoredPicture, isTrue);
+            expect(props.horizontalReference, reference);
+            expect(props.horizontalAlignment, alignment);
+            expect(box.pictureHorizontalOffsetOrigin, origin);
+            expect((box.x, box.y, box.width, box.height), (x, 62, 28, 24));
+          }
+        }
+
+        final prefix =
+            Platform.environment['CRISP_WRITER_SIDE_MARGIN_PICTURE_FIXTURE'];
+        if (prefix != null) {
+          final stem = '$prefix-$label';
+          File('$stem.odt').writeAsBytesSync(odt);
+          File('$stem.docx').writeAsBytesSync(docx);
+          final font = SfntFont.parse(
+            File(
+              '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+            ).readAsBytesSync(),
+          );
+          File(
+            '$stem-crisp.pdf',
+          ).writeAsBytesSync(OfficePdfExport.word(imported, font: font));
+        }
+        for (final run
+            in reopened.paragraphs
+                .expand((paragraph) => paragraph.inlines)
+                .whereType<WmlRun>()) {
+          run.paragraphAnchoredPicture?.visual.width = 75;
+        }
+        final resized = WordLayoutEngine(font: null).layout(reopened).pages;
+        final shift = switch (alignment) {
+          PictureHorizontalAlignment.center => (75 - 28) / 2,
+          PictureHorizontalAlignment.right => 75 - 28,
+          _ => 0,
+        };
+        for (final page in resized) {
+          expect(
+            (page.frames.single.x, page.frames.single.width),
+            (x - shift, 75),
+          );
+        }
+      });
+    }
   }
 
   for (final (label, alignment, wrap, indented) in [

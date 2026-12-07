@@ -577,6 +577,18 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   `test/word_inline_picture_test.dart` and use
   `test_writer_column_separator_live.py --facing-picture-alignment`.
   Mirroring the page margins themselves and custom page numbering remain open.
+  Floating body pictures can use the physical left or right page margin
+  strip. DOCX `leftMargin` and `rightMargin` exchange with ODT
+  `page-start-margin` and `page-end-margin` for left, center, right, and
+  offset positions. The margin sets the alignment area, and a picture can
+  extend beyond that area at its authored width. Moving or rewrapping a
+  picture keeps the margin reference. A physical side stays on the same
+  side of odd and even pages. Generate `CRISP_WRITER_SIDE_MARGIN_PICTURE_FIXTURE`
+  with `test/word_inline_picture_test.dart` and run
+  `test_writer_column_separator_live.py --side-margin-picture-position`.
+  Inside and outside margin references and paragraph margin strips remain open.
+  [DOCX horizontal references](https://www.datypic.com/sc/ooxml/t-wp_ST_RelFromH.html)
+  [ODT horizontal references](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#a_20_299_style_horizontal-rel)
   [DOCX horizontal alignment](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.wordprocessing.horizontalalignment)
   [ODT horizontal alignment and relation](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#attribute-style_horizontal-pos)
   Body pictures also retain explicit vertical offsets relative to the page

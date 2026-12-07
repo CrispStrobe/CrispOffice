@@ -35,8 +35,18 @@ enum PictureWrapDistanceEdge { top, bottom, left, right }
 /// Which side of a floating picture can contain text.
 enum PictureWrapSide { bothSides, left, right, largest }
 
-/// A horizontal base outside the anchor's own column.
-enum PictureHorizontalReference { page, margin, character, column }
+/// The area used to position a floating picture horizontally.
+enum PictureHorizontalReference {
+  page,
+  margin,
+  character,
+  column,
+  leftMargin,
+  rightMargin;
+
+  /// Whether this reference is a strip between the text area and page edge.
+  bool get isSideMargin => this == leftMargin || this == rightMargin;
+}
 
 /// Origin for the vertical position of a floating picture.
 enum PictureVerticalReference { page, margin, line }
