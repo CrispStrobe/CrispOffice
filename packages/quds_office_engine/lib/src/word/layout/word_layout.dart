@@ -5066,8 +5066,8 @@ class WordLayoutEngine {
       bool exclusionReachesPlacedText(int index) {
         final box = currentFrames[index];
         if (!_excludesWordText(box)) return false;
-        // The shifted picture can affect future lines. Keep exclusions that
-        // reach already placed text fixed, including in an earlier column.
+        // Exclusions that reach already placed text need a second check,
+        // including where text was placed in an earlier column.
         committedBottom ??= current.fold<double>(
           current.last.y + current.last.height,
           (bottom, line) => math.max(bottom, line.y + line.height),
@@ -5082,7 +5082,7 @@ class WordLayoutEngine {
       ) {
         final picture = shifted.visual!.picture;
         if (!_wrapsPicture(shifted.visual) ||
-            picture.wrapSide != PictureWrapSide.bothSides) {
+            picture.wrapSide == PictureWrapSide.largest) {
           return false;
         }
         final boxes = [shifted];
@@ -5118,6 +5118,7 @@ class WordLayoutEngine {
             height: row.height,
             rightToLeft: false,
             minimumWidth: width,
+            enforceWrapSide: true,
           );
           if (clear.y != row.y ||
               (clear.left - left).abs() > 0.001 ||
