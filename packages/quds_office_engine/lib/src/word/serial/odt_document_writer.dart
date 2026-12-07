@@ -2281,36 +2281,49 @@ abstract final class OdtDocumentWriter {
       );
       if (floatingStyle != null) {
         w.writeAttribute('draw:style-name', floatingStyle);
-        final adjustment = visual.picture;
-        final rotation = adjustment.rotationDeg.remainder(360);
-        if (rotation.isFinite &&
-            rotation != 0 &&
-            adjustment.horizontalAlignment == null &&
-            adjustment.verticalAlignment == null) {
-          final radians = rotation * math.pi / 180;
-          final cosine = math.cos(radians);
-          final sine = math.sin(radians);
-          final cx = visual.width / 2;
-          final cy = visual.height / 2;
-          final x = visual.offsetX + cx - cosine * cx + sine * cy;
-          final y = visual.offsetY + cy - sine * cx - cosine * cy;
-          // Writer's rotate/translate form stores the rotated top-left
-          // point. Its angle has the opposite sign to the layout angle.
+      }
+      final adjustment = visual.picture;
+      final rotation = adjustment.rotationDeg.remainder(360);
+      final inlineRotation = inline && floatingStyle == null;
+      if (rotation.isFinite &&
+          rotation != 0 &&
+          (inlineRotation ||
+              floatingStyle != null &&
+                  adjustment.horizontalAlignment == null &&
+                  adjustment.verticalAlignment == null)) {
+        final radians = rotation * math.pi / 180;
+        final cosine = math.cos(radians);
+        final sine = math.sin(radians);
+        final cx = visual.width / 2;
+        final cy = visual.height / 2;
+        final angle = (-radians).toStringAsFixed(13);
+        if (inlineRotation) {
+          // An as-character frame is positioned by the text baseline.
+          // Rotate about the frame center without translating its anchor.
           w.writeAttribute(
             'draw:transform',
-            'rotate (${(-radians).toStringAsFixed(13)}) '
-                'translate (${x.toStringAsFixed(6)}pt ${y.toStringAsFixed(6)}pt)',
+            'translate (${(-cx).toStringAsFixed(6)}pt ${(-cy).toStringAsFixed(6)}pt) '
+                'rotate ($angle) '
+                'translate (${cx.toStringAsFixed(6)}pt ${cy.toStringAsFixed(6)}pt)',
           );
         } else {
-          if (adjustment.horizontalAlignment == null) {
-            w.writeAttribute('svg:x', '${visual.offsetX.toStringAsFixed(2)}pt');
-          }
-          if (adjustment.verticalAlignment == null) {
-            final offsetY = lineRelative && visual.offsetY != 0
-                ? -visual.offsetY
-                : visual.offsetY;
-            w.writeAttribute('svg:y', '${offsetY.toStringAsFixed(2)}pt');
-          }
+          final x = visual.offsetX + cx - cosine * cx + sine * cy;
+          final y = visual.offsetY + cy - sine * cx - cosine * cy;
+          w.writeAttribute(
+            'draw:transform',
+            'rotate ($angle) '
+                'translate (${x.toStringAsFixed(6)}pt ${y.toStringAsFixed(6)}pt)',
+          );
+        }
+      } else if (floatingStyle != null) {
+        if (adjustment.horizontalAlignment == null) {
+          w.writeAttribute('svg:x', '${visual.offsetX.toStringAsFixed(2)}pt');
+        }
+        if (adjustment.verticalAlignment == null) {
+          final offsetY = lineRelative && visual.offsetY != 0
+              ? -visual.offsetY
+              : visual.offsetY;
+          w.writeAttribute('svg:y', '${offsetY.toStringAsFixed(2)}pt');
         }
       }
       w.writeAttribute('draw:name', layout.pictureName(visual.title));

@@ -148,12 +148,23 @@ final class OdtReaderImages {
     bool floating = false,
     bool inTableCell = false,
   }) {
+    final transform = frame.getAttribute('transform', namespaceUri: _draw);
+    final inlineRotation = !floating && transform != null;
+    if (inlineRotation &&
+        !{
+          null,
+          '0',
+        }.contains(frame.getAttribute('z-index', namespaceUri: _draw))) {
+      _unsupported();
+    }
     _attributes(frame, {
       odfTextNamespace: {'anchor-type'},
       _draw: {
         'name',
         'style-name',
-        if (floating) ...{'z-index', 'text-style-name', 'transform'},
+        'transform',
+        if (floating || inlineRotation) 'z-index',
+        if (floating) 'text-style-name',
       },
       _svg: {
         'width',
@@ -175,6 +186,7 @@ final class OdtReaderImages {
       floating: floating,
       inTableCell: inTableCell,
       characterAnchored: characterAnchored,
+      inlineRotation: inlineRotation,
     );
     final width = _dimension(frame.getAttribute('width', namespaceUri: _svg));
     final height = _dimension(frame.getAttribute('height', namespaceUri: _svg));
@@ -270,11 +282,17 @@ final class OdtReaderImages {
     }
     visual.title =
         frame.getAttribute('name', namespaceUri: _draw) ?? title ?? '';
+    if (inlineRotation) {
+      visual.picture.rotationDeg = _readInlineRotation(
+        transform,
+        width,
+        height,
+      );
+    }
     if (adjustment != null) {
       final outline = contour == null ? null : _readContour(contour, visual);
       final x = frame.getAttribute('x', namespaceUri: _svg);
       final y = frame.getAttribute('y', namespaceUri: _svg);
-      final transform = frame.getAttribute('transform', namespaceUri: _draw);
       if (transform != null) {
         if (x != null ||
             y != null ||
@@ -338,6 +356,7 @@ final class OdtReaderImages {
     required bool floating,
     required bool inTableCell,
     required bool characterAnchored,
+    required bool inlineRotation,
   }) {
     final values = <String, String>{};
     for (final definition in styles.styleChain('graphic', name)) {
@@ -607,7 +626,10 @@ final class OdtReaderImages {
       if ((vertical != null || verticalRelative != null) &&
           !(inheritedAnchor == 'paragraph' &&
               vertical == 'top' &&
-              verticalRelative == 'paragraph')) {
+              verticalRelative == 'paragraph') &&
+          !(inlineRotation &&
+              vertical == 'top' &&
+              verticalRelative == 'baseline')) {
         _unsupported();
       }
       oneOf(_style, 'wrap', {'dynamic', 'none'});
@@ -743,6 +765,31 @@ final class OdtReaderImages {
             ),
         ]) ??
         _unsupported();
+  }
+
+  static double _readInlineRotation(String value, double width, double height) {
+    if (value.length > 200) _unsupported();
+    const length = r'([^\s(),]+)';
+    final match = RegExp(
+      '^translate\\s*\\(\\s*$length[\\s,]+$length\\s*\\)\\s*'
+      r'rotate\s*\(\s*([+\-.\deE]+)\s*\)\s*'
+      'translate\\s*\\(\\s*$length[\\s,]+$length\\s*\\)\$',
+    ).firstMatch(value.trim());
+    if (match == null) _unsupported();
+    final centers = [-width / 2, -height / 2, width / 2, height / 2];
+    for (final (index, group) in [1, 2, 4, 5].indexed) {
+      final point = OdtReaderStyles.lengthPoints(
+        match[group]!,
+        allowNegative: true,
+      );
+      // LibreOffice rounds frame dimensions separately from the transform.
+      if ((point - centers[index]).abs() > 0.02) _unsupported();
+    }
+    final angle = double.tryParse(match[3]!);
+    if (angle == null || !angle.isFinite || angle.abs() > 2 * math.pi + 1e-8) {
+      _unsupported();
+    }
+    return -angle * 180 / math.pi;
   }
 
   static (double, double, double) _readRotation(

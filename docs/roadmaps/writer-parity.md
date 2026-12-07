@@ -735,8 +735,17 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   `CRISP_WRITER_ODT_ROTATION_RESAVED` to the fixture prefix after
   LibreOffice resaves it to check the imported angle and offsets.
   LibreOffice preserves those values on save and renders the line-relative
-  examples at different vertical positions. Inline rotation and rotation
-  combined with explicit alignment remain open.
+  examples at different vertical positions.
+  Inline ODT pictures also retain center rotation through ODT and DOCX
+  round trips. Writer gives the rotated footprint its own width in the
+  line and places its bottom on the text baseline. Generate
+  `CRISP_WRITER_INLINE_ROTATION_FIXTURE` with
+  `test/odt_reader_images_test.dart`. Set
+  `CRISP_WRITER_INLINE_ROTATION_RESAVED` to the prefix after LibreOffice
+  resaves the files to check the angles and dimensions. LibreOffice
+  preserves the editable rotation but clips the two rotated examples in
+  its PDF rendering. Rotation combined with explicit alignment remains
+  open.
   Generate `CRISP_WRITER_REBREAK_PRIOR_FIXTURE` and use
   `test_writer_column_separator_live.py --rebreak-prior-lines`.
   Generate `CRISP_WRITER_VARIABLE_WRAP_HEIGHT_FIXTURE` and use
