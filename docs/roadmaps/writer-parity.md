@@ -637,8 +637,18 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   by the paragraph indent. Generate `CRISP_WRITER_COLUMN_PICTURE_FIXTURE`
   with `test/word_inline_picture_test.dart` and check both formats with
   `test_writer_column_separator_live.py --column-picture-alignment`.
-  LibreOffice DOCX-to-ODT conversion can add paragraph-mark styles
-  (`loext:marker-style-name`) that still require editable import support.
+  Editable ODT import and export preserve independent LibreOffice
+  paragraph-mark styles (`loext:marker-style-name`) and map them to DOCX
+  paragraph-run properties. The empty-line height follows the mark even
+  when the source includes a contentless run. The mark keeps its font,
+  size, weight, color, basic underline, and shading separate from the
+  visible text. Generate standalone fixtures with
+  `CRISP_WRITER_MARKER_FIXTURE` in `odt_document_reader_test.dart`.
+  The four LibreOffice DOCX-to-ODT column-picture conversions reopen
+  as editable documents and retain placement across repeated saves.
+  Inactive frame fill presets and ODF's implicit foreground layer are
+  handled on import.
+  [ODF foreground default](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#attribute-style_run-through)
   [DOCX column reference](https://www.datypic.com/sc/ooxml/t-wp_ST_RelFromH.html)
   [LibreOffice positioning references](https://help.libreoffice.org/latest/en-US/text/swriter/01/05060100.html)
   Column balancing moves shared picture anchors with their paragraphs

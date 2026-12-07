@@ -1824,6 +1824,7 @@ class WordDeserializer {
               reader.localName == 'keepLines' ||
               reader.localName == 'keepNext' ||
               reader.localName == 'widowControl' ||
+              reader.localName == 'rPr' ||
               reader.localName == 'ind' ||
               reader.localName == 'jc' ||
               reader.localName == 'pStyle' ||
@@ -1858,6 +1859,7 @@ class WordDeserializer {
           final marker = WmlRunProps();
           _parseRPr(reader, marker);
           props.importedParagraphMark = marker;
+          props.hasExplicitParagraphMark = true;
           props.proofingLanguage = marker.proofingLanguage;
         case 'bidi':
           props.rightToLeft = _onOff(

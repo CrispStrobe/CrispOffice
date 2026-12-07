@@ -634,6 +634,10 @@ abstract final class OdtDocumentWriter {
     w.writeNamespace('ooow', WordTableOdtFormulas.namespace);
     w.writeNamespace('number', WordTableOdtFormulas.numberNamespace);
     w.writeNamespace('crisp', odtCrispTableNamespace);
+    w.writeNamespace(
+      'loext',
+      'urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0',
+    );
   }
 
   static void _writeBlocks(
@@ -1029,6 +1033,16 @@ abstract final class OdtDocumentWriter {
               pageBreakAfter: pageBreakAfter,
             ),
       );
+      if (properties.hasExplicitParagraphMark &&
+          properties.importedParagraphMark != null) {
+        w.writeAttribute(
+          'loext:marker-style-name',
+          layout.runStyle(
+            properties.importedParagraphMark!,
+            paragraphMark: true,
+          ),
+        );
+      }
     }
 
     void writeInline(
@@ -3693,26 +3707,42 @@ class _OdtLayout {
 
   Map<String, Uint8List> get mediaBytes => _mediaBytes;
 
-  String runStyle(WmlRunProps props) {
+  String runStyle(WmlRunProps props, {bool paragraphMark = false}) {
     // Style identity must use the same color spelling as emitted XML. Apart
     // from redundant styles, different IDs would make equal header/footer
     // stories appear different and force a continuous section onto a new page.
     final color = props.color.toLowerCase();
-    final highlight = props.highlight?.toLowerCase();
+    final highlight = paragraphMark
+        ? WmlHighlight.toRgb(props.highlight)?.toLowerCase()
+        : props.highlight?.toLowerCase();
+    final repeatedScriptStyle = zotero != null || paragraphMark;
     final key =
         '${props.bold}|${props.italic}|${props.underline.index}|${props.strike}|$color|${props.fontSizeHalfPoints}|${props.asciiFont}|$highlight|${props.vertAlign.index}'
-        '${zotero == null ? '' : '|${props.smallCaps}|${props.allCaps}|${props.csFont}'}';
+        '${repeatedScriptStyle ? '|${props.smallCaps}|${props.allCaps}|${props.csFont}' : ''}'
+        '${paragraphMark ? '|marker|${(props.kerningHalfPoints ?? 0) > 0}' : ''}';
     return _runStyles.putIfAbsent(key, () {
       final name = 'T${_runStyles.length + 1}';
       final buffer = StringBuffer(
         '<style:style style:name="$name" style:family="text">'
         '<style:text-properties',
       );
-      if (props.bold) buffer.write(' fo:font-weight="bold"');
-      if (props.italic) buffer.write(' fo:font-style="italic"');
-      if (zotero != null) {
-        if (props.smallCaps) buffer.write(' fo:font-variant="small-caps"');
-        if (props.allCaps) buffer.write(' fo:text-transform="uppercase"');
+      if (props.bold || paragraphMark) {
+        buffer.write(' fo:font-weight="${props.bold ? 'bold' : 'normal'}"');
+      }
+      if (props.italic || paragraphMark) {
+        buffer.write(' fo:font-style="${props.italic ? 'italic' : 'normal'}"');
+      }
+      if (repeatedScriptStyle) {
+        if (props.smallCaps || paragraphMark) {
+          buffer.write(
+            ' fo:font-variant="${props.smallCaps ? 'small-caps' : 'normal'}"',
+          );
+        }
+        if (props.allCaps || paragraphMark) {
+          buffer.write(
+            ' fo:text-transform="${props.allCaps ? 'uppercase' : 'none'}"',
+          );
+        }
         if (props.csFont.isNotEmpty) {
           buffer.write(' style:font-family-complex="${_escape(props.csFont)}"');
         }
@@ -3729,8 +3759,21 @@ class _OdtLayout {
       if (props.underline != WmlUnderline.none) {
         buffer.write(' style:text-underline-style="solid"');
         buffer.write(' style:text-underline-type="single"');
+      } else if (paragraphMark) {
+        buffer.write(
+          ' style:text-underline-style="none" style:text-underline-type="none"',
+        );
       }
-      if (props.strike) buffer.write(' style:text-line-through-style="solid"');
+      if (props.strike || paragraphMark) {
+        buffer.write(
+          ' style:text-line-through-style="${props.strike ? 'solid' : 'none'}"',
+        );
+      }
+      if (paragraphMark) {
+        buffer.write(
+          ' style:letter-kerning="${(props.kerningHalfPoints ?? 0) > 0}"',
+        );
+      }
       if (color.isNotEmpty) {
         buffer.write(' fo:color="#$color"');
       }
@@ -3742,13 +3785,19 @@ class _OdtLayout {
       }
       if (highlight != null) {
         buffer.write(' fo:background-color="#$highlight"');
+      } else if (paragraphMark) {
+        buffer.write(' fo:background-color="transparent"');
       }
       if (props.vertAlign == WmlVertAlign.superscript) {
         buffer.write(
-          ' style:text-position="super ${zotero == null ? 58 : 65}%"',
+          ' style:text-position="super ${repeatedScriptStyle ? 65 : 58}%"',
         );
       } else if (props.vertAlign == WmlVertAlign.subscript) {
-        buffer.write(' style:text-position="sub ${zotero == null ? 58 : 65}%"');
+        buffer.write(
+          ' style:text-position="sub ${repeatedScriptStyle ? 65 : 58}%"',
+        );
+      } else if (paragraphMark) {
+        buffer.write(' style:text-position="0% 100%"');
       }
       buffer.write('/></style:style>');
       _styleBuffers.add(buffer.toString());

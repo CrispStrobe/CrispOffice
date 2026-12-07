@@ -730,6 +730,7 @@ final class OdtReaderStyles {
   WmlParagraphProps paragraphProperties(
     String? styleName, {
     String? containingListStyle,
+    String? markerStyleName,
   }) {
     final values = <String, String>{};
     XmlElement? tabs;
@@ -1005,10 +1006,15 @@ final class OdtReaderStyles {
     );
     _requireEmpty(values, 'paragraph');
     if (tabs != null) result.tabs = _tabs(tabs);
-    final mark = paragraphRunProperties(styleName);
+    final paragraphText = paragraphRunProperties(styleName);
+    final mark = markerStyleName == null
+        ? paragraphText
+        : runProperties(markerStyleName, inherited: paragraphText);
     if (heading != null) validateHeadingConfiguration();
-    result.importedParagraphMark = mark.nativeProperties();
-    result.proofingLanguage = mark.proofingLanguage;
+    result
+      ..importedParagraphMark = mark.nativeProperties()
+      ..hasExplicitParagraphMark = markerStyleName != null
+      ..proofingLanguage = paragraphText.proofingLanguage;
     return result;
   }
 

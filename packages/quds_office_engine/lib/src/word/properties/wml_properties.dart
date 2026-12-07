@@ -368,6 +368,9 @@ class WmlParagraphProps {
   /// This is not an extra visible run or an editable text character.
   WmlRunProps? importedParagraphMark;
 
+  /// Whether the source separately styled the mark from its paragraph text.
+  bool hasExplicitParagraphMark = false;
+
   /// WmlParagraphProps API.
   WmlParagraphProps({
     this.justification = WmlJustification.left,
@@ -614,6 +617,7 @@ class WmlParagraphProps {
         ..sourcePropertiesXml = sourcePropertiesXml
         ..odtListItem = odtListItem
         ..importedParagraphMark = importedParagraphMark?.copy()
+        ..hasExplicitParagraphMark = hasExplicitParagraphMark
         ..importedValues = switch (importedValues) {
           final _ImportedValues values when values._edited == null =>
             _ImportedValues(values._baseline),
