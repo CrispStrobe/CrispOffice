@@ -13778,6 +13778,75 @@ void main() {
     expect(glyphs['*']!.size, closeTo(11 * .7, .001));
   });
 
+  test('scaled Arial prose repaginates automatic rows on a 13.2 pt grid', () {
+    final font = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="10"/><name val="Arial"/></font>
+    <font><sz val="16"/><name val="Arial"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf fontId="0" xfId="0"/>
+    <xf fontId="1" xfId="0" applyAlignment="1">
+      <alignment horizontal="justify" vertical="top" wrapText="1"/>
+    </xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Prose', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9, scale: 70)
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(13.2)
+      ..setColumnWidth(0, 1008);
+
+    for (final (row, label, height, automatic) in [
+      (0, 'A\nB', 102.0, true),
+      (1, 'C\nG', 40.8, true),
+      (2, 'D', 40.95, false),
+      (3, List.filled(49, 'E').join(' '), 61.2, true),
+      (4, 'F', 21.0, true),
+    ]) {
+      sheet.row(row).nativeBaselineDescentPx = .25;
+      sheet.importRowHeight(
+        row,
+        SmlWorksheet.rowHeightFromExcel(height),
+        automatic: automatic,
+      );
+      sheet.cell(SmlCellRef(0, row))
+        ..styleIndex = 1
+        ..fontSize = 16
+        ..wrapText = true
+        ..fillRgb = 'D0D0D0'
+        ..value = label;
+    }
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+        fonts: OfficeFontSet(
+          faces: [OfficeFontFace(font: font, family: 'Arial')],
+        ),
+      ),
+    );
+    final rowFills = pdf
+        .displayList(0)
+        .ops
+        .whereType<PdfFillPath>()
+        .where((fill) => fill.color == 0xffd0d0d0)
+        .toList();
+    expect(rowFills, hasLength(5));
+    // The penultimate row reserves two lines even though its text paints as one.
+    for (final (row, height) in const [42, 42, 41, 42].indexed) {
+      final current = rowFills[row].points.first.y;
+      final next = rowFills[row + 1].points.first.y;
+      expect((next - current).abs(), closeTo(height * .7, .001));
+    }
+  });
+
   test('XLSX rich text prints smaller raised and lowered scripts', () {
     final sheet = SmlWorksheet(name: 'Scripts', sheetId: 1)
       ..pageSetup = SmlPageSetup(scale: 80)

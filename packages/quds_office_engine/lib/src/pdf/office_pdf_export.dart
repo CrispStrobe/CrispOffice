@@ -2494,10 +2494,13 @@ abstract final class OfficePdfExport {
         colPts.length > 1 &&
         colPts.fold<double>(0, (total, width) => total + width) * .75 >
             pageW - left - right - gutter;
+    final fractionalArialProseCache =
+        (gridDefault - 13.2).abs() < 1e-8 &&
+        colPts.first * fixedPrintPercent / 100 > pageW - left - right - gutter;
     final scaledArialProseGrid =
         nativeScaledArialRows &&
         setup.orientation == SmlPageOrientation.portrait &&
-        gridDefault == 13 &&
+        (gridDefault == 13 || fractionalArialProseCache) &&
         colPts.length == 1 &&
         sheet.allCells.any(
           (cell) =>
@@ -4381,6 +4384,75 @@ abstract final class OfficePdfExport {
       return ((quarterPoints * 7 + 3) ~/ 30).toDouble();
     }
 
+    double? refitScaledArialProseRow(int row) {
+      final cell = sheet.rows[row]?.cells[minCol];
+      final styles = book.styles;
+      if (cell == null ||
+          !cell.hasContent ||
+          styles?.verticalAlignAt(cell.styleIndex) != SmlVAlign.top ||
+          styles?.familyAt(cell.styleIndex)?.toLowerCase() != 'arial') {
+        return null;
+      }
+      final shown = _sheetDisplay(book, sheet, cell);
+      if (shown.number != null || !wraps(cell, shown.text)) return null;
+      final size = cell.fontSize;
+      final rich = richLabelRuns(
+        cell,
+        shown.text,
+        1,
+        shown.color,
+        roundScriptSize: true,
+      );
+      if (rich.any(
+        (run) => run.family?.toLowerCase() != 'arial' || run.size > size,
+      )) {
+        return null;
+      }
+      final face = pack.fontFor(
+        0x41,
+        family: 'Arial',
+        weight: cell.fontBold ? 700 : 400,
+        italic: styles?.italicAt(cell.styleIndex) ?? false,
+      );
+      if (face == null) return null;
+      final ascent = face.unitsToPoints(face.ascender, size).ceilToDouble();
+      final runStyles = _PageSink._sheetRunStyles(rich);
+      // Excel measures the automatic row on a narrower grid than it uses
+      // to paint oversized prose. The reserved height can include a line
+      // that is empty at the painted width.
+      final lines = rowMeasure._layoutLines(
+        shown.text,
+        size,
+        maxWidth: math.max(
+          1.0,
+          colPts.first * .97 -
+              math.max(3, (size / 4).floor()) -
+              3 -
+              indentation(cell),
+        ),
+        family: 'Arial',
+        bold: cell.fontBold,
+        italic: styles?.italicAt(cell.styleIndex) ?? false,
+        runStyles: runStyles,
+        justify: styles?.isJustifiedAt(cell.styleIndex) == true,
+        nativeScale: 1,
+        preserveFinalEmptyLine: true,
+      );
+      final raisedLeading = rich.any((run) => run.baselineOffset < 0)
+          ? lines.fold<double>(
+              0,
+              (sum, line) =>
+                  sum +
+                  rowMeasure._raisedLineLeading(line, runStyles, 1, ascent),
+            )
+          : 0.0;
+      // Each fitted line reserves a point beyond the nominal line pitch.
+      return math.min(
+        409.5,
+        lines.length * (nativeLineAdvance(size) + 1) + raisedLeading,
+      );
+    }
+
     double printRowHeight(int row) {
       final worksheetDefaultPixels = sheet.effectiveDefaultRowHeightPx;
       final defaultPixels =
@@ -4620,12 +4692,20 @@ abstract final class OfficePdfExport {
         }
         return points.ceilToDouble();
       }
+      if (scaledArialProseGrid &&
+          fractionalArialProseCache &&
+          explicitHeight &&
+          automaticHeight) {
+        final height = refitScaledArialProseRow(row);
+        if (height != null) return height;
+      }
       if ((widthFittedArialGrid || scaledArialProseGrid) &&
           explicitHeight &&
           pixels > 0) {
         // This print grid keeps the saved line wrapping in explicit row
         // heights. Truncate each screen row before applying the page scale.
-        return (points + 1e-9).floorToDouble();
+        final snap = fractionalArialProseCache && !automaticHeight ? .05 : 0;
+        return (points + snap + 1e-9).floorToDouble();
       }
       if (scaledArialColumnBands &&
           automaticHeight &&
@@ -12345,31 +12425,12 @@ class _PageSink {
             cy += superscriptLineLeading;
           }
         } else if (proseScriptAscent != null && nativeScale != null) {
-          var lineAscent = proseScriptAscent;
-          for (final style in {
-            for (final glyph in line.glyphs)
-              if (styles[glyph.logicalIndex].baselineOffset < 0)
-                styles[glyph.logicalIndex],
-          }) {
-            final face = pack.fontFor(
-              0x41,
-              family: style.family,
-              weight: style.bold ? 700 : 400,
-              italic: style.italic,
-            );
-            final ascent =
-                face?.unitsToPoints(
-                  face.ascender + math.max(0, face.lineGap),
-                  style.size,
-                ) ??
-                style.size * .9;
-            final raisedAscent = ascent - style.baselineOffset;
-            lineAscent = math.max(
-              lineAscent,
-              (raisedAscent / nativeScale).ceil() * nativeScale,
-            );
-          }
-          cy += lineAscent - proseScriptAscent;
+          cy += _raisedLineLeading(
+            line,
+            styles,
+            nativeScale,
+            proseScriptAscent,
+          );
         }
         final rtl =
             worksheetRtl ?? line.glyphs.any((ShapedGlyph g) => g.level.isOdd);
@@ -12788,6 +12849,39 @@ class _PageSink {
 
   static bool _needsAuthoredLtr(String text, int? baseLevel) =>
       baseLevel == 0 && !_letters.hasMatch(text);
+
+  double _raisedLineLeading(
+    BrokenLine line,
+    List<_SheetLabelRun> styles,
+    double nativeScale,
+    double proseScriptAscent,
+  ) {
+    var lineAscent = proseScriptAscent;
+    for (final style in {
+      for (final glyph in line.glyphs)
+        if (styles[glyph.logicalIndex].baselineOffset < 0)
+          styles[glyph.logicalIndex],
+    }) {
+      final face = pack.fontFor(
+        0x41,
+        family: style.family,
+        weight: style.bold ? 700 : 400,
+        italic: style.italic,
+      );
+      final ascent =
+          face?.unitsToPoints(
+            face.ascender + math.max(0, face.lineGap),
+            style.size,
+          ) ??
+          style.size * .9;
+      final raisedAscent = ascent - style.baselineOffset;
+      lineAscent = math.max(
+        lineAscent,
+        (raisedAscent / nativeScale).ceil() * nativeScale,
+      );
+    }
+    return lineAscent - proseScriptAscent;
+  }
 
   List<double> _worksheetMixedBaselines(
     List<BrokenLine> lines,
