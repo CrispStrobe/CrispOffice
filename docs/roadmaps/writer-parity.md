@@ -711,7 +711,12 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   wrapping, Writer chooses the side using the original paragraph width,
   including its indents. It verifies the established rows against that
   side. It keeps the anchor fixed when it cannot recover the original
-  wrap width, such as for an earlier paragraph.
+  wrap width, such as for an earlier paragraph. Top and Bottom pictures
+  can follow a moved character anchor when they stay outside the full
+  text area of each affected row. A move into that area is rejected
+  even when the picture would sit outside the row's narrower text band.
+  The wide-margin ODT fixture matches LibreOffice. In the DOCX fixture,
+  LibreOffice keeps the picture's former horizontal position.
   Generate `CRISP_WRITER_REBREAK_PRIOR_FIXTURE` and use
   `test_writer_column_separator_live.py --rebreak-prior-lines`.
   Generate `CRISP_WRITER_VARIABLE_WRAP_HEIGHT_FIXTURE` and use

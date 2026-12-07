@@ -3545,6 +3545,73 @@ void main() {
     );
     expect(largest.lines[3].x, 136);
     expect(largest.lines[4].x, 136);
+
+    // Top and Bottom clears the full text area, even if the picture
+    // would sit entirely outside the narrowed right-hand band.
+    rising.width = 60;
+    inlines[0] = run('$upper\n');
+    inlines[3] = run('$lower\n');
+    following
+      ..offsetX = -5
+      ..picture.wrapSide = PictureWrapSide.bothSides
+      ..picture.wrap = PictureWrap.topAndBottom;
+    final clearsWholeRow = engine.layout(source).pages.single;
+    expect(clearsWholeRow.lines[2].x, 30);
+    expect(
+      clearsWholeRow.frames.singleWhere((frame) => frame.visual == following).x,
+      25,
+    );
+
+    // A wide right margin keeps both positions on the page and outside
+    // the paragraph's full text area.
+    following.offsetX = 160;
+    final wideMargin = WmlDocument(
+      sections: [
+        WmlSection(
+          pageSize: const WmlPageSize(width: 300, height: 228),
+          margins: const WmlPageMargins(
+            left: 30,
+            right: 114,
+            top: 24,
+            bottom: 38,
+          ),
+          blocks: [source.paragraphs.single],
+        ),
+      ],
+    );
+    final marginDocx = WordSerializer().writeBytes(wideMargin);
+    final marginImported = WordDeserializer().readBytes(marginDocx);
+    final marginOdt = OdtDocumentWriter.writeBytes(marginImported);
+    final marginOpened = await OdtDocumentReader.readBytes(marginOdt);
+    for (final document in [
+      marginImported,
+      marginOpened,
+      WordDeserializer().readBytes(WordSerializer().writeBytes(marginOpened)),
+    ]) {
+      final page = engine.layout(document).pages.single;
+      final shifted = page.frames.singleWhere(
+        (frame) => frame.visual?.picture.wrap == PictureWrap.topAndBottom,
+      );
+      expect(page.lines.map((line) => (line.x, line.y)), [
+        (96, 24),
+        (96, 42),
+        (96, 60),
+        (96, 78),
+        (96, 96),
+        (30, 114),
+        (30, 132),
+      ]);
+      expect(shifted.x, closeTo(256, 0.02));
+      expect(shifted.y, closeTo(90, 0.02));
+      expect(shifted.pictureHorizontalOffsetOrigin, 96);
+    }
+    if (fixture != null) {
+      File('$fixture-safe-top-bottom.docx').writeAsBytesSync(marginDocx);
+      File('$fixture-safe-top-bottom.odt').writeAsBytesSync(marginOdt);
+      File(
+        '$fixture-safe-top-bottom-crisp.pdf',
+      ).writeAsBytesSync(OfficePdfExport.word(marginOpened, font: font));
+    }
   });
 
   test('an upward float wraps earlier text only in its own column', () {
