@@ -625,9 +625,9 @@ def verify_nested_lists(args, work):
     print("Both readers match nested list text and marker positions within 0.2 pt.", flush=True)
 
 
-def picture_ink_regions(pdf, pdftoppm):
+def picture_ink_regions(pdf, pdftoppm, page=1):
     ppm = subprocess.check_output(
-        [pdftoppm, "-r", "144", "-f", "1", "-l", "1", "-singlefile", str(pdf)],
+        [pdftoppm, "-r", "144", "-f", str(page), "-l", str(page), "-singlefile", str(pdf)],
         timeout=60,
     )
     magic, dimensions, maximum, pixels = ppm.split(b"\n", 3)
@@ -797,8 +797,23 @@ def verify_line_picture_anchors(args, work):
     )
 
 
+def verify_facing_picture_alignment(args, work):
+    verify_picture_positions(
+        args, work,
+        [f"{reference}-{position}"
+         for reference in ("page", "margin")
+         for position in ("inside", "outside")],
+        text_words={"Owner", "Next", "Tail"},
+        separate_odt_preview=True,
+        pages=3,
+        # LibreOffice drops DOCX wrap distances for these margin alignments.
+        docx_text_exceptions={"margin-inside", "margin-outside"},
+    )
+
+
 def verify_picture_positions(
-    args, work, variants, *, text_words=None, separate_odt_preview=False,
+    args, work, variants, *, text_words=None, separate_odt_preview=False, pages=1,
+    docx_text_exceptions=(),
 ):
     for suffix in ("odt", "docx"):
         folder = work / suffix
@@ -808,20 +823,23 @@ def verify_picture_positions(
             for variant in variants
         ]
         convert(args.soffice, folder, *sources)
-        for source in sources:
+        for variant, source in zip(variants, sources):
             tag = "-odt" if separate_odt_preview and suffix == "odt" else ""
             crisp = source.with_name(f"{source.stem}{tag}-crisp.pdf")
             native = folder / f"{source.stem}.pdf"
-            if text_words is not None:
+            if text_words is not None and not (
+                suffix == "docx" and variant in docx_text_exceptions
+            ):
                 check_column_positions(
-                    crisp, native, [text_words],
+                    crisp, native, [text_words] * pages,
                     args.pdftotext, tolerance=0.2,
                 )
-            crisp_ink, = picture_ink_regions(crisp, args.pdftoppm)
-            native_ink, = picture_ink_regions(native, args.pdftoppm)
-            assert all(abs(a - b) <= 2 for a, b in zip(crisp_ink, native_ink)), (
-                source.name, crisp_ink, native_ink,
-            )
+            for page in range(1, pages + 1):
+                crisp_ink, = picture_ink_regions(crisp, args.pdftoppm, page)
+                native_ink, = picture_ink_regions(native, args.pdftoppm, page)
+                assert all(abs(a - b) <= 2 for a, b in zip(crisp_ink, native_ink)), (
+                    source.name, page, crisp_ink, native_ink,
+                )
             print(f"Matched picture geometry for {source.name}.", flush=True)
 
 
@@ -842,6 +860,7 @@ def main():
     mode.add_argument("--vertical-picture-anchors", action="store_true", help="check page- and margin-relative vertical offsets across picture wrap modes")
     mode.add_argument("--vertical-picture-alignment", action="store_true", help="check top, center and bottom pictures relative to the page and margins")
     mode.add_argument("--line-picture-anchors", action="store_true", help="check offsets and alignment of pictures anchored to a text line")
+    mode.add_argument("--facing-picture-alignment", action="store_true", help="check inside and outside picture alignment on three facing pages")
     mode.add_argument("--cell-picture-flow", action="store_true", help="check the cell containment and First Paragraph options")
     mode.add_argument("--cell-side-wrap", action="store_true", help="check the Square, Tight and Through cells")
     mode.add_argument("--cell-pictures", action="store_true", help="check the pictures anchored inside table cells")
@@ -866,6 +885,9 @@ def main():
             return
         if args.line_picture_anchors:
             verify_line_picture_anchors(args, work)
+            return
+        if args.facing_picture_alignment:
+            verify_facing_picture_alignment(args, work)
             return
         if args.cell_picture_flow:
             verify_cell_picture_flow(args, work)

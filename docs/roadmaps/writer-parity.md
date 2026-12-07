@@ -565,7 +565,19 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   wrapping clearance can shift by that clearance when reopened in the
   other format. Use the same fixture prefix with
   `test_writer_column_separator_live.py --horizontal-picture-alignment`.
-  Inside/outside and character-relative horizontal alignment remain open.
+  Inside and outside alignment now follow physical page parity in DOCX and
+  ODT, relative to the page edge or the page margins. Tests cover three
+  successive pages, asymmetric margins, resizing, and inserting a page
+  before the first anchor. Horizontal movement makes an offset from the
+  displayed edge. Undo restores facing-page alignment. LibreOffice matches
+  the picture placement within 1 pt across all 24 pages tested. It drops
+  nonzero DOCX wrap clearance on these margin-aligned pictures. CrispOffice
+  retains that clearance, so the adjacent text differs by 4 pt on the
+  affected fixture pages. Set `CRISP_WRITER_FACING_PICTURE_FIXTURE` for
+  `test/word_inline_picture_test.dart` and use
+  `test_writer_column_separator_live.py --facing-picture-alignment`.
+  Mirroring the page margins themselves, custom page numbering, and
+  character-relative horizontal positioning remain open.
   [DOCX horizontal alignment](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.wordprocessing.horizontalalignment)
   [ODT horizontal alignment and relation](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#attribute-style_horizontal-pos)
   Body pictures also retain explicit vertical offsets relative to the page

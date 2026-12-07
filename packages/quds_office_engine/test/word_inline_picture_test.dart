@@ -263,7 +263,12 @@ void main() {
 
   for (final (reference, alignment) in [
     for (final reference in PictureHorizontalReference.values)
-      for (final alignment in [null, ...PictureHorizontalAlignment.values])
+      for (final alignment in [
+        null,
+        PictureHorizontalAlignment.left,
+        PictureHorizontalAlignment.center,
+        PictureHorizontalAlignment.right,
+      ])
         (reference, alignment),
   ]) {
     test(
@@ -344,6 +349,12 @@ void main() {
                 ),
         );
         final expectedX = switch ((reference, alignment)) {
+          (
+            _,
+            PictureHorizontalAlignment.inside ||
+                PictureHorizontalAlignment.outside,
+          ) =>
+            throw StateError('This fixture checks physical positions.'),
           (_, null) => 254.0,
           (PictureHorizontalReference.page, PictureHorizontalAlignment.left) =>
             0.0,
@@ -442,6 +453,9 @@ void main() {
                     PictureHorizontalAlignment.left => 0,
                     PictureHorizontalAlignment.center => 10,
                     PictureHorizontalAlignment.right => 20,
+                    _ => throw StateError(
+                      'This fixture checks physical positions.',
+                    ),
                   },
             );
             picture.width = 50;
@@ -482,6 +496,177 @@ void main() {
         ).layout(edited).pages.single.frames.single;
         expect(box.isParagraphAnchoredPicture, isTrue);
         expect(box.x, expectedX);
+      },
+    );
+  }
+
+  for (final (reference, alignment) in [
+    for (final reference in PictureHorizontalReference.values)
+      for (final alignment in [
+        PictureHorizontalAlignment.inside,
+        PictureHorizontalAlignment.outside,
+      ])
+        (reference, alignment),
+  ]) {
+    test(
+      '${reference.name}-relative ${alignment.name} pictures flip on facing pages',
+      () async {
+        final pageRelative = reference == PictureHorizontalReference.page;
+        final image = PngBytes.rgba(
+          width: 50,
+          height: 36,
+          plot: (x, y, rgba) {
+            rgba[0] = 68;
+            rgba[1] = 175;
+            rgba[2] = 213;
+            rgba[3] = 255;
+          },
+        );
+        WmlParagraph paragraph(String text, {bool pageBreak = false}) =>
+            WmlParagraph(
+              properties: WmlParagraphProps(
+                pageBreakBefore: pageBreak,
+                lineSpacingRule: WmlLineSpacingRule.exact,
+                lineSpacing: 18,
+                spacingBefore: 0,
+                spacingAfter: 0,
+              ),
+              inlines: [WmlRun(text: text)],
+            );
+        final blocks = <WmlBlock>[];
+        for (var index = 0; index < 3; index++) {
+          final owner = paragraph('Owner', pageBreak: index != 0);
+          owner.inlines.add(
+            WmlRun(
+              text: '',
+              inlineVisual: WmlVisual(
+                visual: OfficeVisual(
+                  kind: OfficeVisualKind.picture,
+                  offsetY: pageRelative ? 62 : 38,
+                  width: 50,
+                  height: 36,
+                  imageBytes: image,
+                  picture: PictureAdjust(
+                    wrap: pageRelative
+                        ? PictureWrap.inFront
+                        : PictureWrap.square,
+                    wrapDistL: 3,
+                    wrapDistR: 4,
+                  ),
+                ),
+              ),
+            ),
+          );
+          blocks.addAll([owner, paragraph('Next'), paragraph('Tail')]);
+        }
+        final document = WmlDocument(
+          sections: [
+            WmlSection(
+              pageSize: const WmlPageSize(width: 480, height: 228),
+              margins: const WmlPageMargins(
+                left: 34,
+                right: 58,
+                top: 24,
+                bottom: 38,
+              ),
+              blocks: blocks,
+            ),
+          ],
+        );
+
+        // Replace the authored fixture with a native DOCX alignment token.
+        final package = WordSerializer().write(document);
+        final part = package.getPart('/word/document.xml')!;
+        final xml = part.readText();
+        final offsetPosition = RegExp(
+          r'<wp:positionH relativeFrom="[^"]+"><wp:posOffset>[^<]+</wp:posOffset>',
+        );
+        expect(offsetPosition.allMatches(xml), hasLength(3));
+        part.writeText(
+          xml.replaceAll(
+            offsetPosition,
+            '<wp:positionH relativeFrom="${reference.name}"><wp:align>${alignment.name}</wp:align>',
+          ),
+        );
+        final imported = WordDeserializer().read(package);
+        final odt = OdtDocumentWriter.writeBytes(imported);
+        final odtDocument = await OdtDocumentReader.readBytes(odt);
+        final docx = WordSerializer().writeBytes(odtDocument);
+
+        final leftOnOdd = alignment == PictureHorizontalAlignment.inside;
+        double expectedX(bool onLeft, {required bool odtSpacing}) {
+          if (pageRelative) return onLeft ? 0 : 430;
+          return onLeft ? (odtSpacing ? 37 : 34) : (odtSpacing ? 368 : 372);
+        }
+
+        for (final (source, usesOdtSpacing) in [
+          (imported, false),
+          (WordDeserializer().readBytes(docx), false),
+          (odtDocument, true),
+          (
+            await OdtDocumentReader.readBytes(
+              OdtDocumentWriter.writeBytes(odtDocument),
+            ),
+            true,
+          ),
+        ]) {
+          final pages = WordLayoutEngine(font: null).layout(source).pages;
+          expect(pages, hasLength(3));
+          for (final (index, page) in pages.indexed) {
+            final onLeft = index.isEven == leftOnOdd;
+            final x = expectedX(onLeft, odtSpacing: usesOdtSpacing);
+            final box = page.frames.single;
+            final picture = box.visual!;
+            expect(box.isParagraphAnchoredPicture, isTrue);
+            expect(picture.picture.horizontalReference, reference);
+            expect(picture.picture.horizontalAlignment, alignment);
+            expect((box.x, box.y, box.width, box.height), (x, 62, 50, 36));
+            expect(
+              page.lines.singleWhere((line) => line.text == 'Tail').x,
+              !pageRelative && onLeft ? x + 54 : 34,
+            );
+            picture.width = 70;
+          }
+          final resized = WordLayoutEngine(font: null).layout(source).pages;
+          for (final (index, page) in resized.indexed) {
+            final onLeft = index.isEven == leftOnOdd;
+            expect(
+              page.frames.single.x,
+              expectedX(onLeft, odtSpacing: usesOdtSpacing) - (onLeft ? 0 : 20),
+            );
+            page.frames.single.visual!.width = 50;
+          }
+        }
+
+        final prefix =
+            Platform.environment['CRISP_WRITER_FACING_PICTURE_FIXTURE'];
+        if (prefix != null) {
+          final stem = '$prefix-${reference.name}-${alignment.name}';
+          File('$stem.odt').writeAsBytesSync(odt);
+          File('$stem.docx').writeAsBytesSync(docx);
+          final font = SfntFont.parse(
+            File(
+              '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+            ).readAsBytesSync(),
+          );
+          File(
+            '$stem-crisp.pdf',
+          ).writeAsBytesSync(OfficePdfExport.word(imported, font: font));
+          File(
+            '$stem-odt-crisp.pdf',
+          ).writeAsBytesSync(OfficePdfExport.word(odtDocument, font: font));
+        }
+
+        final first = imported.paragraphs.first;
+        first.properties.pageBreakBefore = true;
+        imported.sections.single.blocks.insert(0, paragraph('Preface'));
+        final shifted = WordLayoutEngine(font: null).layout(imported).pages;
+        expect(shifted, hasLength(4));
+        expect(shifted.first.frames, isEmpty);
+        expect(
+          shifted[1].frames.single.x,
+          expectedX(!leftOnOdd, odtSpacing: false),
+        );
       },
     );
   }
