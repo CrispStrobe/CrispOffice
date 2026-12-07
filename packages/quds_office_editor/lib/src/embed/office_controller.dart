@@ -1228,6 +1228,7 @@ class WordEditorController extends OfficeController {
     double offsetY,
     PictureHorizontalReference? horizontalReference,
     PictureHorizontalAlignment? horizontalAlignment,
+    bool horizontalOffsetFromInside,
     PictureVerticalAlignment? verticalAlignment,
     double rotationDeg,
     double cropLeft,
@@ -1733,7 +1734,8 @@ class WordEditorController extends OfficeController {
     final Uint8List bytes = WordSerializer().writeBytes(
       document,
       password: password,
-      paragraphMarginOffsets: documentLaidOut.paragraphMarginPictureOffsets(),
+      docxPictureHorizontalOffsets: documentLaidOut
+          .docxPictureHorizontalOffsets(),
     );
     markClean();
     return bytes;
@@ -1747,7 +1749,8 @@ class WordEditorController extends OfficeController {
     return OfficeIsolateSave.word(
       document,
       password: password,
-      paragraphMarginOffsets: documentLaidOut.paragraphMarginPictureOffsets(),
+      docxPictureHorizontalOffsets: documentLaidOut
+          .docxPictureHorizontalOffsets(),
     );
   }
 
@@ -7949,6 +7952,7 @@ class WordEditorController extends OfficeController {
       offsetY: visual.offsetY,
       horizontalReference: visual.picture.horizontalReference,
       horizontalAlignment: visual.picture.horizontalAlignment,
+      horizontalOffsetFromInside: visual.picture.horizontalOffsetFromInside,
       verticalAlignment: visual.picture.verticalAlignment,
       rotationDeg: visual.picture.rotationDeg,
       cropLeft: visual.picture.cropLeft,
@@ -7972,7 +7976,7 @@ class WordEditorController extends OfficeController {
     final resolveHorizontalPosition =
         dx != 0 &&
         (adjustment.horizontalAlignment != null ||
-            adjustment.horizontalReference?.isBindingMargin == true);
+            adjustment.mirrorsHorizontalOffset);
     final moveAlignedY = dy != 0 && adjustment.verticalAlignment != null;
     if (resolveHorizontalPosition || moveAlignedY) {
       final hit = documentLaidOut.pages
@@ -7999,9 +8003,10 @@ class WordEditorController extends OfficeController {
           adjustment
             ..horizontalReference = adjustment.horizontalReference?.onPage(
               pageIndex,
-              mirrored: adjustment.horizontalAlignment?.isMirrored == true,
+              mirrored: adjustment.mirrorsHorizontalPosition,
             )
-            ..horizontalAlignment = null;
+            ..horizontalAlignment = null
+            ..horizontalOffsetFromInside = false;
         }
         if (moveAlignedY) {
           y = adjustment.verticalReference == PictureVerticalReference.line
@@ -8874,6 +8879,7 @@ class WordEditorController extends OfficeController {
         offsetY == snap.offsetY &&
         crop.horizontalReference == snap.horizontalReference &&
         crop.horizontalAlignment == snap.horizontalAlignment &&
+        crop.horizontalOffsetFromInside == snap.horizontalOffsetFromInside &&
         crop.verticalAlignment == snap.verticalAlignment &&
         crop.rotationDeg == snap.rotationDeg &&
         crop.cropLeft == snap.cropLeft &&
@@ -8905,6 +8911,7 @@ class WordEditorController extends OfficeController {
           visual.picture
             ..horizontalReference = crop.horizontalReference
             ..horizontalAlignment = crop.horizontalAlignment
+            ..horizontalOffsetFromInside = crop.horizontalOffsetFromInside
             ..verticalAlignment = crop.verticalAlignment
             ..rotationDeg = crop.rotationDeg
             ..cropLeft = crop.cropLeft
@@ -8922,6 +8929,7 @@ class WordEditorController extends OfficeController {
           visual.picture
             ..horizontalReference = snap.horizontalReference
             ..horizontalAlignment = snap.horizontalAlignment
+            ..horizontalOffsetFromInside = snap.horizontalOffsetFromInside
             ..verticalAlignment = snap.verticalAlignment
             ..rotationDeg = snap.rotationDeg
             ..cropLeft = snap.cropLeft
@@ -9754,6 +9762,8 @@ class WordEditorController extends OfficeController {
     final previousOutline = visual.picture.wrapOutline;
     final previousReference = visual.picture.horizontalReference;
     final previousHorizontalAlignment = visual.picture.horizontalAlignment;
+    final previousHorizontalOffsetFromInside =
+        visual.picture.horizontalOffsetFromInside;
     final previousVerticalReference = visual.picture.verticalReference;
     final previousVerticalAlignment = visual.picture.verticalAlignment;
     final previousOffset = (visual.offsetX, visual.offsetY);
@@ -9785,6 +9795,7 @@ class WordEditorController extends OfficeController {
     final toPageX =
         toPagePosition &&
         visual.picture.horizontalAlignment == null &&
+        !previousHorizontalOffsetFromInside &&
         previousReference != PictureHorizontalReference.column &&
         previousReference?.isSideMargin != true &&
         previousReference?.isParagraphMargin != true;
@@ -9832,6 +9843,8 @@ class WordEditorController extends OfficeController {
             visual.picture.wrap = previous;
             visual.picture.horizontalReference = previousReference;
             visual.picture.horizontalAlignment = previousHorizontalAlignment;
+            visual.picture.horizontalOffsetFromInside =
+                previousHorizontalOffsetFromInside;
             visual.picture.verticalReference = previousVerticalReference;
             visual.picture.verticalAlignment = previousVerticalAlignment;
             visual.picture.wrapOutline = previousOutline;

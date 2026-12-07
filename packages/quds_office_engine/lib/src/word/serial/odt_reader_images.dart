@@ -296,6 +296,7 @@ final class OdtReaderImages {
         ..verticalAlignment = adjustment.verticalAlignment
         ..verticalAlignmentUsesWrapDistance =
             adjustment.verticalAlignmentUsesWrapDistance
+        ..horizontalOffsetFromInside = adjustment.horizontalOffsetFromInside
         ..horizontalAlignment = adjustment.horizontalAlignment
         ..horizontalAlignmentUsesParagraphIndent =
             adjustment.horizontalAlignmentUsesParagraphIndent
@@ -470,6 +471,10 @@ final class OdtReaderImages {
                 PictureHorizontalReference.character,
               _ => null,
             };
+      final supportedInsideOffset =
+          bindingOffset &&
+          horizontalReference != null &&
+          horizontalReference != PictureHorizontalReference.character;
       final lineRelative = characterAnchored && verticalRelative == 'line';
       final verticalAlignment = switch (vertical) {
         'top' =>
@@ -501,8 +506,7 @@ final class OdtReaderImages {
               horizontalReference?.isParagraphMargin != true) ||
           (horizontalAlignment == null &&
               horizontal != 'from-left' &&
-              !(bindingOffset &&
-                  horizontalReference?.isBindingMargin == true)) ||
+              !supportedInsideOffset) ||
           (!usesDefaultReference && horizontalReference == null) ||
           (vertical != 'from-top' && verticalAlignment == null) ||
           (!usesDefaultVerticalReference && verticalReference == null)) {
@@ -563,6 +567,8 @@ final class OdtReaderImages {
               verticalAlignmentUsesWrapDistance:
                   verticalAlignment != null && !lineRelative,
               horizontalAlignment: horizontalAlignment,
+              horizontalOffsetFromInside:
+                  supportedInsideOffset && !horizontalReference.isBindingMargin,
               horizontalAlignmentUsesWrapDistance: horizontalAlignment != null,
               horizontalAlignmentUsesParagraphIndent:
                   horizontalRelative == 'paragraph-content',

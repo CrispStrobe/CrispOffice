@@ -663,13 +663,14 @@ void main() {
     });
   }
 
-  test(
-    'a moved paragraph-margin picture keeps its placement on save',
-    () async {
+  for (final mirroredOffset in [false, true]) {
+    final position = mirroredOffset ? 'offset' : 'alignment';
+    test('a moved paragraph-margin $position survives save', () async {
       final visual = OfficeVisual(
         kind: OfficeVisualKind.picture,
         width: 40,
         height: 24,
+        offsetX: mirroredOffset ? 6 : 0,
         offsetY: 66,
         imageBytes: PngBytes.rgba(
           width: 2,
@@ -679,7 +680,10 @@ void main() {
         picture: PictureAdjust(
           wrap: PictureWrap.inFront,
           horizontalReference: PictureHorizontalReference.paragraphStartMargin,
-          horizontalAlignment: PictureHorizontalAlignment.inside,
+          horizontalAlignment: mirroredOffset
+              ? null
+              : PictureHorizontalAlignment.inside,
+          horizontalOffsetFromInside: mirroredOffset,
         ),
       );
       final picture = WmlVisual(visual: visual);
@@ -714,14 +718,25 @@ void main() {
       addTearDown(controller.dispose);
       double x() => controller.documentLaidOut.pages.last.frames.single.x;
       controller.selectVisual(picture);
-      expect(x(), 398);
+      final start = mirroredOffset ? 392.0 : 398.0;
+      expect(x(), start);
+      if (mirroredOffset) {
+        final saved = WordDeserializer().readBytes(
+          await controller.saveBytesAsync(),
+        );
+        expect(
+          WordLayoutEngine(font: null).layout(saved).pages.last.frames.single.x,
+          start,
+        );
+      }
       controller.nudgeSelectedVisual(dx: -14);
-      expect(x(), 384);
+      expect(x(), start - 14);
       expect(
         visual.picture.horizontalReference,
         PictureHorizontalReference.paragraphEndMargin,
       );
-      expect(visual.offsetX, -4);
+      expect(visual.offsetX, start - 14 - 388);
+      expect(visual.picture.horizontalOffsetFromInside, isFalse);
       for (final bytes in [
         controller.saveBytes(),
         await controller.saveBytesAsync(),
@@ -730,24 +745,27 @@ void main() {
         final box = WordLayoutEngine(
           font: null,
         ).layout(doc).pages.last.frames.single;
-        expect(box.x, 384);
+        expect(box.x, start - 14);
         expect(
           box.visual!.picture.horizontalReference,
           PictureHorizontalReference.column,
         );
       }
       controller.undo();
-      expect(x(), 398);
+      expect(x(), start);
       expect(
         visual.picture.horizontalReference,
         PictureHorizontalReference.paragraphStartMargin,
       );
       expect(
         visual.picture.horizontalAlignment,
-        PictureHorizontalAlignment.inside,
+        mirroredOffset ? null : PictureHorizontalAlignment.inside,
       );
-    },
-  );
+      expect(visual.picture.horizontalOffsetFromInside, mirroredOffset);
+      controller.redo();
+      expect(x(), start - 14);
+    });
+  }
 
   test(
     'moving a column-aligned image uses that column and undo restores alignment',
