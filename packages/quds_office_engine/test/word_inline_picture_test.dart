@@ -3450,6 +3450,61 @@ void main() {
       rotated.frames.singleWhere((frame) => frame.visual == following).x,
       50,
     );
+
+    // The small picture fits in the larger picture's right clearance.
+    following
+      ..offsetX = -5
+      ..offsetY = 30
+      ..width = 4
+      ..picture.rotationDeg = 0
+      ..picture.wrapSide = PictureWrapSide.bothSides;
+    final safeDocx = WordSerializer().writeBytes(source);
+    final safeImported = WordDeserializer().readBytes(safeDocx);
+    final safeOdt = OdtDocumentWriter.writeBytes(safeImported);
+    final safeOpened = await OdtDocumentReader.readBytes(safeOdt);
+    for (final document in [
+      safeImported,
+      safeOpened,
+      WordDeserializer().readBytes(WordSerializer().writeBytes(safeOpened)),
+    ]) {
+      final page = engine.layout(document).pages.single;
+      final shifted = page.frames.singleWhere(
+        (frame) =>
+            frame.visual?.picture.horizontalReference ==
+            PictureHorizontalReference.character,
+      );
+      expect(page.lines.map((line) => (line.x, line.y)), [
+        (96, 24),
+        (96, 42),
+        (96, 60),
+        (96, 78),
+        (96, 96),
+        (30, 114),
+        (30, 132),
+      ]);
+      expect(shifted.x, closeTo(91, 0.02));
+      expect(shifted.y, closeTo(90, 0.02));
+      expect(shifted.pictureHorizontalOffsetOrigin, 96);
+    }
+    if (fixture != null) {
+      File('$fixture-safe.docx').writeAsBytesSync(safeDocx);
+      File('$fixture-safe.odt').writeAsBytesSync(safeOdt);
+      File(
+        '$fixture-safe-crisp.pdf',
+      ).writeAsBytesSync(OfficePdfExport.word(safeOpened, font: font));
+    }
+
+    // Moving the same exclusion into the established right-hand band
+    // would invalidate those rows. Keep both the owner and picture in place.
+    following.offsetX = 5;
+    final obstructed = engine.layout(source).pages.single;
+    expect(obstructed.lines[2].x, 30);
+    expect(
+      obstructed.frames.singleWhere((frame) => frame.visual == following).x,
+      35,
+    );
+    expect(obstructed.lines[3].x, 96);
+    expect(obstructed.lines[4].x, 96);
   });
 
   test('an upward float wraps earlier text only in its own column', () {

@@ -851,7 +851,7 @@ def verify_pinned_earlier_wrap(args, work):
     for suffix in ("docx", "odt"):
         sources = [
             Path(f"{args.prefix}-{variant}.{suffix}").resolve(strict=True)
-            for variant in ("pinned", "inline", "following")
+            for variant in ("pinned", "inline", "following", "safe")
         ]
         folder = work / suffix
         folder.mkdir()
@@ -860,7 +860,9 @@ def verify_pinned_earlier_wrap(args, work):
             crisp = source.with_name(f"{source.stem}-crisp.pdf")
             native = folder / f"{source.stem}.pdf"
             following = source.stem.endswith("-following")
+            safe = source.stem.endswith("-safe")
             expected_x_offsets = {}
+            picture_shift = 0
             for options in ({}, {"colors": ((161, 53, 71),)}):
                 bounds = []
                 for pdf in (crisp, native):
@@ -870,14 +872,16 @@ def verify_pinned_earlier_wrap(args, work):
                         min(region[0] for region in regions), regions[0][1],
                         max(region[2] for region in regions), regions[-1][3],
                     ))
-                if following and suffix == "docx" and options:
+                if (following or safe) and suffix == "docx" and options:
                     # LibreOffice's DOCX importer can leave this later
                     # exclusion at its original x. Compare the picture's
                     # size and Tail's position relative to its right edge.
                     left, top, right, bottom = bounds[1]
                     dx = bounds[0][0] - left
                     bounds[1] = (left + dx, top, right + dx, bottom)
-                    expected_x_offsets["Tail"] = dx / 2
+                    picture_shift = dx / 2
+                    if following:
+                        expected_x_offsets["Tail"] = picture_shift
                 assert all(abs(a - b) <= 2 for a, b in zip(*bounds)), (source, bounds)
             check_column_positions(
                 crisp, native, [words], args.pdftotext,
@@ -885,10 +889,10 @@ def verify_pinned_earlier_wrap(args, work):
                 inline_prefix_widths={"Pinned": 10} if source.stem.endswith("-inline") else None,
                 expected_x_offsets=expected_x_offsets,
             )
-            if expected_x_offsets.get("Tail"):
+            if picture_shift:
+                shifted = "the character picture and Tail" if following else "the character picture"
                 print(f"{source.name} matches with a horizontal shift of "
-                      f"{expected_x_offsets['Tail']:g} pt for the later picture and Tail.",
-                      flush=True)
+                      f"{picture_shift:g} pt for {shifted}.", flush=True)
             else:
                 print(f"Matched the text and both pictures for {source.name}.", flush=True)
 
