@@ -274,15 +274,20 @@ final class OdtReaderImages {
         // A stored coordinate is ignored by positional alignment.
         _floatingLength(x, signed: true);
       }
-      visual.offsetY = _floatingLength(
-        frame.getAttribute('y', namespaceUri: _svg),
-        signed: true,
-      );
+      final y = frame.getAttribute('y', namespaceUri: _svg);
+      if (adjustment.verticalAlignment == null) {
+        visual.offsetY = _floatingLength(y, signed: true);
+      } else if (y != null) {
+        _floatingLength(y, signed: true);
+      }
       visual.picture
         ..wrap = adjustment.wrap
         ..wrapSide = adjustment.wrapSide
         ..horizontalReference = adjustment.horizontalReference
         ..verticalReference = adjustment.verticalReference
+        ..verticalAlignment = adjustment.verticalAlignment
+        ..verticalAlignmentUsesWrapDistance =
+            adjustment.verticalAlignmentUsesWrapDistance
         ..horizontalAlignment = adjustment.horizontalAlignment
         ..horizontalAlignmentUsesWrapDistance =
             adjustment.horizontalAlignmentUsesWrapDistance
@@ -407,7 +412,15 @@ final class OdtReaderImages {
               'page-content' => PictureHorizontalReference.margin,
               _ => null,
             };
-      final verticalReference = verticalRelative == relation || inTableCell
+      final verticalAlignment = switch (vertical) {
+        'top' => PictureVerticalAlignment.top,
+        'middle' => PictureVerticalAlignment.center,
+        'bottom' => PictureVerticalAlignment.bottom,
+        _ => null,
+      };
+      final usesDefaultVerticalReference =
+          vertical == 'from-top' && verticalRelative == relation;
+      final verticalReference = usesDefaultVerticalReference || inTableCell
           ? null
           : switch (verticalRelative) {
               'page' => PictureVerticalReference.page,
@@ -416,8 +429,8 @@ final class OdtReaderImages {
             };
       if ((horizontal != 'from-left' && horizontalAlignment == null) ||
           (!usesDefaultReference && horizontalReference == null) ||
-          vertical != 'from-top' ||
-          (verticalRelative != relation && verticalReference == null)) {
+          (vertical != 'from-top' && verticalAlignment == null) ||
+          (!usesDefaultVerticalReference && verticalReference == null)) {
         _unsupported();
       }
       // The layer value applies only to run-through wrap. LibreOffice
@@ -473,6 +486,8 @@ final class OdtReaderImages {
               wrapSide: side,
               horizontalReference: horizontalReference,
               verticalReference: verticalReference,
+              verticalAlignment: verticalAlignment,
+              verticalAlignmentUsesWrapDistance: verticalAlignment != null,
               horizontalAlignment: horizontalAlignment,
               horizontalAlignmentUsesWrapDistance: horizontalAlignment != null,
             )

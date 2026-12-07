@@ -577,11 +577,21 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   for `test/word_inline_picture_test.dart` and use
   `test_writer_column_separator_live.py --vertical-picture-anchors`.
   LibreOffice matches the image placement within 1 pt and the surrounding
-  text within 0.2 pt in these fixtures. Vertical alignment, line-relative
-  positioning, and rewrapping text laid out before the picture's anchor
-  remain open.
+  text within 0.2 pt in these fixtures.
   [DOCX vertical reference](https://www.datypic.com/sc/ooxml/t-wp_ST_RelFromV.html)
   [ODT vertical relation](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#attribute-style_vertical-rel)
+  Top, center, and bottom alignment relative to the page or its margins
+  now round-trip in DOCX and ODT. Resizing keeps alignment. Vertical
+  dragging changes that axis to an offset, and undo restores alignment.
+  ODT uses the frame spacing at the top and bottom aligned edges. DOCX
+  positions the image independently of that clearance. Conversion
+  preserves alignment and can shift the rendered edge by the clearance.
+  Use the same fixture prefix with
+  `test_writer_column_separator_live.py --vertical-picture-alignment`.
+  Line-relative positioning and rewrapping text laid out before the picture's
+  anchor remain open.
+  [DOCX vertical alignment](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.wordprocessing.verticalalignment)
+  [ODT vertical alignment](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#attribute-style_vertical-pos)
   Column balancing moves shared picture anchors with their paragraphs
   and paints each picture only on its original page. Square, Tight, Through,
   and Top and Bottom wrapping fixtures preserve the picture in PDF and

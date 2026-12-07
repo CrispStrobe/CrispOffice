@@ -2263,7 +2263,9 @@ abstract final class OdtDocumentWriter {
         if (visual.picture.horizontalAlignment == null) {
           w.writeAttribute('svg:x', '${visual.offsetX.toStringAsFixed(2)}pt');
         }
-        w.writeAttribute('svg:y', '${visual.offsetY.toStringAsFixed(2)}pt');
+        if (visual.picture.verticalAlignment == null) {
+          w.writeAttribute('svg:y', '${visual.offsetY.toStringAsFixed(2)}pt');
+        }
       }
       w.writeAttribute('draw:name', layout.pictureName(visual.title));
       w.writeAttribute('svg:width', '${visual.width.toStringAsFixed(2)}pt');
@@ -4114,9 +4116,13 @@ class _OdtLayout {
       null => relation,
     };
     final horizontalPosition = picture.horizontalAlignment?.name ?? 'from-left';
+    final verticalPosition = switch (picture.verticalAlignment) {
+      PictureVerticalAlignment.center => 'middle',
+      final alignment => alignment?.name ?? 'from-top',
+    };
     final properties = StringBuffer(
       'style:horizontal-pos="$horizontalPosition" style:horizontal-rel="$horizontalRelation" '
-      'style:vertical-pos="from-top" style:vertical-rel="$verticalRelation" '
+      'style:vertical-pos="$verticalPosition" style:vertical-rel="$verticalRelation" '
       'style:wrap="$wrap" draw:fill="none"',
     );
     if (inTableCell) {
@@ -4142,7 +4148,9 @@ class _OdtLayout {
     }
     if (wrap != 'run-through' ||
         (picture.horizontalAlignment != null &&
-            picture.horizontalAlignmentUsesWrapDistance)) {
+            picture.horizontalAlignmentUsesWrapDistance) ||
+        (picture.verticalAlignment != null &&
+            picture.verticalAlignmentUsesWrapDistance)) {
       for (final (side, value) in [
         ('top', picture.wrapDistT),
         ('bottom', picture.wrapDistB),

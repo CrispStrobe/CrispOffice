@@ -7036,7 +7036,7 @@ class WordLayoutEngine {
         _visualBox(
           visual,
           _pictureX(visual, referenceX, referenceWidth, width),
-          referenceY + visual.offsetY,
+          _pictureY(visual, referenceY, heightLimit, height),
           width,
           height,
         ),
@@ -7127,12 +7127,16 @@ class WordLayoutEngine {
       absolute ? section.pageSize.height : section.contentHeight,
     );
     final double width = picture.width.clamp(math.min(24, maxWidth), maxWidth);
+    final double height = picture.height.clamp(
+      math.min(24, maxHeight),
+      maxHeight,
+    );
     return _visualBox(
       picture,
       _pictureX(picture, referenceX, maxWidth, width),
-      referenceY + picture.offsetY,
+      _pictureY(picture, referenceY, maxHeight, height),
       width,
-      picture.height.clamp(math.min(24, maxHeight), maxHeight),
+      height,
       paragraphAnchor: true,
     );
   }
@@ -7185,6 +7189,28 @@ class WordLayoutEngine {
                   ? picture.picture.wrapDistR
                   : 0),
         null => picture.offsetX,
+      };
+
+  static double _pictureY(
+    OfficeVisual picture,
+    double referenceY,
+    double referenceHeight,
+    double height,
+  ) =>
+      referenceY +
+      switch (picture.picture.verticalAlignment) {
+        PictureVerticalAlignment.top =>
+          picture.picture.verticalAlignmentUsesWrapDistance
+              ? picture.picture.wrapDistT
+              : 0,
+        PictureVerticalAlignment.center => (referenceHeight - height) / 2,
+        PictureVerticalAlignment.bottom =>
+          referenceHeight -
+              height -
+              (picture.picture.verticalAlignmentUsesWrapDistance
+                  ? picture.picture.wrapDistB
+                  : 0),
+        null => picture.offsetY,
       };
 
   LaidOutBox _visualBox(

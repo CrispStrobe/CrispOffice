@@ -41,6 +41,9 @@ enum PictureHorizontalReference { page, margin }
 /// Origin for an explicit vertical offset on the page.
 enum PictureVerticalReference { page, margin }
 
+/// Vertical alignment of a floating picture within its explicit base.
+enum PictureVerticalAlignment { top, center, bottom }
+
 /// Horizontal alignment of a floating picture within its explicit base.
 enum PictureHorizontalAlignment { left, center, right }
 
@@ -203,6 +206,8 @@ class PictureAdjust {
     this.wrapSide = PictureWrapSide.bothSides,
     this.horizontalReference,
     this.verticalReference,
+    this.verticalAlignment,
+    this.verticalAlignmentUsesWrapDistance = false,
     this.horizontalAlignment,
     this.horizontalAlignmentUsesWrapDistance = false,
     this.wrapOutline,
@@ -265,6 +270,12 @@ class PictureAdjust {
 
   /// Authored page or margin base. Null uses the wrap mode's default base.
   PictureVerticalReference? verticalReference;
+
+  /// When set, the picture is aligned within its reference instead of using offsetY.
+  PictureVerticalAlignment? verticalAlignment;
+
+  /// Use the ODT frame margin when aligning to the top or bottom edge.
+  bool verticalAlignmentUsesWrapDistance;
 
   /// When set, the picture is aligned within its reference instead of using offsetX.
   PictureHorizontalAlignment? horizontalAlignment;
@@ -356,6 +367,8 @@ class PictureAdjust {
           wrapSide: wrapSide,
           horizontalReference: horizontalReference,
           verticalReference: verticalReference,
+          verticalAlignment: verticalAlignment,
+          verticalAlignmentUsesWrapDistance: verticalAlignmentUsesWrapDistance,
           horizontalAlignment: horizontalAlignment,
           horizontalAlignmentUsesWrapDistance:
               horizontalAlignmentUsesWrapDistance,
@@ -392,6 +405,8 @@ class PictureAdjust {
     wrapSide = PictureWrapSide.bothSides;
     horizontalReference = null;
     verticalReference = null;
+    verticalAlignment = null;
+    verticalAlignmentUsesWrapDistance = false;
     horizontalAlignment = null;
     horizontalAlignmentUsesWrapDistance = false;
     wrapOutline = null;
@@ -2089,6 +2104,7 @@ class OfficeVisual {
       isPicture &&
       picture.horizontalReference == null &&
       picture.verticalReference == null &&
+      picture.verticalAlignment == null &&
       picture.horizontalAlignment == null &&
       switch (wrap) {
         PictureWrap.square ||
