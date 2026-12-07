@@ -4949,54 +4949,50 @@ class WordLayoutEngine {
       rightToLeft: paragraph.properties.bidiBaseLevel == 1,
     );
 
-    bool rebreakEarlierLines(int first, int end) {
+    bool isReplayBoundary(LaidOutLine line) =>
+        line.glyphs.isEmpty ||
+        line.overlayText != null ||
+        line.tocTargetParagraph != null ||
+        line.tocLeader ||
+        protectedWrapLines?.contains(line) == true ||
+        hasInlinePicture(line);
+
+    int? rebreakEarlierLines(int first, int stop) {
       final offsets = wrapOffsets;
       final breaker = wrapBreaker;
-      if (offsets == null || breaker == null) return false;
-      final anchorIndex = current.length - 1;
-      for (var i = first; i < anchorIndex; i++) {
-        final earlier = current[i];
-        if (earlier.glyphs.isEmpty ||
-            earlier.overlayText != null ||
-            earlier.tocTargetParagraph != null ||
-            earlier.tocLeader ||
-            protectedWrapLines?.contains(earlier) == true ||
-            hasInlinePicture(earlier)) {
-          return false;
-        }
-      }
+      if (offsets == null || breaker == null) return null;
 
       final proposals =
           <({BrokenLine line, _WrapBand band, double height, int start})>[];
       var offset = offsets[first - wrapStart];
+      final end = offsets[stop - wrapStart];
       final paragraphStart = current[first].isParagraphStart;
       var y = current[first].y;
-      final anchorY = current[anchorIndex].y;
-      // The anchor is already committed. Replay all of the original source
-      // before it, but only within the space that precedes its row.
+      final stopY = current[stop].y;
+      // Preserve the text range and vertical extent before the next row that
+      // must stay in place, whether it owns this picture or another object.
       bool containsBand(_WrapBand actual, _WrapBand chosen) =>
           actual.y == chosen.y &&
           actual.left <= chosen.left + 0.001 &&
           actual.left + actual.width >= chosen.left + chosen.width - 0.001;
 
-      while (offset < end && y < anchorY) {
+      while (offset < end && y < stopY) {
         final isFirst = paragraphStart && proposals.isEmpty;
         _WrapBand bandAt(double height) =>
             earlierWrapBand(first: isFirst, y: y, height: height);
-        final sample =
-            current[math.min(first + proposals.length, anchorIndex - 1)];
+        final sample = current[math.min(first + proposals.length, stop - 1)];
         var band = bandAt(sample.height);
-        if (band.y != y) return false;
+        if (band.y != y) return null;
         var candidate = breaker.breakNext(start: offset, maxWidth: band.width);
         var height = heightOfLine(candidate.line);
         if (height != sample.height) {
           final measured = bandAt(height);
           if (!containsBand(measured, band)) {
-            if (measured.y != y) return false;
+            if (measured.y != y) return null;
             band = measured;
             candidate = breaker.breakNext(start: offset, maxWidth: band.width);
             height = heightOfLine(candidate.line);
-            if (!containsBand(bandAt(height), band)) return false;
+            if (!containsBand(bandAt(height), band)) return null;
           }
         }
         if (candidate.nextOffset <= offset ||
@@ -5005,7 +5001,7 @@ class WordLayoutEngine {
             candidate.line.width > band.width + 0.001 ||
             !height.isFinite ||
             height <= 0) {
-          return false;
+          return null;
         }
         proposals.add((
           line: candidate.line,
@@ -5015,9 +5011,9 @@ class WordLayoutEngine {
         ));
         offset = candidate.nextOffset;
         y += height;
-        if (y > anchorY + 0.001) return false;
+        if (y > stopY + 0.001) return null;
       }
-      if (offset != end || (y - anchorY).abs() > 0.001) return false;
+      if (offset != end || (y - stopY).abs() > 0.001) return null;
 
       final replacement = <LaidOutLine>[];
       for (final (index, proposal) in proposals.indexed) {
@@ -5055,14 +5051,14 @@ class WordLayoutEngine {
           )..applyJustification(targetWidth: band.width),
         );
       }
-      current.replaceRange(first, anchorIndex, replacement);
+      current.replaceRange(first, stop, replacement);
       offsets.replaceRange(
         first - wrapStart,
-        anchorIndex - wrapStart,
+        stop - wrapStart,
         proposals.map((proposal) => proposal.start),
       );
-      lineNumber += replacement.length - (anchorIndex - first);
-      return true;
+      lineNumber += replacement.length - (stop - first);
+      return first + replacement.length;
     }
 
     void wrapEarlierLines(double top) {
@@ -5071,15 +5067,21 @@ class WordLayoutEngine {
           current[first - 1].y + current[first - 1].height > top) {
         first--;
       }
-      if (first == current.length - 1) return;
+      var replayStart = first;
       var triedRebreak = false;
       for (var i = first; i < current.length - 1; i++) {
         final earlier = current[i];
+        final boundary = wrapOffsets != null && isReplayBoundary(earlier);
+        if (boundary) {
+          replayStart = i + 1;
+          triedRebreak = false;
+        }
         // A line with a character-anchored object also owns its horizontal
         // position. Leave it intact until both can be reflowed together.
-        if (characterAnchorLines?.contains(earlier) == true ||
-            earlier.glyphs.isEmpty ||
-            hasInlinePicture(earlier)) {
+        if ((wrapOffsets == null || boundary) &&
+            (characterAnchorLines?.contains(earlier) == true ||
+                earlier.glyphs.isEmpty ||
+                hasInlinePicture(earlier))) {
           continue;
         }
         final band = earlierWrapBand(
@@ -5089,10 +5091,19 @@ class WordLayoutEngine {
         );
         if (band.y != earlier.y) continue;
         if (band.width < earlier.width) {
-          if (!triedRebreak && rebreakEarlierLines(first, wrappedOffset)) {
-            return;
+          if (wrapOffsets != null && !boundary && !triedRebreak) {
+            triedRebreak = true;
+            var stop = i + 1;
+            while (stop < current.length - 1 &&
+                !isReplayBoundary(current[stop])) {
+              stop++;
+            }
+            final next = rebreakEarlierLines(replayStart, stop);
+            if (next != null) {
+              i = next - 1;
+              replayStart = next;
+            }
           }
-          triedRebreak = true;
         } else if (band.left != earlier.boxX ||
             band.width != earlier.boxWidth) {
           earlier._moveToWrapBand(band, rightToLeft: paraRtl);

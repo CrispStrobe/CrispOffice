@@ -683,8 +683,14 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   layout can rebreak the same source range before the anchor. The row
   count and individual heights can change within the original vertical
   extent, so the anchor stays in place.
-  Lines with inline or anchored objects and note references stay outside
-  the replay. Generate `CRISP_WRITER_REBREAK_PRIOR_FIXTURE` and use
+  Lines with inline or anchored objects, note references, and blank lines
+  bound the replay. Text on either side can rebreak independently when it
+  fits its original space. Generate `CRISP_WRITER_PINNED_WRAP_FIXTURE` and
+  use `test_writer_column_separator_live.py --pinned-earlier-wrap` to
+  compare the surrounding rows and upward picture in DOCX and ODT.
+  LibreOffice shifts the character anchor row horizontally. CrispOffice
+  keeps its original position.
+  Generate `CRISP_WRITER_REBREAK_PRIOR_FIXTURE` and use
   `test_writer_column_separator_live.py --rebreak-prior-lines`.
   Generate `CRISP_WRITER_VARIABLE_WRAP_HEIGHT_FIXTURE` and use
   `--variable-earlier-wrap` for the mixed-font DOCX comparison. LibreOffice
