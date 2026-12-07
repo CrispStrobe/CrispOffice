@@ -405,8 +405,12 @@ abstract final class WordDrawingIo {
               ? 'page'
               : 'column'),
     );
-    w.writeStartElement('posOffset', prefix: 'wp');
-    w.writeText('${offsetToEmu(visual.offsetX)}');
+    final alignment = adj.horizontalAlignment;
+    w.writeStartElement(
+      alignment == null ? 'posOffset' : 'align',
+      prefix: 'wp',
+    );
+    w.writeText(alignment?.name ?? '${offsetToEmu(visual.offsetX)}');
     w.writeEndElement();
     w.writeEndElement();
     w.writeStartElement('positionV', prefix: 'wp');
@@ -655,6 +659,7 @@ abstract final class WordDrawingIo {
     String? horizontalReference;
     String? verticalReference;
     var horizontalOffset = false;
+    PictureHorizontalAlignment? horizontalAlignment;
     var verticalOffset = false;
     var simplePosition = false;
     var layoutInCell = false;
@@ -753,6 +758,7 @@ abstract final class WordDrawingIo {
             positionDepth = reader.depth;
             horizontalReference = reader.getAttribute('relativeFrom');
             horizontalOffset = false;
+            horizontalAlignment = null;
           }
           if (reader.getAttribute('relativeFrom') == 'margin') {
             frameAnchor = WmlFrameAnchor.margin;
@@ -764,6 +770,12 @@ abstract final class WordDrawingIo {
             verticalReference = reader.getAttribute('relativeFrom');
             verticalOffset = false;
           }
+        } else if (reader.localName == 'align' &&
+            !verticalPos &&
+            reader.namespaceUri == OfficeNamespaces.wp &&
+            reader.depth == positionDepth + 1) {
+          horizontalAlignment = PictureHorizontalAlignment.values
+              .asNameMap()[_elementText(reader).trim()];
         } else if (reader.localName == 'posOffset') {
           final isWordPosition =
               reader.namespaceUri == OfficeNamespaces.wp &&
@@ -909,26 +921,32 @@ abstract final class WordDrawingIo {
             final pageRelative =
                 wrap == PictureWrap.behind || wrap == PictureWrap.inFront;
             final defaultReference = pageRelative ? 'page' : 'column';
-            final nondefaultReference = horizontalReference == defaultReference
+            final usesDefaultReference =
+                horizontalReference == defaultReference &&
+                horizontalAlignment == null;
+            final explicitReference = usesDefaultReference
                 ? null
                 : switch (horizontalReference) {
                     'page' => PictureHorizontalReference.page,
                     'margin' => PictureHorizontalReference.margin,
                     _ => null,
                   };
+            final hasHorizontalPosition = horizontalAlignment == null
+                ? horizontalOffset
+                : !horizontalOffset;
             if (onParagraphPicture != null &&
                 (!pictureInTableCell ||
                     (layoutInCell &&
-                        nondefaultReference == null &&
+                        usesDefaultReference &&
                         picture.visual.canAnchorInTableCell)) &&
                 wrap != PictureWrap.inline &&
                 !simplePosition &&
-                horizontalOffset &&
+                hasHorizontalPosition &&
+                (usesDefaultReference || explicitReference != null) &&
                 verticalOffset &&
-                (horizontalReference == defaultReference ||
-                    nondefaultReference != null) &&
                 verticalReference == (pageRelative ? 'page' : 'paragraph')) {
-              adj.horizontalReference = nondefaultReference;
+              adj.horizontalReference = explicitReference;
+              adj.horizontalAlignment = horizontalAlignment;
               onParagraphPicture(picture);
             }
             return picture;

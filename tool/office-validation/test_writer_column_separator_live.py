@@ -88,13 +88,13 @@ def verify_patterns(args, work):
         print(f"{pattern}: CrispOffice {len(actual)} strokes, LibreOffice {len(reference)}.", flush=True)
 
 
-def convert(soffice, work, source):
+def convert(soffice, work, *sources):
     subprocess.run(
         [
             soffice,
             f"-env:UserInstallation={(work / 'profile').as_uri()}",
             "--headless", "--convert-to", "pdf",
-            "--outdir", str(work), str(source),
+            "--outdir", str(work), *map(str, sources),
         ],
         check=True,
         timeout=120,
@@ -757,26 +757,35 @@ def verify_cell_picture_flow(args, work):
         print(f"Matched {case} cell text and picture placement.", flush=True)
 
 
-def verify_horizontal_picture_anchors(args, work):
-    for reference in ("page", "margin"):
-        stem = f"{args.prefix}-{reference}"
-        crisp = Path(f"{stem}-crisp.pdf")
-        for suffix in ("odt", "docx"):
-            folder = work / suffix
-            folder.mkdir(exist_ok=True)
-            source = Path(f"{stem}.{suffix}").resolve(strict=True)
-            convert(args.soffice, folder, source)
+def verify_horizontal_picture_anchors(args, work, *, aligned=False):
+    variants = [
+        f"{reference}-{alignment}" if alignment else reference
+        for reference in ("page", "margin")
+        for alignment in (("left", "center", "right") if aligned else ("",))
+    ]
+    for suffix in ("odt", "docx"):
+        folder = work / suffix
+        folder.mkdir()
+        sources = [
+            Path(f"{args.prefix}-{variant}.{suffix}").resolve(strict=True)
+            for variant in variants
+        ]
+        convert(args.soffice, folder, *sources)
+        for source in sources:
+            tag = "-odt" if aligned and suffix == "odt" else ""
+            crisp = source.with_name(f"{source.stem}{tag}-crisp.pdf")
             native = folder / f"{source.stem}.pdf"
-            check_column_positions(
-                crisp, native, [{"First", "Owner", "Following"}],
-                args.pdftotext, tolerance=0.2,
-            )
+            if not aligned:
+                check_column_positions(
+                    crisp, native, [{"First", "Owner", "Following"}],
+                    args.pdftotext, tolerance=0.2,
+                )
             crisp_ink, = picture_ink_regions(crisp, args.pdftoppm)
             native_ink, = picture_ink_regions(native, args.pdftoppm)
             assert all(abs(a - b) <= 2 for a, b in zip(crisp_ink, native_ink)), (
-                reference, suffix, crisp_ink, native_ink,
+                source.name, crisp_ink, native_ink,
             )
-        print(f"Matched {reference}-relative picture geometry in ODT and DOCX.", flush=True)
+            print(f"Matched picture geometry for {source.name}.", flush=True)
 
 
 def main():
@@ -792,6 +801,7 @@ def main():
     mode.add_argument("--widow-control", action="store_true", help="check paragraph breaks with widow control")
     mode.add_argument("--section-balance", action="store_true", help="check balanced and sequential ODT sections")
     mode.add_argument("--horizontal-picture-anchors", action="store_true", help="check page- and margin-relative pictures in two columns")
+    mode.add_argument("--horizontal-picture-alignment", action="store_true", help="check left, center and right pictures relative to the page and margins")
     mode.add_argument("--cell-picture-flow", action="store_true", help="check the cell containment and First Paragraph options")
     mode.add_argument("--cell-side-wrap", action="store_true", help="check the Square, Tight and Through cells")
     mode.add_argument("--cell-pictures", action="store_true", help="check the pictures anchored inside table cells")
@@ -803,8 +813,10 @@ def main():
     crisp = Path(f"{args.prefix}-crisp.pdf")
     with tempfile.TemporaryDirectory(prefix="crisp-writer-column-rule-live-") as directory:
         work = Path(directory)
-        if args.horizontal_picture_anchors:
-            verify_horizontal_picture_anchors(args, work)
+        if args.horizontal_picture_anchors or args.horizontal_picture_alignment:
+            verify_horizontal_picture_anchors(
+                args, work, aligned=args.horizontal_picture_alignment,
+            )
             return
         if args.cell_picture_flow:
             verify_cell_picture_flow(args, work)

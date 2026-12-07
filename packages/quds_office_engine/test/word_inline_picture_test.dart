@@ -261,9 +261,13 @@ void main() {
     );
   }
 
-  for (final reference in PictureHorizontalReference.values) {
+  for (final (reference, alignment) in [
+    for (final reference in PictureHorizontalReference.values)
+      for (final alignment in [null, ...PictureHorizontalAlignment.values])
+        (reference, alignment),
+  ]) {
     test(
-      'a DOCX ${reference.name}-relative picture follows its body paragraph',
+      'a DOCX ${reference.name}-relative ${alignment?.name ?? 'offset'} picture follows its body paragraph',
       () async {
         final image = OfficeVisual(
           kind: OfficeVisualKind.picture,
@@ -281,8 +285,10 @@ void main() {
             },
           ),
           picture: PictureAdjust(
-            wrap: PictureWrap.square,
-            wrapDistL: 0,
+            wrap: alignment == null
+                ? PictureWrap.square
+                : PictureWrap.topAndBottom,
+            wrapDistL: alignment == null ? 0 : 3,
             wrapDistR: 4,
           ),
         );
@@ -308,9 +314,9 @@ void main() {
           sections: [
             WmlSection(
               pageSize: const WmlPageSize(width: 480, height: 228),
-              margins: const WmlPageMargins(
+              margins: WmlPageMargins(
                 left: 30,
-                right: 30,
+                right: alignment == null ? 30 : 42,
                 top: 24,
                 bottom: 24,
               ),
@@ -325,20 +331,75 @@ void main() {
         final part = package.getPart('/word/document.xml')!;
         final xml = part.readText();
         expect(xml, contains('wp:positionH relativeFrom="column"'));
-        part.writeText(
-          xml.replaceFirst(
-            'wp:positionH relativeFrom="column"',
-            'wp:positionH relativeFrom="${reference.name}"',
-          ),
+        final positionedXml = xml.replaceFirst(
+          'wp:positionH relativeFrom="column"',
+          'wp:positionH relativeFrom="${reference.name}"',
         );
+        part.writeText(
+          alignment == null
+              ? positionedXml
+              : positionedXml.replaceFirst(
+                  RegExp(r'<wp:posOffset>[^<]+</wp:posOffset>'),
+                  '<wp:align>${alignment.name}</wp:align>',
+                ),
+        );
+        final expectedX = switch ((reference, alignment)) {
+          (_, null) => 254.0,
+          (PictureHorizontalReference.page, PictureHorizontalAlignment.left) =>
+            0.0,
+          (
+            PictureHorizontalReference.page,
+            PictureHorizontalAlignment.center,
+          ) =>
+            215.0,
+          (PictureHorizontalReference.page, PictureHorizontalAlignment.right) =>
+            430.0,
+          (
+            PictureHorizontalReference.margin,
+            PictureHorizontalAlignment.left,
+          ) =>
+            30.0,
+          (
+            PictureHorizontalReference.margin,
+            PictureHorizontalAlignment.center,
+          ) =>
+            209.0,
+          (
+            PictureHorizontalReference.margin,
+            PictureHorizontalAlignment.right,
+          ) =>
+            388.0,
+        };
         final reopened = WordDeserializer().read(package);
         final docx = WordSerializer().writeBytes(reopened);
         final odt = OdtDocumentWriter.writeBytes(reopened);
-        for (final source in [
-          reopened,
-          WordDeserializer().readBytes(docx),
-          await OdtDocumentReader.readBytes(odt),
+        final odtDocument = await OdtDocumentReader.readBytes(odt);
+        for (final (source, usesMargins) in [
+          (reopened, false),
+          (WordDeserializer().readBytes(docx), false),
+          (odtDocument, alignment != null),
+          (
+            await OdtDocumentReader.readBytes(
+              OdtDocumentWriter.writeBytes(odtDocument),
+            ),
+            alignment != null,
+          ),
+          (
+            WordDeserializer().readBytes(
+              WordSerializer().writeBytes(odtDocument),
+            ),
+            false,
+          ),
         ]) {
+          final x =
+              expectedX +
+              (usesMargins
+                  ? switch (alignment) {
+                      PictureHorizontalAlignment.left => 3,
+                      PictureHorizontalAlignment.right => -4,
+                      _ => 0,
+                    }
+                  : 0);
           final paragraphs = source.paragraphs.toList();
           expect(paragraphs.map((p) => p.text), [
             'First',
@@ -351,24 +412,48 @@ void main() {
               .paragraphAnchoredPicture!
               .visual;
           expect(picture.picture.horizontalReference, reference);
-          expect(picture.offsetX, image.offsetX);
+          expect(picture.picture.horizontalAlignment, alignment);
+          expect(
+            picture.picture.horizontalAlignmentUsesWrapDistance,
+            usesMargins,
+          );
+          expect(picture.offsetX, alignment == null ? image.offsetX : 0);
           final page = WordLayoutEngine(font: null).layout(source).pages.single;
           final box = page.frames.singleWhere(
             (box) => box.isParagraphAnchoredPicture,
           );
           expect(box.visual, same(picture));
-          expect((box.x, box.y, box.width, box.height), (254, 24, 50, 36));
-          expect(page.lines.map((line) => (line.text, line.x)), [
-            ('First', 30),
-            ('Owner', 308),
-            ('Following', 308),
-          ]);
+          expect((box.x, box.y, box.width, box.height), (x, 24, 50, 36));
+          if (alignment == null) {
+            expect(page.lines.map((line) => (line.text, line.x)), [
+              ('First', 30),
+              ('Owner', 308),
+              ('Following', 308),
+            ]);
+          } else {
+            picture.width = 70;
+            final resized = WordLayoutEngine(
+              font: null,
+            ).layout(source).pages.single.frames.single;
+            expect(
+              resized.x,
+              x -
+                  switch (alignment) {
+                    PictureHorizontalAlignment.left => 0,
+                    PictureHorizontalAlignment.center => 10,
+                    PictureHorizontalAlignment.right => 20,
+                  },
+            );
+            picture.width = 50;
+          }
         }
 
         final prefix =
             Platform.environment['CRISP_WRITER_HORIZONTAL_PICTURE_FIXTURE'];
         if (prefix != null) {
-          final stem = '$prefix-${reference.name}';
+          final stem = alignment == null
+              ? '$prefix-${reference.name}'
+              : '$prefix-${reference.name}-${alignment.name}';
           File('$stem.odt').writeAsBytesSync(odt);
           File('$stem.docx').writeAsBytesSync(docx);
           final font = SfntFont.parse(
@@ -379,6 +464,11 @@ void main() {
           File(
             '$stem-crisp.pdf',
           ).writeAsBytesSync(OfficePdfExport.word(reopened, font: font));
+          if (alignment != null) {
+            File(
+              '$stem-odt-crisp.pdf',
+            ).writeAsBytesSync(OfficePdfExport.word(odtDocument, font: font));
+          }
         }
 
         final editedHost = reopened.paragraphs.elementAt(1);
@@ -391,7 +481,7 @@ void main() {
           font: null,
         ).layout(edited).pages.single.frames.single;
         expect(box.isParagraphAnchoredPicture, isTrue);
-        expect(box.x, 254);
+        expect(box.x, expectedX);
       },
     );
   }

@@ -267,10 +267,13 @@ final class OdtReaderImages {
         frame.getAttribute('name', namespaceUri: _draw) ?? title ?? '';
     if (adjustment != null) {
       final outline = contour == null ? null : _readContour(contour, visual);
-      visual.offsetX = _floatingLength(
-        frame.getAttribute('x', namespaceUri: _svg),
-        signed: true,
-      );
+      final x = frame.getAttribute('x', namespaceUri: _svg);
+      if (adjustment.horizontalAlignment == null) {
+        visual.offsetX = _floatingLength(x, signed: true);
+      } else if (x != null) {
+        // A stored coordinate is ignored by positional alignment.
+        _floatingLength(x, signed: true);
+      }
       visual.offsetY = _floatingLength(
         frame.getAttribute('y', namespaceUri: _svg),
         signed: true,
@@ -279,6 +282,9 @@ final class OdtReaderImages {
         ..wrap = adjustment.wrap
         ..wrapSide = adjustment.wrapSide
         ..horizontalReference = adjustment.horizontalReference
+        ..horizontalAlignment = adjustment.horizontalAlignment
+        ..horizontalAlignmentUsesWrapDistance =
+            adjustment.horizontalAlignmentUsesWrapDistance
         ..wrapOnlyFirstParagraph = adjustment.wrapOnlyFirstParagraph
         ..wrapOutline = outline
         ..wrapDistT = adjustment.wrapDistT
@@ -389,16 +395,20 @@ final class OdtReaderImages {
     if (floating) {
       final wrap = take(_style, 'wrap');
       final relation = wrap == 'run-through' ? 'page' : 'paragraph';
-      final horizontalReference = horizontalRelative == relation || inTableCell
+      final horizontalAlignment = PictureHorizontalAlignment.values
+          .asNameMap()[horizontal];
+      final usesDefaultReference =
+          horizontal == 'from-left' && horizontalRelative == relation;
+      final horizontalReference = usesDefaultReference || inTableCell
           ? null
           : switch (horizontalRelative) {
               'page' => PictureHorizontalReference.page,
               'page-content' => PictureHorizontalReference.margin,
               _ => null,
             };
-      if (horizontal != 'from-left' ||
+      if ((horizontal != 'from-left' && horizontalAlignment == null) ||
+          (!usesDefaultReference && horizontalReference == null) ||
           vertical != 'from-top' ||
-          (horizontalRelative != relation && horizontalReference == null) ||
           verticalRelative != relation) {
         _unsupported();
       }
@@ -454,6 +464,8 @@ final class OdtReaderImages {
               wrap: adjustedMode,
               wrapSide: side,
               horizontalReference: horizontalReference,
+              horizontalAlignment: horizontalAlignment,
+              horizontalAlignmentUsesWrapDistance: horizontalAlignment != null,
             )
             ..wrapDistT = distance('top')
             ..wrapDistB = distance('bottom')

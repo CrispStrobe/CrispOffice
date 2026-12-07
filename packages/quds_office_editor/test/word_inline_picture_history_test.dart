@@ -145,6 +145,69 @@ void main() {
     expect(x(), originalX);
   });
 
+  test('moving aligned pictures keeps alignment until a horizontal move', () {
+    final picture = WmlVisual(
+      visual: OfficeVisual(
+        kind: OfficeVisualKind.picture,
+        width: 40,
+        height: 24,
+        picture: PictureAdjust(
+          wrap: PictureWrap.square,
+          horizontalReference: PictureHorizontalReference.margin,
+          horizontalAlignment: PictureHorizontalAlignment.right,
+        ),
+      ),
+    );
+    final controller = WordEditorController(
+      document: WmlDocument(
+        sections: [
+          WmlSection(
+            pageSize: const WmlPageSize(width: 480, height: 228),
+            margins: const WmlPageMargins(
+              left: 30,
+              right: 42,
+              top: 24,
+              bottom: 24,
+            ),
+            blocks: [
+              WmlParagraph(
+                inlines: [
+                  WmlRun(text: '', inlineVisual: picture),
+                  WmlRun(text: 'Owner'),
+                ],
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+    addTearDown(controller.dispose);
+
+    double x() => controller.documentLaidOut.pages.single.frames.single.x;
+    final adjustment = picture.visual.picture;
+    controller.selectVisual(picture);
+    expect(x(), 398);
+    controller.setSelectedPictureWrap(PictureWrap.inFront);
+    expect(x(), 398);
+    expect(adjustment.horizontalAlignment, PictureHorizontalAlignment.right);
+    expect(adjustment.horizontalReference, PictureHorizontalReference.margin);
+
+    controller.nudgeSelectedVisual(dy: 10);
+    expect(x(), 398);
+    expect(adjustment.horizontalAlignment, PictureHorizontalAlignment.right);
+    controller.nudgeSelectedVisual(dx: -15);
+    expect(x(), 383);
+    expect(adjustment.horizontalAlignment, isNull);
+    expect(picture.visual.offsetX, 353);
+
+    controller.undo();
+    expect(x(), 398);
+    expect(adjustment.horizontalAlignment, PictureHorizontalAlignment.right);
+    controller.redo();
+    expect(x(), 383);
+    expect(adjustment.horizontalAlignment, isNull);
+  });
+
   test('cell pictures can switch between inline and floating wraps', () {
     final picture = WmlVisual(
       visual: OfficeVisual(

@@ -555,6 +555,20 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   LibreOffice matches the two-column text within 0.2 pt and the picture
   within 1 pt. Legacy picture-only paragraphs retain their standalone
   representation when they use the default reference.
+  Floating body pictures also retain left, center, and right alignment
+  relative to the page or its margins in DOCX and ODT. Resizing keeps the
+  chosen alignment. Horizontal dragging converts it to an editable offset
+  against the same reference, and undo restores alignment. The layout
+  respects ODT's left and right frame spacing at the aligned edge. DOCX
+  positions the image edge independently of the wrap distance. Cross-format
+  saves preserve the alignment, so an edge-aligned image with nonzero
+  wrapping clearance can shift by that clearance when reopened in the
+  other format. Use the same fixture prefix with
+  `test_writer_column_separator_live.py --horizontal-picture-alignment`.
+  Inside/outside, character-relative alignment, and additional vertical
+  position modes remain open.
+  [DOCX horizontal alignment](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.wordprocessing.horizontalalignment)
+  [ODT horizontal alignment and relation](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#attribute-style_horizontal-pos)
   Column balancing moves shared picture anchors with their paragraphs
   and paints each picture only on its original page. Square, Tight, Through,
   and Top and Bottom wrapping fixtures preserve the picture in PDF and
