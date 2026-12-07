@@ -634,10 +634,6 @@ abstract final class OdtDocumentWriter {
     w.writeNamespace('ooow', WordTableOdtFormulas.namespace);
     w.writeNamespace('number', WordTableOdtFormulas.numberNamespace);
     w.writeNamespace('crisp', odtCrispTableNamespace);
-    w.writeNamespace(
-      'loext',
-      'urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0',
-    );
   }
 
   static void _writeBlocks(
@@ -1035,6 +1031,10 @@ abstract final class OdtDocumentWriter {
       );
       if (properties.hasExplicitParagraphMark &&
           properties.importedParagraphMark != null) {
+        w.writeNamespace(
+          'loext',
+          'urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0',
+        );
         w.writeAttribute(
           'loext:marker-style-name',
           layout.runStyle(
