@@ -2434,14 +2434,17 @@ void main() {
     });
   }
 
-  for (final (label, wrap, fromCharacter) in [
-    ('square', PictureWrap.square, false),
-    ('character', PictureWrap.square, true),
-    ('tight', PictureWrap.tight, false),
-    ('through', PictureWrap.through, false),
-    ('top-bottom', PictureWrap.topAndBottom, false),
+  for (final (label, wrap, fromCharacter, onAnchorLine) in [
+    ('square', PictureWrap.square, false, false),
+    ('character', PictureWrap.square, true, false),
+    ('tight', PictureWrap.tight, false, false),
+    ('through', PictureWrap.through, false, false),
+    ('top-bottom', PictureWrap.topAndBottom, false, false),
+    ('owner-square', PictureWrap.square, false, true),
+    ('owner-tight', PictureWrap.tight, false, true),
+    ('owner-through', PictureWrap.through, false, true),
   ]) {
-    test('a line-positioned $label picture wraps subsequent text', () async {
+    test('a line-positioned $label picture wraps text', () async {
       final anchor = WmlRun(
         text: '',
         inlineVisual: WmlVisual(
@@ -2449,7 +2452,7 @@ void main() {
             kind: OfficeVisualKind.picture,
             width: 60,
             height: 24,
-            offsetY: 36,
+            offsetY: onAnchorLine ? 0 : 36.0,
             imageBytes: PngBytes.rgba(
               width: 60,
               height: 24,
@@ -2527,7 +2530,7 @@ void main() {
         final picture = page.frames.single;
         expect(
           (picture.x, picture.y, picture.width, picture.height),
-          (30, 78, 60, 24),
+          (30, onAnchorLine ? 42 : 78, 60, 24),
         );
         expect(picture.isParagraphAnchoredPicture, isTrue);
         expect(picture.visual!.picture.wrap, wrap);
@@ -2543,10 +2546,10 @@ void main() {
         }
         expect(page.lines.map((line) => (line.text, line.x, line.y)), [
           ('Lead', 30, 24),
-          ('Anchor', 30, 42),
-          ('Next', 30, 60),
-          ('Around', topBottom ? 30 : 96, topBottom ? 102 : 78),
-          ('Clear', topBottom ? 30 : 96, topBottom ? 120 : 96),
+          ('Anchor', onAnchorLine ? 96 : 30, 42),
+          ('Next', onAnchorLine ? 96 : 30, 60),
+          ('Around', topBottom || onAnchorLine ? 30 : 96, topBottom ? 102 : 78),
+          ('Clear', topBottom || onAnchorLine ? 30 : 96, topBottom ? 120 : 96),
           ('Tail', 30, topBottom ? 138 : 114),
           ('Following', 30, topBottom ? 156 : 132),
         ]);
@@ -2571,7 +2574,8 @@ void main() {
       final owner = opened.paragraphs.first;
       WmlRunEdit.replaceRange(owner, 0, 0, 'Preface\n');
       final edited = WordLayoutEngine(font: null).layout(opened).pages.single;
-      expect((edited.frames.single.x, edited.frames.single.y), (30, 96));
+      final editedY = onAnchorLine ? 60 : 96;
+      expect((edited.frames.single.x, edited.frames.single.y), (30, editedY));
       expect(edited.lines.singleWhere((line) => line.text == 'Anchor').y, 60);
       owner.inlines.insertAll(0, [
         WmlRun(text: 'Earlier page'),
@@ -2580,8 +2584,63 @@ void main() {
       final paginated = WordLayoutEngine(font: null).layout(opened).pages;
       expect(paginated, hasLength(2));
       expect(paginated.first.frames, isEmpty);
-      expect(paginated.last.frames.single.y, 96);
+      expect(paginated.last.frames.single.y, editedY);
     });
+  }
+
+  for (final width in [100.0, 156.0]) {
+    test(
+      'an anchor stays on its line if a picture leaves $width points occupied',
+      () {
+        final picture = WmlVisual(
+          visual: OfficeVisual(
+            kind: OfficeVisualKind.picture,
+            width: width,
+            height: 24,
+            picture: PictureAdjust(
+              wrap: PictureWrap.square,
+              verticalReference: PictureVerticalReference.line,
+              wrapDistL: 0,
+              wrapDistR: 6,
+            ),
+          ),
+        );
+        final owner = WmlParagraph(
+          properties: WmlParagraphProps(
+            lineSpacingRule: WmlLineSpacingRule.exact,
+            lineSpacing: 18,
+          ),
+          inlines: [
+            WmlRun(text: 'Before the '),
+            WmlRun(text: '', inlineVisual: picture),
+            WmlRun(text: 'Anchor'),
+          ],
+        );
+        final page = WordLayoutEngine(font: null)
+            .layout(
+              WmlDocument(
+                sections: [
+                  WmlSection(
+                    pageSize: const WmlPageSize(width: 216, height: 228),
+                    margins: const WmlPageMargins(
+                      left: 30,
+                      right: 30,
+                      top: 24,
+                      bottom: 38,
+                    ),
+                    blocks: [owner],
+                  ),
+                ],
+              ),
+            )
+            .pages
+            .single;
+        final line = page.lines.single;
+        expect(line.text, 'Before the Anchor');
+        expect((line.x, line.y), (30, 24));
+        expect((page.frames.single.x, page.frames.single.y), (30, 24));
+      },
+    );
   }
 
   test('a wrapped DOCX line-relative picture stays in its drawing run', () {
