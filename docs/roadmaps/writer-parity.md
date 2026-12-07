@@ -691,10 +691,16 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   shift horizontally when its existing text fits beside the upward picture.
   Inline pictures and character-anchored foreground and background
   drawings move with the row. Inline pictures share the text baseline in
-  automatic, exact, and minimum line spacing. Small foreground and
-  background drawings retain their authored width and height. Rows with a
-  character-anchored text exclusion still bound the replay and keep their
-  original position.
+  automatic, exact, and minimum line spacing. Small paragraph-anchored
+  pictures retain their authored width and height, including when they
+  wrap text. A character-anchored picture that wraps text can also follow
+  a shifted row when its exclusion starts below all committed rows.
+  Later lines wrap around its updated position. The exclusion check
+  includes the picture's top clearance and rotated outline. LibreOffice
+  follows the moved anchor in the ODT fixture. Its DOCX importer leaves
+  the later exclusion and the text it wraps at their original horizontal
+  positions. The live comparison checks the text beside the picture
+  relative to its right edge in both renderers.
   Generate `CRISP_WRITER_REBREAK_PRIOR_FIXTURE` and use
   `test_writer_column_separator_live.py --rebreak-prior-lines`.
   Generate `CRISP_WRITER_VARIABLE_WRAP_HEIGHT_FIXTURE` and use

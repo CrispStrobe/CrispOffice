@@ -3375,6 +3375,81 @@ void main() {
         '$fixture-inline-crisp.pdf',
       ).writeAsBytesSync(OfficePdfExport.word(inlineOpened, font: font));
     }
+
+    final following = pinned.copy()
+      ..offsetX = 20
+      ..offsetY = 72
+      ..picture.wrap = PictureWrap.square
+      ..picture.wrapSide = PictureWrapSide.right
+      ..picture.wrapDistL = 0
+      ..picture.wrapDistR = 0;
+    inlines[1] = WmlRun(
+      text: '',
+      inlineVisual: WmlVisual(visual: following),
+    );
+    final followingDocx = WordSerializer().writeBytes(source);
+    final followingImported = WordDeserializer().readBytes(followingDocx);
+    final followingOdt = OdtDocumentWriter.writeBytes(followingImported);
+    final followingOpened = await OdtDocumentReader.readBytes(followingOdt);
+    for (final document in [
+      followingImported,
+      followingOpened,
+      WordDeserializer().readBytes(
+        WordSerializer().writeBytes(followingOpened),
+      ),
+    ]) {
+      final page = engine.layout(document).pages.single;
+      final attachment = page.frames.singleWhere(
+        (frame) =>
+            frame.visual?.picture.horizontalReference ==
+            PictureHorizontalReference.character,
+      );
+      expect(page.lines[2].text, 'Pinned');
+      expect((page.lines[2].x, page.lines[2].y), (96, 60));
+      expect((attachment.x, attachment.y), (116, 132));
+      expect(attachment.width, closeTo(10, 0.02));
+      expect(attachment.height, closeTo(8, 0.02));
+      expect(page.lines.last.text, 'Tail');
+      expect(page.lines.last.x, closeTo(126, 0.02));
+      expect(page.lines.last.y, 132);
+    }
+
+    if (fixture != null) {
+      File('$fixture-following.docx').writeAsBytesSync(followingDocx);
+      File('$fixture-following.odt').writeAsBytesSync(followingOdt);
+      File(
+        '$fixture-following-crisp.pdf',
+      ).writeAsBytesSync(OfficePdfExport.word(followingOpened, font: font));
+    }
+
+    inlines.last = run('Anchor\nTail\nClear');
+    final afterPicture = engine.layout(source).pages.single.lines.last;
+    expect(
+      (afterPicture.text, afterPicture.x, afterPicture.y),
+      ('Clear', 30, 150),
+    );
+    inlines.last = run('Anchor\nTail');
+
+    // Top clearance reaches the last committed line even when the picture
+    // itself starts below it. Moving that exclusion could invalidate its wrap.
+    following.picture.wrapDistT = 10;
+    final constrained = engine.layout(source).pages.single;
+    final attachment = constrained.frames.singleWhere(
+      (frame) => identical(frame.visual, following),
+    );
+    expect((constrained.lines[2].x, constrained.lines[2].y), (30, 60));
+    expect((attachment.x, attachment.y), (50, 132));
+    expect(constrained.lines.last.x, 60);
+
+    following.picture
+      ..wrapDistT = 0
+      ..rotationDeg = 90;
+    final rotated = engine.layout(source).pages.single;
+    expect(rotated.lines[2].x, 30);
+    expect(
+      rotated.frames.singleWhere((frame) => frame.visual == following).x,
+      50,
+    );
   });
 
   test('an upward float wraps earlier text only in its own column', () {
@@ -3449,7 +3524,7 @@ void main() {
           kind: OfficeVisualKind.picture,
           width: 15,
           height: 12,
-          offsetY: objectWrap == PictureWrap.square ? 70 : 0,
+          offsetY: objectWrap == PictureWrap.square ? 17 : 0,
           picture: PictureAdjust(
             wrap: objectWrap ?? PictureWrap.inline,
             horizontalReference: objectWrap == PictureWrap.inline
