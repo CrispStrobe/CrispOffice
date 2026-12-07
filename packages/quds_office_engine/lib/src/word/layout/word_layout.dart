@@ -163,7 +163,7 @@ class LaidOutLine {
     required this.x,
     required double y,
     required this.width,
-    required this.height,
+    required double height,
     required this.pageIndex,
     required this.justification,
     this.paragraphIndex = 0,
@@ -191,6 +191,8 @@ class LaidOutLine {
     // A named parameter cannot be private; y moves only in layout.
     // ignore: prefer_initializing_formals
   }) : _y = y,
+       // ignore: prefer_initializing_formals
+       _height = height,
        // ignore: prefer_initializing_formals
        _listMarkerX = listMarkerX,
        // ignore: prefer_initializing_formals
@@ -251,7 +253,8 @@ class LaidOutLine {
   double width;
 
   /// height API.
-  final double height;
+  double get height => _height;
+  double _height;
 
   /// pageIndex API.
   final int pageIndex;
@@ -4939,14 +4942,14 @@ class WordLayoutEngine {
       return (leading: leading, ascent: ascent);
     }
 
-    _WrapBand earlierWrapBand(LaidOutLine line) {
+    _WrapBand earlierWrapBand(LaidOutLine line, {double? y, double? height}) {
       final first = line.isParagraphStart;
       return _frameWrapBand(
         currentFrames,
         left: lineOrigin + textLeft + (first ? firstLineShift : 0),
         width: first ? firstLineWidth : maxWidth,
-        y: line.y,
-        height: line.height,
+        y: y ?? line.y,
+        height: height ?? line.height,
         rightToLeft: paragraph.properties.bidiBaseLevel == 1,
       );
     }
@@ -4955,10 +4958,18 @@ class WordLayoutEngine {
       final offsets = wrapOffsets;
       final breaker = wrapBreaker;
       if (offsets == null || breaker == null) return false;
-      final proposals = <({BrokenLine line, _WrapBand band, int start})>[];
+      final proposals =
+          <({BrokenLine line, _WrapBand band, double height, int start})>[];
       var offset = offsets[first - wrapStart];
-      // The anchor line is already committed. Replay only the prefix that
-      // fits its original rows and consumes exactly the same source range.
+      var y = current[first].y;
+      final anchorY = current.last.y;
+      // The anchor line is already committed. Replay the same source range
+      // before it, allowing the preceding rows to exchange height.
+      bool containsBand(_WrapBand actual, _WrapBand chosen) =>
+          actual.y == chosen.y &&
+          actual.left <= chosen.left + 0.001 &&
+          actual.left + actual.width >= chosen.left + chosen.width - 0.001;
+
       for (var i = first; i < current.length - 1; i++) {
         final earlier = current[i];
         if (offset >= end ||
@@ -4970,23 +4981,42 @@ class WordLayoutEngine {
             hasInlinePicture(earlier)) {
           return false;
         }
-        final band = earlierWrapBand(earlier);
-        if (band.y != earlier.y) return false;
-        final candidate = breaker.breakNext(
-          start: offset,
-          maxWidth: band.width,
-        );
+        var band = earlierWrapBand(earlier, y: y);
+        if (band.y != y) return false;
+        var candidate = breaker.breakNext(start: offset, maxWidth: band.width);
+        var height = heightOfLine(candidate.line);
+        if (height != earlier.height) {
+          final measured = earlierWrapBand(earlier, y: y, height: height);
+          if (!containsBand(measured, band)) {
+            if (measured.y != y) return false;
+            band = measured;
+            candidate = breaker.breakNext(start: offset, maxWidth: band.width);
+            height = heightOfLine(candidate.line);
+            if (!containsBand(
+              earlierWrapBand(earlier, y: y, height: height),
+              band,
+            )) {
+              return false;
+            }
+          }
+        }
         if (candidate.nextOffset <= offset ||
             candidate.nextOffset > end ||
             candidate.line.glyphs.isEmpty ||
-            candidate.line.width > band.width + 0.001 ||
-            heightOfLine(candidate.line) != earlier.height) {
+            candidate.line.width > band.width + 0.001) {
           return false;
         }
-        proposals.add((line: candidate.line, band: band, start: offset));
+        proposals.add((
+          line: candidate.line,
+          band: band,
+          height: height,
+          start: offset,
+        ));
         offset = candidate.nextOffset;
+        y += height;
+        if (y > anchorY + 0.001) return false;
       }
-      if (offset != end) return false;
+      if (offset != end || (y - anchorY).abs() > 0.001) return false;
 
       for (final (index, proposal) in proposals.indexed) {
         final earlier = current[first + index];
@@ -4994,6 +5024,8 @@ class WordLayoutEngine {
         final band = proposal.band;
         final geometry = horizontalLine(line, band.left, band.width);
         final baseline = lineBaseline(line);
+        earlier._y = band.y;
+        earlier._height = proposal.height;
         earlier.glyphs
           ..clear()
           ..addAll(

@@ -814,6 +814,16 @@ def verify_rebreak_prior_lines(args, work):
     )
 
 
+def verify_variable_earlier_wrap(args, work):
+    # LibreOffice adds a row for the mixed-font ODT fixture. Its DOCX
+    # renderer redistributes the same row heights as CrispOffice.
+    verify_picture_positions(
+        args, work, ["variable"], formats=("docx",),
+        text_words={"One two three", "BOLD", "four five six", "Anchor", "Tail"},
+        group_text_lines=True,
+    )
+
+
 def verify_character_anchor_line_wrap(args, work):
     verify_picture_positions(
         args, work, ["square", "tight", "through"],
@@ -1016,6 +1026,7 @@ def main():
     mode.add_argument("--horizontal-picture-alignment", action="store_true", help="check left, center and right pictures relative to the page and margins")
     mode.add_argument("--vertical-picture-anchors", action="store_true", help="check page- and margin-relative vertical offsets across picture wrap modes")
     mode.add_argument("--vertical-picture-alignment", action="store_true", help="check top, center and bottom pictures relative to the page and margins")
+    mode.add_argument("--variable-earlier-wrap", action="store_true", help="check the redistribution of row heights above a picture")
     mode.add_argument("--rebreak-prior-lines", action="store_true", help="check reflow above a picture while its anchor stays on the same row")
     mode.add_argument("--character-anchor-line-wrap", action="store_true", help="check the wrap of the line that contains a character-relative picture")
     mode.add_argument("--wrapped-line-picture-anchors", action="store_true", help="check wraps around a picture positioned from its anchor line")
@@ -1053,6 +1064,9 @@ def main():
             return
         if args.vertical_picture_alignment:
             verify_vertical_picture_alignment(args, work)
+            return
+        if args.variable_earlier_wrap:
+            verify_variable_earlier_wrap(args, work)
             return
         if args.rebreak_prior_lines:
             verify_rebreak_prior_lines(args, work)

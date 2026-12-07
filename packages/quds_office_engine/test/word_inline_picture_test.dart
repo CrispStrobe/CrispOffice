@@ -2738,6 +2738,145 @@ void main() {
     );
   }
 
+  for (final stable in [true, false]) {
+    final label = stable ? 'redistributes' : 'retains';
+    test(
+      'an upward float $label earlier row heights without moving its anchor',
+      () async {
+        final visual = OfficeVisual(
+          kind: OfficeVisualKind.picture,
+          width: 60,
+          height: 24,
+          imageBytes: PngBytes.rgba(
+            width: 60,
+            height: 24,
+            plot: (x, y, rgba) {
+              rgba[0] = 68;
+              rgba[1] = 175;
+              rgba[2] = 213;
+              rgba[3] = 255;
+            },
+          ),
+          picture: PictureAdjust(
+            wrap: PictureWrap.inFront,
+            verticalReference: PictureVerticalReference.line,
+            wrapDistL: 0,
+            wrapDistR: 6,
+          ),
+        );
+        WmlRun run(String text, {int size = 22}) => WmlRun(
+          text: text,
+          properties: WmlRunProps(
+            asciiFont: 'Liberation Sans',
+            fontSizeHalfPoints: size,
+          ),
+        );
+        final owner = WmlParagraph(
+          properties: WmlParagraphProps(
+            lineSpacingRule: WmlLineSpacingRule.atLeast,
+            lineSpacing: 18,
+            spacingBefore: 0,
+            spacingAfter: 0,
+          ),
+          inlines: [
+            run('One two three '),
+            run('BOLD', size: 52),
+            if (stable)
+              run(' four five six\n')
+            else ...[
+              run(' four '),
+              run('BIG', size: 52),
+              run(' six\n'),
+            ],
+            WmlRun(
+              text: '',
+              inlineVisual: WmlVisual(visual: visual),
+            ),
+            run('Anchor\nTail'),
+          ],
+        );
+        final source = WmlDocument(
+          sections: [
+            WmlSection(
+              pageSize: const WmlPageSize(width: 216, height: 228),
+              margins: const WmlPageMargins(
+                left: 30,
+                right: 30,
+                top: 24,
+                bottom: 38,
+              ),
+              blocks: [owner],
+            ),
+          ],
+        );
+        final font = SfntFont.parse(
+          File(
+            '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+          ).readAsBytesSync(),
+        );
+        final engine = WordLayoutEngine(font: font);
+        final original = engine.layout(source).pages.single.lines;
+        expect(original, hasLength(4));
+        final tall = original.first.height;
+        expect(tall, greaterThan(18));
+        expect(original[1].height, stable ? 18 : closeTo(tall, 0.001));
+        final anchorY = original[2].y;
+        visual
+          ..offsetY = 9 - anchorY
+          ..picture.wrap = PictureWrap.square;
+
+        final imported = WordDeserializer().readBytes(
+          WordSerializer().writeBytes(source),
+        );
+        final odt = OdtDocumentWriter.writeBytes(imported);
+        final opened = await OdtDocumentReader.readBytes(odt);
+        final docx = WordSerializer().writeBytes(opened);
+        for (final document in [
+          imported,
+          opened,
+          WordDeserializer().readBytes(docx),
+        ]) {
+          final page = engine.layout(document).pages.single;
+          expect(page.lines, hasLength(4));
+          final earlier = page.lines.take(2).toList();
+          if (stable) {
+            expect(earlier.first.text, 'One two three');
+            expect(earlier.last.text, 'BOLD four five six');
+            expect(earlier.first.height, 18);
+            expect(earlier.last.height, closeTo(tall, 0.001));
+            expect(earlier.last.y, 42);
+            expect(earlier.first.x, 96);
+          } else {
+            expect(
+              earlier.map((line) => line.text),
+              original.take(2).map((line) => line.text),
+            );
+            expect(
+              earlier.map((line) => line.height),
+              everyElement(closeTo(tall, 0.001)),
+            );
+            expect(earlier.last.y, closeTo(original[1].y, 0.001));
+            expect(earlier.first.x, 30);
+          }
+          expect(page.lines[2].text, 'Anchor');
+          expect(page.lines[2].y, closeTo(anchorY, 0.001));
+          expect(page.frames.single.y, closeTo(9, 0.01));
+        }
+
+        final fixture =
+            Platform.environment['CRISP_WRITER_VARIABLE_WRAP_HEIGHT_FIXTURE'];
+        if (fixture != null && stable) {
+          final stem = '$fixture-variable';
+          File('$stem.odt').writeAsBytesSync(odt);
+          File('$stem.docx').writeAsBytesSync(docx);
+          File(
+            '$stem-crisp.pdf',
+          ).writeAsBytesSync(OfficePdfExport.word(opened, font: font));
+        }
+      },
+    );
+  }
+
   test('an upward float wraps earlier text only in its own column', () {
     final picture = WmlVisual(
       visual: OfficeVisual(
