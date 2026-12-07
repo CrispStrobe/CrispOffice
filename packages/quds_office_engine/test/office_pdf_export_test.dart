@@ -6648,6 +6648,77 @@ void main() {
     }
   });
 
+  test('Source Sans Pro print rows use the inherited compact pitch', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="11"/><name val="Calibri"/></font>
+    <font><sz val="9"/><name val="Source Sans Pro"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf xfId="0" fontId="0"/><xf xfId="0" fontId="1" applyFont="1"/>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Compact print rows', sheetId: 1)
+      ..pageSetup = SmlPageSetup(
+        paperSize: 9,
+        orientation: SmlPageOrientation.landscape,
+        scale: 37,
+      )
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(12);
+    const stored = [12.0, 24.0, 58.5, 12.75];
+    sheet.importRowHeight(
+      1,
+      SmlWorksheet.rowHeightFromExcel(stored[1]),
+      automatic: true,
+    );
+    sheet.setRowHeight(2, SmlWorksheet.rowHeightFromExcel(stored[2]));
+    sheet.importRowHeight(
+      3,
+      SmlWorksheet.rowHeightFromExcel(stored[3]),
+      automatic: true,
+    );
+    for (final (row, _) in stored.indexed) {
+      sheet.row(row).nativeLayout = (
+        styleIndex: 1,
+        customFormat: true,
+        thickTop: false,
+        thickBottom: false,
+      );
+      sheet.cell(SmlCellRef(0, row))
+        ..value = row + 1
+        ..fillRgb = '336699';
+    }
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+      ),
+    );
+    final pdf = PdfFile.open(OfficePrint.workbook(book));
+    final fills = pdf
+        .displayList(0)
+        .ops
+        .whereType<PdfFillPath>()
+        .where((fill) => fill.color == 0xff336699)
+        .toList();
+    expect(fills, hasLength(stored.length));
+    for (final (row, fill) in fills.indexed) {
+      final ys = fill.points
+          .where((point) => point.kind != PdfPathKind.close)
+          .map((point) => point.y);
+      expect(
+        ys.reduce(math.max) - ys.reduce(math.min),
+        closeTo([10, 22, 54, 12][row] * .37, .001),
+      );
+      expect(
+        SmlWorksheet.rowHeightToExcel(book.firstSheet.rowHeightAt(row)),
+        closeTo(stored[row], .001),
+      );
+    }
+  });
+
   test('fitted portrait rows keep their cached whole-point heights', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">

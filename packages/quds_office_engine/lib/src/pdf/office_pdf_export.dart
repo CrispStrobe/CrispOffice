@@ -3533,6 +3533,22 @@ abstract final class OfficePdfExport {
         (portraitArialColumnRows && fixedPrintPercent == 100) ||
         scaledCompactCalibriRows;
 
+    final compactSourceSansGrid =
+        useGridOrigin &&
+        book.package != null &&
+        calibri11Grid &&
+        gridDefault == 12 &&
+        !sheet.importedDefaultRowHeightIsCustom &&
+        !fit;
+    bool usesCompactSourceSans(int style) {
+      final styles = book.styles;
+      return styles?.familyAt(style)?.trim().toLowerCase() ==
+              'source sans pro' &&
+          styles?.sizeAt(style) == 9 &&
+          styles?.boldAt(style) == false &&
+          styles?.italicAt(style) != true;
+    }
+
     ({double height, bool nativeArial})? columnDefaultRowMetrics() {
       final styles = book.styles;
       final columns = sheet.columnProperties;
@@ -3584,6 +3600,9 @@ abstract final class OfficePdfExport {
           !italic) {
         return (height: 13, nativeArial: false);
       }
+      if (compactSourceSansGrid && usesCompactSourceSans(style)) {
+        return (height: 10, nativeArial: false);
+      }
       final stored = _sheetPxToPt(sheet.effectiveDefaultRowHeightPx);
       if (family == 'arial narrow') {
         // Excel's automatic print heights for these font sizes, in points.
@@ -3624,6 +3643,12 @@ abstract final class OfficePdfExport {
         : null;
     final styledDefaultRowHeight = styledRows?.height;
     final nativeArialColumnGrid = styledRows?.nativeArial == true;
+    final firstStyle = int.tryParse(sheet.columnProperties[0]?['style'] ?? '');
+    final compactSourceSansColumns =
+        compactSourceSansGrid &&
+        styledDefaultRowHeight == 10 &&
+        firstStyle != null &&
+        usesCompactSourceSans(firstStyle);
     // These Normal fonts use Excel print heights independently of the
     // cached worksheet grid height.
     const calibriRowHeights = <num, double>{
@@ -4695,6 +4720,19 @@ abstract final class OfficePdfExport {
       // fractional screen pixel, then rounds its 0.7-point print advance
       // to a whole point, with half points rounding down.
       final automaticHeight = sheet.hasImportedAutomaticRowHeight(row);
+      if (compactSourceSansGrid) {
+        final style = inheritedRowStyle(sheet.rows[row]);
+        final sourceSans = style == null
+            ? compactSourceSansColumns
+            : usesCompactSourceSans(style);
+        if (sourceSans && (explicitHeight || pixels == defaultPixels)) {
+          // Excel uses a 10-point implicit Source Sans Pro row. The explicit
+          // row caches use the ordinary screen-to-printer projection.
+          return explicitHeight
+              ? projectScreenRowHeight(_sheetPxToPt(pixels))
+              : 10;
+        }
+      }
       if (customCalibriPrintGrid &&
           !automaticHeight &&
           (explicitHeight || pixels == defaultPixels)) {
