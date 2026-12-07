@@ -6,6 +6,8 @@ import 'package:jbig2/jbig2.dart' as jb;
 import 'package:quds_office_engine/pdf_file.dart';
 import 'package:quds_office_engine/src/opc/zip/crc32.dart';
 import 'package:quds_office_engine/src/pdf/file/decode/pdf_filters.dart';
+import 'package:quds_office_engine/src/pdf/file/interp/pdf_decoded_image_cache.dart';
+import 'package:quds_office_engine/src/pdf/pdf_canvas.dart';
 import 'package:quds_office_engine/src/pdf/pdf_document.dart';
 import 'package:quds_office_engine/src/pdf/pdf_image.dart';
 import 'package:quds_office_engine/src/pdf/pdf_stream.dart';
@@ -143,6 +145,83 @@ Uint8List _pngFixture(
 }
 
 void main() {
+  test(
+    'repeated PDF images share samples across pages with the same opacity',
+    () {
+      final image = PdfEmbeddedImage(
+        name: 'SharedLogo',
+        width: 1,
+        height: 1,
+        bytes: Uint8List.fromList([112, 90, 43]),
+        maskBytes: Uint8List.fromList([200]),
+        reuseAcrossPages: true,
+      );
+      final document = PdfDocument();
+      for (final (placement, opacity) in [
+        (12.0, 1.0),
+        (24.0, 0.5),
+        (36.0, 1.0),
+      ]) {
+        final canvas = PdfCanvas(72, 72)
+          ..setAlpha(opacity)
+          ..drawImage(image.name, placement, 16, 8, 8);
+        document.addPage(
+          PdfPage(
+            width: 72,
+            height: 72,
+            content: canvas.toStream(),
+            images: [image],
+            extGStates: canvas.alphaStates,
+          ),
+        );
+      }
+
+      final file = PdfFile.open(document.save());
+      final marks = [
+        for (var index = 0; index < file.pageCount; index++)
+          file.displayList(index).ops.whereType<PdfDrawImage>().single,
+      ];
+      expect(marks.map((image) => image.x), [12, 24, 36]);
+      expect(marks.map((image) => image.bytes.last), [200, 100, 200]);
+      expect(marks[0].bytes, same(marks[2].bytes));
+      expect(marks[0].bytes, isNot(same(marks[1].bytes)));
+      expect(
+        file.printDisplayList(0).ops.whereType<PdfDrawImage>().single.bytes,
+        same(marks[0].bytes),
+      );
+      expect(() => marks[0].bytes[0] = 0, throwsUnsupportedError);
+    },
+  );
+
+  test('PDF image cache evicts old samples and skips oversize images', () {
+    final cache = PdfDecodedImageCache(maxBytes: 6, maxEntries: 3);
+    PdfCosStream source() => PdfCosStream(PdfCosDict(), Uint8List(0));
+    PdfDecodedImage samples(int size) => (
+      bytes: Uint8List(size),
+      width: size ~/ 3,
+      height: 1,
+      jpeg: false,
+      hasAlpha: false,
+      softMaskJpeg: null,
+    );
+    final first = source();
+    final second = source();
+    final third = source();
+    cache.remember(first, 255, samples(3));
+    cache.remember(second, 255, samples(3));
+    expect(cache.find(first, 255), isNotNull);
+    cache.remember(third, 255, samples(3));
+    expect(cache.find(first, 255), isNotNull);
+    expect(cache.find(second, 255), isNull);
+
+    final large = source();
+    cache.remember(large, 255, samples(9));
+    expect(cache.find(large, 255), isNull);
+    expect(cache.find(third, 255), isNotNull);
+    cache.clear();
+    expect(cache.find(first, 255), isNull);
+  });
+
   test('PDF image compression round trips RGB samples losslessly', () {
     final samples = Uint8List(96 * 64 * 3);
     for (var i = 0; i < samples.length; i++) {

@@ -10,6 +10,7 @@ import '../cos/pdf_store.dart';
 import '../cos/pdf_xref.dart';
 import '../crypto/pdf_security.dart';
 import '../decode/pdf_cms.dart';
+import '../interp/pdf_decoded_image_cache.dart';
 import '../interp/pdf_display_list.dart';
 import '../interp/pdf_interpreter.dart';
 import '../io/pdf_form_preview.dart';
@@ -115,6 +116,7 @@ class PdfFile {
   final List<PdfRedactRect> redactions = <PdfRedactRect>[];
 
   final List<PdfPageRec> _pages;
+  final _decodedImages = PdfDecodedImageCache();
   _NamedPdfDestinations _namedDestinations;
   var _nextAnnotId = 1;
 
@@ -694,6 +696,7 @@ class PdfFile {
         preview,
         layers: layers,
         printing: printing,
+        decodedImages: identical(preview, store) ? _decodedImages : null,
         layerStates: printing ? _printLayerStates() : null,
       ).interpret(page: rec.info, pageDict: rec.dict, hotspots: spots);
     } on Exception catch (error) {
@@ -1122,6 +1125,7 @@ class PdfFile {
     originalBytes = src.originalBytes;
     version = src.version;
     store = src.store;
+    _decodedImages.clear();
     _namedDestinations = src._namedDestinations;
     info = src.info;
     _sourceInfo = src._sourceInfo;
