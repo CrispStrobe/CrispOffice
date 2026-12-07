@@ -12194,6 +12194,55 @@ void main() {
     expect(hasSeparator(render()), isTrue);
   });
 
+  test('XLSX print applies matching differential border edges by priority', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <dxfs count="2">
+    <dxf><border><right style="thin"><color rgb="FFFF0000"/></right></border></dxf>
+    <dxf><border>
+      <right style="thin"><color rgb="FF00FF00"/></right>
+      <bottom style="thin"><color rgb="FF0000FF"/></bottom>
+    </border></dxf>
+  </dxfs>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Conditional borders', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9);
+    sheet.cellA1('A1').value = 1;
+    sheet.cellA1('A2').value = 2;
+    sheet.conditionalFormats.addAll([
+      SmlConditionalRule(
+        range: SmlRange.parse('A1:A2'),
+        kind: SmlConditionalKind.expression,
+        formula: 'A1=1',
+        priority: 1,
+        dxfId: 0,
+      ),
+      SmlConditionalRule(
+        range: SmlRange.parse('A1:A2'),
+        kind: SmlConditionalKind.expression,
+        formula: 'A1=1',
+        priority: 2,
+        dxfId: 1,
+      ),
+    ]);
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+      ),
+    );
+    final resolver = SmlConditionalResolver(
+      sheet: book.firstSheet,
+      workbook: book,
+    );
+    final edges = resolver.resolve(SmlCellRef.parse('A1')).borders;
+    expect(edges?.right?.color, 'FF0000');
+    expect(edges?.bottom?.color, '0000FF');
+    expect(resolver.resolve(SmlCellRef.parse('A2')).borders, isNull);
+    final pdf = PdfFile.open(OfficePrint.workbook(book));
+    final strokes = pdf.displayList(0).ops.whereType<PdfStrokePath>();
+    expect(strokes.map((stroke) => stroke.color), [0xFFFF0000, 0xFF0000FF]);
+  });
+
   test('fixed-scale XLSX print carries overflow onto continuation pages', () {
     final sheet = SmlWorksheet(name: 'Labels', sheetId: 1)
       ..pageSetup = SmlPageSetup(printGridlines: true);

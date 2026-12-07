@@ -6983,7 +6983,12 @@ abstract final class OfficePdfExport {
           }
         }
 
-        void paintNativeBorders(int r0, int r1, double originY) {
+        void paintCellBorders(
+          int r0,
+          int r1,
+          double originY, {
+          bool differential = false,
+        }) {
           final styles = book.styles;
           if (styles == null) return;
           var y = originY;
@@ -6999,7 +7004,11 @@ abstract final class OfficePdfExport {
                   (nativeStyledArialRows
                       ? int.tryParse(sheet.columnProperties[c]?['style'] ?? '')
                       : null);
-              final edges = style == null ? null : styles.bordersAt(style);
+              final edges = differential
+                  ? conditionalFormats.resolve(SmlCellRef(c, r)).borders
+                  : style == null
+                  ? null
+                  : styles.bordersAt(style);
               if (edges == null || colWAt(c) <= 0) continue;
               final x = colX(c);
               final endX = x + colWAt(c);
@@ -9619,10 +9628,21 @@ abstract final class OfficePdfExport {
         if (oversizedNativeBand) sink.canvas.restore();
         if (repeatsTitles) {
           paintTableRules(titleR0, titleR1, gridY + headingH);
-          paintNativeBorders(titleR0, titleR1, gridY + headingH);
+          paintCellBorders(titleR0, titleR1, gridY + headingH);
         }
         paintTableRules(bandStartAbs, bandEndAbs, bodyY);
-        paintNativeBorders(bandStartAbs, bandEndAbs, bodyY);
+        paintCellBorders(bandStartAbs, bandEndAbs, bodyY);
+        if (conditionalFormats.hasBorders) {
+          if (repeatsTitles) {
+            paintCellBorders(
+              titleR0,
+              titleR1,
+              gridY + headingH,
+              differential: true,
+            );
+          }
+          paintCellBorders(bandStartAbs, bandEndAbs, bodyY, differential: true);
+        }
 
         for (final SmlDrawing drawing in sheet.drawings) {
           final native = nativeDrawings[drawing];
