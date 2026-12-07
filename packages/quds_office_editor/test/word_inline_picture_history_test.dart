@@ -482,6 +482,64 @@ void main() {
     expect(x(), 383);
   });
 
+  test('native wrapping changes keep the line and character references', () {
+    final visual = OfficeVisual(
+      kind: OfficeVisualKind.picture,
+      width: 40,
+      height: 24,
+      offsetX: 8,
+      offsetY: 36,
+      picture: PictureAdjust(
+        wrap: PictureWrap.square,
+        horizontalReference: PictureHorizontalReference.character,
+        verticalReference: PictureVerticalReference.line,
+      ),
+    );
+    final picture = WmlVisual(visual: visual);
+    final owner = WmlParagraph(
+      inlines: [
+        WmlRun(text: 'Before '),
+        WmlRun(text: '', inlineVisual: picture),
+        WmlRun(text: 'Anchor\nFollowing'),
+      ],
+    );
+    final controller = WordEditorController(
+      document: WmlDocument(
+        sections: [
+          WmlSection(blocks: [owner]),
+        ],
+      ),
+    );
+    addTearDown(controller.dispose);
+
+    (double, double) position() {
+      final picture = controller.documentLaidOut.pages.single.frames.single;
+      return (picture.x, picture.y);
+    }
+
+    controller.selectVisual(picture);
+    final start = position();
+    controller.setSelectedPictureWrap(PictureWrap.topAndBottom);
+    expect(position(), start);
+    expect(
+      visual.picture.horizontalReference,
+      PictureHorizontalReference.character,
+    );
+    expect(visual.picture.verticalReference, PictureVerticalReference.line);
+    controller.setSelectedPictureWrap(PictureWrap.behind);
+    expect(position(), start);
+    expect(
+      visual.picture.horizontalReference,
+      PictureHorizontalReference.character,
+    );
+    expect(visual.picture.verticalReference, PictureVerticalReference.line);
+    controller.undo();
+    expect(visual.picture.wrap, PictureWrap.topAndBottom);
+    controller.undo();
+    expect(visual.picture.wrap, PictureWrap.square);
+    expect(position(), start);
+  });
+
   test('floating an inline picture preserves its page and undo history', () {
     final visual = OfficeVisual(
       kind: OfficeVisualKind.picture,

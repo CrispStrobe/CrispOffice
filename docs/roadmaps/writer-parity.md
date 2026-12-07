@@ -651,8 +651,18 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   Use `CRISP_WRITER_LINE_PICTURE_FIXTURE` with
   `test/word_inline_picture_test.dart` and
   `test_writer_column_separator_live.py --line-picture-anchors`.
-  Line-relative positions that also wrap text, auxiliary stories, and
-  rewrapping text laid out before an anchor remain open.
+  Body pictures with Square, Tight, Through, or Top and Bottom wrapping can
+  retain a line-relative vertical position in DOCX and ODT. Text following
+  the anchor line wraps around the picture and its authored clearance.
+  The picture follows the anchor through text edits and page or column
+  breaks. Switching between wrapping modes on an imported picture keeps
+  its line reference. Generate `CRISP_WRITER_WRAPPED_LINE_PICTURE_FIXTURE`
+  with `test/word_inline_picture_test.dart` and use
+  `test_writer_column_separator_live.py --wrapped-line-picture-anchors`.
+  LibreOffice matches the picture placement and following text in all five
+  fixtures in both formats.
+  Rewrapping the anchor line and earlier text, and supporting these anchors
+  in auxiliary stories, remain open.
   [DOCX line reference](https://www.datypic.com/sc/ooxml/t-wp_ST_RelFromV.html)
   [ODT line-anchor convention](https://issues.oasis-open.org/browse/OFFICE-4128)
   Body pictures in front of or behind text also preserve signed horizontal
@@ -699,7 +709,8 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   LibreOffice 26.8 omits the ODT character-anchored pictures on continuation
   pages in these fixtures. It renders all DOCX variants and the ODT
   paragraph-anchored control on the expected pages.
-  Native character-relative wrapping still needs layout support.
+  Native character-relative horizontal positions now round-trip with
+  wrapping and use the same flow for text after the anchor line.
   [DOCX character reference](https://www.datypic.com/sc/ooxml/t-wp_ST_RelFromH.html)
   [ODT character reference](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#attribute-style_horizontal-rel)
   Body pictures in DOCX and ODT also retain left, center, and right

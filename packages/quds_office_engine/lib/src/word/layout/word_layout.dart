@@ -4254,15 +4254,15 @@ class WordLayoutEngine {
     }
 
     final anchoredPictures = paragraphPictures;
+    bool wrapsText(OfficeVisual picture) =>
+        _wrapsPicture(picture) ||
+        picture.picture.wrap == PictureWrap.topAndBottom;
     final bool wrapsFrames =
         cellWrapBoxes?.isNotEmpty == true ||
         (allowBreak &&
             flow != null &&
-            (anchoredPictures?.any(
-                      (picture) =>
-                          _wrapsPicture(picture) ||
-                          picture.picture.wrap == PictureWrap.topAndBottom,
-                    ) ==
+            (anchoredPictures?.any(wrapsText) == true ||
+                linePictures?.any((anchor) => wrapsText(anchor.picture)) ==
                     true ||
                 currentFrames.any(_excludesWordText)));
     // Wrapping uses a separate breaker and does not replace the ordinary
