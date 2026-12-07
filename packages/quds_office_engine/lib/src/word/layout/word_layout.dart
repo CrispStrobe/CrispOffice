@@ -7097,14 +7097,14 @@ class WordLayoutEngine {
       return visual.width.clamp(math.min(24, limit), limit);
     }
 
-    (double, double) bounds(double x, double width) =>
-        _pictureHorizontalBounds(visual, section, x, width);
+    (double, double) bounds(double x, double width, int index) =>
+        _pictureHorizontalBounds(visual, section, x, width, index);
     final pageHorizontal =
         absolute &&
         visual.picture.horizontalReference != PictureHorizontalReference.column;
     var (referenceX, referenceWidth) = pageHorizontal
-        ? bounds(0, section.pageSize.width)
-        : bounds(originX ?? section.margins.left, maxW);
+        ? bounds(0, section.pageSize.width, pageIndex)
+        : bounds(originX ?? section.margins.left, maxW, pageIndex);
     var width = fittedWidth(referenceWidth);
     final (referenceY, heightLimit) = _pictureVerticalBounds(
       visual,
@@ -7158,7 +7158,7 @@ class WordLayoutEngine {
         anchorY = flow.y;
         cursorY = anchorY + (topBottom ? visual.offsetY : 0);
         idx = flow.pageIndex;
-        (referenceX, referenceWidth) = bounds(flow.originX, flow.colWidth);
+        (referenceX, referenceWidth) = bounds(flow.originX, flow.colWidth, idx);
         width = fittedWidth(referenceWidth);
         x0 = _pictureX(visual, referenceX, referenceWidth, width, idx);
       } else {
@@ -7175,6 +7175,12 @@ class WordLayoutEngine {
         current.clear();
         currentFrames.clear();
         idx++;
+        (referenceX, referenceWidth) = bounds(
+          originX ?? section.margins.left,
+          maxW,
+          idx,
+        );
+        width = fittedWidth(referenceWidth);
         x0 = _pictureX(visual, referenceX, referenceWidth, width, idx);
         anchorY = section.margins.top;
         cursorY = anchorY + (topBottom ? visual.offsetY : 0);
@@ -7254,6 +7260,7 @@ class WordLayoutEngine {
       section,
       pageHorizontal ? 0 : flow.originX,
       pageHorizontal ? section.pageSize.width : flow.colWidth,
+      flow.pageIndex,
     );
     final useParagraphIndent =
         picture.picture.horizontalAlignmentUsesParagraphIndent &&
@@ -7304,7 +7311,8 @@ class WordLayoutEngine {
     WmlSection section,
     double defaultX,
     double defaultWidth,
-  ) => switch (picture.picture.horizontalReference) {
+    int pageIndex,
+  ) => switch (picture.picture.horizontalReference?.onPage(pageIndex)) {
     PictureHorizontalReference.page => (0, section.pageSize.width),
     PictureHorizontalReference.margin => (
       section.margins.left,
@@ -7315,9 +7323,7 @@ class WordLayoutEngine {
       section.pageSize.width - section.margins.right,
       section.margins.right,
     ),
-    PictureHorizontalReference.character ||
-    PictureHorizontalReference.column ||
-    null => (defaultX, defaultWidth),
+    _ => (defaultX, defaultWidth),
   };
 
   static (double, double) _pictureVerticalBounds(

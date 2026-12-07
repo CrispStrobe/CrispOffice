@@ -1226,6 +1226,7 @@ class WordEditorController extends OfficeController {
     double height,
     double offsetX,
     double offsetY,
+    PictureHorizontalReference? horizontalReference,
     PictureHorizontalAlignment? horizontalAlignment,
     PictureVerticalAlignment? verticalAlignment,
     double rotationDeg,
@@ -7941,6 +7942,7 @@ class WordEditorController extends OfficeController {
       height: visual.height,
       offsetX: visual.offsetX,
       offsetY: visual.offsetY,
+      horizontalReference: visual.picture.horizontalReference,
       horizontalAlignment: visual.picture.horizontalAlignment,
       verticalAlignment: visual.picture.verticalAlignment,
       rotationDeg: visual.picture.rotationDeg,
@@ -7965,11 +7967,14 @@ class WordEditorController extends OfficeController {
     final moveAlignedX = dx != 0 && adjustment.horizontalAlignment != null;
     final moveAlignedY = dy != 0 && adjustment.verticalAlignment != null;
     if (moveAlignedX || moveAlignedY) {
-      final box = documentLaidOut.pages
-          .expand((page) => page.frames)
-          .where((box) => identical(box.visual, visual))
+      final hit = documentLaidOut.pages
+          .expand(
+            (page) => page.frames
+                .where((box) => identical(box.visual, visual))
+                .map((box) => (box, page.index)),
+          )
           .firstOrNull;
-      if (box != null) {
+      if (hit case (final box, final pageIndex)) {
         final marginY =
             moveAlignedY &&
             adjustment.verticalReference == PictureVerticalReference.margin;
@@ -7984,6 +7989,8 @@ class WordEditorController extends OfficeController {
         if (moveAlignedX) {
           x = box.x - (box.pictureHorizontalOffsetOrigin ?? 0);
           adjustment.horizontalAlignment = null;
+          adjustment.horizontalReference = adjustment.horizontalReference
+              ?.onPage(pageIndex);
         }
         if (moveAlignedY) {
           y = adjustment.verticalReference == PictureVerticalReference.line
@@ -8854,6 +8861,7 @@ class WordEditorController extends OfficeController {
         height == snap.height &&
         offsetX == snap.offsetX &&
         offsetY == snap.offsetY &&
+        crop.horizontalReference == snap.horizontalReference &&
         crop.horizontalAlignment == snap.horizontalAlignment &&
         crop.verticalAlignment == snap.verticalAlignment &&
         crop.rotationDeg == snap.rotationDeg &&
@@ -8884,6 +8892,7 @@ class WordEditorController extends OfficeController {
             ..offsetX = offsetX
             ..offsetY = offsetY;
           visual.picture
+            ..horizontalReference = crop.horizontalReference
             ..horizontalAlignment = crop.horizontalAlignment
             ..verticalAlignment = crop.verticalAlignment
             ..rotationDeg = crop.rotationDeg
@@ -8900,6 +8909,7 @@ class WordEditorController extends OfficeController {
             ..offsetX = snap.offsetX
             ..offsetY = snap.offsetY;
           visual.picture
+            ..horizontalReference = snap.horizontalReference
             ..horizontalAlignment = snap.horizontalAlignment
             ..verticalAlignment = snap.verticalAlignment
             ..rotationDeg = snap.rotationDeg

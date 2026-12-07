@@ -42,10 +42,23 @@ enum PictureHorizontalReference {
   character,
   column,
   leftMargin,
-  rightMargin;
+  rightMargin,
+  insideMargin,
+  outsideMargin;
 
   /// Whether this reference is a strip between the text area and page edge.
-  bool get isSideMargin => this == leftMargin || this == rightMargin;
+  bool get isSideMargin =>
+      this == leftMargin || this == rightMargin || isBindingMargin;
+
+  /// Whether this margin changes sides with page parity.
+  bool get isBindingMargin => this == insideMargin || this == outsideMargin;
+
+  /// Resolves a binding margin on a zero-based physical page index.
+  PictureHorizontalReference onPage(int pageIndex) => switch (this) {
+    insideMargin => pageIndex.isEven ? leftMargin : rightMargin,
+    outsideMargin => pageIndex.isEven ? rightMargin : leftMargin,
+    _ => this,
+  };
 }
 
 /// Origin for the vertical position of a floating picture.
