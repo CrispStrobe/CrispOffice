@@ -3127,6 +3127,187 @@ void main() {
         '$fixture-increase-crisp.pdf',
       ).writeAsBytesSync(OfficePdfExport.word(opened, font: font));
     }
+    // A blank row before the drawing is a replay boundary. Earlier text
+    // can still add a row without moving either the blank row or the anchor.
+    source.paragraphs.single.inlines.insert(3, run('\n'));
+    visual.offsetY -= shortHeight;
+    final page = engine.layout(source).pages.single;
+    expect(page.lines.map((line) => line.text), [
+      'One two',
+      'three four',
+      'TALL BOLD',
+      '',
+      'Anchor',
+      'Tail',
+    ]);
+    expect(page.lines[3].y, closeTo(anchorY, 0.001));
+    expect(page.lines[4].y, closeTo(anchorY + shortHeight, 0.001));
+    expect(page.frames.single.y, closeTo(24, 0.01));
+  });
+
+  test('an upward float can wrap text on both sides of a pinned row', () async {
+    final pinned = OfficeVisual(
+      kind: OfficeVisualKind.picture,
+      width: 10,
+      height: 8,
+      offsetX: 112,
+      imageBytes: PngBytes.rgba(
+        width: 10,
+        height: 8,
+        plot: (x, y, rgba) {
+          rgba[0] = 161;
+          rgba[1] = 53;
+          rgba[2] = 71;
+          rgba[3] = 255;
+        },
+      ),
+      picture: PictureAdjust(
+        wrap: PictureWrap.inFront,
+        horizontalReference: PictureHorizontalReference.character,
+        verticalReference: PictureVerticalReference.line,
+      ),
+    );
+    final rising = OfficeVisual(
+      kind: OfficeVisualKind.picture,
+      width: 60,
+      height: 89.5,
+      offsetY: -90,
+      imageBytes: PngBytes.rgba(
+        width: 60,
+        height: 90,
+        plot: (x, y, rgba) {
+          rgba[0] = 68;
+          rgba[1] = 175;
+          rgba[2] = 213;
+          rgba[3] = 255;
+        },
+      ),
+      picture: PictureAdjust(
+        wrap: PictureWrap.inFront,
+        verticalReference: PictureVerticalReference.line,
+        wrapDistL: 0,
+        wrapDistR: 6,
+      ),
+    );
+    final font = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final engine = WordLayoutEngine(font: font);
+    WmlRun run(String text) => WmlRun(
+      text: text,
+      properties: WmlRunProps(
+        asciiFont: 'Liberation Sans',
+        fontSizeHalfPoints: 22,
+      ),
+    );
+    const upper = 'One two three four five six seven';
+    const lower = 'Eight nine ten red green blue plum';
+    final source = WmlDocument(
+      sections: [
+        WmlSection(
+          pageSize: const WmlPageSize(width: 216, height: 228),
+          margins: const WmlPageMargins(
+            left: 30,
+            right: 30,
+            top: 24,
+            bottom: 38,
+          ),
+          blocks: [
+            WmlParagraph(
+              properties: WmlParagraphProps(
+                lineSpacingRule: WmlLineSpacingRule.exact,
+                lineSpacing: 18,
+                spacingBefore: 0,
+                spacingAfter: 0,
+              ),
+              inlines: [
+                run('$upper\n'),
+                WmlRun(
+                  text: '',
+                  inlineVisual: WmlVisual(visual: pinned),
+                ),
+                run('Pinned\n'),
+                run('$lower\n'),
+                WmlRun(
+                  text: '',
+                  inlineVisual: WmlVisual(visual: rising),
+                ),
+                run('Anchor\nTail'),
+              ],
+            ),
+          ],
+        ),
+      ],
+    );
+    final original = engine.layout(source).pages.single;
+    expect(original.lines.map((line) => line.y), [
+      24,
+      42,
+      60,
+      78,
+      96,
+      114,
+      132,
+    ]);
+    expect(original.lines[2].text, 'Pinned');
+    expect(original.lines[5].text, 'Anchor');
+    final originalText = original.lines.map((line) => line.text).toList();
+    rising.picture.wrap = PictureWrap.square;
+
+    final docx = WordSerializer().writeBytes(source);
+    final imported = WordDeserializer().readBytes(docx);
+    final odt = OdtDocumentWriter.writeBytes(imported);
+    final opened = await OdtDocumentReader.readBytes(odt);
+    for (final document in [
+      source,
+      imported,
+      opened,
+      WordDeserializer().readBytes(WordSerializer().writeBytes(opened)),
+    ]) {
+      final page = engine.layout(document).pages.single;
+      final lines = page.lines;
+      expect(lines.map((line) => line.y), [24, 42, 60, 78, 96, 114, 132]);
+      expect(lines.map((line) => line.x), [96, 96, 30, 96, 96, 30, 30]);
+      expect(lines.take(2).map((line) => line.text).join(' '), upper);
+      expect(lines.skip(3).take(2).map((line) => line.text).join(' '), lower);
+      expect(lines.first.text, isNot(originalText.first));
+      expect(lines[3].text, isNot(originalText[3]));
+      expect(lines[2].text, 'Pinned');
+      expect(lines.skip(5).map((line) => line.text), ['Anchor', 'Tail']);
+      expect(page.frames, hasLength(2));
+      final foreground = page.frames.singleWhere(
+        (frame) => frame.visual?.picture.wrap == PictureWrap.inFront,
+      );
+      final floating = page.frames.singleWhere(
+        (frame) => frame.visual?.picture.wrap == PictureWrap.square,
+      );
+      expect(foreground.x, closeTo(142, 0.02));
+      expect(foreground.y, closeTo(60, 0.02));
+      expect(floating.x, closeTo(30, 0.02));
+      expect(floating.y, closeTo(24, 0.02));
+    }
+
+    final fixture = Platform.environment['CRISP_WRITER_PINNED_WRAP_FIXTURE'];
+    if (fixture != null) {
+      File('$fixture-pinned.docx').writeAsBytesSync(docx);
+      File('$fixture-pinned.odt').writeAsBytesSync(odt);
+      File(
+        '$fixture-pinned-crisp.pdf',
+      ).writeAsBytesSync(OfficePdfExport.word(opened, font: font));
+    }
+    // A hard break can prevent one segment from fitting. The later
+    // segment can still wrap around the same picture.
+    source.paragraphs.single.inlines[0] = run(
+      'One two three four five\nSeven\n',
+    );
+    final edited = engine.layout(source).pages.single.lines;
+    expect(edited.map((line) => line.y), [24, 42, 60, 78, 96, 114, 132]);
+    expect(edited.map((line) => line.x), [30, 96, 30, 96, 96, 30, 30]);
+    expect(edited.first.text, 'One two three four five');
+    expect(edited.skip(3).take(2).map((line) => line.text).join(' '), lower);
+    expect(edited[3].text, isNot(originalText[3]));
   });
 
   test('an upward float wraps earlier text only in its own column', () {

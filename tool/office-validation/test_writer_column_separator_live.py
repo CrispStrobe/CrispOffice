@@ -102,7 +102,8 @@ def convert(soffice, work, *sources):
 
 
 def check_column_positions(crisp, native, expected_words, pdftotext, *,
-                           column_split=None, distinguish_columns=False, tolerance=0.5):
+                           column_split=None, distinguish_columns=False,
+                           tolerance=0.5, horizontal_exceptions=()):
     def page_positions(page):
         words = [
             (word.text, float(word.attrib["xMin"]), float(word.attrib["yMin"]))
@@ -142,9 +143,10 @@ def check_column_positions(crisp, native, expected_words, pdftotext, *,
     ):
         assert actual.keys() == expected.keys() == words
         assert all(
-            abs(a - b) <= tolerance
-            for key, actual_point in actual.items()
-            for a, b in zip(actual_point, expected[key])
+            abs(actual_y - expected[key][1]) <= tolerance and
+            (key in horizontal_exceptions or
+             abs(actual_x - expected[key][0]) <= tolerance)
+            for key, (actual_x, actual_y) in actual.items()
         ), (actual, expected)
 
 
@@ -834,6 +836,33 @@ def verify_measured_picture_wrap(args, work):
     )
 
 
+def verify_pinned_earlier_wrap(args, work):
+    words = {"One two three", "four five six seven", "Pinned",
+             "Eight nine ten red", "green blue plum", "Anchor", "Tail"}
+    crisp = Path(f"{args.prefix}-pinned-crisp.pdf")
+    for suffix in ("docx", "odt"):
+        source = Path(f"{args.prefix}-pinned.{suffix}").resolve(strict=True)
+        folder = work / suffix
+        folder.mkdir()
+        convert(args.soffice, folder, source)
+        native = folder / f"{source.stem}.pdf"
+        # LibreOffice shifts the other picture's anchor row horizontally.
+        check_column_positions(
+            crisp, native, [words], args.pdftotext, tolerance=0.2,
+            column_split=0.0, horizontal_exceptions={"Pinned"},
+        )
+        bounds = []
+        for pdf in (crisp, native):
+            regions = picture_ink_regions(pdf, args.pdftoppm)
+            assert regions, pdf
+            bounds.append((
+                min(region[0] for region in regions), regions[0][1],
+                max(region[2] for region in regions), regions[-1][3],
+            ))
+        assert all(abs(a - b) <= 2 for a, b in zip(*bounds)), (source, bounds)
+        print(f"Matched the surrounding rows and upward picture for {source.name}.", flush=True)
+
+
 def verify_earlier_wrap_row_count(args, work):
     verify_picture_positions(
         args, work, ["increase"], formats=("docx",),
@@ -1045,6 +1074,7 @@ def main():
     mode.add_argument("--vertical-picture-anchors", action="store_true", help="check page- and margin-relative vertical offsets across picture wrap modes")
     mode.add_argument("--vertical-picture-alignment", action="store_true", help="check top, center and bottom pictures relative to the page and margins")
     mode.add_argument("--measured-picture-wrap", action="store_true", help="check tall text flowing around a picture below its anchor")
+    mode.add_argument("--pinned-earlier-wrap", action="store_true", help="check reflow before and after another picture's anchor row")
     mode.add_argument("--earlier-wrap-row-count", action="store_true", help="check additional rows above a fixed picture anchor")
     mode.add_argument("--variable-earlier-wrap", action="store_true", help="check the redistribution of row heights above a picture")
     mode.add_argument("--rebreak-prior-lines", action="store_true", help="check reflow above a picture while its anchor stays on the same row")
@@ -1087,6 +1117,9 @@ def main():
             return
         if args.measured_picture_wrap:
             verify_measured_picture_wrap(args, work)
+            return
+        if args.pinned_earlier_wrap:
+            verify_pinned_earlier_wrap(args, work)
             return
         if args.earlier_wrap_row_count:
             verify_earlier_wrap_row_count(args, work)
