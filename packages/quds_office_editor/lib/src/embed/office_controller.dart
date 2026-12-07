@@ -1226,6 +1226,7 @@ class WordEditorController extends OfficeController {
     double height,
     double offsetX,
     double offsetY,
+    PictureHorizontalAlignment? horizontalAlignment,
     double rotationDeg,
     double cropLeft,
     double cropTop,
@@ -7941,6 +7942,7 @@ class WordEditorController extends OfficeController {
       height: visual.height,
       offsetX: visual.offsetX,
       offsetY: visual.offsetY,
+      horizontalAlignment: visual.picture.horizontalAlignment,
       rotationDeg: visual.picture.rotationDeg,
       cropLeft: visual.picture.cropLeft,
       cropTop: visual.picture.cropTop,
@@ -7957,7 +7959,28 @@ class WordEditorController extends OfficeController {
       return;
     }
     if (visual.isPicture && visual.picture.wrap == PictureWrap.inline) return;
-    var x = (visual.offsetX + dx).clamp(-40.0, 720.0);
+    var x = visual.offsetX;
+    if (dx != 0) {
+      if (visual.picture.horizontalAlignment != null) {
+        final box = documentLaidOut.pages
+            .expand((page) => page.frames)
+            .where((box) => identical(box.visual, visual))
+            .firstOrNull;
+        if (box != null) {
+          x = box.x;
+          if (visual.picture.horizontalReference ==
+              PictureHorizontalReference.margin) {
+            final host = _inlinePictureHost(picture!);
+            final section = host == null
+                ? sectionAtCaret
+                : document.sections[document.sectionIndexOf(host.paragraph)];
+            x -= section.margins.left;
+          }
+          visual.picture.horizontalAlignment = null;
+        }
+      }
+      x = (x + dx).clamp(math.min(-40.0, x), math.max(720.0, x));
+    }
     var y = (visual.offsetY + dy).clamp(-40.0, 900.0);
     if ((x < 0 || y < 0) && visual.canAnchorInTableCell) {
       final anchor = _inlinePictureHost(picture!);
@@ -8810,6 +8833,7 @@ class WordEditorController extends OfficeController {
         height == snap.height &&
         offsetX == snap.offsetX &&
         offsetY == snap.offsetY &&
+        crop.horizontalAlignment == snap.horizontalAlignment &&
         crop.rotationDeg == snap.rotationDeg &&
         crop.cropLeft == snap.cropLeft &&
         crop.cropTop == snap.cropTop &&
@@ -8838,6 +8862,7 @@ class WordEditorController extends OfficeController {
             ..offsetX = offsetX
             ..offsetY = offsetY;
           visual.picture
+            ..horizontalAlignment = crop.horizontalAlignment
             ..rotationDeg = crop.rotationDeg
             ..cropLeft = crop.cropLeft
             ..cropTop = crop.cropTop
@@ -8852,6 +8877,7 @@ class WordEditorController extends OfficeController {
             ..offsetX = snap.offsetX
             ..offsetY = snap.offsetY;
           visual.picture
+            ..horizontalAlignment = snap.horizontalAlignment
             ..rotationDeg = snap.rotationDeg
             ..cropLeft = snap.cropLeft
             ..cropTop = snap.cropTop
@@ -9693,13 +9719,18 @@ class WordEditorController extends OfficeController {
               .where((item) => identical(item.visual, visual))
               .firstOrNull
         : null;
-    final offset = box == null ? previousOffset : (box.x, box.y);
+    final aligned = visual.picture.horizontalAlignment != null;
+    final offset = box == null
+        ? previousOffset
+        : (aligned ? previousOffset.$1 : box.x, box.y);
     _coalescingNotifications(() {
       commands.commit(
         _CallbackCommand(
           executeFn: () {
             visual.picture.wrap = wrap;
-            if (toPagePosition) visual.picture.horizontalReference = null;
+            if (toPagePosition && !aligned) {
+              visual.picture.horizontalReference = null;
+            }
             visual.picture.wrapOutline = outline ?? previousOutline;
             visual.offsetX = offset.$1;
             visual.offsetY = offset.$2;

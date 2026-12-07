@@ -38,6 +38,9 @@ enum PictureWrapSide { bothSides, left, right, largest }
 /// A horizontal base outside the anchor's own column.
 enum PictureHorizontalReference { page, margin }
 
+/// Horizontal alignment of a floating picture within its explicit base.
+enum PictureHorizontalAlignment { left, center, right }
+
 typedef PictureWrapPoint = ({int x, int y});
 
 /// A bounded, one-bit sample of a picture before cropping.
@@ -196,6 +199,8 @@ class PictureAdjust {
     this.wrap = PictureWrap.inline,
     this.wrapSide = PictureWrapSide.bothSides,
     this.horizontalReference,
+    this.horizontalAlignment,
+    this.horizontalAlignmentUsesWrapDistance = false,
     this.wrapOutline,
     this.wrapOnlyFirstParagraph = false,
     this._wrapDistT = 0,
@@ -253,6 +258,12 @@ class PictureAdjust {
 
   /// Authored page or margin base. Null uses the wrap mode's default base.
   PictureHorizontalReference? horizontalReference;
+
+  /// When set, the picture is aligned within its reference instead of using offsetX.
+  PictureHorizontalAlignment? horizontalAlignment;
+
+  /// Use the ODT frame margin when aligning to the left or right edge.
+  bool horizontalAlignmentUsesWrapDistance;
   PictureWrapOutline? wrapOutline;
 
   /// Allow only the owning cell paragraph to wrap beside this ODT picture.
@@ -337,6 +348,9 @@ class PictureAdjust {
           wrap: wrap,
           wrapSide: wrapSide,
           horizontalReference: horizontalReference,
+          horizontalAlignment: horizontalAlignment,
+          horizontalAlignmentUsesWrapDistance:
+              horizontalAlignmentUsesWrapDistance,
           wrapOutline: wrapOutline,
           wrapOnlyFirstParagraph: wrapOnlyFirstParagraph,
           wrapDistT: wrapDistT,
@@ -369,6 +383,8 @@ class PictureAdjust {
     wrap = PictureWrap.inline;
     wrapSide = PictureWrapSide.bothSides;
     horizontalReference = null;
+    horizontalAlignment = null;
+    horizontalAlignmentUsesWrapDistance = false;
     wrapOutline = null;
     wrapOnlyFirstParagraph = false;
     wrapDistT = 0;
@@ -2063,6 +2079,7 @@ class OfficeVisual {
   bool canAnchorInTableCellWith(PictureWrap wrap) =>
       isPicture &&
       picture.horizontalReference == null &&
+      picture.horizontalAlignment == null &&
       switch (wrap) {
         PictureWrap.square ||
         PictureWrap.tight ||

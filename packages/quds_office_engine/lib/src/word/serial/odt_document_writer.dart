@@ -2260,7 +2260,9 @@ abstract final class OdtDocumentWriter {
       );
       if (floatingStyle != null) {
         w.writeAttribute('draw:style-name', floatingStyle);
-        w.writeAttribute('svg:x', '${visual.offsetX.toStringAsFixed(2)}pt');
+        if (visual.picture.horizontalAlignment == null) {
+          w.writeAttribute('svg:x', '${visual.offsetX.toStringAsFixed(2)}pt');
+        }
         w.writeAttribute('svg:y', '${visual.offsetY.toStringAsFixed(2)}pt');
       }
       w.writeAttribute('draw:name', layout.pictureName(visual.title));
@@ -4106,8 +4108,9 @@ class _OdtLayout {
       PictureHorizontalReference.margin => 'page-content',
       null => relation,
     };
+    final horizontalPosition = picture.horizontalAlignment?.name ?? 'from-left';
     final properties = StringBuffer(
-      'style:horizontal-pos="from-left" style:horizontal-rel="$horizontalRelation" '
+      'style:horizontal-pos="$horizontalPosition" style:horizontal-rel="$horizontalRelation" '
       'style:vertical-pos="from-top" style:vertical-rel="$relation" '
       'style:wrap="$wrap" draw:fill="none"',
     );
@@ -4131,7 +4134,10 @@ class _OdtLayout {
           ? 'background'
           : 'foreground';
       properties.write(' style:run-through="$layer"');
-    } else {
+    }
+    if (wrap != 'run-through' ||
+        (picture.horizontalAlignment != null &&
+            picture.horizontalAlignmentUsesWrapDistance)) {
       for (final (side, value) in [
         ('top', picture.wrapDistT),
         ('bottom', picture.wrapDistB),

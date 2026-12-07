@@ -7026,7 +7026,7 @@ class WordLayoutEngine {
       currentFrames.add(
         _visualBox(
           visual,
-          referenceX + visual.offsetX,
+          _pictureX(visual, referenceX, referenceWidth, width),
           visual.offsetY,
           width,
           height,
@@ -7049,7 +7049,7 @@ class WordLayoutEngine {
         : anchorY + 8 + visual.offsetY;
     var idx = pageIndex;
     final startColumn = flow?.columnIndex;
-    var x0 = referenceX + visual.offsetX;
+    var x0 = _pictureX(visual, referenceX, referenceWidth, width);
     while (allowBreak &&
         cursorY + height > (flow?.columnLimit ?? _bodyBottom(section, idx)) &&
         (current.isNotEmpty ||
@@ -7062,8 +7062,8 @@ class WordLayoutEngine {
         cursorY = anchorY + (topBottom ? visual.offsetY : 0);
         idx = flow.pageIndex;
         final (nextX, nextWidth) = bounds(flow.originX, flow.colWidth);
-        x0 = nextX + visual.offsetX;
         width = fittedWidth(nextWidth);
+        x0 = _pictureX(visual, nextX, nextWidth, width);
       } else {
         pages.add(
           _makePage(
@@ -7114,11 +7114,12 @@ class WordLayoutEngine {
     final maxHeight = absolute
         ? flow.section.pageSize.height
         : flow.section.contentHeight;
+    final double width = picture.width.clamp(math.min(24, maxWidth), maxWidth);
     return _visualBox(
       picture,
-      referenceX + picture.offsetX,
+      _pictureX(picture, referenceX, maxWidth, width),
       (absolute ? 0 : y) + picture.offsetY,
-      picture.width.clamp(math.min(24, maxWidth), maxWidth),
+      width,
       picture.height.clamp(math.min(24, maxHeight), maxHeight),
       paragraphAnchor: true,
     );
@@ -7137,6 +7138,28 @@ class WordLayoutEngine {
     ),
     null => (defaultX, defaultWidth),
   };
+
+  static double _pictureX(
+    OfficeVisual picture,
+    double referenceX,
+    double referenceWidth,
+    double width,
+  ) =>
+      referenceX +
+      switch (picture.picture.horizontalAlignment) {
+        PictureHorizontalAlignment.left =>
+          picture.picture.horizontalAlignmentUsesWrapDistance
+              ? picture.picture.wrapDistL
+              : 0,
+        PictureHorizontalAlignment.center => (referenceWidth - width) / 2,
+        PictureHorizontalAlignment.right =>
+          referenceWidth -
+              width -
+              (picture.picture.horizontalAlignmentUsesWrapDistance
+                  ? picture.picture.wrapDistR
+                  : 0),
+        null => picture.offsetX,
+      };
 
   LaidOutBox _visualBox(
     OfficeVisual visual,
