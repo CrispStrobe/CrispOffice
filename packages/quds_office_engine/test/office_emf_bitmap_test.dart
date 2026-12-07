@@ -64,13 +64,30 @@ void main() {
     },
   );
   test(
-    'worksheet PDF prints the static EMF preview of an embedded control',
+    'edited workbook preserves ActiveX data and prints its static EMF preview',
     () {
       final sheet = SmlWorksheet(name: 'Control preview', sheetId: 1)
         ..pageSetup = SmlPageSetup()
         ..printArea = SmlRange.parse('A1:B2');
       final package = SheetSerializer().write(SmlWorkbook(sheets: [sheet]));
       const sheetUri = '/xl/worksheets/sheet1.xml';
+      const controlUri = '/xl/activeX/activeX1.xml';
+      const binaryUri = '/xl/activeX/activeX1.bin';
+      const binaryType = 'application/vnd.ms-office.activeX';
+      const controlType = 'application/vnd.ms-office.activeX+xml';
+      const binaryRel =
+          'http://schemas.microsoft.com/office/2006/relationships/activeXControlBinary';
+      final binary = Uint8List.fromList([0x21, 0x43, 0x65, 0x87]);
+      package.createPart(binaryUri, binaryType).writeBytes(binary);
+      final controlPart = package.createPart(controlUri, controlType);
+      final persistence = controlPart.relationships.add(
+        type: binaryRel,
+        target: 'activeX1.bin',
+      );
+      controlPart.writeText('''
+<ax:ocx xmlns:ax="http://schemas.microsoft.com/office/2006/activeX"
+  xmlns:r="${OfficeNamespaces.r}" ax:persistence="persistStreamInit"
+  r:id="${persistence.id}"/>''');
       package
           .createPart('/xl/media/preview.emf', 'image/x-emf')
           .writeBytes(_emf());
@@ -92,19 +109,41 @@ void main() {
         type: RelationshipTypes.image,
         target: '../media/preview.emf',
       );
+      final control = links.add(
+        type: '${OfficeNamespaces.r}/control',
+        target: '../activeX/activeX1.xml',
+      );
       final worksheet = package.getPart(sheetUri)!;
       worksheet.writeText(
         worksheet.readText().replaceFirst('</worksheet>', '''
 <legacyDrawing xmlns:r="${OfficeNamespaces.r}" r:id="${drawing.id}"/>
 <controls xmlns:r="${OfficeNamespaces.r}" xmlns:xdr="${OfficeNamespaces.xdr}">
-  <control shapeId="1025"><controlPr r:id="${preview.id}"><anchor>
+  <control shapeId="1025" r:id="${control.id}"><controlPr r:id="${preview.id}"><anchor>
     <from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>0</xdr:rowOff></from>
     <to><xdr:col>0</xdr:col><xdr:colOff>104140</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>78740</xdr:rowOff></to>
   </anchor></controlPr></control>
 </controls>
 </worksheet>'''),
       );
-      final book = SheetDeserializer().readBytes(package.save());
+      final imported = SheetDeserializer().readBytes(package.save());
+      imported.firstSheet.cellA1('B2').value = 'Edited';
+      final book = SheetDeserializer().readBytes(
+        SheetSerializer().writeBytes(imported),
+      );
+      expect(book.firstSheet.cellA1('B2').value, 'Edited');
+      final saved = book.package!;
+      expect(saved.getPart(binaryUri)!.contentType, binaryType);
+      expect(saved.getPart(binaryUri)!.readBytes(), binary);
+      expect(saved.getPart(controlUri)!.contentType, controlType);
+      expect(saved.getPart(controlUri)!.readBytes(), controlPart.readBytes());
+      final savedSheet = saved.getPart(sheetUri)!;
+      final savedLinks = saved.relationshipsFor(sheetUri);
+      expect(savedSheet.readText(), contains('r:id="${control.id}"'));
+      expect(savedLinks.resolve(savedLinks.byId(control.id)!), controlUri);
+      final savedControl = saved.relationshipsFor(controlUri);
+      final savedPersistence = savedControl.byId(persistence.id)!;
+      expect(savedPersistence.type, binaryRel);
+      expect(savedControl.resolve(savedPersistence), binaryUri);
       final page = PdfFile.open(OfficePrint.workbook(book)).displayList(0);
       final image = page.ops.whereType<PdfDrawImage>().single;
       expect(image.placeholder, isFalse);
