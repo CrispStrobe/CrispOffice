@@ -14,6 +14,7 @@ import '../fonts/sfnt_parser.dart';
 import '../opc/opc_archive.dart';
 import '../opc/relationships.dart';
 import '../opc/repair/office_repair.dart';
+import '../opc/zip/crc32.dart';
 import '../sheet/formula/formula_eval.dart';
 import '../sheet/model/sml_analysis.dart' show SmlConditionalKind;
 import '../sheet/model/sml_conditional_format.dart';
@@ -1029,6 +1030,7 @@ abstract final class OfficePdfExport {
       sink.images,
       drawText: sink.drawText,
       nextImageName: sink.nextImageName,
+      resolvePicture: sink.resolvePicture,
     );
     if (rotate || flip) sink.canvas.restore();
   }
@@ -10291,6 +10293,7 @@ abstract final class OfficePdfExport {
               drawChartText: sink.drawChartText,
               drawWorksheetPiePercentage: sink.drawWorksheetPiePercentage,
               nextImageName: sink.nextImageName,
+              resolvePicture: sink.resolvePicture,
               interpolatePictureAlpha: authoredRows,
               alternateSvg: switch (drawing.importedSvgPicture) {
                 final source?
@@ -10337,6 +10340,7 @@ abstract final class OfficePdfExport {
             drawChartText: sink.drawChartText,
             drawWorksheetPiePercentage: sink.drawWorksheetPiePercentage,
             nextImageName: sink.nextImageName,
+            resolvePicture: sink.resolvePicture,
             axisLocale: book.formulaLocale,
           );
           sink.canvas.restore();
@@ -10411,6 +10415,7 @@ abstract final class OfficePdfExport {
                 sink.images,
                 drawText: sink.drawText,
                 nextImageName: sink.nextImageName,
+                resolvePicture: sink.resolvePicture,
               );
             } else if (frame.shape.textbox case final textbox?) {
               _paintSheetTextbox(
@@ -11444,6 +11449,7 @@ abstract final class OfficePdfExport {
         sink.images,
         drawText: sink.drawText,
         nextImageName: sink.nextImageName,
+        resolvePicture: sink.resolvePicture,
       );
     } else {
       // A connector is a single stroke. Its legacy fill color is a fallback
@@ -12955,6 +12961,49 @@ typedef _ColorGlyphImage = ({
 
 typedef _FlagGlyph = ({String text, _ColorGlyphImage image});
 
+final class _PictureAssetKey {
+  const _PictureAssetKey(
+    this.bytes,
+    this.checksum,
+    this.brightness,
+    this.contrast,
+    this.interpolateAlpha,
+  );
+
+  final Uint8List bytes;
+  final int checksum;
+  final double brightness;
+  final double contrast;
+  final bool interpolateAlpha;
+
+  @override
+  int get hashCode => Object.hash(
+    bytes.length,
+    checksum,
+    brightness,
+    contrast,
+    interpolateAlpha,
+  );
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    if (other is! _PictureAssetKey ||
+        bytes.length != other.bytes.length ||
+        checksum != other.checksum ||
+        brightness != other.brightness ||
+        contrast != other.contrast ||
+        interpolateAlpha != other.interpolateAlpha) {
+      return false;
+    }
+    if (identical(bytes, other.bytes)) return true;
+    for (var i = 0; i < bytes.length; i++) {
+      if (bytes[i] != other.bytes[i]) return false;
+    }
+    return true;
+  }
+}
+
 class _PdfImageBank {
   _PdfImageBank() : worksheet = false, resolveColorGlyph = null;
   _PdfImageBank.worksheet()
@@ -12965,10 +13014,40 @@ class _PdfImageBank {
 
   final SbixGlyph? Function(int, int?)? resolveColorGlyph;
   final _glyphImages = <(int, int?), _ColorGlyphImage?>{};
+  final _pictureChecksums = Map<Uint8List, int>.identity();
+  final _pictures = <_PictureAssetKey, PdfEmbeddedImage?>{};
   var _glyphPixels = 0;
   var _n = 0;
 
   String next() => 'Im${++_n}';
+
+  PdfEmbeddedImage? picture(
+    Uint8List bytes,
+    PictureAdjust picture,
+    bool interpolateAlpha,
+  ) {
+    final checksum = _pictureChecksums.putIfAbsent(
+      bytes,
+      () => Crc32.compute(bytes),
+    );
+    final key = _PictureAssetKey(
+      bytes,
+      checksum,
+      picture.brightness,
+      picture.contrast,
+      interpolateAlpha,
+    );
+    return _pictures.putIfAbsent(
+      key,
+      () => OfficePdfVisuals.embedPicture(
+        bytes,
+        picture,
+        nextName: next,
+        interpolateAlpha: interpolateAlpha,
+        reuseAcrossPages: true,
+      ),
+    );
+  }
 
   bool canPaintColorGlyph(int codePoint, int? presentation) =>
       resolveColorGlyph != null &&
@@ -13032,6 +13111,17 @@ class _PageSink {
 
   /// images API.
   final List<PdfEmbeddedImage> images = <PdfEmbeddedImage>[];
+  final _pictureResources = Set<PdfEmbeddedImage>.identity();
+
+  PdfEmbeddedImage? resolvePicture(
+    Uint8List bytes,
+    PictureAdjust picture,
+    bool interpolateAlpha,
+  ) {
+    final image = _images.picture(bytes, picture, interpolateAlpha);
+    if (image != null && _pictureResources.add(image)) images.add(image);
+    return image;
+  }
 
   /// links API.
   final List<PdfLinkAnnot> links = <PdfLinkAnnot>[];

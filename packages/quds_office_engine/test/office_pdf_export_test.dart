@@ -4346,7 +4346,71 @@ void main() {
     if (prefix != null) File('$prefix-jpeg.pdf').writeAsBytesSync(adjusted);
   });
 
-  test('keeps a distinct image XObject for each picture', () {
+  test('Word PDF shares picture and alpha resources across placements', () {
+    final png = PngBytes.rgba(
+      width: 8,
+      height: 6,
+      plot: (x, y, rgba) {
+        rgba[0] = 100;
+        rgba[1] = 160;
+        rgba[2] = 230;
+        rgba[3] = 192;
+      },
+    );
+    WmlVisual image(double width, PictureAdjust picture) => WmlVisual(
+      visual: OfficeVisual(
+        kind: OfficeVisualKind.picture,
+        width: width,
+        height: 40,
+        imageBytes: Uint8List.fromList(png),
+        picture: picture,
+      ),
+    );
+    final doc = WmlDocument(
+      sections: [
+        WmlSection(
+          blocks: [
+            image(80, PictureAdjust()),
+            image(120, PictureAdjust(cropLeft: 0.25)),
+            WmlParagraph(
+              properties: WmlParagraphProps(pageBreakBefore: true),
+              inlines: [WmlRun(text: 'Next')],
+            ),
+            image(80, PictureAdjust(transparency: 0.5)),
+            image(80, PictureAdjust(brightness: 0.2)),
+          ],
+        ),
+      ],
+    );
+    final pdf = OfficePrint.word(doc, font: font);
+    final file = PdfFile.open(pdf);
+    expect(file.pageCount, 2);
+    PdfCosDict imagesOn(int page) {
+      final resources = file.store.asDict(file.pageDict(page)['Resources'])!;
+      return file.store.asDict(resources['XObject'])!;
+    }
+
+    final shared = imagesOn(0).values.values.single;
+    expect(imagesOn(1).values.values, hasLength(2));
+    expect(imagesOn(1).values.values, contains(shared));
+    expect('/Subtype /Image'.allMatches(_ascii(pdf)), hasLength(4));
+
+    for (var page = 0; page < 2; page++) {
+      final display = file.displayList(page);
+      expect(display.error, isNull);
+      final pictures = display.ops.whereType<PdfDrawImage>().toList();
+      expect(pictures, hasLength(2));
+      expect(pictures.every((picture) => picture.hasAlpha), isTrue);
+      if (page == 0) {
+        expect(pictures[0].width, closeTo(80, 0.01));
+        expect(pictures[1].width, closeTo(160, 0.01)); // Cropped source extent.
+      } else {
+        expect(pictures[1].bytes.take(3), [151, 211, 255]);
+      }
+    }
+  });
+
+  test('keeps a distinct image XObject for distinct pictures', () {
     final Uint8List red = PngBytes.rgb(
       width: 24,
       height: 16,
