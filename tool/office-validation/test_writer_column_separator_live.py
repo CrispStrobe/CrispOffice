@@ -102,7 +102,8 @@ def convert(soffice, work, *sources):
 
 
 def check_column_positions(crisp, native, expected_words, pdftotext, *,
-                           column_split=None, distinguish_columns=False, tolerance=0.5):
+                           column_split=None, distinguish_columns=False,
+                           tolerance=0.5, inline_prefix_widths=None):
     def page_positions(page):
         words = [
             (word.text, float(word.attrib["xMin"]), float(word.attrib["yMin"]))
@@ -125,7 +126,13 @@ def check_column_positions(crisp, native, expected_words, pdftotext, *,
         positions = {}
         for (_, y), words in columns.items():
             text = " ".join(token for _, value in sorted(words) for token in value.split())
-            positions[text] = (min(x for x, _ in words), y)
+            x = min(x for x, _ in words)
+            # PDF text extraction may report an inline image marker and its
+            # following text in a single bounding box.
+            if inline_prefix_widths and text.startswith("\ufffc"):
+                text = text[1:].lstrip()
+                x += inline_prefix_widths[text]
+            positions[text] = (x, y)
         return positions
 
     def positions(pdf):
@@ -854,6 +861,7 @@ def verify_pinned_earlier_wrap(args, work):
             check_column_positions(
                 crisp, native, [words], args.pdftotext, tolerance=0.2,
                 column_split=0.0,
+                inline_prefix_widths={"Pinned": 10} if source.stem.endswith("-inline") else None,
             )
             for options in ({}, {"colors": ((161, 53, 71),)}):
                 bounds = []
