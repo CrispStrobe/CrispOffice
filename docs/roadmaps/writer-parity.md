@@ -717,6 +717,17 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   even when the picture would sit outside the row's narrower text band.
   The wide-margin ODT fixture matches LibreOffice. In the DOCX fixture,
   LibreOffice keeps the picture's former horizontal position.
+  Top and Bottom wrapping uses the rotated picture bounds when checking
+  whether a picture reaches the text area. A picture may cross into the
+  text area after rotation or clear it after turning. Generate
+  `CRISP_WRITER_ROTATED_TOP_BOTTOM_FIXTURE` from
+  `test/word_inline_picture_test.dart` for the DOCX edge cases. In the
+  headless LibreOffice comparison, one rotated picture is omitted and
+  the other shifts vertically. Use
+  `test_writer_column_separator_live.py --rotated-top-bottom-wrap` to
+  compare CrispOffice's rotated picture and text with LibreOffice's
+  rendering of a flat rectangle at the same bounds. Editable ODT picture
+  rotation remains open.
   Generate `CRISP_WRITER_REBREAK_PRIOR_FIXTURE` and use
   `test_writer_column_separator_live.py --rebreak-prior-lines`.
   Generate `CRISP_WRITER_VARIABLE_WRAP_HEIGHT_FIXTURE` and use

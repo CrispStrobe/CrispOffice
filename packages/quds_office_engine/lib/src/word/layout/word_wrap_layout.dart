@@ -197,7 +197,10 @@ _WrapBand _frameWrapBand(
 
       if (box.frame?.wrap == WmlFrameWrap.topBottom ||
           _floatingPictureTopBottom(box)) {
-        if (box.x + box.width > referenceLeft && box.x < referenceRight) {
+        final boxLeft = box.x + (geometry?.left ?? 0);
+        final boxRight = box.x + (geometry?.right ?? box.width);
+        if (boxRight > referenceLeft + 0.001 &&
+            boxLeft < referenceRight - 0.001) {
           intervals = const [];
           nextBottom = math.min(nextBottom, boxBottom);
         }
