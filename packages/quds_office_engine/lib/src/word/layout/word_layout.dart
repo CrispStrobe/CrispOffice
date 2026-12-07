@@ -4088,9 +4088,28 @@ class WordLayoutEngine {
       }
     }
     final displayLabels = labels;
+    Map<OfficeVisual, ({double width, double height})>? rotatedInlineSizes;
+    ({double width, double height}) inlineFootprint(OfficeVisual picture) {
+      final angle = picture.picture.rotationDeg;
+      if (!picture.isPicture || !angle.isFinite || angle.abs() <= 0.05) {
+        return (width: picture.width, height: picture.height);
+      }
+      return (rotatedInlineSizes ??= {}).putIfAbsent(picture, () {
+        final radians = angle * math.pi / 180;
+        final cosine = math.cos(radians).abs();
+        final sine = math.sin(radians).abs();
+        return (
+          width: cosine * picture.width + sine * picture.height,
+          height: sine * picture.width + cosine * picture.height,
+        );
+      });
+    }
+
     double widthAt(int cp, int offset) {
       final OfficeVisual? picture = inlinePictures?[offset];
-      if (picture != null) return math.min(picture.width, maxWidth);
+      if (picture != null) {
+        return math.min(inlineFootprint(picture).width, maxWidth);
+      }
       final props = propsAt(offset);
       return _advanceOf(
         cp,
@@ -4520,17 +4539,16 @@ class WordLayoutEngine {
       };
     }
 
-    double inlinePictureHeight(OfficeVisual picture, double width) =>
-        picture.width > width
-        ? picture.height * width / picture.width
-        : picture.height;
-
     double pictureHeightOn(BrokenLine line) {
       var tallest = 0.0;
       for (final ShapedGlyph g in line.glyphs) {
         final OfficeVisual? picture = inlinePictures?[g.logicalIndex];
         if (picture != null) {
-          tallest = math.max(tallest, inlinePictureHeight(picture, maxWidth));
+          final footprint = inlineFootprint(picture);
+          final scale = footprint.width > maxWidth
+              ? maxWidth / footprint.width
+              : 1.0;
+          tallest = math.max(tallest, footprint.height * scale);
         }
       }
       return tallest;
@@ -5714,10 +5732,18 @@ class WordLayoutEngine {
               currentFrames.length,
             );
           }
-          final double width = math.min(picture.width, lineWidth);
-          final double height = inlinePictureHeight(picture, lineWidth);
+          final footprint = inlineFootprint(picture);
+          final scale = footprint.width > lineWidth
+              ? lineWidth / footprint.width
+              : 1.0;
           currentFrames.add(
-            _visualBox(picture, placed.x, baseline - height, width, height),
+            _visualBox(
+              picture,
+              placed.x + (footprint.width - picture.width) * scale / 2,
+              baseline - (footprint.height + picture.height) * scale / 2,
+              picture.width * scale,
+              picture.height * scale,
+            ),
           );
         }
       }

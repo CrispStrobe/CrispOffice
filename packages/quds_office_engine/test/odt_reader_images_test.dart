@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:image/image.dart' as raster;
@@ -92,6 +93,111 @@ List<WmlRun> _pictures(WmlDocument document) => [
 ];
 
 void main() {
+  for (final (label, angle) in [('quarter', 90.0), ('signed', -35.0)]) {
+    test('an ODT inline picture round trips with $label rotation', () async {
+      final visual = OfficeVisual(
+        kind: OfficeVisualKind.picture,
+        width: 8,
+        height: 24,
+        imageBytes: PngBytes.rgba(
+          width: 8,
+          height: 24,
+          plot: (x, y, rgba) {
+            rgba[0] = 68;
+            rgba[1] = 175;
+            rgba[2] = 213;
+            rgba[3] = 255;
+          },
+        ),
+        picture: PictureAdjust(rotationDeg: angle, altTitle: 'Inline picture'),
+      );
+      final author = WmlDocument(
+        sections: [
+          WmlSection(
+            pageSize: const WmlPageSize(width: 216, height: 228),
+            margins: const WmlPageMargins(
+              left: 30,
+              right: 30,
+              top: 24,
+              bottom: 38,
+            ),
+            blocks: [
+              WmlParagraph(
+                inlines: [
+                  WmlRun(text: 'Before '),
+                  WmlRun(
+                    text: '\uFFFC',
+                    inlineVisual: WmlVisual(visual: visual),
+                  ),
+                  WmlRun(text: ' After'),
+                ],
+              ),
+            ],
+          ),
+        ],
+      );
+      final bytes = OdtDocumentWriter.writeBytes(author);
+      final opened = await OdtDocumentReader.readBytes(bytes);
+      final font = SfntFont.parse(
+        File(
+          '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+        ).readAsBytesSync(),
+      );
+      for (final document in [
+        opened,
+        await OdtDocumentReader.readBytes(OdtDocumentWriter.writeBytes(opened)),
+        WordDeserializer().readBytes(WordSerializer().writeBytes(opened)),
+      ]) {
+        final saved = _pictures(document).single.inlineVisual!.visual;
+        expect(saved.picture.wrap, PictureWrap.inline);
+        expect(saved.picture.rotationDeg, closeTo(angle, 0.0001));
+        expect(saved.picture.altTitle, 'Inline picture');
+        expect((saved.width, saved.height), (8, 24));
+        expect((saved.offsetX, saved.offsetY), (0, 0));
+        final page = WordLayoutEngine(font: font).layout(document).pages.single;
+        final row = page.lines.single;
+        final glyph = row.glyphs.singleWhere(
+          (g) => g.glyph.codePoint == 0xFFFC,
+        );
+        final picture = page.frames.single;
+        final radians = angle * math.pi / 180;
+        final cosine = math.cos(radians).abs();
+        final sine = math.sin(radians).abs();
+        final width = 8 * cosine + 24 * sine;
+        final height = 8 * sine + 24 * cosine;
+        expect(row.text, 'Before \uFFFC After');
+        expect(glyph.advance, closeTo(width, 0.001));
+        expect(
+          picture.x + (picture.width - width) / 2,
+          closeTo(glyph.x, 0.001),
+        );
+        expect(
+          picture.y + (picture.height + height) / 2,
+          closeTo(glyph.y, 0.001),
+        );
+      }
+      final resaved =
+          Platform.environment['CRISP_WRITER_INLINE_ROTATION_RESAVED'];
+      if (resaved != null) {
+        final bytes = File('$resaved-$label.odt').readAsBytesSync();
+        final document = await OdtDocumentReader.readBytes(bytes);
+        final picture = _pictures(document).single.inlineVisual!.visual;
+        expect(picture.picture.rotationDeg % 360, closeTo(angle % 360, 0.001));
+        expect(picture.picture.wrap, PictureWrap.inline);
+        expect(picture.width, closeTo(8, 0.04));
+        expect(picture.height, closeTo(24, 0.04));
+      }
+      final fixture =
+          Platform.environment['CRISP_WRITER_INLINE_ROTATION_FIXTURE'];
+      if (fixture != null) {
+        File('$fixture-$label.odt').writeAsBytesSync(bytes);
+        File(
+          '$fixture-$label-crisp.pdf',
+        ).writeAsBytesSync(OfficePdfExport.word(opened, font: font));
+      }
+    });
+  }
+
   for (final (label, angle, wrap) in [
     ('clockwise', 30.0, PictureWrap.inFront),
     ('counterclockwise', -30.0, PictureWrap.square),
