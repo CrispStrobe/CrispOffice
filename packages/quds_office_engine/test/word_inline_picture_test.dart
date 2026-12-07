@@ -3451,24 +3451,13 @@ void main() {
       50,
     );
 
+    // The small picture fits in the larger picture's right clearance.
     following
-      ..offsetX = -20
+      ..offsetX = -5
       ..offsetY = 30
+      ..width = 4
       ..picture.rotationDeg = 0
       ..picture.wrapSide = PictureWrapSide.bothSides;
-    // Make the overlapping picture visible in the PDF without changing
-    // the full rectangular exclusion of this Square-wrapped picture.
-    rising.imageBytes = PngBytes.rgba(
-      width: 60,
-      height: 90,
-      plot: (x, y, rgba) {
-        rgba[0] = 68;
-        rgba[1] = 175;
-        rgba[2] = 213;
-        rgba[3] = 255;
-        if (x >= 44 && y >= 62 && y <= 77) rgba[3] = 0;
-      },
-    );
     final safeDocx = WordSerializer().writeBytes(source);
     final safeImported = WordDeserializer().readBytes(safeDocx);
     final safeOdt = OdtDocumentWriter.writeBytes(safeImported);
@@ -3493,7 +3482,7 @@ void main() {
         (30, 114),
         (30, 132),
       ]);
-      expect(shifted.x, closeTo(76, 0.02));
+      expect(shifted.x, closeTo(91, 0.02));
       expect(shifted.y, closeTo(90, 0.02));
       expect(shifted.pictureHorizontalOffsetOrigin, 96);
     }
