@@ -1755,6 +1755,13 @@ abstract final class OfficePdfExport {
 
     final aptosNarrow12Grid =
         normalFontFamily == 'aptos narrow' && normalFont?.sizePoints == 12;
+    final projectsAptosNarrowCache =
+        authoredRows &&
+        aptosNarrow12Grid &&
+        gridDefault == 18 &&
+        !fit &&
+        fixedPrintPercent == 100 &&
+        !sheet.importedDefaultRowHeightIsCustom;
     final native15PointCalibriGrid =
         useGridOrigin && calibri11Grid && gridDefault == 15;
     // Excel may store its default sheet grid as either 14.95 or 15 points.
@@ -4954,6 +4961,16 @@ abstract final class OfficePdfExport {
           return 28;
         }
       }
+      if (projectsAptosNarrowCache) {
+        // The printer projects cached screen heights onto the row grid.
+        // Uncached default rows use the grid's 17-point advance.
+        if (!explicitHeight && pixels == defaultPixels) return 17;
+        if (automaticHeight &&
+            points >= 19 &&
+            sheet.rows[row]?.nativeBaselineDescentPx != null) {
+          return projectScreenRowHeight(points);
+        }
+      }
       if (authoredRows && pixels > 0 && automaticHeight) {
         final printCache = fractionalFiraScreenGrid
             ? projectFractionalFiraRow(row, points)
@@ -6504,6 +6521,50 @@ abstract final class OfficePdfExport {
           sink.canvas.stroke();
         }
 
+        void paintGray125(
+          double x,
+          double y,
+          double width,
+          double height,
+          ({String foreground, String background}) pattern,
+        ) {
+          final start = math.max(x, printedLeft);
+          final end = math.min(x + width, printedLeft + printedWidth);
+          final top = math.max(0.0, y);
+          final bottom = math.min(pageH, y + height);
+          if (end <= start || bottom <= top) return;
+          final canvas = sink.canvas;
+          canvas.fillRect(
+            start,
+            top,
+            end - start,
+            bottom - top,
+            pattern.background,
+          );
+          canvas.save();
+          canvas.clipRect(start, top, end - start, bottom - top);
+          canvas.setFillColor(pattern.foreground);
+          // The printer tiles one-point dots on alternating rows. Anchor
+          // their phase to the page so neighboring cells share one pattern.
+          for (
+            var row = (pageH - bottom).floor() | 1;
+            row < pageH - top;
+            row += 2
+          ) {
+            final offset = (row + 1) % 4;
+            final dotY = pageH - row - 1;
+            for (
+              var col = ((start - offset) / 4).floor() * 4 + offset;
+              col < end;
+              col += 4
+            ) {
+              canvas.rect(col.toDouble(), dotY, 1, 1);
+            }
+          }
+          canvas.fill();
+          canvas.restore();
+        }
+
         void paintCellFrame(
           double x,
           double y,
@@ -6511,10 +6572,13 @@ abstract final class OfficePdfExport {
           double spanH,
           SmlCell? stored,
           String fill, {
+          ({String foreground, String background})? gray125,
           required bool hideGridLeft,
           required bool hideGridRight,
         }) {
-          if (fill.isNotEmpty) {
+          if (gray125 != null) {
+            paintGray125(x, y, spanW, spanH, gray125);
+          } else if (fill.isNotEmpty) {
             sink.canvas.fillRect(x, y, spanW, spanH, fill);
           }
           if (stored != null && stored.borderRgb.isNotEmpty) {
@@ -6939,6 +7003,12 @@ abstract final class OfficePdfExport {
                   stored,
                   conditional.fillRgb ??
                       baseCellFill(anchor, anchorRow, stored),
+                  gray125:
+                      conditional.fillRgb == null &&
+                          stored != null &&
+                          !stored.hasExplicitFillColorEdit
+                      ? book.styles?.gray125At(stored.styleIndex)
+                      : null,
                   hideGridLeft: coveredGridBoundaries.contains(anchor),
                   hideGridRight: coveredGridBoundaries.contains(
                     (merge?.c1 ?? c) + 1,
@@ -7039,12 +7109,21 @@ abstract final class OfficePdfExport {
                             stored.styleIndex,
                           ) ==
                           true);
+              final wrappedAptosAccountingZero =
+                  projectsAptosNarrowCache &&
+                  !rtl &&
+                  hasAccountingSpaceFill &&
+                  stored.horizontalAlign == SmlHAlign.right &&
+                  cellWrap &&
+                  shown.number == 0 &&
+                  book.styles?.zeroDigitSpacingAt(stored.styleIndex) != null;
               final leadingNumberFill =
                   authoredRows &&
                   !rtl &&
                   hasAccountingSpaceFill &&
                   (stored.horizontalAlign == SmlHAlign.left ||
                       stored.horizontalAlign == SmlHAlign.center ||
+                      wrappedAptosAccountingZero ||
                       refitCompactArialTextRows &&
                           stored.horizontalAlign == SmlHAlign.general &&
                           cellWrap &&
@@ -7453,9 +7532,11 @@ abstract final class OfficePdfExport {
                       trailingSpacer.runes.single,
                       scale,
                     );
+                    // The printer preserves blank digits in these wrapped
+                    // accounting zeros but drops the trailing spacer.
                     available +=
                         worksheetGlyphAdvance(run, 0x20, scale) -
-                        trailingSpacerWidth;
+                        (wrappedAptosAccountingZero ? 0 : trailingSpacerWidth);
                   }
                   final numberFormat = styles?.numberFormatCodeAt(
                     stored.styleIndex,
@@ -8637,6 +8718,17 @@ abstract final class OfficePdfExport {
                               stored.fontSize == 10 &&
                               textVertical == SmlVAlign.top &&
                               align == _TextAlign.left));
+                  final aptosGridArialNote =
+                      projectsAptosNarrowCache &&
+                      native &&
+                      wrap &&
+                      merge == null &&
+                      rich.isEmpty &&
+                      shown.number == null &&
+                      stored.fontSize == 10 &&
+                      family == 'arial' &&
+                      align == _TextAlign.auto &&
+                      textVertical == SmlVAlign.center;
                   final fitCalibriBreakSpace =
                       native &&
                       merge == null &&
@@ -9032,6 +9124,7 @@ abstract final class OfficePdfExport {
                             textSpan * 29 / 30 - leftInset - rightInset - scale,
                           )
                         : refittedWholeLineWrap ||
+                              aptosGridArialNote ||
                               legacyArialWrap ||
                               nativeArial11Wrap ||
                               inheritedArialCenter ||

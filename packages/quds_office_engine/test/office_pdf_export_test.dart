@@ -4651,6 +4651,57 @@ void main() {
     expect(secondWords[1].y, closeTo(firstLetters.last.y, .01));
   });
 
+  test('worksheet PDF paints imported gray125 fills as a stipple', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fills count="3">
+    <fill><patternFill patternType="none"/></fill>
+    <fill><patternFill patternType="gray125">
+      <fgColor rgb="FF000000"/><bgColor rgb="FFDFDFDF"/>
+    </patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFDFDFDF"/></patternFill></fill>
+  </fills>
+  <cellStyleXfs count="1"><xf fillId="0"/></cellStyleXfs>
+  <cellXfs count="3"><xf fillId="0"/><xf fillId="1"/><xf fillId="2"/></cellXfs>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Fills', sheetId: 1)
+      ..pageSetup = SmlPageSetup()
+      ..printArea = SmlRange.parse('A1:A3')
+      ..setColumnWidth(0, 60);
+    for (final (row, style) in [1, 2, 1].indexed) {
+      sheet.setRowHeight(row, SmlWorksheet.rowHeightFromExcel(16));
+      sheet.cell(SmlCellRef(0, row))
+        ..value = row + 1
+        ..styleIndex = style
+        ..fillRgb = 'DFDFDF'
+        ..hasExplicitFillColorEdit = false;
+    }
+    final book = SmlWorkbook(sheets: [sheet], styles: styles);
+    book.firstSheet.cellA1('A3').fillRgb = 'DFDFDF';
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(
+        book,
+        options: const PdfSheetPrintOptions(
+          paperOverride: (width: 120, height: 120),
+          marginOverride: 12,
+          useWorksheetPageSetup: true,
+          gridlinesOverride: false,
+          headingsOverride: false,
+        ),
+      ),
+    );
+    final content = String.fromCharCodes(
+      pdf.store.streamBytes(pdf.pageDict(0)['Contents'])!,
+    );
+    final dots = RegExp(
+      r'^([.0-9]+) ([.0-9]+) 1 1 re$',
+      multiLine: true,
+    ).allMatches(content).toList();
+    expect(dots, isNotEmpty);
+    expect(dots.every((dot) => double.parse(dot[2]!) < 28), isTrue);
+    expect(content, contains('0.875 0.875 0.875 rg'));
+  });
+
   test('whole-point Arial notes reserve break spaces between ruled rows', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">
@@ -9388,6 +9439,65 @@ void main() {
       expect(
         book.firstSheet.rowHeightAt(2),
         SmlWorksheet.rowHeightFromExcel(24),
+      );
+    });
+
+    test('the 18-point Aptos Narrow grid projects cached print rows', () {
+      final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="12"/><name val="Aptos Narrow"/></font>
+    <font><sz val="10"/><name val="Arial"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf xfId="0" fontId="0"/>
+    <xf xfId="0" fontId="1" applyFont="1" applyAlignment="1">
+      <alignment vertical="top"/>
+    </xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+      const heights = [19.0, 20.0, null, 29.0, 57.0, null];
+      final sheet = SmlWorksheet(name: 'Rows', sheetId: 1)
+        ..pageSetup = SmlPageSetup(paperSize: 9)
+        ..printArea = SmlRange.parse('A1:A6')
+        ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(18)
+        ..setColumnWidth(0, 144);
+      for (final (row, height) in heights.indexed) {
+        sheet.cell(SmlCellRef(0, row))
+          ..value = 'X'
+          ..styleIndex = 1
+          ..fontSize = 10;
+        if (height != null) {
+          sheet.importRowHeight(
+            row,
+            SmlWorksheet.rowHeightFromExcel(height),
+            automatic: true,
+          );
+          sheet.row(row).nativeBaselineDescentPx = .25;
+        }
+      }
+      final book = SheetDeserializer().readBytes(
+        SheetSerializer().writeBytes(
+          SmlWorkbook(sheets: [sheet], styles: styles),
+        ),
+      );
+      final pdf = PdfFile.open(OfficePrint.workbook(book, font: printFont));
+      final baselines = pdf
+          .displayList(0)
+          .runs
+          .where((run) => run.text == 'X')
+          .map((run) => run.y)
+          .toList();
+      expect(baselines, hasLength(6));
+      expect([
+        for (var i = 1; i < baselines.length; i++)
+          baselines[i] - baselines[i - 1],
+      ], [17, 18, 17, 27, 53].map((height) => closeTo(height, .01)));
+      expect(
+        book.firstSheet.rowHeightAt(4),
+        SmlWorksheet.rowHeightFromExcel(57),
       );
     });
 

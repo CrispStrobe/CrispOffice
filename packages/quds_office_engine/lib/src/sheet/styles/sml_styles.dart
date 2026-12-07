@@ -138,6 +138,7 @@ class SmlStyleSheet {
 
   /// Solid fill RGB (`RRGGBB`) per fills.xml entry; empty means no fill.
   final List<String> fillRgbs;
+  final _gray125Fills = <int, ({String foreground, String background})>{};
 
   /// Font RGB (`RRGGBB`) per fonts.xml entry; empty means default text.
   final List<String> fontRgbs;
@@ -357,11 +358,16 @@ class SmlStyleSheet {
       final foreground = color(
         pattern?.firstChild('fgColor', namespaceUri: namespace),
       );
-      sheet.fillRgbs.add(
-        foreground.isNotEmpty
-            ? foreground
-            : color(pattern?.firstChild('bgColor', namespaceUri: namespace)),
+      final background = color(
+        pattern?.firstChild('bgColor', namespaceUri: namespace),
       );
+      if (pattern != null && _attribute(pattern, 'patternType') == 'gray125') {
+        sheet._gray125Fills[sheet.fillRgbs.length] = (
+          foreground: foreground.isEmpty ? '000000' : foreground,
+          background: background.isEmpty ? 'FFFFFF' : background,
+        );
+      }
+      sheet.fillRgbs.add(foreground.isNotEmpty ? foreground : background);
     }
     final normalFont = sheet.normalFont;
     for (final font in entries('fonts', 'font')) {
@@ -797,6 +803,12 @@ class SmlStyleSheet {
       return '';
     }
     return fillRgbs[id];
+  }
+
+  /// Returns the colors of the imported 12.5% gray stipple, when applied.
+  ({String foreground, String background})? gray125At(int styleIndex) {
+    if (styleIndex < 0 || styleIndex >= cellXfsFillId.length) return null;
+    return _gray125Fills[cellXfsFillId[styleIndex]];
   }
 
   /// fontAt API.
