@@ -45,8 +45,39 @@ abstract final class PdfImageCodec {
   /// Maximum source pixels decoded into an RGB buffer (32 MP ≈ 96 MiB RGB).
   static const int maxPixels = 32 * 1024 * 1024;
 
-  /// decode API.
-  static PdfRaster? decode(Uint8List bytes) {
+  /// Prepares an image for embedding. Tone changes affect RGB samples only,
+  /// leaving the source bytes and any per-pixel alpha untouched.
+  static PdfRaster? decode(
+    Uint8List bytes, {
+    double brightness = 0,
+    double contrast = 1,
+  }) {
+    final raster = _decodeSource(bytes);
+    if (raster == null ||
+        (brightness == 0 && contrast == 1) ||
+        !brightness.isFinite ||
+        !contrast.isFinite) {
+      return raster;
+    }
+    final rgb = raster.isJpeg ? _decodeJpegRgb(raster) : raster.rgb;
+    if (rgb == null) return raster;
+    final offset = brightness * 255;
+    final tone = Uint8List.fromList([
+      for (var value = 0; value < 256; value++)
+        (value * contrast + offset).clamp(0, 255).round(),
+    ]);
+    for (var i = 0; i < rgb.length; i++) {
+      rgb[i] = tone[rgb[i]];
+    }
+    return PdfRaster(
+      width: raster.width,
+      height: raster.height,
+      rgb: rgb,
+      alpha: raster.alpha,
+    );
+  }
+
+  static PdfRaster? _decodeSource(Uint8List bytes) {
     final raster = decodePng(bytes) ?? decodeJpeg(bytes);
     if (raster != null) return raster;
     final emf = OfficeEmfBitmap.decode(bytes);
@@ -57,6 +88,32 @@ abstract final class PdfImageCodec {
       rgb: emf.rgb,
       alpha: emf.alpha,
     );
+  }
+
+  static Uint8List? _decodeJpegRgb(PdfRaster raster) {
+    try {
+      var jpeg = raster.jpegBytes!;
+      final exif = img.decodeJpgExif(jpeg);
+      final orientation = exif?.imageIfd.orientation ?? 1;
+      if (exif != null && orientation >= 2 && orientation <= 8) {
+        // Direct PDF embedding paints the JPEG samples in file order. Keep
+        // their placement stable when this image switches to decoded RGB.
+        exif.imageIfd.orientation = 1;
+        final normalized = img.injectJpgExif(jpeg, exif);
+        if (normalized == null) return null;
+        jpeg = normalized;
+      }
+      final image = img.decodeJpg(jpeg, maxPixels: maxPixels);
+      if (image == null ||
+          image.width != raster.width ||
+          image.height != raster.height) {
+        return null;
+      }
+      final rgb = image.getBytes(order: img.ChannelOrder.rgb);
+      return rgb.length == raster.width * raster.height * 3 ? rgb : null;
+    } on Exception {
+      return null;
+    }
   }
 
   /// decodeJpeg API.

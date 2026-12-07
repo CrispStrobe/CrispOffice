@@ -95,6 +95,16 @@ void _expectSolid(Uint8List? pixels, List<int> rgb) {
 }
 
 void main() {
+  test('PDF image compression round trips RGB samples losslessly', () {
+    final samples = Uint8List(96 * 64 * 3);
+    for (var i = 0; i < samples.length; i++) {
+      samples[i] = (i ~/ 3 + i % 3 * 31) & 255;
+    }
+    final encoded = PdfFlate.compressImage(samples);
+    expect(encoded.length, lessThan(samples.length));
+    expect(PdfFlate.decompress(encoded), samples);
+  });
+
   test('inline image framing preserves delimiter-like binary payload bytes', () {
     const samples = [32, 69, 73, 32, 128, 37];
     for (final (filter, payload) in [

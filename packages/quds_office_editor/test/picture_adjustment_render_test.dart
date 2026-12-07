@@ -95,6 +95,20 @@ void main() {
     );
   }
 
+  test(
+    'picture tone combines brightness and contrast before opacity',
+    () async {
+      final pixels = await _paint(
+        PictureAdjust(brightness: -0.15, contrast: 0.65, transparency: 0.5),
+      );
+      final middle = (20 * 40 + 20) * 4;
+      expect(pixels[middle], closeTo(191, 2));
+      expect(pixels[middle + 1], closeTo(128, 2));
+      expect(pixels[middle + 2], closeTo(128, 2));
+      expect(pixels[middle + 3], 255);
+    },
+  );
+
   test('a fully transparent picture leaves the background visible', () async {
     final pixels = await _paint(PictureAdjust(transparency: 1));
     final middle = (20 * 40 + 20) * 4;

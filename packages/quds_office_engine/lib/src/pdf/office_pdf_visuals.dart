@@ -258,7 +258,11 @@ abstract final class OfficePdfVisuals {
       );
       return;
     }
-    final PdfRaster? raster = PdfImageCodec.decode(bytes);
+    final PdfRaster? raster = PdfImageCodec.decode(
+      bytes,
+      brightness: adj.brightness,
+      contrast: adj.contrast,
+    );
     if (raster == null) {
       canvas.fillRect(x, y, w, h, 'F3F6FB');
       canvas.strokeRect(x, y, w, h, '8FAADC');
