@@ -950,8 +950,13 @@ def verify_picture_positions(
                     args.pdftotext, tolerance=0.2,
                 )
             for page in picture_pages or range(1, pages + 1):
-                crisp_ink, = picture_ink_regions(crisp, args.pdftoppm, page)
-                native_ink, = picture_ink_regions(native, args.pdftoppm, page)
+                crisp_regions = picture_ink_regions(crisp, args.pdftoppm, page)
+                native_regions = picture_ink_regions(native, args.pdftoppm, page)
+                assert len(crisp_regions) == len(native_regions) == 1, (
+                    source.name, page, crisp_regions, native_regions,
+                )
+                crisp_ink, = crisp_regions
+                native_ink, = native_regions
                 assert all(abs(a - b) <= 2 for a, b in zip(crisp_ink, native_ink)), (
                     source.name, page, crisp_ink, native_ink,
                 )

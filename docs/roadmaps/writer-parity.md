@@ -691,7 +691,9 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   containing its drawing run even when both coordinates are relative to the
   page or its margins. ODT preserves the character anchor and DOCX uses the
   drawing run for ownership. An ODT paragraph-anchored picture stays with
-  the first page of its paragraph, including when exported to DOCX.
+  the first page of its paragraph, including when exported to DOCX. Changing
+  an inline picture to In Front of Text or Behind Text retains its page and
+  position. Undo restores the inline anchor.
   Generate `CRISP_WRITER_PAGE_CHARACTER_FIXTURE` and use
   `test_writer_column_separator_live.py --page-positioned-character-anchors`.
   Native character-relative wrapping still needs layout support.

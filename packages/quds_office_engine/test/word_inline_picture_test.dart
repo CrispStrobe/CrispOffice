@@ -2308,7 +2308,7 @@ void main() {
           rgba[3] = 255;
         },
       );
-      final prefixText = List.filled(11, 'Before\n').join();
+      final prefixText = List.filled(126, 'Before ').join();
       final document = WmlDocument(
         sections: [
           WmlSection(
@@ -2393,7 +2393,7 @@ void main() {
         final pages = WordLayoutEngine(font: null).layout(source).pages;
         expect(pages, hasLength(2));
         final anchor = pages.last.lines.singleWhere(
-          (line) => line.text == 'Anchor',
+          (line) => line.text.endsWith('Anchor'),
         );
         expect(anchor.pageIndex, 1);
         expect(pages[followsText ? 0 : 1].frames, isEmpty);
