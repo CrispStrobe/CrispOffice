@@ -3710,10 +3710,23 @@ void main() {
       final fixture =
           Platform.environment['CRISP_WRITER_ROTATED_TOP_BOTTOM_FIXTURE'];
       if (fixture != null) {
+        final pdf = OfficePdfExport.word(opened, font: font);
         File('$fixture-$label.docx').writeAsBytesSync(docx);
-        File(
-          '$fixture-$label-crisp.pdf',
-        ).writeAsBytesSync(OfficePdfExport.word(opened, font: font));
+        File('$fixture-$label-crisp.pdf').writeAsBytesSync(pdf);
+        if (label == 'crosses') {
+          // A flat rectangle at the rotated bounds is a native control
+          // for the painted area and baseline positions.
+          visual
+            ..width = height
+            ..height = width
+            ..offsetX += (width - height) / 2
+            ..offsetY += (height - width) / 2
+            ..picture.rotationDeg = 0;
+          File(
+            '$fixture-upright.docx',
+          ).writeAsBytesSync(WordSerializer().writeBytes(author));
+          File('$fixture-upright-crisp.pdf').writeAsBytesSync(pdf);
+        }
       }
     });
   }
