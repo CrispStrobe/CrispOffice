@@ -4166,23 +4166,28 @@ class _OdtLayout {
         picture.verticalReference == PictureVerticalReference.line;
     final characterRelative =
         picture.horizontalReference == PictureHorizontalReference.character;
+    final horizontalReference = picture.horizontalReference;
+    // ODF swaps the start/end margin only when the alignment also mirrors.
+    final mirroredAlignment =
+        picture.horizontalAlignment == PictureHorizontalAlignment.inside ||
+        picture.horizontalAlignment == PictureHorizontalAlignment.outside;
     if (wrap == null ||
         ((lineRelative || characterRelative) &&
             (inTableCell || wrap != 'run-through')) ||
-        (picture.horizontalReference?.isSideMargin == true &&
+        (horizontalReference != null &&
+            horizontalReference.isSideMargin &&
             (inTableCell ||
-                picture.horizontalAlignment ==
-                    PictureHorizontalAlignment.inside ||
-                picture.horizontalAlignment ==
-                    PictureHorizontalAlignment.outside))) {
+                horizontalReference.isBindingMargin != mirroredAlignment))) {
       return null;
     }
     final relation = wrap == 'run-through' ? 'page' : 'paragraph';
-    final horizontalRelation = switch (picture.horizontalReference) {
+    final horizontalRelation = switch (horizontalReference) {
       PictureHorizontalReference.page => 'page',
       PictureHorizontalReference.margin => 'page-content',
-      PictureHorizontalReference.leftMargin => 'page-start-margin',
-      PictureHorizontalReference.rightMargin => 'page-end-margin',
+      PictureHorizontalReference.leftMargin ||
+      PictureHorizontalReference.insideMargin => 'page-start-margin',
+      PictureHorizontalReference.rightMargin ||
+      PictureHorizontalReference.outsideMargin => 'page-end-margin',
       PictureHorizontalReference.character => 'char',
       PictureHorizontalReference.column =>
         picture.horizontalAlignmentUsesParagraphIndent

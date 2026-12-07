@@ -962,6 +962,10 @@ abstract final class WordDrawingIo {
                       PictureHorizontalReference.leftMargin,
                     'rightMargin' when !mirroredAlignment =>
                       PictureHorizontalReference.rightMargin,
+                    'insideMargin' when mirroredAlignment =>
+                      PictureHorizontalReference.insideMargin,
+                    'outsideMargin' when mirroredAlignment =>
+                      PictureHorizontalReference.outsideMargin,
                     'column' when !pictureInTableCell =>
                       PictureHorizontalReference.column,
                     'character' when pageRelative && !pictureInTableCell =>

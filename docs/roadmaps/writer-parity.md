@@ -586,7 +586,15 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   side of odd and even pages. Generate `CRISP_WRITER_SIDE_MARGIN_PICTURE_FIXTURE`
   with `test/word_inline_picture_test.dart` and run
   `test_writer_column_separator_live.py --side-margin-picture-position`.
-  Inside and outside margin references and paragraph margin strips remain open.
+  Binding and outer margin strips also round-trip for mirrored alignment.
+  They swap sides on even pages, independently of the picture's alignment
+  within the strip. A horizontal drag converts the alignment into a fixed
+  offset in the physical margin on that page. Undo restores the binding
+  reference. Use the same fixture prefix with
+  `test_writer_column_separator_live.py --binding-margin-picture-position`.
+  LibreOffice 26.8 matches the ODT variants and the DOCX inside-aligned
+  binding-margin variant. It renders the other DOCX pairings differently.
+  Binding-margin offsets and paragraph margin strips remain open.
   [DOCX horizontal references](https://www.datypic.com/sc/ooxml/t-wp_ST_RelFromH.html)
   [ODT horizontal references](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#a_20_299_style_horizontal-rel)
   [DOCX horizontal alignment](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.wordprocessing.horizontalalignment)

@@ -356,7 +356,9 @@ void main() {
             PictureHorizontalReference.character ||
                 PictureHorizontalReference.column ||
                 PictureHorizontalReference.leftMargin ||
-                PictureHorizontalReference.rightMargin,
+                PictureHorizontalReference.rightMargin ||
+                PictureHorizontalReference.insideMargin ||
+                PictureHorizontalReference.outsideMargin,
             _,
           ) =>
             throw StateError('This fixture checks page positions.'),
@@ -702,18 +704,44 @@ void main() {
   for (final reference in [
     PictureHorizontalReference.leftMargin,
     PictureHorizontalReference.rightMargin,
+    PictureHorizontalReference.insideMargin,
+    PictureHorizontalReference.outsideMargin,
   ]) {
     for (final alignment in [
-      null,
-      PictureHorizontalAlignment.left,
-      PictureHorizontalAlignment.center,
-      PictureHorizontalAlignment.right,
+      if (reference.isBindingMargin) ...[
+        PictureHorizontalAlignment.inside,
+        PictureHorizontalAlignment.outside,
+      ] else ...[
+        null,
+        PictureHorizontalAlignment.left,
+        PictureHorizontalAlignment.center,
+        PictureHorizontalAlignment.right,
+      ],
     ]) {
       final label = '${reference.name}-${alignment?.name ?? 'offset'}';
       test('a $label picture keeps its page-side reference', () async {
-        final left = reference == PictureHorizontalReference.leftMargin;
-        final origin = left ? 0.0 : 422.0;
-        final marginWidth = left ? 34.0 : 58.0;
+        bool onLeft(int index) => switch (reference) {
+          PictureHorizontalReference.leftMargin => true,
+          PictureHorizontalReference.insideMargin => index.isEven,
+          PictureHorizontalReference.outsideMargin => index.isOdd,
+          _ => false,
+        };
+        double origin(int index) => onLeft(index) ? 0 : 422;
+        double expectedX(int index, double width) {
+          final available = (onLeft(index) ? 34 : 58) - width;
+          return origin(index) +
+              switch (alignment) {
+                PictureHorizontalAlignment.center => available / 2,
+                PictureHorizontalAlignment.right => available,
+                PictureHorizontalAlignment.left => 0,
+                PictureHorizontalAlignment.inside =>
+                  index.isEven ? 0 : available,
+                PictureHorizontalAlignment.outside =>
+                  index.isEven ? available : 0,
+                null => 5,
+              };
+        }
+
         final image = PngBytes.rgba(
           width: 28,
           height: 24,
@@ -757,7 +785,7 @@ void main() {
                             offsetX: alignment == null ? 5 : 0,
                             offsetY: 62,
                             picture: PictureAdjust(
-                              wrap: left
+                              wrap: onLeft(0)
                                   ? PictureWrap.inFront
                                   : PictureWrap.behind,
                               wrapDistL: 0,
@@ -782,14 +810,6 @@ void main() {
         final odt = OdtDocumentWriter.writeBytes(imported);
         final reopened = await OdtDocumentReader.readBytes(odt);
         final docx = WordSerializer().writeBytes(reopened);
-        final x =
-            origin +
-            switch (alignment) {
-              PictureHorizontalAlignment.center => (marginWidth - 28) / 2,
-              PictureHorizontalAlignment.right => marginWidth - 28,
-              PictureHorizontalAlignment.left => 0,
-              _ => 5,
-            };
         for (final document in [
           imported,
           reopened,
@@ -800,14 +820,17 @@ void main() {
         ]) {
           final pages = WordLayoutEngine(font: null).layout(document).pages;
           expect(pages, hasLength(2));
-          for (final page in pages) {
+          for (final (index, page) in pages.indexed) {
             final box = page.frames.single;
             final props = box.visual!.picture;
             expect(box.isParagraphAnchoredPicture, isTrue);
             expect(props.horizontalReference, reference);
             expect(props.horizontalAlignment, alignment);
-            expect(box.pictureHorizontalOffsetOrigin, origin);
-            expect((box.x, box.y, box.width, box.height), (x, 62, 28, 24));
+            expect(box.pictureHorizontalOffsetOrigin, origin(index));
+            expect(
+              (box.x, box.y, box.width, box.height),
+              (expectedX(index, 28), 62, 28, 24),
+            );
           }
         }
 
@@ -833,15 +856,10 @@ void main() {
           run.paragraphAnchoredPicture?.visual.width = 75;
         }
         final resized = WordLayoutEngine(font: null).layout(reopened).pages;
-        final shift = switch (alignment) {
-          PictureHorizontalAlignment.center => (75 - 28) / 2,
-          PictureHorizontalAlignment.right => 75 - 28,
-          _ => 0,
-        };
-        for (final page in resized) {
+        for (final (index, page) in resized.indexed) {
           expect(
             (page.frames.single.x, page.frames.single.width),
-            (x - shift, 75),
+            (expectedX(index, 75), 75),
           );
         }
       });

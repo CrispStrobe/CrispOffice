@@ -452,10 +452,14 @@ final class OdtReaderImages {
           : switch (horizontalRelative) {
               'page' => PictureHorizontalReference.page,
               'page-content' => PictureHorizontalReference.margin,
-              'page-start-margin' when !mirroredAlignment =>
-                PictureHorizontalReference.leftMargin,
-              'page-end-margin' when !mirroredAlignment =>
-                PictureHorizontalReference.rightMargin,
+              'page-start-margin' =>
+                mirroredAlignment
+                    ? PictureHorizontalReference.insideMargin
+                    : PictureHorizontalReference.leftMargin,
+              'page-end-margin' =>
+                mirroredAlignment
+                    ? PictureHorizontalReference.outsideMargin
+                    : PictureHorizontalReference.rightMargin,
               'paragraph' ||
               'paragraph-content' => PictureHorizontalReference.column,
               'char' when characterAnchored && wrap == 'run-through' =>
