@@ -4635,58 +4635,66 @@ abstract final class OfficePdfExport {
         // Reuse the cached line count and project each line to the printer
         // pitch. Measuring a padded box per line makes the fitted sheet taller.
         final arial9Lines = (points / 11.4).round();
-        if (arial9Lines > 0 && (points - arial9Lines * 11.4).abs() < 1e-8) {
-          return math.min(
-            409.5,
-            (arial9Lines * (nativeLineAdvance(9) + 1)).toDouble(),
-          );
-        }
         final arial10Lines = (points / gridDefault).round();
-        if (arial10Lines > 0 &&
-            (points - arial10Lines * gridDefault).abs() < 1e-8) {
-          final cells = sheet.rows[row]!.cells.values;
-          final allSingleLines =
-              arial10Lines == 2 &&
-              cells.every((cell) {
-                final col = cell.ref.col;
-                if (!cell.hasContent ||
-                    col < minCol ||
-                    col > maxCol ||
-                    sheet.isColumnHidden(col) ||
-                    !wraps(cell, cell.asString)) {
-                  return true;
-                }
-                final shown = _sheetDisplay(book, sheet, cell);
-                final merge = sheet.mergeAtRef(cell.ref);
-                final end = math.min(maxCol, merge?.c1 ?? col);
-                var width = 0.0;
-                for (var c = col; c <= end; c++) {
-                  width += colPts[c - minCol];
-                }
-                if (shown.text.contains('\n') || shown.text.contains('\r')) {
-                  return false;
-                }
-                final rich = richLabelRuns(cell, shown.text, 1, shown.color);
-                if (rich.isEmpty && cell.richString != null) return false;
-                final measured = rich.isEmpty
-                    ? worksheetRunWidth(
-                        plainLabelRun(
-                          cell,
-                          shown.text,
-                          cell.fontSize,
-                          shown.color,
-                        ),
-                        1,
-                      )
-                    : rich.fold<double>(
-                        0,
-                        (sum, run) => sum + worksheetRunWidth(run, 1),
-                      );
-                return measured <= width - 5 - indentation(cell);
-              });
+        final (cachedLines, fontSize) = switch (points) {
+          _
+              when arial9Lines > 0 &&
+                  (points - arial9Lines * 11.4).abs() < 1e-8 =>
+            (arial9Lines, 9.0),
+          _
+              when arial10Lines > 0 &&
+                  (points - arial10Lines * gridDefault).abs() < 1e-8 =>
+            (arial10Lines, 10.0),
+          _ => (0, 0.0),
+        };
+        if (fontSize == 9 && cachedLines <= 3) {
+          return (cachedLines * (nativeLineAdvance(fontSize) + 1)).toDouble();
+        }
+        if (cachedLines > 0) {
+          var requiredLines = 1;
+          for (final cell in sheet.rows[row]!.cells.values) {
+            final col = cell.ref.col;
+            if (!cell.hasContent ||
+                col < minCol ||
+                col > maxCol ||
+                sheet.isColumnHidden(col) ||
+                !wraps(cell, cell.asString)) {
+              continue;
+            }
+            final shown = _sheetDisplay(book, sheet, cell);
+            final merge = sheet.mergeAtRef(cell.ref);
+            if (merge != null && merge.r1 > merge.r0) continue;
+            final end = math.min(maxCol, merge?.c1 ?? col);
+            var width = 0.0;
+            for (var c = col; c <= end; c++) {
+              width += colPts[c - minCol];
+            }
+            final rich = richLabelRuns(cell, shown.text, 1, shown.color);
+            if (rich.isEmpty && cell.richString != null) {
+              requiredLines = cachedLines;
+              break;
+            }
+            requiredLines = math.max(
+              requiredLines,
+              rowMeasure.lineCount(
+                shown.text,
+                cell.fontSize,
+                maxWidth: math.max(1.0, width - 5 - indentation(cell)),
+                nativeScale: 1,
+                family: book.styles?.familyAt(cell.styleIndex),
+                bold: cell.fontBold,
+                italic: book.styles?.italicAt(cell.styleIndex) ?? false,
+                richRuns: rich,
+                forceLayout: true,
+                preserveFinalEmptyLine: true,
+              ),
+            );
+            if (requiredLines >= cachedLines) break;
+          }
           return math.min(
             409.5,
-            ((allSingleLines ? 1 : arial10Lines) * (nativeLineAdvance(10) + 1))
+            (math.min(requiredLines, cachedLines) *
+                    (nativeLineAdvance(fontSize) + 1))
                 .toDouble(),
           );
         }
@@ -5027,6 +5035,9 @@ abstract final class OfficePdfExport {
         // sheet, even when all its columns inherit a different font pitch.
         // The mixed grid reserves the full Calibri line pitch.
         if (scaledMixedArialCalibriGrid) return 15;
+        if (widthFittedArial13PointCache && area == null) {
+          return gridDefault.ceilToDouble();
+        }
         if ((nativeScaledArialRows || nativeFittedArialRows) &&
             sheet.importedDefaultRowHeightPx != null) {
           return gridDefault.roundToDouble();
@@ -8249,7 +8260,10 @@ abstract final class OfficePdfExport {
                   final onWidthFittedArialGrid =
                       widthFittedArialGrid && wrap && family == 'arial';
                   final nativeUnicodeHyphenLabel =
-                      onWidthFittedArialGrid &&
+                      (onWidthFittedArialGrid ||
+                          widthFittedArial13PointCache &&
+                              wrap &&
+                              family == 'arial') &&
                       shown.text.contains('\u2010') &&
                       _PageSink._winAnsiOnly(
                         shown.text.replaceAll('\u2010', '-'),
@@ -8480,7 +8494,12 @@ abstract final class OfficePdfExport {
                       native &&
                       wrap &&
                       shown.number == null &&
-                      ((rich.isEmpty && usesArialWrapInset(stored, family)) ||
+                      ((rich.isEmpty &&
+                              (usesArialWrapInset(stored, family) ||
+                                  widthFittedArial13PointCache &&
+                                      stored.fontSize == 10 &&
+                                      family == 'arial' &&
+                                      textVertical == SmlVAlign.center)) ||
                           (fittedArialPortraitGrid &&
                               merge != null &&
                               family == 'arial' &&
@@ -8868,7 +8887,10 @@ abstract final class OfficePdfExport {
                               unbrokenCalibriWrap ||
                               topCalibriWrap ||
                               (fixedCalibriWrap && native) ||
-                              nativeConsolasWrap
+                              nativeConsolasWrap ||
+                              widthFittedArial13PointCache &&
+                                  fitTrailingSpaces &&
+                                  align == _TextAlign.center
                         ? math.max(
                             1.0,
                             textSpan - leftInset - rightInset - scale,
