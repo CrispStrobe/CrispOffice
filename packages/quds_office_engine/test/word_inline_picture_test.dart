@@ -352,9 +352,12 @@ void main() {
                 ),
         );
         final expectedX = switch ((reference, alignment)) {
-          (PictureHorizontalReference.character, _) => throw StateError(
-            'This fixture checks page positions.',
-          ),
+          (
+            PictureHorizontalReference.character ||
+                PictureHorizontalReference.column,
+            _,
+          ) =>
+            throw StateError('This fixture checks page positions.'),
           (
             _,
             PictureHorizontalAlignment.inside ||
@@ -679,6 +682,266 @@ void main() {
       },
     );
   }
+
+  for (final (label, alignment, wrap, indented) in [
+    ('left', PictureHorizontalAlignment.left, PictureWrap.square, false),
+    ('center', PictureHorizontalAlignment.center, PictureWrap.inFront, false),
+    ('right', PictureHorizontalAlignment.right, PictureWrap.square, false),
+    ('offset', null, PictureWrap.inFront, false),
+    ('indented', PictureHorizontalAlignment.right, PictureWrap.inFront, true),
+  ]) {
+    test(
+      'a $label image follows an unequal column through editing and saves',
+      () async {
+        final foreground = wrap == PictureWrap.inFront;
+        final visual = OfficeVisual(
+          kind: OfficeVisualKind.picture,
+          width: 50,
+          height: 36,
+          offsetX: alignment == null ? 18 : 0,
+          offsetY: foreground ? 66 : 42,
+          imageBytes: PngBytes.rgba(
+            width: 50,
+            height: 36,
+            plot: (x, y, rgba) {
+              rgba[0] = 68;
+              rgba[1] = 175;
+              rgba[2] = 213;
+              rgba[3] = 255;
+            },
+          ),
+          picture: PictureAdjust(
+            wrap: wrap,
+            wrapDistL: 0,
+            wrapDistR: 0,
+            horizontalReference: indented
+                ? PictureHorizontalReference.column
+                : null,
+            horizontalAlignment: indented ? alignment : null,
+            horizontalAlignmentUsesParagraphIndent: indented,
+          ),
+        );
+        WmlParagraph paragraph(
+          String text, {
+          bool newColumn = false,
+          WmlIndent indent = const WmlIndent(),
+        }) => WmlParagraph(
+          properties: WmlParagraphProps(
+            columnBreakBefore: newColumn,
+            lineSpacingRule: WmlLineSpacingRule.exact,
+            lineSpacing: 18,
+            spacingBefore: 0,
+            spacingAfter: 0,
+            indent: indent,
+          ),
+          inlines: [WmlRun(text: text)],
+        );
+        final host = paragraph(
+          'Owner',
+          newColumn: true,
+          indent: indented
+              ? const WmlIndent(left: 20, right: 30, firstLine: 10)
+              : const WmlIndent(),
+        );
+        host.inlines.add(
+          WmlRun(
+            text: '',
+            inlineVisual: WmlVisual(visual: visual),
+          ),
+        );
+        final template = WmlDocument(
+          sections: [
+            WmlSection(
+              pageSize: const WmlPageSize(width: 480, height: 228),
+              margins: const WmlPageMargins(
+                left: 30,
+                right: 30,
+                top: 24,
+                bottom: 38,
+              ),
+              columnCount: 2,
+              textColumns: const [
+                (relativeWidth: 160, startIndent: 0.0, endIndent: 20.0),
+                (relativeWidth: 260, startIndent: 0.0, endIndent: 0.0),
+              ],
+              balanceColumns: false,
+              blocks: [paragraph('First'), host, paragraph('Following')],
+            ),
+          ],
+        );
+        late final WmlDocument docxSource;
+        if (!indented) {
+          final package = WordSerializer().write(template);
+          final part = package.getPart('/word/document.xml')!;
+          final xml = part.readText();
+          final pattern = RegExp(
+            r'<wp:positionH relativeFrom="[^"]+"><wp:posOffset>([^<]+)</wp:posOffset>',
+          );
+          expect(pattern.allMatches(xml), hasLength(1));
+          part.writeText(
+            xml.replaceFirstMapped(pattern, (match) {
+              final position = alignment == null
+                  ? '<wp:posOffset>${match[1]}</wp:posOffset>'
+                  : '<wp:align>${alignment.name}</wp:align>';
+              return '<wp:positionH relativeFrom="column">$position';
+            }),
+          );
+          docxSource = WordDeserializer().read(package);
+        }
+        final odt = OdtDocumentWriter.writeBytes(
+          indented ? template : docxSource,
+        );
+        final odtSource = await OdtDocumentReader.readBytes(odt);
+        final docx = WordSerializer().writeBytes(odtSource);
+        for (final (source, usesIndent) in [
+          if (!indented) (docxSource, false),
+          (WordDeserializer().readBytes(docx), false),
+          (odtSource, indented),
+          (
+            await OdtDocumentReader.readBytes(
+              OdtDocumentWriter.writeBytes(odtSource),
+            ),
+            indented,
+          ),
+        ]) {
+          final owner = source.paragraphs.elementAt(1);
+          final image = owner.inlines
+              .whereType<WmlRun>()
+              .map((run) => run.paragraphAnchoredPicture)
+              .nonNulls
+              .single
+              .visual;
+          expect(
+            image.picture.horizontalReference,
+            PictureHorizontalReference.column,
+          );
+          expect(image.picture.horizontalAlignment, alignment);
+          expect(
+            image.picture.horizontalAlignmentUsesParagraphIndent,
+            usesIndent,
+          );
+          final page = WordLayoutEngine(font: null).layout(source).pages.single;
+          final box = page.frames.single;
+          final x = switch (alignment) {
+            PictureHorizontalAlignment.left => 190,
+            PictureHorizontalAlignment.center => 295,
+            PictureHorizontalAlignment.right => usesIndent ? 370 : 400,
+            _ => 208,
+          };
+          expect((box.x, box.y, box.width, box.height), (x, 66, 50, 36));
+          expect(box.pictureHorizontalOffsetOrigin, 190);
+          image.width = 70;
+          final resized = WordLayoutEngine(
+            font: null,
+          ).layout(source).pages.single.frames.single;
+          expect(
+            resized.x,
+            x -
+                switch (alignment) {
+                  PictureHorizontalAlignment.center => 10,
+                  PictureHorizontalAlignment.right => 20,
+                  _ => 0,
+                },
+          );
+          image.width = 50;
+        }
+
+        final prefix =
+            Platform.environment['CRISP_WRITER_COLUMN_PICTURE_FIXTURE'];
+        if (prefix != null) {
+          final stem = '$prefix-$label';
+          File('$stem.odt').writeAsBytesSync(odt);
+          if (!indented) File('$stem.docx').writeAsBytesSync(docx);
+          final font = SfntFont.parse(
+            File(
+              '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+            ).readAsBytesSync(),
+          );
+          File('$stem-crisp.pdf').writeAsBytesSync(
+            OfficePdfExport.word(indented ? odtSource : docxSource, font: font),
+          );
+        }
+
+        final source = indented ? odtSource : docxSource;
+        final owner = source.paragraphs.elementAt(1);
+        owner.properties.columnBreakBefore = false;
+        owner.inlines.removeWhere(
+          (inline) => inline is WmlBreak && inline.type == WmlBreakType.column,
+        );
+        final moved = WordLayoutEngine(
+          font: null,
+        ).layout(source).pages.single.frames.single;
+        expect(moved.pictureHorizontalOffsetOrigin, 30);
+        expect(moved.x, switch (alignment) {
+          PictureHorizontalAlignment.left => 30,
+          PictureHorizontalAlignment.center => 75,
+          PictureHorizontalAlignment.right => indented ? 90 : 120,
+          _ => 48,
+        });
+      },
+    );
+  }
+
+  test(
+    'a foreground column alignment follows the drawing across a break inside its paragraph',
+    () async {
+      final image = WmlVisual(
+        visual: OfficeVisual(
+          kind: OfficeVisualKind.picture,
+          width: 40,
+          height: 24,
+          offsetY: 72,
+          imageBytes: _png,
+          picture: PictureAdjust(
+            wrap: PictureWrap.inFront,
+            horizontalReference: PictureHorizontalReference.column,
+            horizontalAlignment: PictureHorizontalAlignment.center,
+          ),
+        ),
+      );
+      final paragraph = WmlParagraph(
+        inlines: [
+          WmlRun(text: 'First'),
+          WmlBreak(WmlBreakType.column),
+          WmlRun(text: 'Next'),
+          WmlRun(text: '', inlineVisual: image),
+        ],
+      );
+      final source = WmlDocument(
+        sections: [
+          WmlSection(
+            pageSize: const WmlPageSize(width: 480, height: 228),
+            margins: const WmlPageMargins(
+              left: 30,
+              right: 30,
+              top: 24,
+              bottom: 38,
+            ),
+            columnCount: 2,
+            columnSpace: 20,
+            balanceColumns: false,
+            blocks: [paragraph],
+          ),
+        ],
+      );
+      for (final document in [
+        source,
+        WordDeserializer().readBytes(WordSerializer().writeBytes(source)),
+        await OdtDocumentReader.readBytes(OdtDocumentWriter.writeBytes(source)),
+      ]) {
+        final page = WordLayoutEngine(font: null).layout(document).pages.single;
+        expect(page.lines.map((line) => (line.text, line.x)), [
+          ('First', 30),
+          ('Next', 250),
+        ]);
+        final box = page.frames.single;
+        expect(
+          (box.x, box.y, box.pictureHorizontalOffsetOrigin),
+          (330, 72, 250),
+        );
+      }
+    },
+  );
 
   for (final (reference, wrap, expectedY, alignment) in [
     (PictureVerticalReference.page, PictureWrap.square, 73.0, null),

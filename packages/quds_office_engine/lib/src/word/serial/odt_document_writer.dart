@@ -2256,10 +2256,7 @@ abstract final class OdtDocumentWriter {
       w.writeStartElement('frame', prefix: 'draw');
       final lineRelative =
           visual.picture.verticalReference == PictureVerticalReference.line;
-      final characterAnchored =
-          lineRelative ||
-          visual.picture.horizontalReference ==
-              PictureHorizontalReference.character;
+      final characterAnchored = visual.picture.followsAnchorLine;
       w.writeAttribute(
         'text:anchor-type',
         floatingStyle == null
@@ -4131,6 +4128,14 @@ class _OdtLayout {
       PictureHorizontalReference.page => 'page',
       PictureHorizontalReference.margin => 'page-content',
       PictureHorizontalReference.character => 'char',
+      PictureHorizontalReference.column =>
+        picture.horizontalAlignmentUsesParagraphIndent &&
+                (picture.horizontalAlignment ==
+                        PictureHorizontalAlignment.left ||
+                    picture.horizontalAlignment ==
+                        PictureHorizontalAlignment.right)
+            ? 'paragraph-content'
+            : 'paragraph',
       null => relation,
     };
     final verticalRelation = switch (picture.verticalReference) {

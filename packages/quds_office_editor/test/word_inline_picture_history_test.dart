@@ -559,6 +559,87 @@ void main() {
     },
   );
 
+  test(
+    'moving a column-aligned image uses that column and undo restores alignment',
+    () {
+      final visual = OfficeVisual(
+        kind: OfficeVisualKind.picture,
+        width: 40,
+        height: 24,
+        offsetY: 66,
+        picture: PictureAdjust(
+          wrap: PictureWrap.inFront,
+          horizontalReference: PictureHorizontalReference.column,
+          horizontalAlignment: PictureHorizontalAlignment.right,
+          horizontalAlignmentUsesParagraphIndent: true,
+        ),
+      );
+      final picture = WmlVisual(visual: visual);
+      final owner = WmlParagraph(
+        properties: WmlParagraphProps(
+          columnBreakBefore: true,
+          indent: const WmlIndent(left: 20, right: 30, firstLine: 10),
+        ),
+        inlines: [
+          WmlRun(text: 'Owner'),
+          WmlRun(text: '', inlineVisual: picture),
+        ],
+      );
+      final controller = WordEditorController(
+        document: WmlDocument(
+          sections: [
+            WmlSection(
+              pageSize: const WmlPageSize(width: 480, height: 228),
+              margins: const WmlPageMargins(
+                left: 30,
+                right: 30,
+                top: 24,
+                bottom: 38,
+              ),
+              columnCount: 2,
+              columnSpace: 20,
+              balanceColumns: false,
+              blocks: [
+                WmlParagraph(inlines: [WmlRun(text: 'Before')]),
+                owner,
+              ],
+            ),
+          ],
+        ),
+      );
+      addTearDown(controller.dispose);
+
+      double x() => controller.documentLaidOut.pages.single.frames.single.x;
+      controller.selectVisual(picture);
+      expect(x(), 380);
+      controller.nudgeSelectedVisual(dx: -15);
+      expect(x(), 365);
+      expect(visual.offsetX, 115);
+      expect(visual.picture.horizontalAlignment, isNull);
+      expect(
+        visual.picture.horizontalReference,
+        PictureHorizontalReference.column,
+      );
+
+      controller.setSelectedPictureWrap(PictureWrap.square);
+      expect(x(), 365);
+      controller.setSelectedPictureWrap(PictureWrap.inFront);
+      expect(x(), 365);
+      expect(
+        visual.picture.horizontalReference,
+        PictureHorizontalReference.column,
+      );
+      controller.undo();
+      controller.undo();
+      controller.undo();
+      expect(x(), 380);
+      expect(
+        visual.picture.horizontalAlignment,
+        PictureHorizontalAlignment.right,
+      );
+    },
+  );
+
   test('cell pictures can switch between inline and floating wraps', () {
     final picture = WmlVisual(
       visual: OfficeVisual(

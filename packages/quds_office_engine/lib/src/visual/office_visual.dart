@@ -36,7 +36,7 @@ enum PictureWrapDistanceEdge { top, bottom, left, right }
 enum PictureWrapSide { bothSides, left, right, largest }
 
 /// A horizontal base outside the anchor's own column.
-enum PictureHorizontalReference { page, margin, character }
+enum PictureHorizontalReference { page, margin, character, column }
 
 /// Origin for the vertical position of a floating picture.
 enum PictureVerticalReference { page, margin, line }
@@ -221,6 +221,7 @@ class PictureAdjust {
     this.verticalAlignmentUsesWrapDistance = false,
     this.horizontalAlignment,
     this.horizontalAlignmentUsesWrapDistance = false,
+    this.horizontalAlignmentUsesParagraphIndent = false,
     this.wrapOutline,
     this.wrapOnlyFirstParagraph = false,
     this._wrapDistT = 0,
@@ -296,8 +297,18 @@ class PictureAdjust {
   /// When set, the picture is aligned within its reference instead of using offsetX.
   PictureHorizontalAlignment? horizontalAlignment;
 
+  /// Use the line containing the drawing to resolve its position.
+  bool get followsAnchorLine =>
+      verticalReference == PictureVerticalReference.line ||
+      horizontalReference == PictureHorizontalReference.character ||
+      (horizontalReference == PictureHorizontalReference.column &&
+          (wrap == PictureWrap.inFront || wrap == PictureWrap.behind));
+
   /// Use the ODT frame margin when aligning to the left or right edge.
   bool horizontalAlignmentUsesWrapDistance;
+
+  /// Use the ODT paragraph text area's indents for left and right alignment.
+  bool horizontalAlignmentUsesParagraphIndent;
   PictureWrapOutline? wrapOutline;
 
   /// Allow only the owning cell paragraph to wrap beside this ODT picture.
@@ -388,6 +399,8 @@ class PictureAdjust {
           horizontalAlignment: horizontalAlignment,
           horizontalAlignmentUsesWrapDistance:
               horizontalAlignmentUsesWrapDistance,
+          horizontalAlignmentUsesParagraphIndent:
+              horizontalAlignmentUsesParagraphIndent,
           wrapOutline: wrapOutline,
           wrapOnlyFirstParagraph: wrapOnlyFirstParagraph,
           wrapDistT: wrapDistT,
@@ -425,6 +438,7 @@ class PictureAdjust {
     verticalAlignmentUsesWrapDistance = false;
     horizontalAlignment = null;
     horizontalAlignmentUsesWrapDistance = false;
+    horizontalAlignmentUsesParagraphIndent = false;
     wrapOutline = null;
     wrapOnlyFirstParagraph = false;
     wrapDistT = 0;

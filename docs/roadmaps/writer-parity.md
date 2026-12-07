@@ -626,6 +626,21 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   wrap body text remain open.
   [DOCX character reference](https://www.datypic.com/sc/ooxml/t-wp_ST_RelFromH.html)
   [ODT character reference](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#attribute-style_horizontal-rel)
+  Body pictures in DOCX and ODT also retain left, center, and right
+  alignment to their own text column. Foreground and background images
+  can retain column-relative offsets and follow the drawing into its
+  actual column, including after a break within its paragraph. Resizing
+  uses the destination column width. Horizontal movement starts at the
+  displayed edge and undo restores alignment. Native ODT's paragraph
+  text-area alignment respects indents within ODT. Saving to DOCX keeps
+  the alignment relative to the column edges, which can move the picture
+  by the paragraph indent. Generate `CRISP_WRITER_COLUMN_PICTURE_FIXTURE`
+  with `test/word_inline_picture_test.dart` and check both formats with
+  `test_writer_column_separator_live.py --column-picture-alignment`.
+  LibreOffice DOCX-to-ODT conversion can add paragraph-mark styles
+  (`loext:marker-style-name`) that still require editable import support.
+  [DOCX column reference](https://www.datypic.com/sc/ooxml/t-wp_ST_RelFromH.html)
+  [LibreOffice positioning references](https://help.libreoffice.org/latest/en-US/text/swriter/01/05060100.html)
   Column balancing moves shared picture anchors with their paragraphs
   and paints each picture only on its original page. Square, Tight, Through,
   and Top and Bottom wrapping fixtures preserve the picture in PDF and

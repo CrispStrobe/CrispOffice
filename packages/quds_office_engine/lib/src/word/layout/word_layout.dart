@@ -467,10 +467,14 @@ class LaidOutBox {
     this.isNoteContent = false,
     this.isRepeatedTableHeader = false,
     this.isParagraphAnchoredPicture = false,
+    this.pictureHorizontalOffsetOrigin,
   });
 
-  /// Shares the first painted line's anchor and wrap band.
+  /// Owned by a body paragraph, with placement resolved from its text flow.
   final bool isParagraphAnchoredPicture;
+
+  /// Page X from which a manual horizontal picture offset is measured.
+  final double? pictureHorizontalOffsetOrigin;
 
   /// Nonempty for patterned column separators only. The pairs alternate
   /// painted and empty lengths in layout points.
@@ -1581,8 +1585,7 @@ class WordLayoutEngine {
       if (!frame.isNoteContent &&
           frame.kind != LaidOutBoxKind.columnSep &&
           frame.visual?.picture.verticalReference == null &&
-          frame.visual?.picture.horizontalReference !=
-              PictureHorizontalReference.character) {
+          frame.visual?.picture.followsAnchorLine != true) {
         bottom = math.max(bottom, frame.y + frame.height);
       }
     }
@@ -3921,10 +3924,7 @@ class WordLayoutEngine {
         if (inline.paragraphAnchoredPicture case final anchor?) {
           if (allowBreak && flow != null) {
             final picture = anchor.visual;
-            if (picture.picture.verticalReference ==
-                    PictureVerticalReference.line ||
-                picture.picture.horizontalReference ==
-                    PictureHorizontalReference.character) {
+            if (picture.picture.followsAnchorLine) {
               (linePictures ??= []).add((
                 offset: offset,
                 breaks: inlineFlowBreaks?.length ?? 0,
@@ -4764,7 +4764,12 @@ class WordLayoutEngine {
             pictureColumn = column;
             tentativePictures = [
               for (final picture in anchoredPictures)
-                _paragraphPictureBox(picture, flow, cursorY),
+                _paragraphPictureBox(
+                  picture,
+                  flow,
+                  cursorY,
+                  indent: paragraph.properties.indent,
+                ),
             ];
           }
         }
@@ -5118,6 +5123,7 @@ class WordLayoutEngine {
               anchor.picture,
               flow!,
               cursorY,
+              indent: paragraph.properties.indent,
               characterX:
                   anchor.picture.picture.horizontalReference ==
                       PictureHorizontalReference.character
@@ -7083,7 +7089,10 @@ class WordLayoutEngine {
         visual.width.clamp(math.min(24, limit), limit);
     (double, double) bounds(double x, double width) =>
         _pictureHorizontalBounds(visual, section, x, width);
-    final (referenceX, referenceWidth) = absolute
+    final pageHorizontal =
+        absolute &&
+        visual.picture.horizontalReference != PictureHorizontalReference.column;
+    var (referenceX, referenceWidth) = pageHorizontal
         ? bounds(0, section.pageSize.width)
         : bounds(originX ?? section.margins.left, maxW);
     var width = fittedWidth(referenceWidth);
@@ -7107,6 +7116,7 @@ class WordLayoutEngine {
           _pictureY(visual, referenceY, heightLimit, height),
           width,
           height,
+          horizontalOffsetOrigin: referenceX,
         ),
       );
       return (y: y, pageIndex: pageIndex);
@@ -7138,9 +7148,9 @@ class WordLayoutEngine {
         anchorY = flow.y;
         cursorY = anchorY + (topBottom ? visual.offsetY : 0);
         idx = flow.pageIndex;
-        final (nextX, nextWidth) = bounds(flow.originX, flow.colWidth);
-        width = fittedWidth(nextWidth);
-        x0 = _pictureX(visual, nextX, nextWidth, width, idx);
+        (referenceX, referenceWidth) = bounds(flow.originX, flow.colWidth);
+        width = fittedWidth(referenceWidth);
+        x0 = _pictureX(visual, referenceX, referenceWidth, width, idx);
       } else {
         pages.add(
           _makePage(
@@ -7160,7 +7170,16 @@ class WordLayoutEngine {
         cursorY = anchorY + (topBottom ? visual.offsetY : 0);
       }
     }
-    currentFrames.add(_visualBox(visual, x0, cursorY, width, height));
+    currentFrames.add(
+      _visualBox(
+        visual,
+        x0,
+        cursorY,
+        width,
+        height,
+        horizontalOffsetOrigin: referenceX,
+      ),
+    );
     if (flow != null && _wrapsPicture(visual)) {
       // Text follows the drawing's anchor and uses the free band alongside it.
       return (
@@ -7210,17 +7229,31 @@ class WordLayoutEngine {
     _Flow flow,
     double y, {
     double? characterX,
+    required WmlIndent indent,
   }) {
     final absolute =
         picture.picture.wrap == PictureWrap.behind ||
         picture.picture.wrap == PictureWrap.inFront;
     final section = flow.section;
-    final (referenceX, maxWidth) = _pictureHorizontalBounds(
+    final pageHorizontal =
+        absolute &&
+        picture.picture.horizontalReference !=
+            PictureHorizontalReference.column;
+    final (referenceX, referenceWidth) = _pictureHorizontalBounds(
       picture,
       section,
-      absolute ? 0 : flow.originX,
-      absolute ? section.pageSize.width : flow.colWidth,
+      pageHorizontal ? 0 : flow.originX,
+      pageHorizontal ? section.pageSize.width : flow.colWidth,
     );
+    final useParagraphIndent =
+        picture.picture.horizontalAlignmentUsesParagraphIndent &&
+        (picture.picture.horizontalAlignment ==
+                PictureHorizontalAlignment.left ||
+            picture.picture.horizontalAlignment ==
+                PictureHorizontalAlignment.right);
+    final maxWidth = useParagraphIndent
+        ? math.max(1.0, referenceWidth - indent.left - indent.right)
+        : referenceWidth;
     final (referenceY, maxHeight) = _pictureVerticalBounds(
       picture,
       section,
@@ -7239,7 +7272,7 @@ class WordLayoutEngine {
       picture,
       _pictureX(
         picture,
-        characterX ?? referenceX,
+        characterX ?? (referenceX + (useParagraphIndent ? indent.left : 0)),
         maxWidth,
         width,
         flow.pageIndex,
@@ -7248,6 +7281,7 @@ class WordLayoutEngine {
       width,
       height,
       paragraphAnchor: true,
+      horizontalOffsetOrigin: characterX ?? referenceX,
     );
   }
 
@@ -7262,7 +7296,9 @@ class WordLayoutEngine {
       section.margins.left,
       section.contentWidth,
     ),
-    PictureHorizontalReference.character || null => (defaultX, defaultWidth),
+    PictureHorizontalReference.character ||
+    PictureHorizontalReference.column ||
+    null => (defaultX, defaultWidth),
   };
 
   static (double, double) _pictureVerticalBounds(
@@ -7347,6 +7383,7 @@ class WordLayoutEngine {
     double width,
     double height, {
     bool paragraphAnchor = false,
+    double? horizontalOffsetOrigin,
   }) {
     return LaidOutBox(
       x: x,
@@ -7362,6 +7399,7 @@ class WordLayoutEngine {
           : LaidOutBoxKind.chart,
       visual: visual,
       isParagraphAnchoredPicture: paragraphAnchor,
+      pictureHorizontalOffsetOrigin: horizontalOffsetOrigin,
     );
   }
 

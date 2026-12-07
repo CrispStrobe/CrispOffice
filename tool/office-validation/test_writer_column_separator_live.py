@@ -818,13 +818,23 @@ def verify_character_picture_offsets(args, work):
     )
 
 
+def verify_column_picture_alignment(args, work):
+    words = {"First", "Owner", "Following"}
+    verify_picture_positions(
+        args, work, ["left", "center", "right", "offset"], text_words=words,
+    )
+    verify_picture_positions(
+        args, work, ["indented"], text_words=words, formats=("odt",),
+    )
+
+
 def verify_picture_positions(
     args, work, variants, *, text_words=None, separate_odt_preview=False, pages=1,
-    docx_text_exceptions=(),
+    docx_text_exceptions=(), formats=("odt", "docx"),
 ):
-    for suffix in ("odt", "docx"):
+    for suffix in formats:
         folder = work / suffix
-        folder.mkdir()
+        folder.mkdir(exist_ok=True)
         sources = [
             Path(f"{args.prefix}-{variant}.{suffix}").resolve(strict=True)
             for variant in variants
@@ -869,6 +879,7 @@ def main():
     mode.add_argument("--line-picture-anchors", action="store_true", help="check offsets and alignment of pictures anchored to a text line")
     mode.add_argument("--facing-picture-alignment", action="store_true", help="check inside and outside picture alignment on three facing pages")
     mode.add_argument("--character-picture-offsets", action="store_true", help="check positive and negative character-relative picture offsets")
+    mode.add_argument("--column-picture-alignment", action="store_true", help="check alignment and offsets inside unequal columns")
     mode.add_argument("--cell-picture-flow", action="store_true", help="check the cell containment and First Paragraph options")
     mode.add_argument("--cell-side-wrap", action="store_true", help="check the Square, Tight and Through cells")
     mode.add_argument("--cell-pictures", action="store_true", help="check the pictures anchored inside table cells")
@@ -899,6 +910,9 @@ def main():
             return
         if args.character_picture_offsets:
             verify_character_picture_offsets(args, work)
+            return
+        if args.column_picture_alignment:
+            verify_column_picture_alignment(args, work)
             return
         if args.cell_picture_flow:
             verify_cell_picture_flow(args, work)
