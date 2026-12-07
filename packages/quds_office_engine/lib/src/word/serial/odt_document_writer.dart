@@ -4167,17 +4167,19 @@ class _OdtLayout {
     final characterRelative =
         picture.horizontalReference == PictureHorizontalReference.character;
     final horizontalReference = picture.horizontalReference;
-    // ODF swaps the start/end margin only when the alignment also mirrors.
-    final mirroredAlignment =
-        picture.horizontalAlignment == PictureHorizontalAlignment.inside ||
-        picture.horizontalAlignment == PictureHorizontalAlignment.outside;
+    final bindingOffset =
+        horizontalReference?.isBindingMargin == true &&
+        picture.horizontalAlignment == null;
+    // ODF swaps the start/end margin when the alignment or offset mirrors.
+    final mirroredPosition =
+        bindingOffset || picture.horizontalAlignment?.isMirrored == true;
     if (wrap == null ||
         ((lineRelative || characterRelative) &&
             (inTableCell || wrap != 'run-through')) ||
         (horizontalReference != null &&
             horizontalReference.isSideMargin &&
             (inTableCell ||
-                horizontalReference.isBindingMargin != mirroredAlignment))) {
+                horizontalReference.isBindingMargin != mirroredPosition))) {
       return null;
     }
     final relation = wrap == 'run-through' ? 'page' : 'paragraph';
@@ -4204,7 +4206,9 @@ class _OdtLayout {
       PictureVerticalReference.line => 'line',
       null => relation,
     };
-    final horizontalPosition = picture.horizontalAlignment?.name ?? 'from-left';
+    final horizontalPosition =
+        picture.horizontalAlignment?.name ??
+        (bindingOffset ? 'from-inside' : 'from-left');
     // LibreOffice's line-relative ODF coordinates increase upward.
     final verticalPosition = switch (picture.verticalAlignment) {
       PictureVerticalAlignment.top when lineRelative => 'bottom',

@@ -7969,9 +7969,12 @@ class WordEditorController extends OfficeController {
     var x = visual.offsetX;
     var y = visual.offsetY;
     final adjustment = visual.picture;
-    final moveAlignedX = dx != 0 && adjustment.horizontalAlignment != null;
+    final resolveHorizontalPosition =
+        dx != 0 &&
+        (adjustment.horizontalAlignment != null ||
+            adjustment.horizontalReference?.isBindingMargin == true);
     final moveAlignedY = dy != 0 && adjustment.verticalAlignment != null;
-    if (moveAlignedX || moveAlignedY) {
+    if (resolveHorizontalPosition || moveAlignedY) {
       final hit = documentLaidOut.pages
           .expand(
             (page) => page.frames
@@ -7991,7 +7994,7 @@ class WordEditorController extends OfficeController {
               : document.sections[document.sectionIndexOf(host.paragraph)];
           marginTop = section.margins.top;
         }
-        if (moveAlignedX) {
+        if (resolveHorizontalPosition) {
           x = box.x - (box.pictureHorizontalOffsetOrigin ?? 0);
           adjustment
             ..horizontalReference = adjustment.horizontalReference?.onPage(

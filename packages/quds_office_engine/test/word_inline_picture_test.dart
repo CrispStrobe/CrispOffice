@@ -710,16 +710,19 @@ void main() {
     PictureHorizontalReference.outsideMargin,
   ]) {
     for (final alignment in [
+      null,
       if (reference.isBindingMargin) ...[
         PictureHorizontalAlignment.inside,
         PictureHorizontalAlignment.outside,
       ] else ...[
-        null,
         PictureHorizontalAlignment.left,
         PictureHorizontalAlignment.center,
         PictureHorizontalAlignment.right,
       ],
     ]) {
+      final offset = reference == PictureHorizontalReference.outsideMargin
+          ? -3.0
+          : 5.0;
       final label = '${reference.name}-${alignment?.name ?? 'offset'}';
       test('a $label picture keeps its page-side reference', () async {
         bool onLeft(int index) => switch (reference) {
@@ -740,7 +743,9 @@ void main() {
                   index.isEven ? 0 : available,
                 PictureHorizontalAlignment.outside =>
                   index.isEven ? available : 0,
-                null => 5,
+                null when reference.isBindingMargin && index.isOdd =>
+                  available - offset,
+                null => offset,
               };
         }
 
@@ -784,7 +789,7 @@ void main() {
                             imageBytes: image,
                             width: 28,
                             height: 24,
-                            offsetX: alignment == null ? 5 : 0,
+                            offsetX: alignment == null ? offset : 0,
                             offsetY: 62,
                             picture: PictureAdjust(
                               wrap: onLeft(0)
@@ -828,6 +833,7 @@ void main() {
             expect(box.isParagraphAnchoredPicture, isTrue);
             expect(props.horizontalReference, reference);
             expect(props.horizontalAlignment, alignment);
+            if (alignment == null) expect(box.visual!.offsetX, offset);
             expect(box.pictureHorizontalOffsetOrigin, origin(index));
             expect(
               (box.x, box.y, box.width, box.height),
