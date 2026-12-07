@@ -3145,7 +3145,7 @@ void main() {
     expect(page.frames.single.y, closeTo(24, 0.01));
   });
 
-  test('an upward float wraps around a foreground anchor', () async {
+  test('an upward float shifts rows with pictures', () async {
     final pinned = OfficeVisual(
       kind: OfficeVisualKind.picture,
       width: 10,
@@ -3329,6 +3329,52 @@ void main() {
       expect((box.x, box.y, box.width, box.height), (x, 60, 10, 8));
       expect(box.pictureHorizontalOffsetOrigin, 96);
     }
+
+    final inline = pinned.copy()..picture.wrap = PictureWrap.inline;
+    final inlines = source.paragraphs.single.inlines;
+    inlines[0] = run('$upper\n');
+    inlines.replaceRange(1, 3, [
+      WmlRun(
+        text: '\uFFFC',
+        inlineVisual: WmlVisual(visual: inline),
+      ),
+    ]);
+    final inlineDocx = WordSerializer().writeBytes(source);
+    final inlineImported = WordDeserializer().readBytes(inlineDocx);
+    final inlineOdt = OdtDocumentWriter.writeBytes(inlineImported);
+    final inlineOpened = await OdtDocumentReader.readBytes(inlineOdt);
+    for (final document in [
+      inlineImported,
+      inlineOpened,
+      WordDeserializer().readBytes(WordSerializer().writeBytes(inlineOpened)),
+    ]) {
+      final page = engine.layout(document).pages.single;
+      final line = page.lines[2];
+      final glyph = line.glyphs.singleWhere((g) => g.glyph.codePoint == 0xFFFC);
+      final box = page.frames.singleWhere(
+        (frame) => frame.visual?.picture.wrap == PictureWrap.inline,
+      );
+      expect(line.text, '\uFFFCPinned');
+      expect((line.x, line.y), (96, 60));
+      expect(box.x, closeTo(glyph.x, 0.02));
+      expect(box.y + box.height, closeTo(glyph.y, 0.02));
+      expect(box.width, closeTo(10, 0.02));
+      expect(box.height, closeTo(8, 0.02));
+      expect(page.lines.take(2).map((line) => line.text).join(' '), upper);
+      expect(
+        page.lines.skip(3).take(2).map((line) => line.text).join(' '),
+        lower,
+      );
+      expect(page.lines.skip(5).map((line) => line.text), ['Anchor', 'Tail']);
+    }
+
+    if (fixture != null) {
+      File('$fixture-inline.docx').writeAsBytesSync(inlineDocx);
+      File('$fixture-inline.odt').writeAsBytesSync(inlineOdt);
+      File(
+        '$fixture-inline-crisp.pdf',
+      ).writeAsBytesSync(OfficePdfExport.word(inlineOpened, font: font));
+    }
   });
 
   test('an upward float wraps earlier text only in its own column', () {
@@ -3395,7 +3441,9 @@ void main() {
   ]) {
     test('an upward float handles a preceding line with $label', () {
       final movesWithText =
-          objectWrap == PictureWrap.inFront || objectWrap == PictureWrap.behind;
+          objectWrap == PictureWrap.inFront ||
+          objectWrap == PictureWrap.behind ||
+          objectWrap == PictureWrap.inline;
       final earlierPicture = WmlVisual(
         visual: OfficeVisual(
           kind: OfficeVisualKind.picture,
@@ -3809,30 +3857,42 @@ void main() {
     LaidOutPage page(WmlDocument doc) =>
         WordLayoutEngine(font: null).layout(doc).pages.first;
 
-    test('the picture sits on the baseline inside its line', () {
-      final doc = WordDeserializer().read(_package());
-      final first = page(doc);
-      final line = first.lines.firstWhere(
-        (l) => l.glyphs.any((g) => g.glyph.codePoint == 0xFFFC),
-      );
-      final placeholder = line.glyphs.firstWhere(
-        (g) => g.glyph.codePoint == 0xFFFC,
-      );
-      final box = first.frames.firstWhere(
-        (b) => identical(b.visual, doc.inlineVisuals.single.visual),
-      );
-      expect(box.x, closeTo(placeholder.x, 0.01));
-      expect(box.y + box.height, closeTo(placeholder.y, 0.01));
-      expect(box.width, closeTo(15, 0.5));
-      // Text after the picture starts after it.
-      final after = line.glyphs[line.glyphs.indexOf(placeholder) + 1];
-      expect(after.x, greaterThanOrEqualTo(box.x + box.width - 0.01));
-      // The picture-only paragraph is still a block visual below the line.
-      final block = first.frames.firstWhere(
-        (b) => !identical(b.visual, doc.inlineVisuals.single.visual),
-      );
-      expect(block.y, greaterThan(line.y + line.height - 0.01));
-    });
+    for (final rule in WmlLineSpacingRule.values) {
+      test('the picture shares the baseline with ${rule.name} spacing', () {
+        final doc = WordDeserializer().read(_package());
+        final paragraph = doc.paragraphs.firstWhere(
+          (p) => p.text.contains('\uFFFC'),
+        );
+        paragraph.properties
+          ..lineSpacingRule = rule
+          ..lineSpacing = rule == WmlLineSpacingRule.auto ? 1 : 24;
+        if (rule == WmlLineSpacingRule.atLeast) {
+          doc.inlineVisuals.single.visual.height = 40;
+        }
+        final first = page(doc);
+        final line = first.lines.firstWhere(
+          (l) => l.glyphs.any((g) => g.glyph.codePoint == 0xFFFC),
+        );
+        final placeholder = line.glyphs.firstWhere(
+          (g) => g.glyph.codePoint == 0xFFFC,
+        );
+        final box = first.frames.firstWhere(
+          (b) => identical(b.visual, doc.inlineVisuals.single.visual),
+        );
+        expect(box.x, closeTo(placeholder.x, 0.01));
+        expect(box.y + box.height, closeTo(placeholder.y, 0.01));
+        expect(box.y + box.height, lessThanOrEqualTo(line.y + line.height));
+        expect(box.width, closeTo(15, 0.5));
+        // Text after the picture starts after it.
+        final after = line.glyphs[line.glyphs.indexOf(placeholder) + 1];
+        expect(after.x, greaterThanOrEqualTo(box.x + box.width - 0.01));
+        // The picture-only paragraph is still a block visual below the line.
+        final block = first.frames.firstWhere(
+          (b) => !identical(b.visual, doc.inlineVisuals.single.visual),
+        );
+        expect(block.y, greaterThan(line.y + line.height - 0.01));
+      });
+    }
 
     test('a picture taller than the text grows its line', () {
       final small = WordDeserializer().read(_package());
