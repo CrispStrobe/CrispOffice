@@ -851,7 +851,7 @@ def verify_pinned_earlier_wrap(args, work):
     for suffix in ("docx", "odt"):
         sources = [
             Path(f"{args.prefix}-{variant}.{suffix}").resolve(strict=True)
-            for variant in ("pinned", "inline", "following", "safe")
+            for variant in ("pinned", "inline", "following", "safe", "safe-right")
         ]
         folder = work / suffix
         folder.mkdir()
@@ -860,7 +860,7 @@ def verify_pinned_earlier_wrap(args, work):
             crisp = source.with_name(f"{source.stem}-crisp.pdf")
             native = folder / f"{source.stem}.pdf"
             following = source.stem.endswith("-following")
-            safe = source.stem.endswith("-safe")
+            safe = source.stem.endswith(("-safe", "-safe-right"))
             expected_x_offsets = {}
             picture_shift = 0
             for options in ({}, {"colors": ((161, 53, 71),)}):

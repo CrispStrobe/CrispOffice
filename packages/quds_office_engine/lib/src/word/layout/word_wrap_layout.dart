@@ -167,6 +167,7 @@ _WrapBand _frameWrapBand(
   required double height,
   required bool rightToLeft,
   double minimumWidth = 12,
+  bool enforceWrapSide = false,
 }) {
   final right = left + width;
   var top = y;
@@ -219,10 +220,17 @@ _WrapBand _frameWrapBand(
         contourLeft = occupied.map((band) => band.left).reduce(math.min);
         contourRight = occupied.map((band) => band.right).reduce(math.max);
       }
-      if (contourRight <= left || contourLeft >= right) continue;
+      final side = picture?.wrapSide ?? PictureWrapSide.bothSides;
+      // A committed band can be narrower than its original column. An
+      // exclusion entirely outside it can still forbid its chosen side.
+      if ((contourRight <= left &&
+              (!enforceWrapSide || side != PictureWrapSide.left)) ||
+          (contourLeft >= right &&
+              (!enforceWrapSide || side != PictureWrapSide.right))) {
+        continue;
+      }
       nextBottom = math.min(nextBottom, boxBottom);
       var remaining = intervals ?? [(left: left, right: right)];
-      final side = picture?.wrapSide ?? PictureWrapSide.bothSides;
       final useLeft =
           side == PictureWrapSide.left ||
           side == PictureWrapSide.largest &&

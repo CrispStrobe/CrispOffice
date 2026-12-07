@@ -3458,44 +3458,61 @@ void main() {
       ..width = 4
       ..picture.rotationDeg = 0
       ..picture.wrapSide = PictureWrapSide.bothSides;
-    final safeDocx = WordSerializer().writeBytes(source);
-    final safeImported = WordDeserializer().readBytes(safeDocx);
-    final safeOdt = OdtDocumentWriter.writeBytes(safeImported);
-    final safeOpened = await OdtDocumentReader.readBytes(safeOdt);
-    for (final document in [
-      safeImported,
-      safeOpened,
-      WordDeserializer().readBytes(WordSerializer().writeBytes(safeOpened)),
+    for (final (variant, side) in [
+      ('safe', PictureWrapSide.bothSides),
+      ('safe-right', PictureWrapSide.right),
     ]) {
-      final page = engine.layout(document).pages.single;
-      final shifted = page.frames.singleWhere(
-        (frame) =>
-            frame.visual?.picture.horizontalReference ==
-            PictureHorizontalReference.character,
-      );
-      expect(page.lines.map((line) => (line.x, line.y)), [
-        (96, 24),
-        (96, 42),
-        (96, 60),
-        (96, 78),
-        (96, 96),
-        (30, 114),
-        (30, 132),
-      ]);
-      expect(shifted.x, closeTo(91, 0.02));
-      expect(shifted.y, closeTo(90, 0.02));
-      expect(shifted.pictureHorizontalOffsetOrigin, 96);
-    }
-    if (fixture != null) {
-      File('$fixture-safe.docx').writeAsBytesSync(safeDocx);
-      File('$fixture-safe.odt').writeAsBytesSync(safeOdt);
-      File(
-        '$fixture-safe-crisp.pdf',
-      ).writeAsBytesSync(OfficePdfExport.word(safeOpened, font: font));
+      following.picture.wrapSide = side;
+      final safeDocx = WordSerializer().writeBytes(source);
+      final safeImported = WordDeserializer().readBytes(safeDocx);
+      final safeOdt = OdtDocumentWriter.writeBytes(safeImported);
+      final safeOpened = await OdtDocumentReader.readBytes(safeOdt);
+      for (final document in [
+        safeImported,
+        safeOpened,
+        WordDeserializer().readBytes(WordSerializer().writeBytes(safeOpened)),
+      ]) {
+        final page = engine.layout(document).pages.single;
+        final shifted = page.frames.singleWhere(
+          (frame) =>
+              frame.visual?.picture.horizontalReference ==
+              PictureHorizontalReference.character,
+        );
+        expect(page.lines.map((line) => (line.x, line.y)), [
+          (96, 24),
+          (96, 42),
+          (96, 60),
+          (96, 78),
+          (96, 96),
+          (30, 114),
+          (30, 132),
+        ]);
+        expect(shifted.x, closeTo(91, 0.02));
+        expect(shifted.y, closeTo(90, 0.02));
+        expect(shifted.pictureHorizontalOffsetOrigin, 96);
+        expect(shifted.visual!.picture.wrapSide, side);
+      }
+      if (fixture != null) {
+        File('$fixture-$variant.docx').writeAsBytesSync(safeDocx);
+        File('$fixture-$variant.odt').writeAsBytesSync(safeOdt);
+        File(
+          '$fixture-$variant-crisp.pdf',
+        ).writeAsBytesSync(OfficePdfExport.word(safeOpened, font: font));
+      }
     }
 
     // Moving the same exclusion into the established right-hand band
     // would invalidate those rows. Keep both the owner and picture in place.
+    // A picture outside the text band can still prohibit using that side.
+    following.picture.wrapSide = PictureWrapSide.left;
+    final wrongSide = engine.layout(source).pages.single;
+    expect(wrongSide.lines[2].x, 30);
+    expect(
+      wrongSide.frames.singleWhere((frame) => frame.visual == following).x,
+      25,
+    );
+
+    following.picture.wrapSide = PictureWrapSide.right;
     following.offsetX = 5;
     final obstructed = engine.layout(source).pages.single;
     expect(obstructed.lines[2].x, 30);
