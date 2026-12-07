@@ -1799,6 +1799,17 @@ abstract final class OfficePdfExport {
         !sheet.importedDefaultRowHeightIsCustom;
     final native15PointCalibriGrid =
         useGridOrigin && calibri11Grid && gridDefault == 15;
+    final customCalibriPrintGrid =
+        native15PointCalibriGrid &&
+        book.package != null &&
+        sheet.importedDefaultRowHeightIsCustom &&
+        sheet.nativeBaseColumnWidth != null &&
+        setup.paperSize == 9 &&
+        !fit &&
+        fixedPrintPercent <= 100 &&
+        options.paperOverride == null &&
+        options.marginOverride == null &&
+        options.landscapeOverride == null;
     // Excel may store its default sheet grid as either 14.95 or 15 points.
     final inferredCalibriGrid =
         native15PointCalibriGrid &&
@@ -4684,6 +4695,13 @@ abstract final class OfficePdfExport {
       // fractional screen pixel, then rounds its 0.7-point print advance
       // to a whole point, with half points rounding down.
       final automaticHeight = sheet.hasImportedAutomaticRowHeight(row);
+      if (customCalibriPrintGrid &&
+          !automaticHeight &&
+          (explicitHeight || pixels == defaultPixels)) {
+        // The printer rounds saved fixed heights on its compact grid before
+        // applying the sheet's print percentage. Keep the saved dimensions.
+        return projectScreenRowHeight(_sheetPxToPt(pixels));
+      }
       if (nativeConsolasPrintRows && explicitHeight) {
         final points = _sheetPxToPt(pixels);
         final source = sheet.rows[row];
@@ -6571,6 +6589,8 @@ abstract final class OfficePdfExport {
               snapScaledChartGrid ||
               (fit && arial12Grid && options.fitOverride == null)) {
             printLeft = (left / scale).ceil() * scale;
+          } else if (customCalibriPrintGrid) {
+            printLeft = (left / scale + 1e-9).floor() * scale;
           } else if (!fit && options.scalePercentOverride == null) {
             if (fixedPrintPercent == 85 || fixedPrintPercent == 90) {
               final marginPoints = (left + 1e-9).floor();
@@ -6612,6 +6632,10 @@ abstract final class OfficePdfExport {
                   setup.orientation == SmlPageOrientation.portrait =>
             top.floorToDouble(),
           null when nativeStyledArialRows => top.floorToDouble(),
+          null when customCalibriPrintGrid && !setup.centerVertically =>
+            scale == 1
+                ? top.floorToDouble()
+                : ((top.floor() / scale + 1e-9).floor() + 1) * scale,
           null when snapConsolasMargins => top.floorToDouble(),
           null when inferredPortraitFiraGrid => top.ceilToDouble(),
           null when inheritedArialLandscapeGrid =>

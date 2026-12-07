@@ -6586,6 +6586,68 @@ void main() {
     }
   });
 
+  test('A4 print rounds custom Calibri row heights before scaling', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1"><xf xfId="0" fontId="0"/></cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    const stored = [null, 7.5, 13.5, 16.5, 20.25, 26.25, 39.0];
+    const printed = [14, 7, 12, 15, 19, 24, 36];
+    for (final (scale, orientation, top) in [
+      (100, SmlPageOrientation.portrait, 56.0),
+      (65, SmlPageOrientation.landscape, 56.55),
+    ]) {
+      final sheet = SmlWorksheet(name: 'Custom heights', sheetId: 1)
+        ..pageSetup = SmlPageSetup(
+          paperSize: 9,
+          orientation: orientation,
+          scale: scale,
+          marginTopIn: 100 / 127,
+        )
+        ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15)
+        ..importedDefaultRowHeightIsCustom = true
+        ..importDefaultColumnWidth(baseCharacters: 10, excelWidth: 14.42578125);
+      for (final (row, height) in stored.indexed) {
+        if (height != null) {
+          sheet.setRowHeight(row, SmlWorksheet.rowHeightFromExcel(height));
+        }
+        sheet.cell(SmlCellRef(0, row))
+          ..value = row + 1
+          ..fillRgb = '336699';
+      }
+      final book = SheetDeserializer().readBytes(
+        SheetSerializer().writeBytes(
+          SmlWorkbook(sheets: [sheet], styles: styles),
+        ),
+      );
+      final pdf = PdfFile.open(OfficePrint.workbook(book));
+      final fills = pdf
+          .displayList(0)
+          .ops
+          .whereType<PdfFillPath>()
+          .where((fill) => fill.color == 0xff336699)
+          .toList();
+      expect(fills, hasLength(stored.length));
+      var expectedTop = top;
+      for (final (row, fill) in fills.indexed) {
+        final ys = fill.points
+            .where((point) => point.kind != PdfPathKind.close)
+            .map((point) => point.y);
+        final height = printed[row] * scale / 100;
+        expect(ys.reduce(math.min), closeTo(expectedTop, .01));
+        expect(ys.reduce(math.max), closeTo(expectedTop + height, .01));
+        expect(
+          SmlWorksheet.rowHeightToExcel(book.firstSheet.rowHeightAt(row)),
+          closeTo(stored[row] ?? 15, .001),
+        );
+        expectedTop += height;
+      }
+    }
+  });
+
   test('fitted portrait rows keep their cached whole-point heights', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">
