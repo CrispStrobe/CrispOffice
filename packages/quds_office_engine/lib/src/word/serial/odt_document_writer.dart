@@ -4108,10 +4108,15 @@ class _OdtLayout {
       PictureHorizontalReference.margin => 'page-content',
       null => relation,
     };
+    final verticalRelation = switch (picture.verticalReference) {
+      PictureVerticalReference.page => 'page',
+      PictureVerticalReference.margin => 'page-content',
+      null => relation,
+    };
     final horizontalPosition = picture.horizontalAlignment?.name ?? 'from-left';
     final properties = StringBuffer(
       'style:horizontal-pos="$horizontalPosition" style:horizontal-rel="$horizontalRelation" '
-      'style:vertical-pos="from-top" style:vertical-rel="$relation" '
+      'style:vertical-pos="from-top" style:vertical-rel="$verticalRelation" '
       'style:wrap="$wrap" draw:fill="none"',
     );
     if (inTableCell) {

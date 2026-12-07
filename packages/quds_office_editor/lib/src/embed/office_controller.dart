@@ -9708,11 +9708,19 @@ class WordEditorController extends OfficeController {
     final visual = picture.visual;
     final previousOutline = visual.picture.wrapOutline;
     final previousReference = visual.picture.horizontalReference;
+    final previousVerticalReference = visual.picture.verticalReference;
     final previousOffset = (visual.offsetX, visual.offsetY);
-    final toPagePosition =
-        (wrap == PictureWrap.behind || wrap == PictureWrap.inFront) &&
-        previous != PictureWrap.behind &&
-        previous != PictureWrap.inFront;
+    final usedPagePosition =
+        previous == PictureWrap.behind || previous == PictureWrap.inFront;
+    final usesPagePosition =
+        wrap == PictureWrap.behind || wrap == PictureWrap.inFront;
+    final toPagePosition = usesPagePosition && !usedPagePosition;
+    final keepPagePosition =
+        usedPagePosition &&
+        !usesPagePosition &&
+        wrap != PictureWrap.inline &&
+        sharedAnchor &&
+        inBodyParagraph;
     final box = toPagePosition
         ? documentLaidOut.pages
               .expand((page) => page.frames)
@@ -9722,7 +9730,10 @@ class WordEditorController extends OfficeController {
     final aligned = visual.picture.horizontalAlignment != null;
     final offset = box == null
         ? previousOffset
-        : (aligned ? previousOffset.$1 : box.x, box.y);
+        : (
+            aligned ? previousOffset.$1 : box.x,
+            previousVerticalReference == null ? box.y : previousOffset.$2,
+          );
     _coalescingNotifications(() {
       commands.commit(
         _CallbackCommand(
@@ -9730,6 +9741,12 @@ class WordEditorController extends OfficeController {
             visual.picture.wrap = wrap;
             if (toPagePosition && !aligned) {
               visual.picture.horizontalReference = null;
+            }
+            if (keepPagePosition) {
+              visual.picture.horizontalReference ??=
+                  PictureHorizontalReference.page;
+              visual.picture.verticalReference ??=
+                  PictureVerticalReference.page;
             }
             visual.picture.wrapOutline = outline ?? previousOutline;
             visual.offsetX = offset.$1;
@@ -9740,6 +9757,7 @@ class WordEditorController extends OfficeController {
           undoFn: () {
             visual.picture.wrap = previous;
             visual.picture.horizontalReference = previousReference;
+            visual.picture.verticalReference = previousVerticalReference;
             visual.picture.wrapOutline = previousOutline;
             visual.offsetX = previousOffset.$1;
             visual.offsetY = previousOffset.$2;

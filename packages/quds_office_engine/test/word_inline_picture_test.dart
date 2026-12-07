@@ -486,7 +486,189 @@ void main() {
     );
   }
 
-  test('a DOCX page-aligned picture retains its block fallback', () {
+  for (final (reference, wrap, expectedY) in [
+    (PictureVerticalReference.page, PictureWrap.square, 73.0),
+    (PictureVerticalReference.margin, PictureWrap.square, 73.0),
+    (PictureVerticalReference.margin, PictureWrap.topAndBottom, 73.0),
+    (PictureVerticalReference.margin, PictureWrap.inFront, 73.0),
+    (PictureVerticalReference.margin, PictureWrap.behind, 14.0),
+  ]) {
+    test(
+      'a ${reference.name}-relative vertical offset survives ${wrap.name}',
+      () async {
+        final absolute =
+            wrap == PictureWrap.inFront || wrap == PictureWrap.behind;
+        final offsetY =
+            expectedY - (reference == PictureVerticalReference.margin ? 24 : 0);
+        final visual = OfficeVisual(
+          kind: OfficeVisualKind.picture,
+          width: 50,
+          height: 36,
+          offsetX: absolute ? 254 : 4,
+          offsetY: offsetY,
+          imageBytes: PngBytes.rgba(
+            width: 50,
+            height: 36,
+            plot: (x, y, rgba) {
+              rgba[0] = 68;
+              rgba[1] = 175;
+              rgba[2] = 213;
+              rgba[3] = 255;
+            },
+          ),
+          picture: PictureAdjust(wrap: wrap, wrapDistL: 0, wrapDistR: 4),
+        );
+        WmlParagraph paragraph(String text, {bool newColumn = false}) =>
+            WmlParagraph(
+              properties: WmlParagraphProps(
+                columnBreakBefore: newColumn,
+                lineSpacingRule: WmlLineSpacingRule.exact,
+                lineSpacing: 18,
+                spacingBefore: 0,
+                spacingAfter: 0,
+              ),
+              inlines: [WmlRun(text: text)],
+            );
+        final host = paragraph('Owner');
+        host.inlines.add(
+          WmlRun(
+            text: '',
+            inlineVisual: WmlVisual(visual: visual),
+          ),
+        );
+        final document = WmlDocument(
+          sections: [
+            WmlSection(
+              pageSize: const WmlPageSize(width: 480, height: 228),
+              margins: const WmlPageMargins(
+                left: 30,
+                right: 30,
+                top: 24,
+                bottom: 24,
+              ),
+              columnCount: 2,
+              columnSpace: 20,
+              balanceColumns: false,
+              blocks: [
+                paragraph('First'),
+                paragraph('Lead', newColumn: true),
+                host,
+                paragraph('Following'),
+                paragraph('Last'),
+              ],
+            ),
+          ],
+        );
+
+        final package = WordSerializer().write(document);
+        final part = package.getPart('/word/document.xml')!;
+        final xml = part.readText();
+        final original =
+            'wp:positionV relativeFrom="${absolute ? 'page' : 'paragraph'}"';
+        expect(xml, contains(original));
+        part.writeText(
+          xml.replaceFirst(
+            original,
+            'wp:positionV relativeFrom="${reference.name}"',
+          ),
+        );
+        final imported = WordDeserializer().read(package);
+        final odt = OdtDocumentWriter.writeBytes(imported);
+        final odtDocument = await OdtDocumentReader.readBytes(odt);
+        final docx = WordSerializer().writeBytes(odtDocument);
+
+        for (final reopened in [
+          imported,
+          odtDocument,
+          await OdtDocumentReader.readBytes(
+            OdtDocumentWriter.writeBytes(odtDocument),
+          ),
+          WordDeserializer().readBytes(docx),
+        ]) {
+          final owner = reopened.paragraphs.elementAt(2);
+          expect(owner.text, 'Owner');
+          final picture = owner.inlines
+              .whereType<WmlRun>()
+              .map((run) => run.paragraphAnchoredPicture)
+              .nonNulls
+              .single
+              .visual;
+          expect(picture.picture.verticalReference, reference);
+          expect(picture.picture.wrap, wrap);
+          expect(picture.offsetY, offsetY);
+          final page = WordLayoutEngine(
+            font: null,
+          ).layout(reopened).pages.single;
+          final box = page.frames.single;
+          expect(box.visual, same(picture));
+          expect(box.isParagraphAnchoredPicture, isTrue);
+          expect(
+            (box.x, box.y, box.width, box.height),
+            (254, expectedY, 50, 36),
+          );
+          if (wrap == PictureWrap.square) {
+            expect(
+              page.lines.singleWhere((line) => line.text == 'Last').x,
+              308,
+            );
+          }
+          if (wrap == PictureWrap.topAndBottom) {
+            expect(
+              page.lines.singleWhere((line) => line.text == 'Last').y,
+              greaterThanOrEqualTo(109),
+            );
+          }
+        }
+
+        final prefix =
+            Platform.environment['CRISP_WRITER_VERTICAL_PICTURE_FIXTURE'];
+        if (prefix != null) {
+          final stem = '$prefix-${reference.name}-${wrap.name}';
+          File('$stem.odt').writeAsBytesSync(odt);
+          File('$stem.docx').writeAsBytesSync(docx);
+          final font = SfntFont.parse(
+            File(
+              '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+            ).readAsBytesSync(),
+          );
+          File(
+            '$stem-crisp.pdf',
+          ).writeAsBytesSync(OfficePdfExport.word(imported, font: font));
+        }
+
+        // Moving the paragraph to another page retains the same physical y.
+        final lead = imported.paragraphs.elementAt(1);
+        lead.properties
+          ..columnBreakBefore = false
+          ..pageBreakBefore = true;
+        final moved = WordLayoutEngine(font: null).layout(imported).pages;
+        expect(moved, hasLength(2));
+        expect(moved.first.frames, isEmpty);
+        expect(moved.last.frames.single.y, expectedY);
+
+        final owner = imported.paragraphs.elementAt(2);
+        WmlRunEdit.replaceRange(owner, 0, owner.text.length, '');
+        final blankOwner = WordDeserializer().readBytes(
+          WordSerializer().writeBytes(imported),
+        );
+        final blankBox = WordLayoutEngine(
+          font: null,
+        ).layout(blankOwner).pages.last.frames.single;
+        expect(blankBox.y, expectedY);
+        expect(blankBox.isParagraphAnchoredPicture, isTrue);
+
+        // Extending a fixed picture into the bottom margin cannot push its anchor.
+        final picture = blankBox.visual!;
+        picture.offsetY =
+            175 - (reference == PictureVerticalReference.margin ? 24 : 0);
+        final overflow = WordLayoutEngine(font: null).layout(blankOwner).pages;
+        expect(overflow, hasLength(2));
+        expect(overflow.last.frames.single.y, 175);
+      },
+    );
+  }
+
+  test('a DOCX line-relative picture retains its block fallback', () {
     final package = _package();
     final part = package.getPart('/word/document.xml')!;
     final xml = part.readText();
@@ -496,7 +678,7 @@ void main() {
         .replaceFirst(
           '<wp:extent',
           '<wp:positionH relativeFrom="page"><wp:align>right</wp:align></wp:positionH>'
-              '<wp:positionV relativeFrom="margin"><wp:posOffset>0</wp:posOffset></wp:positionV>'
+              '<wp:positionV relativeFrom="line"><wp:posOffset>0</wp:posOffset></wp:positionV>'
               '<wp:wrapSquare wrapText="bothSides"/><wp:extent',
         );
     part.writeText(xml.replaceFirst(_picture('rId9', 1), floating));

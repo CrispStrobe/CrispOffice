@@ -416,10 +416,10 @@ abstract final class WordDrawingIo {
     w.writeStartElement('positionV', prefix: 'wp');
     w.writeAttribute(
       'relativeFrom',
-      visual.picture.wrap == PictureWrap.behind ||
-              visual.picture.wrap == PictureWrap.inFront
-          ? 'page'
-          : 'paragraph',
+      adj.verticalReference?.name ??
+          (adj.wrap == PictureWrap.behind || adj.wrap == PictureWrap.inFront
+              ? 'page'
+              : 'paragraph'),
     );
     w.writeStartElement('posOffset', prefix: 'wp');
     w.writeText('${offsetToEmu(visual.offsetY)}');
@@ -931,6 +931,17 @@ abstract final class WordDrawingIo {
                     'margin' => PictureHorizontalReference.margin,
                     _ => null,
                   };
+            final defaultVerticalReference = pageRelative
+                ? 'page'
+                : 'paragraph';
+            final explicitVerticalReference =
+                verticalReference == defaultVerticalReference
+                ? null
+                : switch (verticalReference) {
+                    'page' => PictureVerticalReference.page,
+                    'margin' => PictureVerticalReference.margin,
+                    _ => null,
+                  };
             final hasHorizontalPosition = horizontalAlignment == null
                 ? horizontalOffset
                 : !horizontalOffset;
@@ -938,14 +949,17 @@ abstract final class WordDrawingIo {
                 (!pictureInTableCell ||
                     (layoutInCell &&
                         usesDefaultReference &&
+                        explicitVerticalReference == null &&
                         picture.visual.canAnchorInTableCell)) &&
                 wrap != PictureWrap.inline &&
                 !simplePosition &&
                 hasHorizontalPosition &&
                 (usesDefaultReference || explicitReference != null) &&
                 verticalOffset &&
-                verticalReference == (pageRelative ? 'page' : 'paragraph')) {
+                (verticalReference == defaultVerticalReference ||
+                    explicitVerticalReference != null)) {
               adj.horizontalReference = explicitReference;
+              adj.verticalReference = explicitVerticalReference;
               adj.horizontalAlignment = horizontalAlignment;
               onParagraphPicture(picture);
             }
