@@ -468,6 +468,7 @@ class LaidOutBox {
     this.isRepeatedTableHeader = false,
     this.isParagraphAnchoredPicture = false,
     this.pictureHorizontalOffsetOrigin,
+    this.pictureColumnOffset,
   });
 
   /// Owned by a body paragraph, with placement resolved from its text flow.
@@ -475,6 +476,9 @@ class LaidOutBox {
 
   /// Page X from which a manual horizontal picture offset is measured.
   final double? pictureHorizontalOffsetOrigin;
+
+  /// Resolved column offset for a picture positioned in a paragraph margin.
+  final double? pictureColumnOffset;
 
   /// Nonempty for patterned column separators only. The pairs alternate
   /// painted and empty lengths in layout points.
@@ -850,6 +854,14 @@ class LaidOutDocument {
 
   /// pages API.
   final List<LaidOutPage> pages;
+
+  /// Positions for exporting paragraph-margin pictures to DOCX.
+  Map<OfficeVisual, double> paragraphMarginPictureOffsets() => {
+    for (final page in pages)
+      for (final box in page.frames)
+        if (box.visual != null && box.pictureColumnOffset != null)
+          box.visual!: box.pictureColumnOffset!,
+  };
 
   /// pageSize API.
   final WmlPageSize pageSize;
@@ -7251,17 +7263,34 @@ class WordLayoutEngine {
         picture.picture.wrap == PictureWrap.behind ||
         picture.picture.wrap == PictureWrap.inFront;
     final section = flow.section;
+    final horizontalReference = picture.picture.horizontalReference;
+    final paragraphMargin = horizontalReference?.isParagraphMargin == true;
     final pageHorizontal =
         absolute &&
-        picture.picture.horizontalReference !=
-            PictureHorizontalReference.column;
-    final (referenceX, referenceWidth) = _pictureHorizontalBounds(
+        horizontalReference != PictureHorizontalReference.column &&
+        !paragraphMargin;
+    final (normalX, normalWidth) = _pictureHorizontalBounds(
       picture,
       section,
       pageHorizontal ? 0 : flow.originX,
       pageHorizontal ? section.pageSize.width : flow.colWidth,
       flow.pageIndex,
     );
+    final paragraphSide = horizontalReference?.onPage(
+      flow.pageIndex,
+      mirrored: picture.picture.horizontalAlignment?.isMirrored == true,
+    );
+    final (referenceX, referenceWidth) = switch (paragraphSide) {
+      PictureHorizontalReference.paragraphStartMargin => (
+        flow.originX,
+        indent.left.clamp(0, flow.colWidth).toDouble(),
+      ),
+      PictureHorizontalReference.paragraphEndMargin => (
+        flow.originX + flow.colWidth - indent.right.clamp(0, flow.colWidth),
+        indent.right.clamp(0, flow.colWidth).toDouble(),
+      ),
+      _ => (normalX, normalWidth),
+    };
     final useParagraphIndent =
         picture.picture.horizontalAlignmentUsesParagraphIndent &&
         picture.picture.horizontalReference ==
@@ -7271,7 +7300,9 @@ class WordLayoutEngine {
     final alignmentWidth = useParagraphIndent
         ? math.max(1.0, referenceWidth - indent.left - indent.right)
         : referenceWidth;
-    final maxWidth = picture.picture.horizontalReference?.isSideMargin == true
+    final maxWidth = paragraphMargin
+        ? flow.colWidth
+        : horizontalReference?.isSideMargin == true
         ? section.pageSize.width
         : alignmentWidth;
     final (referenceY, maxHeight) = _pictureVerticalBounds(
@@ -7288,21 +7319,23 @@ class WordLayoutEngine {
       math.min(24, maxHeight),
       maxHeight,
     );
+    final x = _pictureX(
+      picture,
+      horizontalOrigin,
+      // Character alignment uses the anchor position as a zero-width reference.
+      characterX == null ? alignmentWidth : 0,
+      width,
+      flow.pageIndex,
+    );
     return _visualBox(
       picture,
-      _pictureX(
-        picture,
-        horizontalOrigin,
-        // Character alignment uses the anchor position as a zero-width reference.
-        characterX == null ? alignmentWidth : 0,
-        width,
-        flow.pageIndex,
-      ),
+      x,
       _pictureY(picture, referenceY, maxHeight, height),
       width,
       height,
       paragraphAnchor: true,
       horizontalOffsetOrigin: horizontalOrigin,
+      columnOffset: paragraphMargin ? x - flow.originX : null,
     );
   }
 
@@ -7409,6 +7442,7 @@ class WordLayoutEngine {
     double height, {
     bool paragraphAnchor = false,
     double? horizontalOffsetOrigin,
+    double? columnOffset,
   }) {
     return LaidOutBox(
       x: x,
@@ -7425,6 +7459,7 @@ class WordLayoutEngine {
       visual: visual,
       isParagraphAnchoredPicture: paragraphAnchor,
       pictureHorizontalOffsetOrigin: horizontalOffsetOrigin,
+      pictureColumnOffset: columnOffset,
     );
   }
 

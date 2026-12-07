@@ -287,6 +287,7 @@ abstract final class WordDrawingIo {
     required OfficeVisual visual,
     required int docPrId,
     double paragraphLeftIndent = 0,
+    double? paragraphMarginOffset,
   }) {
     final int cx = sizeToEmu(visual.width);
     final int cy = sizeToEmu(visual.height);
@@ -300,6 +301,7 @@ abstract final class WordDrawingIo {
       w,
       visual: visual,
       paragraphLeftIndent: paragraphLeftIndent,
+      paragraphMarginOffset: paragraphMarginOffset,
       cx: cx,
       cy: cy,
     );
@@ -382,6 +384,7 @@ abstract final class WordDrawingIo {
     XmlWriter w, {
     required OfficeVisual visual,
     double paragraphLeftIndent = 0,
+    double? paragraphMarginOffset,
     required int cx,
     required int cy,
   }) {
@@ -406,23 +409,25 @@ abstract final class WordDrawingIo {
       attributes: <String, String>{'x': '0', 'y': '0'},
     );
     w.writeStartElement('positionH', prefix: 'wp');
+    final paragraphMargin = adj.horizontalReference?.isParagraphMargin == true;
     w.writeAttribute(
       'relativeFrom',
-      adj.horizontalReference?.name ??
+      (paragraphMargin ? 'column' : adj.horizontalReference?.name) ??
           (adj.wrap == PictureWrap.behind || adj.wrap == PictureWrap.inFront
               ? 'page'
               : 'column'),
     );
-    final alignment = adj.horizontalAlignment;
+    final alignment = paragraphMargin ? null : adj.horizontalAlignment;
     w.writeStartElement(
       alignment == null ? 'posOffset' : 'align',
       prefix: 'wp',
     );
     // DOCX measures a column offset from its edge. Translate an ODT offset
     // measured from the indented text area to keep the picture in place.
-    final offsetX =
-        adj.horizontalReference == PictureHorizontalReference.column &&
-            adj.horizontalAlignmentUsesParagraphIndent
+    final offsetX = paragraphMargin
+        ? paragraphMarginOffset ?? visual.offsetX
+        : adj.horizontalReference == PictureHorizontalReference.column &&
+              adj.horizontalAlignmentUsesParagraphIndent
         ? visual.offsetX + paragraphLeftIndent
         : visual.offsetX;
     w.writeText(alignment?.name ?? '${offsetToEmu(offsetX)}');
