@@ -486,25 +486,69 @@ void main() {
     );
   }
 
-  for (final (reference, wrap, expectedY) in [
-    (PictureVerticalReference.page, PictureWrap.square, 73.0),
-    (PictureVerticalReference.margin, PictureWrap.square, 73.0),
-    (PictureVerticalReference.margin, PictureWrap.topAndBottom, 73.0),
-    (PictureVerticalReference.margin, PictureWrap.inFront, 73.0),
-    (PictureVerticalReference.margin, PictureWrap.behind, 14.0),
+  for (final (reference, wrap, expectedY, alignment) in [
+    (PictureVerticalReference.page, PictureWrap.square, 73.0, null),
+    (PictureVerticalReference.margin, PictureWrap.square, 73.0, null),
+    (PictureVerticalReference.margin, PictureWrap.topAndBottom, 73.0, null),
+    (PictureVerticalReference.margin, PictureWrap.inFront, 73.0, null),
+    (PictureVerticalReference.margin, PictureWrap.behind, 14.0, null),
+    (
+      PictureVerticalReference.page,
+      PictureWrap.square,
+      0.0,
+      PictureVerticalAlignment.top,
+    ),
+    (
+      PictureVerticalReference.page,
+      PictureWrap.inFront,
+      96.0,
+      PictureVerticalAlignment.center,
+    ),
+    (
+      PictureVerticalReference.page,
+      PictureWrap.square,
+      192.0,
+      PictureVerticalAlignment.bottom,
+    ),
+    (
+      PictureVerticalReference.margin,
+      PictureWrap.square,
+      24.0,
+      PictureVerticalAlignment.top,
+    ),
+    (
+      PictureVerticalReference.margin,
+      PictureWrap.behind,
+      89.0,
+      PictureVerticalAlignment.center,
+    ),
+    (
+      PictureVerticalReference.margin,
+      PictureWrap.square,
+      154.0,
+      PictureVerticalAlignment.bottom,
+    ),
   ]) {
     test(
-      'a ${reference.name}-relative vertical offset survives ${wrap.name}',
+      'a ${reference.name}-relative vertical ${alignment?.name ?? 'offset'} survives ${wrap.name}',
       () async {
         final absolute =
             wrap == PictureWrap.inFront || wrap == PictureWrap.behind;
+        final alignBothAxes =
+            alignment == PictureVerticalAlignment.center &&
+            reference == PictureVerticalReference.margin;
+        final x = alignment == null
+            ? 254.0
+            : alignBothAxes
+            ? 400.0
+            : 360.0;
         final offsetY =
             expectedY - (reference == PictureVerticalReference.margin ? 24 : 0);
         final visual = OfficeVisual(
           kind: OfficeVisualKind.picture,
           width: 50,
           height: 36,
-          offsetX: absolute ? 254 : 4,
+          offsetX: absolute ? x : x - 250,
           offsetY: offsetY,
           imageBytes: PngBytes.rgba(
             width: 50,
@@ -516,7 +560,13 @@ void main() {
               rgba[3] = 255;
             },
           ),
-          picture: PictureAdjust(wrap: wrap, wrapDistL: 0, wrapDistR: 4),
+          picture: PictureAdjust(
+            wrap: wrap,
+            wrapDistL: 0,
+            wrapDistR: 4,
+            wrapDistT: alignment == null ? 0 : 3,
+            wrapDistB: alignment == null ? 0 : 4,
+          ),
         );
         WmlParagraph paragraph(String text, {bool newColumn = false}) =>
             WmlParagraph(
@@ -540,11 +590,11 @@ void main() {
           sections: [
             WmlSection(
               pageSize: const WmlPageSize(width: 480, height: 228),
-              margins: const WmlPageMargins(
+              margins: WmlPageMargins(
                 left: 30,
                 right: 30,
                 top: 24,
-                bottom: 24,
+                bottom: alignment == null ? 24 : 38,
               ),
               columnCount: 2,
               columnSpace: 20,
@@ -566,25 +616,52 @@ void main() {
         final original =
             'wp:positionV relativeFrom="${absolute ? 'page' : 'paragraph'}"';
         expect(xml, contains(original));
-        part.writeText(
-          xml.replaceFirst(
-            original,
-            'wp:positionV relativeFrom="${reference.name}"',
-          ),
+        var positionedXml = xml.replaceFirst(
+          original,
+          'wp:positionV relativeFrom="${reference.name}"',
         );
+        if (alignBothAxes) {
+          positionedXml = positionedXml.replaceFirst(
+            RegExp(
+              r'<wp:positionH relativeFrom="page"><wp:posOffset>[^<]+</wp:posOffset>',
+            ),
+            '<wp:positionH relativeFrom="margin"><wp:align>right</wp:align>',
+          );
+        }
+        part.writeText(
+          alignment == null
+              ? positionedXml
+              : positionedXml.replaceFirstMapped(
+                  RegExp(
+                    r'(<wp:positionV[^>]*>)<wp:posOffset>[^<]+</wp:posOffset>',
+                  ),
+                  (match) =>
+                      '${match[1]}<wp:align>${alignment.name}</wp:align>',
+                ),
+        );
+
         final imported = WordDeserializer().read(package);
         final odt = OdtDocumentWriter.writeBytes(imported);
         final odtDocument = await OdtDocumentReader.readBytes(odt);
         final docx = WordSerializer().writeBytes(odtDocument);
 
-        for (final reopened in [
-          imported,
-          odtDocument,
-          await OdtDocumentReader.readBytes(
-            OdtDocumentWriter.writeBytes(odtDocument),
+        final odtEdgeShift = switch (alignment) {
+          PictureVerticalAlignment.top => 3,
+          PictureVerticalAlignment.bottom => -4,
+          _ => 0,
+        };
+        for (final (reopened, isOdt) in [
+          (imported, false),
+          (odtDocument, true),
+          (
+            await OdtDocumentReader.readBytes(
+              OdtDocumentWriter.writeBytes(odtDocument),
+            ),
+            true,
           ),
-          WordDeserializer().readBytes(docx),
+          (WordDeserializer().readBytes(docx), false),
         ]) {
+          final y = expectedY + (isOdt ? odtEdgeShift : 0);
           final owner = reopened.paragraphs.elementAt(2);
           expect(owner.text, 'Owner');
           final picture = owner.inlines
@@ -595,18 +672,39 @@ void main() {
               .visual;
           expect(picture.picture.verticalReference, reference);
           expect(picture.picture.wrap, wrap);
-          expect(picture.offsetY, offsetY);
+          expect(picture.picture.verticalAlignment, alignment);
+          expect(
+            picture.picture.verticalAlignmentUsesWrapDistance,
+            isOdt && alignment != null,
+          );
+          expect(
+            picture.picture.horizontalAlignment,
+            alignBothAxes ? PictureHorizontalAlignment.right : null,
+          );
+          expect(picture.offsetY, alignment == null ? offsetY : 0);
           final page = WordLayoutEngine(
             font: null,
           ).layout(reopened).pages.single;
           final box = page.frames.single;
           expect(box.visual, same(picture));
           expect(box.isParagraphAnchoredPicture, isTrue);
-          expect(
-            (box.x, box.y, box.width, box.height),
-            (254, expectedY, 50, 36),
-          );
-          if (wrap == PictureWrap.square) {
+          expect((box.x, box.y, box.width, box.height), (x, y, 50, 36));
+          if (alignment != null) {
+            picture.height = 56;
+            final resized = WordLayoutEngine(
+              font: null,
+            ).layout(reopened).pages.single.frames.single;
+            expect(
+              resized.y,
+              y -
+                  switch (alignment) {
+                    PictureVerticalAlignment.top => 0,
+                    PictureVerticalAlignment.center => 10,
+                    PictureVerticalAlignment.bottom => 20,
+                  },
+            );
+            picture.height = 36;
+          } else if (wrap == PictureWrap.square) {
             expect(
               page.lines.singleWhere((line) => line.text == 'Last').x,
               308,
@@ -623,7 +721,8 @@ void main() {
         final prefix =
             Platform.environment['CRISP_WRITER_VERTICAL_PICTURE_FIXTURE'];
         if (prefix != null) {
-          final stem = '$prefix-${reference.name}-${wrap.name}';
+          final stem =
+              '$prefix-${reference.name}-${alignment?.name ?? wrap.name}';
           File('$stem.odt').writeAsBytesSync(odt);
           File('$stem.docx').writeAsBytesSync(docx);
           final font = SfntFont.parse(
@@ -634,6 +733,11 @@ void main() {
           File(
             '$stem-crisp.pdf',
           ).writeAsBytesSync(OfficePdfExport.word(imported, font: font));
+          if (alignment != null) {
+            File(
+              '$stem-odt-crisp.pdf',
+            ).writeAsBytesSync(OfficePdfExport.word(odtDocument, font: font));
+          }
         }
 
         // Moving the paragraph to another page retains the same physical y.
@@ -659,6 +763,7 @@ void main() {
 
         // Extending a fixed picture into the bottom margin cannot push its anchor.
         final picture = blankBox.visual!;
+        picture.picture.verticalAlignment = null;
         picture.offsetY =
             175 - (reference == PictureVerticalReference.margin ? 24 : 0);
         final overflow = WordLayoutEngine(font: null).layout(blankOwner).pages;
