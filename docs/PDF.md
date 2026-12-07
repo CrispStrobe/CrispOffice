@@ -955,6 +955,11 @@ cross-platform renderer remain open.
   unique decoded sample storage from 23.4 MiB to 2.34 MiB. In a paired run, median
   cold interpretation of the ten pages fell from 454 ms to 47 ms. These timings
   cover PDF interpretation separately from Flutter frame timing.
+- The PDF viewer prepares its starting page during async open. The page stack
+  receives all page dimensions immediately and interprets other pages on first
+  use. A 24-page, 6.8 MB image-heavy AOT fixture took a median 22 ms to open
+  and prepare the starting page, compared with 515 ms when interpreting every
+  page on open. The measurement ends before Flutter rasterizes the first page.
 
 #### Scroll timing for scanned pages
 

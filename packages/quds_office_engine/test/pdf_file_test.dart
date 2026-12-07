@@ -567,6 +567,46 @@ void main() {
     expect(payload.lists, isNotEmpty);
   });
 
+  test('isolate PDF open interprets only the selected initial page', () async {
+    final doc = PdfDocument();
+    for (var index = 0; index < 6; index++) {
+      final canvas = PdfCanvas(300 + index.toDouble(), 400);
+      canvas.showLatin(
+        x: 10,
+        y: 20,
+        fontSize: 12,
+        text: 'Page $index',
+        color: '1565C0',
+      );
+      canvas.endText();
+      doc.addPage(PdfPage(
+        width: 300 + index.toDouble(),
+        height: 400,
+        content: canvas.toStream(),
+      ));
+    }
+    final opened = await OfficeIsolateOpen.pdf(doc.save(), initialPage: 3);
+    expect(opened.lists.map((list) => list.page.width),
+        [300, 301, 302, 303, 304, 305]);
+    expect(opened.lists[3].plainText, 'Page 3');
+    final deferred = opened.lists.whereType<DeferredPdfDisplayList>().toList();
+    expect(deferred.map((list) => list.page.index), [0, 1, 2, 4, 5]);
+    expect(deferred.every((list) => !list.isResolved), isTrue);
+    final list = deferred.first;
+    final relabeled = list.withPage(PdfPageInfo(
+      index: 0,
+      mediaBox: list.page.mediaBox,
+      cropBox: list.page.cropBox,
+      label: 'i',
+    )) as DeferredPdfDisplayList;
+    expect(relabeled.page.label, 'i');
+    expect(relabeled.isResolved, isFalse);
+    expect(relabeled.plainText, 'Page 0');
+    expect(relabeled.isResolved, isTrue);
+    expect(list.isResolved, isFalse);
+    expect(deferred.last.isResolved, isFalse);
+  });
+
   test('encrypted Rev2 opens with password and fails without', () {
     final Uint8List bytes = encryptedRev2Pdf('secret');
     expect(

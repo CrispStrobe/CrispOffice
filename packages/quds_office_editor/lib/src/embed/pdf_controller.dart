@@ -42,7 +42,7 @@ class PdfViewerController extends ChangeNotifier {
       mode: OfficeInteractionMode.viewing,
     ),
   }) : _file = file,
-       _lists = lists ?? file?.displayLists() ?? <PdfDisplayList>[];
+       _lists = lists ?? file?.deferredDisplayLists() ?? <PdfDisplayList>[];
 
   /// fromBytes API.
   factory PdfViewerController.fromBytes(
@@ -55,7 +55,6 @@ class PdfViewerController extends ChangeNotifier {
     final PdfFile file = PdfFile.open(bytes, password: password);
     return PdfViewerController(
       file: file,
-      lists: file.displayLists(),
       config: config,
     );
   }
@@ -152,6 +151,7 @@ class PdfViewerController extends ChangeNotifier {
       final PdfOpenPayload payload = await OfficeIsolateOpen.pdf(
         bytes,
         password: password ?? options.password,
+        initialPage: options.defaultPage,
         onProgress: onProgress,
       );
       _file = payload.file;
@@ -918,7 +918,7 @@ class PdfViewerController extends ChangeNotifier {
     if (layerAction != null) {
       final file = _file;
       if (file != null && file.applyLayerAction(layerAction)) {
-        _lists = file.displayLists();
+        _lists = file.deferredDisplayLists();
         notifyListeners();
       }
       return;
@@ -1348,14 +1348,7 @@ class PdfEditorController extends PdfViewerController {
         final old = _lists[index];
         final page = file.pageAt(index);
         if (page.label == old.page.label) continue;
-        _lists[index] = PdfDisplayList(
-          page: page,
-          ops: old.ops,
-          runs: old.runs,
-          hotspots: old.hotspots,
-          issues: old.issues,
-          error: old.error,
-        );
+        _lists[index] = old.withPage(page);
       }
       return true;
     }
@@ -1579,7 +1572,7 @@ class PdfEditorController extends PdfViewerController {
   void setLayerVisible(int objectId, bool visible) {
     final file = _file;
     if (file == null || !file.setLayerVisible(objectId, visible)) return;
-    _lists = file.displayLists();
+    _lists = file.deferredDisplayLists();
     notifyListeners();
   }
 
@@ -1587,7 +1580,7 @@ class PdfEditorController extends PdfViewerController {
   void resetLayers() {
     final file = _file;
     if (file == null || !file.resetLayers()) return;
-    _lists = file.displayLists();
+    _lists = file.deferredDisplayLists();
     notifyListeners();
   }
 
@@ -1644,7 +1637,7 @@ class PdfEditorController extends PdfViewerController {
     if (!canEditPdfDocument) return;
     final int before = pageCount;
     _file?.deletePage(index);
-    _lists = _file?.displayLists() ?? _lists;
+    _lists = _file?.deferredDisplayLists() ?? _lists;
     if (pageCount != before) {
       _clearNavigationHistory();
       commands.clear();
@@ -1655,7 +1648,7 @@ class PdfEditorController extends PdfViewerController {
   void insertBlankPage(int index) {
     if (!canEditPdfDocument) return;
     _file?.insertBlankPage(index);
-    _lists = _file?.displayLists() ?? _lists;
+    _lists = _file?.deferredDisplayLists() ?? _lists;
     _clearNavigationHistory();
     commands.clear();
   }
@@ -1677,7 +1670,7 @@ class PdfEditorController extends PdfViewerController {
     if (after == before) return;
     void apply(int rotation) {
       file.rotatePage(index, rotation - file.pageAt(index).rotate);
-      _lists = file.displayLists();
+      _lists = file.deferredDisplayLists();
       _clearNavigationHistory();
     }
 
@@ -1703,7 +1696,7 @@ class PdfEditorController extends PdfViewerController {
   void mergeFrom(PdfFile other) {
     if (!canEditPdfDocument || other.encrypted || other.pageCount == 0) return;
     _file?.appendPages(other);
-    _lists = _file?.displayLists() ?? _lists;
+    _lists = _file?.deferredDisplayLists() ?? _lists;
     _clearNavigationHistory();
     commands.clear();
   }
@@ -1728,7 +1721,7 @@ class PdfEditorController extends PdfViewerController {
       return;
     }
     PdfXfdf.importXml(file, xml);
-    _lists = file.displayLists();
+    _lists = file.deferredDisplayLists();
     _recordContentChange();
   }
 

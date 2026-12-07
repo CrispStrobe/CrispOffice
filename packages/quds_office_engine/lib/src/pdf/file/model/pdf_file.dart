@@ -22,6 +22,7 @@ import 'pdf_metadata_xmp.dart';
 import 'pdf_optional_content.dart';
 import 'pdf_page_info.dart';
 
+part 'pdf_deferred_display_list.dart';
 part 'pdf_struct_tree.dart';
 part 'pdf_signature_policy.dart';
 
@@ -752,6 +753,21 @@ class PdfFile {
   List<PdfDisplayList> displayLists() => <PdfDisplayList>[
     for (int i = 0; i < _pages.length; i++) displayList(i),
   ];
+
+  /// Creates page lists whose geometry is available before interpreting
+  /// content. Optionally prepares the page where the viewer will start.
+  List<PdfDisplayList> deferredDisplayLists({int? initialPage}) {
+    final first = initialPage == null || _pages.isEmpty
+        ? null
+        : initialPage.clamp(0, _pages.length - 1);
+    return [
+      for (var index = 0; index < _pages.length; index++)
+        if (index == first)
+          displayList(index)
+        else
+          DeferredPdfDisplayList._(file: this, page: _pages[index].info),
+    ];
+  }
 
   /// addAnnot API.
   PdfAnnot addAnnot(int pageIndex, PdfAnnot annot) {
