@@ -30,6 +30,19 @@ void main() {
     },
   );
 
+  test('EMF permits an in-bounds repeat of a solid background fill', () {
+    final preview = OfficeEmfBitmap.decode(_emfWithBackground())!;
+    expect(preview.alpha, isNull);
+    expect(preview.rgb.sublist(0, 3), [255, 255, 255]);
+    expect(preview.rgb.sublist(12, 15), [255, 0, 0]);
+
+    expect(OfficeEmfBitmap.decode(_emfWithBackground(partialWidth: 3)), isNull);
+    expect(
+      OfficeEmfBitmap.decode(_emfWithBackground(partialBrush: 0x80000004)),
+      isNull,
+    );
+  });
+
   test(
     'workbook saves the original EMF and prints the actual small anchor',
     () {
@@ -230,6 +243,42 @@ void main() {
     expect(preview.width, closeTo(8, .01));
     expect(preview.height, closeTo(6, .01));
   });
+}
+
+Uint8List _emfWithBackground({
+  int partialWidth = 2,
+  int partialBrush = 0x80000000,
+}) {
+  const header = 88;
+  const selectSize = 12;
+  const fillSize = 100;
+  final original = _emf();
+  final bytes = Uint8List(original.length + 2 * (selectSize + fillSize));
+  bytes.setRange(0, header, original);
+  final data = ByteData.sublistView(bytes);
+  void dword(int offset, int value) =>
+      data.setUint32(offset, value, Endian.little);
+  dword(48, bytes.length);
+  dword(52, 7);
+  var offset = header;
+  void fill(int brush, int x, int width) {
+    dword(offset, 37); // SELECTOBJECT
+    dword(offset + 4, selectSize);
+    dword(offset + 8, brush);
+    offset += selectSize;
+    dword(offset, 76); // BITBLT
+    dword(offset + 4, fillSize);
+    dword(offset + 24, x);
+    dword(offset + 32, width);
+    dword(offset + 36, 3);
+    dword(offset + 40, 0x00f00021); // PATCOPY
+    offset += fillSize;
+  }
+
+  fill(0x80000000, 0, 3);
+  fill(partialBrush, 1, partialWidth);
+  bytes.setRange(offset, bytes.length, original, header);
+  return bytes;
 }
 
 Uint8List _emf() {
