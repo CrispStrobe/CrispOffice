@@ -7997,7 +7997,11 @@ class WordEditorController extends OfficeController {
       }
     }
     if (dx != 0) {
-      x = (x + dx).clamp(math.min(-40.0, x), math.max(720.0, x));
+      final minX =
+          adjustment.horizontalReference == PictureHorizontalReference.character
+          ? -720.0
+          : -40.0;
+      x = (x + dx).clamp(math.min(minX, x), math.max(720.0, x));
     }
     if (dy != 0) {
       y = (y + dy).clamp(math.min(-40.0, y), math.max(900.0, y));
@@ -9748,7 +9752,12 @@ class WordEditorController extends OfficeController {
     final detachLine =
         previousVerticalReference == PictureVerticalReference.line &&
         !usesPagePosition;
-    final box = toPagePosition || (detachLine && wrap != PictureWrap.inline)
+    final detachCharacter =
+        previousReference == PictureHorizontalReference.character &&
+        !usesPagePosition;
+    final box =
+        toPagePosition ||
+            ((detachLine || detachCharacter) && wrap != PictureWrap.inline)
         ? documentLaidOut.pages
               .expand((page) => page.frames)
               .where((item) => identical(item.visual, visual))
@@ -9758,7 +9767,9 @@ class WordEditorController extends OfficeController {
     final offset = box == null
         ? previousOffset
         : (
-            toPagePosition && !aligned ? box.x : previousOffset.$1,
+            (toPagePosition && !aligned) || detachCharacter
+                ? box.x
+                : previousOffset.$1,
             previousVerticalReference == null || detachLine
                 ? box.y
                 : previousOffset.$2,
@@ -9776,6 +9787,11 @@ class WordEditorController extends OfficeController {
                   PictureHorizontalReference.page;
               visual.picture.verticalReference ??=
                   PictureVerticalReference.page;
+            }
+            if (detachCharacter) {
+              visual.picture.horizontalReference = wrap == PictureWrap.inline
+                  ? null
+                  : PictureHorizontalReference.page;
             }
             if (detachLine) {
               visual.picture.verticalReference = wrap == PictureWrap.inline

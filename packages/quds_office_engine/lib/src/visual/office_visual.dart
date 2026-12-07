@@ -36,7 +36,7 @@ enum PictureWrapDistanceEdge { top, bottom, left, right }
 enum PictureWrapSide { bothSides, left, right, largest }
 
 /// A horizontal base outside the anchor's own column.
-enum PictureHorizontalReference { page, margin }
+enum PictureHorizontalReference { page, margin, character }
 
 /// Origin for the vertical position of a floating picture.
 enum PictureVerticalReference { page, margin, line }
@@ -276,7 +276,7 @@ class PictureAdjust {
   PictureWrap wrap;
   PictureWrapSide wrapSide;
 
-  /// Authored page or margin base. Null uses the wrap mode's default base.
+  /// Authored base. Null uses the wrap mode's default base.
   PictureHorizontalReference? horizontalReference;
 
   /// Authored base. Null uses the wrap mode's default base.

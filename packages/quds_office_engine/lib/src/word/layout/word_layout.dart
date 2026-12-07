@@ -1580,7 +1580,9 @@ class WordLayoutEngine {
       // Explicitly positioned pictures do not extend the body flow.
       if (!frame.isNoteContent &&
           frame.kind != LaidOutBoxKind.columnSep &&
-          frame.visual?.picture.verticalReference == null) {
+          frame.visual?.picture.verticalReference == null &&
+          frame.visual?.picture.horizontalReference !=
+              PictureHorizontalReference.character) {
         bottom = math.max(bottom, frame.y + frame.height);
       }
     }
@@ -3920,7 +3922,9 @@ class WordLayoutEngine {
           if (allowBreak && flow != null) {
             final picture = anchor.visual;
             if (picture.picture.verticalReference ==
-                PictureVerticalReference.line) {
+                    PictureVerticalReference.line ||
+                picture.picture.horizontalReference ==
+                    PictureHorizontalReference.character) {
               (linePictures ??= []).add((
                 offset: offset,
                 breaks: inlineFlowBreaks?.length ?? 0,
@@ -5110,7 +5114,16 @@ class WordLayoutEngine {
             break;
           }
           currentFrames.add(
-            _paragraphPictureBox(anchor.picture, flow!, cursorY),
+            _paragraphPictureBox(
+              anchor.picture,
+              flow!,
+              cursorY,
+              characterX:
+                  anchor.picture.picture.horizontalReference ==
+                      PictureHorizontalReference.character
+                  ? _pictureAnchorX(laid, anchor.offset)
+                  : null,
+            ),
           );
           nextLineAnchor++;
         }
@@ -7165,7 +7178,39 @@ class WordLayoutEngine {
     );
   }
 
-  LaidOutBox _paragraphPictureBox(OfficeVisual picture, _Flow flow, double y) {
+  static double _pictureAnchorX(LaidOutLine line, int offset) {
+    LaidOutGlyph? preceding;
+    LaidOutGlyph? following;
+    for (final glyph in line.glyphs) {
+      final start = glyph.glyph.logicalIndex;
+      final end = glyph.logicalEnd;
+      if (start <= offset && offset < end && glyph.displayOffset == 0) {
+        final fraction = (offset - start) / (end - start);
+        final leading = glyph.glyph.level.isEven ? fraction : 1 - fraction;
+        return glyph.x - glyph.paintDx + glyph.advance * leading;
+      }
+      if (end <= offset && (preceding == null || end > preceding.logicalEnd)) {
+        preceding = glyph;
+      }
+      if (start > offset &&
+          (following == null || start < following.glyph.logicalIndex)) {
+        following = glyph;
+      }
+    }
+    // A nonprinting source position can fall between glyphs. Follow the
+    // next glyph's leading edge, or the last logical glyph's trailing edge.
+    final glyph = following ?? preceding;
+    if (glyph == null) return line.x;
+    final useRightEdge = (following != null) == glyph.glyph.level.isOdd;
+    return glyph.x - glyph.paintDx + (useRightEdge ? glyph.advance : 0);
+  }
+
+  LaidOutBox _paragraphPictureBox(
+    OfficeVisual picture,
+    _Flow flow,
+    double y, {
+    double? characterX,
+  }) {
     final absolute =
         picture.picture.wrap == PictureWrap.behind ||
         picture.picture.wrap == PictureWrap.inFront;
@@ -7192,7 +7237,13 @@ class WordLayoutEngine {
     );
     return _visualBox(
       picture,
-      _pictureX(picture, referenceX, maxWidth, width, flow.pageIndex),
+      _pictureX(
+        picture,
+        characterX ?? referenceX,
+        maxWidth,
+        width,
+        flow.pageIndex,
+      ),
       _pictureY(picture, referenceY, maxHeight, height),
       width,
       height,
@@ -7211,7 +7262,7 @@ class WordLayoutEngine {
       section.margins.left,
       section.contentWidth,
     ),
-    null => (defaultX, defaultWidth),
+    PictureHorizontalReference.character || null => (defaultX, defaultWidth),
   };
 
   static (double, double) _pictureVerticalBounds(

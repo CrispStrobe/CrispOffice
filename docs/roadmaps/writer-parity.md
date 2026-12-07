@@ -576,8 +576,7 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   affected fixture pages. Set `CRISP_WRITER_FACING_PICTURE_FIXTURE` for
   `test/word_inline_picture_test.dart` and use
   `test_writer_column_separator_live.py --facing-picture-alignment`.
-  Mirroring the page margins themselves, custom page numbering, and
-  character-relative horizontal positioning remain open.
+  Mirroring the page margins themselves and custom page numbering remain open.
   [DOCX horizontal alignment](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.wordprocessing.horizontalalignment)
   [ODT horizontal alignment and relation](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#attribute-style_horizontal-pos)
   Body pictures also retain explicit vertical offsets relative to the page
@@ -614,6 +613,19 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   rewrapping text laid out before an anchor remain open.
   [DOCX line reference](https://www.datypic.com/sc/ooxml/t-wp_ST_RelFromV.html)
   [ODT line-anchor convention](https://issues.oasis-open.org/browse/OFFICE-4128)
+  Body pictures in front of or behind text also preserve signed horizontal
+  offsets from a character in DOCX and ODT. The position follows the
+  drawing's source offset through edits and pagination and uses the
+  character's visual edge in right-to-left text. It can be combined with
+  vertical page, margin, or line positioning. Changing to text wrapping
+  keeps the displayed page coordinates, and undo restores the character
+  anchor. Set `CRISP_WRITER_CHARACTER_PICTURE_FIXTURE` for
+  `test/word_inline_picture_test.dart` and use
+  `test_writer_column_separator_live.py --character-picture-offsets`.
+  Character-relative alignment tokens and character-relative pictures that
+  wrap body text remain open.
+  [DOCX character reference](https://www.datypic.com/sc/ooxml/t-wp_ST_RelFromH.html)
+  [ODT character reference](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#attribute-style_horizontal-rel)
   Column balancing moves shared picture anchors with their paragraphs
   and paints each picture only on its original page. Square, Tight, Through,
   and Top and Bottom wrapping fixtures preserve the picture in PDF and
