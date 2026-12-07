@@ -3614,6 +3614,110 @@ void main() {
     }
   });
 
+  for (final (label, x, width, height, nextY) in [
+    ('crosses', 188.0, 8.0, 24.0, 67.0),
+    ('clears', 179.0, 24.0, 8.0, 42.0),
+  ]) {
+    test('a rotated Top and Bottom picture $label the text area', () {
+      final visual = OfficeVisual(
+        kind: OfficeVisualKind.picture,
+        width: width,
+        height: height,
+        offsetX: x - 30,
+        offsetY: 24,
+        imageBytes: PngBytes.rgba(
+          width: width.toInt(),
+          height: height.toInt(),
+          plot: (x, y, rgba) {
+            rgba[0] = 68;
+            rgba[1] = 175;
+            rgba[2] = 213;
+            rgba[3] = 255;
+          },
+        ),
+        picture: PictureAdjust(
+          wrap: PictureWrap.topAndBottom,
+          rotationDeg: 90,
+          horizontalReference: PictureHorizontalReference.column,
+          verticalReference: PictureVerticalReference.line,
+          wrapDistT: 0,
+          wrapDistB: 3,
+        ),
+      );
+      final author = WmlDocument(
+        sections: [
+          WmlSection(
+            pageSize: const WmlPageSize(width: 216, height: 228),
+            margins: const WmlPageMargins(
+              left: 30,
+              right: 30,
+              top: 24,
+              bottom: 38,
+            ),
+            blocks: [
+              WmlParagraph(
+                properties: WmlParagraphProps(
+                  lineSpacingRule: WmlLineSpacingRule.exact,
+                  lineSpacing: 18,
+                  spacingBefore: 0,
+                  spacingAfter: 0,
+                ),
+                inlines: [
+                  WmlRun(
+                    text: '',
+                    inlineVisual: WmlVisual(visual: visual),
+                  ),
+                  WmlRun(
+                    text: 'Anchor\nNext\nTail',
+                    properties: WmlRunProps(
+                      asciiFont: 'Liberation Sans',
+                      fontSizeHalfPoints: 22,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ],
+      );
+      final docx = WordSerializer().writeBytes(author);
+      final opened = WordDeserializer().readBytes(docx);
+      final font = SfntFont.parse(
+        File(
+          '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+        ).readAsBytesSync(),
+      );
+      for (final document in [author, opened]) {
+        final page = WordLayoutEngine(font: font).layout(document).pages.single;
+        expect(page.lines.map((line) => (line.text, line.x)), [
+          ('Anchor', 30),
+          ('Next', 30),
+          ('Tail', 30),
+        ]);
+        expect(page.lines.map((line) => line.y), [
+          24,
+          closeTo(nextY, 0.001),
+          closeTo(nextY + 18, 0.001),
+        ]);
+        final picture = page.frames.single;
+        expect(
+          (picture.x, picture.y, picture.width, picture.height),
+          (x, 48, width, height),
+        );
+        expect(picture.visual!.picture.rotationDeg, 90);
+      }
+
+      final fixture =
+          Platform.environment['CRISP_WRITER_ROTATED_TOP_BOTTOM_FIXTURE'];
+      if (fixture != null) {
+        File('$fixture-$label.docx').writeAsBytesSync(docx);
+        File(
+          '$fixture-$label-crisp.pdf',
+        ).writeAsBytesSync(OfficePdfExport.word(opened, font: font));
+      }
+    });
+  }
+
   test('an upward float wraps earlier text only in its own column', () {
     final picture = WmlVisual(
       visual: OfficeVisual(
