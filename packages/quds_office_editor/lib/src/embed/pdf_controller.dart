@@ -1633,9 +1633,10 @@ class PdfEditorController extends PdfViewerController {
   bool setFieldValues(Map<String, String> values) {
     final file = _file;
     if (file == null || !canEditPdfDocument || values.isEmpty) return false;
+    final fields = file.form.namedFields;
     final changes = <PdfFormField, (String, String)>{};
     for (final entry in values.entries) {
-      final field = file.form.field(entry.key);
+      final field = fields[entry.key];
       if (field == null || !field.canEdit || !field.acceptsValue(entry.value)) {
         return false;
       }

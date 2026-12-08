@@ -840,8 +840,16 @@ appearances, including field values and inherited field properties. Removing
 a page prunes its widgets. Duplicate widgets share the same field value;
 matching field names from different PDFs remain independent. **Form fields…**
 in View or Insert edits text, checkboxes, radio buttons, and single choices.
-Edits preview in the document and apply as one undoable operation. Multiple
-choice values are carried through the organizer. XFA, signatures, scripted
+Search matches the field name and the form author's alternate label. Editable
+combo boxes offer their preset choices and accept typed values. Reset a field
+or the entire form to the valid PDF defaults or permitted empty states. Edits
+preview in the document and apply as one undoable operation. Multiple choice
+values are carried through the organizer.
+
+The XFDF API accepts nested field names, namespace-qualified XML, and escaped
+or CDATA values. Password fields are excluded from exchange. Legacy XFDF from
+CrispOffice can still be imported. The annotation subset includes notes,
+basic shapes, ink and text markup using the exported rectangles. XFA, signatures, scripted
 or calculated fields, and rich-text fields remain outside the organizer's
 supported scope. The organizer requires unencrypted input.
 

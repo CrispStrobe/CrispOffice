@@ -2237,7 +2237,7 @@ class PdfFile {
         ].join('.');
         final properties = <String, PdfCos>{
           ...inherited,
-          for (final key in ['FT', 'Ff', 'V', 'Opt', 'MaxLen'])
+          for (final key in ['FT', 'Ff', 'V', 'DV', 'Opt', 'MaxLen'])
             if (store.deref(field[key]) case final PdfCos value
                 when value is! PdfCosNull)
               key: value,
@@ -2303,12 +2303,18 @@ class PdfFile {
                       .map((item) => pdfCosText(store.deref(item)))
                       .nonNulls
                       .join(', ')
+                : type == 'Btn'
+                ? 'Off'
                 : '');
+        final defaultValue = properties['DV'];
+        final maxLength = pdfCosInt(properties['MaxLen']);
         form.fields.add(
           PdfFormField(
             name: name,
             type: type,
             value: text,
+            defaultValue: pdfCosText(defaultValue) ?? pdfCosName(defaultValue),
+            label: pdfCosText(store.deref(field['TU'])) ?? '',
             exportValue:
                 widgets.expand((widget) => widget.onStates).firstOrNull ?? '',
             options: options
@@ -2321,7 +2327,7 @@ class PdfFile {
             multiline: flags & 4096 != 0,
             readOnly: flags & 1 != 0,
             hasActions: hasActions || hasWidgetActions || form.hasXfa,
-            maxLength: pdfCosInt(properties['MaxLen']),
+            maxLength: maxLength != null && maxLength > 0 ? maxLength : null,
             widgets: List.unmodifiable(widgets),
             pageIndex: widgets.firstOrNull?.pageIndex ?? 0,
             objectId: node is PdfCosRef ? node.id : null,
