@@ -28,6 +28,9 @@ part 'pdf_signature_policy.dart';
 
 /// Opened PDF file (ISO 32000). Parallel to OOXML models — not the writer.
 class PdfFile {
+  /// Maximum supported number of pages in a PDF.
+  static const maxPageCount = 10000;
+
   /// PdfFile API.
   PdfFile._({
     required this.originalBytes,
@@ -199,7 +202,7 @@ class PdfFile {
     }
     final List<PdfPageRec> pages = <PdfPageRec>[];
     _walkPages(store, catalog['Pages'], pages, _Inherit.empty, 0);
-    if (pages.length > 10000) {
+    if (pages.length > maxPageCount) {
       throw const PdfOpenException(PdfOpenError.limit, 'Too many pages');
     }
     final pageLabelRanges = _readPageLabelRanges(store, catalog, pages.length);
@@ -1637,7 +1640,7 @@ class PdfFile {
   }) {
     final budget = store.reader.searchBudget;
     budget?.steps();
-    if (depth > 64 || out.length > 10000) {
+    if (depth > 64 || out.length > maxPageCount) {
       throw const PdfOpenException(PdfOpenError.limit);
     }
     final PdfCosDict? dict = store.asDict(node);

@@ -2663,16 +2663,17 @@ class _Frame {
       final height =
           fontSize.abs() * math.sqrt(matrix.c * matrix.c + matrix.d * matrix.d);
       final advance = _textWidth(codes);
+      final angle = math.atan2(-matrix.b, matrix.a);
       textMatrix.multiply(1, 0, 0, 1, advance, 0);
       _recordText(
         text,
-        x: x - page.cropBox.llx,
-        y: page.cropBox.ury - y - height,
+        x: x - page.cropBox.llx + height * math.sin(angle),
+        y: page.cropBox.ury - y - height * math.cos(angle),
         width:
             advance.abs() *
             math.sqrt(matrix.a * matrix.a + matrix.b * matrix.b),
         height: height,
-        angle: math.atan2(-matrix.b, matrix.a),
+        angle: angle,
       );
       return;
     }
@@ -2941,8 +2942,10 @@ class _Frame {
     final double fs = fontSize == 0 ? 1 : fontSize;
     trm.multiply(fs * horizScale, 0, 0, fs, 0, rise);
     final double size = math.sqrt(trm.a * trm.a + trm.b * trm.b);
-    final double x = trm.e - page.cropBox.llx;
-    final double y = page.cropBox.ury - trm.f - size;
+    // The painter rotates about the top-left corner. Offset from the PDF
+    // baseline in the text's own perpendicular direction before painting.
+    final double x = trm.e - page.cropBox.llx - trm.b;
+    final double y = page.cropBox.ury - trm.f - trm.a;
     return (x: x, y: y, size: size < 0.2 ? fs.abs() : size);
   }
 
