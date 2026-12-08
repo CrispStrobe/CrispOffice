@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -56,6 +57,40 @@ class _ArchivePicker extends FilePicker {
     onSave?.call();
     return destination;
   }
+}
+
+Future<void> _openArchive(
+  WidgetTester tester, {
+  required StudioPdfArchiveDialog dialog,
+}) async {
+  await tester.pumpWidget(
+    MaterialApp(
+      home: Scaffold(
+        body: Builder(
+          builder: (context) => FilledButton(
+            onPressed: () =>
+                showDialog<void>(context: context, builder: (_) => dialog),
+            child: const Text('Open export'),
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.tap(find.text('Open export'));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _exportUntil(WidgetTester tester, Finder result) async {
+  await tester.runAsync(() async {
+    await tester.tap(find.text('Export'));
+    final deadline = DateTime.now().add(const Duration(seconds: 45));
+    while (result.evaluate().isEmpty && DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 15));
+      await tester.pump();
+    }
+  });
+  await tester.pumpAndSettle();
+  expect(result, findsOneWidget);
 }
 
 void main() {
@@ -744,6 +779,257 @@ void main() {
       },
     );
   }
+
+  test('invalid archive selections fail before snapshot capture', () async {
+    for (final pages in [
+      <int>[],
+      [0, 0],
+      [-1],
+      [2],
+    ]) {
+      await expectLater(
+        studioBuildPdfArchive(
+          readBytes: () async => fail('Invalid selection read the source'),
+          pageCount: 2,
+          pageIndices: pages,
+          title: 'Snapshot',
+          shouldContinue: () => true,
+          onPage: (_) => fail('Invalid selection rendered a page'),
+        ),
+        throwsFormatException,
+      );
+    }
+  });
+
+  testWidgets('selected pages remap text, links and surviving bookmarks', (
+    tester,
+  ) async {
+    final requests = <int>[];
+    final progress = <int>[];
+    final selection = [2, 0];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'readOutline') {
+        return [
+          {'title': 'Excluded leaf', 'pageIndex': 1},
+          {
+            'title': 'Surviving section',
+            'pageIndex': 1,
+            'isOpen': false,
+            'children': [
+              {'title': 'First original', 'pageIndex': 0},
+            ],
+          },
+          {'title': 'Third original', 'pageIndex': 2},
+        ];
+      }
+      final page = (call.arguments as Map)['pageIndex'] as int;
+      requests.add(page);
+      return {
+        'png': png,
+        'width': 300.0,
+        'height': 400.0,
+        'pageCount': 3,
+        'label': ['one', 'two', 'three'][page],
+        'links': [
+          {
+            'x': 10,
+            'y': 10,
+            'width': 20,
+            'height': 20,
+            'pageIndex': 0,
+            'targetX': 25.2,
+            'targetY': 95.1,
+          },
+          {'x': 50, 'y': 10, 'width': 20, 'height': 20, 'pageIndex': 1},
+          {
+            'x': 90,
+            'y': 10,
+            'width': 20,
+            'height': 20,
+            'uri': 'https://example.test/scan',
+          },
+        ],
+        'textLines': [
+          {
+            'text': 'Original $page',
+            'x': 30.0,
+            'y': 200.0,
+            'dx': 120.0,
+            'dy': 0.0,
+            'height': 14.0,
+          },
+        ],
+      };
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final bytes = await tester.runAsync(
+      () => studioBuildPdfArchive(
+        readBytes: () async {
+          selection.clear();
+          return snapshot;
+        },
+        pageCount: 3,
+        pageIndices: selection,
+        title: 'Subset',
+        shouldContinue: () => true,
+        onPage: progress.add,
+      ),
+    );
+    final archive = PdfFile.open(bytes!);
+    expect(archive.pageCount, 2);
+    expect(archive.pdfAProfile, 'PDF/A-2B');
+    expect(requests, [2, 0]);
+    expect(progress, [1, 2]);
+    expect(archive.pageAt(0).label, 'three');
+    expect(archive.pageAt(1).label, 'one');
+    expect(archive.displayList(0).plainText, 'Original 2');
+    expect(archive.displayList(1).plainText, 'Original 0');
+    final links = archive.annotsOn(0);
+    expect(links, hasLength(2));
+    expect(links.first.goToPage, 1);
+    expect(links.first.goToY, closeTo(304.9, .001));
+    expect(links.last.uri, 'https://example.test/scan');
+    final bookmarks = archive.outline!.children;
+    expect(bookmarks.map((item) => item.title), [
+      'Surviving section',
+      'Third original',
+    ]);
+    expect(bookmarks.first.pageIndex, isNull);
+    expect(bookmarks.first.children.single.pageIndex, 1);
+    expect(bookmarks.last.pageIndex, 0);
+    final output = Platform.environment['CRISP_PDF_ARCHIVE_OUTPUT'];
+    if (output != null) File('$output/subset.pdf').writeAsBytesSync(bytes);
+  });
+
+  testWidgets('current page and custom ranges invalidate a prepared export', (
+    tester,
+  ) async {
+    final directory = Directory.systemTemp.createTempSync('pdf-archive-scope-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final destination = File('${directory.path}/archive.pdf');
+    final previous = FilePicker.platform;
+    final picker = _ArchivePicker(null, null);
+    FilePicker.platform = picker;
+    addTearDown(() => FilePicker.platform = previous);
+    final requests = <int>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'readOutline') return const <Object?>[];
+      final page = (call.arguments as Map)['pageIndex'] as int;
+      requests.add(page);
+      return {'png': png, 'width': 300.0, 'height': 400.0, 'pageCount': 4};
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await _openArchive(
+      tester,
+      dialog: StudioPdfArchiveDialog(
+        name: 'Source.pdf',
+        pageCount: 4,
+        initialPage: 2,
+        readBytes: () async => snapshot,
+        t: (en, de, ar) => en,
+      ),
+    );
+    Future<void> choose(String selected, String next) async {
+      await tester.tap(find.text(selected));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(next).last);
+      await tester.pumpAndSettle();
+    }
+
+    await choose('All pages', 'Current page (3)');
+    await _exportUntil(
+      tester,
+      find.text('Archive ready. Choose a destination to save it.'),
+    );
+    expect(requests, [2]);
+    await choose('Current page (3)', 'Page ranges');
+    final field = find.byType(TextField);
+    await tester.enterText(field, '5');
+    await tester.pumpAndSettle();
+    expect(find.text('Enter pages from 1 to 4.'), findsOneWidget);
+    final export = find.widgetWithText(FilledButton, 'Export');
+    expect(tester.widget<FilledButton>(export).onPressed, isNull);
+    await tester.enterText(field, '٤،١–٢،٢');
+    await tester.pumpAndSettle();
+    expect(find.text('3 selected'), findsOneWidget);
+    expect(tester.widget<FilledButton>(export).onPressed, isNotNull);
+    picker.destination = destination.path;
+    await tester.runAsync(() async {
+      await tester.tap(export);
+      final deadline = DateTime.now().add(const Duration(seconds: 45));
+      while (find.byType(StudioPdfArchiveDialog).evaluate().isNotEmpty &&
+          DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 15));
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+    });
+    await tester.pumpAndSettle();
+    expect(requests, [2, 0, 1, 3]);
+    expect(PdfFile.open(destination.readAsBytesSync()).pageCount, 3);
+    expect(find.byType(StudioPdfArchiveDialog), findsNothing);
+  });
+
+  testWidgets('retiring the source during destination selection skips writing', (
+    tester,
+  ) async {
+    final directory = Directory.systemTemp.createTempSync('pdf-archive-stale-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final target = File('${directory.path}/archive.pdf');
+    var current = true;
+    final previous = FilePicker.platform;
+    var renderCalls = 0;
+    FilePicker.platform = _ArchivePicker(null, target.path)
+      ..onSave = () => current = false;
+    addTearDown(() => FilePicker.platform = previous);
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'readOutline') return const <Object?>[];
+      renderCalls++;
+      return {'png': png, 'width': 300.0, 'height': 400.0, 'pageCount': 1};
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await _openArchive(
+      tester,
+      dialog: StudioPdfArchiveDialog(
+        name: 'Source.pdf',
+        pageCount: 1,
+        readBytes: () async => snapshot,
+        t: (en, de, ar) => en,
+        isSourceCurrent: () => current,
+      ),
+    );
+    final stale = find.text(
+      'The source PDF changed. Reopen PDF/A export to use the current document.',
+    );
+    await _exportUntil(tester, stale);
+    expect(target.existsSync(), isFalse);
+    await _exportUntil(tester, stale);
+    expect(renderCalls, 1);
+    expect(target.existsSync(), isFalse);
+  });
+
+  testWidgets('Stop shows cancellation even when snapshot loading fails', (
+    tester,
+  ) async {
+    final snapshot = Completer<Uint8List>();
+    await _openArchive(
+      tester,
+      dialog: StudioPdfArchiveDialog(
+        name: 'Source.pdf',
+        pageCount: 1,
+        readBytes: () => snapshot.future,
+        t: (en, de, ar) => en,
+      ),
+    );
+    await tester.tap(find.text('Export'));
+    await tester.pump();
+    await tester.tap(find.text('Stop'));
+    await tester.pump();
+    expect(find.text('Stopping…'), findsOneWidget);
+    snapshot.completeError(const FormatException('PDF closed'));
+    await tester.pumpAndSettle();
+    expect(find.text('Export stopped.'), findsOneWidget);
+    expect(find.byType(StudioPdfArchiveDialog), findsOneWidget);
+  });
 
   testWidgets(
     'PDF archive dialog protects the source and reuses rendered pages when retrying',

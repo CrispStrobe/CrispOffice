@@ -671,9 +671,11 @@ workflows. Desktop export checks every selected source path before writing.
 Open the archive in the PDF editor to add a searchable OCR layer.
 
 On macOS, **File → Convert → PDF to PDF/A…** opens a visual export of the
-current unencrypted PDF. It snapshots all pages, renders the rotated crop
-boxes and visible PDFKit appearances over white, and writes an image-page
-PDF/A-2b at up to 150 dpi. Each output page keeps its physical crop dimensions.
+current unencrypted PDF. Choose all pages, the current page, or physical page
+ranges such as `1–3, 5`. Overlapping ranges export each page once in document
+order. The exporter renders the selected rotated crop boxes and visible PDFKit
+appearances over white and writes an image-page PDF/A-2b at up to 150 dpi.
+Each output page keeps its physical crop dimensions.
 **Keep selectable text** is on by default. It adds an invisible Unicode layer
 using PDFKit's visible crop selections and their estimated word positions.
 Text intersecting a redaction annotation is omitted from this layer. To
@@ -683,11 +685,14 @@ by default. It preserves visible HTTP and HTTPS links,
 resolvable links to pages in the same file, and the bookmark hierarchy with
 its internal destinations. Link areas and bookmark positions follow the
 rotated crop boxes. Links intersecting redaction annotations are omitted.
-Bookmarks that point outside the source file are omitted, though their
-headings can remain as groups for surviving bookmarks. Export uses one page
-raster at a time and shows progress. Stop can cancel during snapshot loading
-or between pages. If the save dialog is cancelled or the destination matches
-the source, Export reuses the rendered archive until an option changes.
+Internal links and bookmarks are mapped to the exported page numbers.
+Destinations outside the selection are omitted, and their bookmark headings
+can remain as groups for surviving children. Export uses one raster at a time
+and reports rendering, building, choosing a destination, and saving. Stop can
+cancel during snapshot loading or between pages. A cancelled save or a source
+path collision preserves the prepared archive for retry. Changing the export
+options discards that prepared copy. If the source document changes, reopen
+the export dialog to use the current document.
 Keep the source
 for forms, attachments, and signatures. Open image-only pages
 in the archive to add OCR. Preserving editable content in PDF-to-PDF/A

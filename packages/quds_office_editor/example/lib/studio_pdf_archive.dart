@@ -21,6 +21,7 @@ Future<Uint8List?> studioBuildPdfArchive({
   required String title,
   required bool Function() shouldContinue,
   required void Function(int completed) onPage,
+  List<int>? pageIndices,
   bool keepText = true,
   bool keepLinks = true,
   PdfDocInfo? properties,
@@ -28,23 +29,40 @@ Future<Uint8List?> studioBuildPdfArchive({
   if (pageCount <= 0 || pageCount > PdfFile.maxPageCount) {
     throw const FormatException('Archive page count is outside PDF limits');
   }
+  if (pageIndices != null &&
+      (pageIndices.isEmpty || pageIndices.length > pageCount)) {
+    throw const FormatException('Archive page selection is invalid');
+  }
+  final selection = pageIndices == null
+      ? List<int>.generate(pageCount, (index) => index)
+      : List<int>.of(pageIndices);
+  final outputPages = <int, int>{
+    for (final (output, source) in selection.indexed) source: output,
+  };
+  if (outputPages.length != selection.length ||
+      outputPages.keys.any((page) => page < 0 || page >= pageCount)) {
+    throw const FormatException('Archive page selection is invalid');
+  }
   if (!shouldContinue()) return null;
   final snapshot = await readBytes();
   if (!shouldContinue()) return null;
   _checkInputSize(snapshot.length);
   final staging = await Directory.systemTemp.createTemp('office-pdf-archive-');
   try {
+    if (!Platform.isWindows && (await staging.stat()).mode & 0x3f != 0) {
+      throw const FileSystemException('Archive staging is not private');
+    }
     final source = File.fromUri(staging.uri.resolve('source.pdf'));
     if (!shouldContinue()) return null;
     await source.writeAsBytes(snapshot);
     final pages = _ArchivePages();
     final text = <int, List<PdfOcrLine>>{};
-    for (var index = 0; index < pageCount; index++) {
+    for (final (outputIndex, sourceIndex) in selection.indexed) {
       if (!shouldContinue()) return null;
       final page = await _pdfArchiveChannel
           .invokeMapMethod<String, Object?>('renderPage', {
             'path': source.path,
-            'pageIndex': index,
+            'pageIndex': sourceIndex,
             'dpi': 150.0,
             'includeText': keepText,
             'includeLinks': keepLinks,
@@ -68,19 +86,21 @@ Future<Uint8List?> studioBuildPdfArchive({
             final String label => label,
             _ => null,
           },
-          links: keepLinks ? _decodeArchiveLinks(page['links']) : const [],
+          links: keepLinks
+              ? _decodeArchiveLinks(page['links'], outputPages)
+              : const [],
         );
         if (!shouldContinue()) return null;
         pages.add(encoded);
         if (keepText) {
           final lines = decodeStudioPdfOcrLines(page['textLines']);
-          if (lines.isNotEmpty) text[index] = lines;
+          if (lines.isNotEmpty) text[outputIndex] = lines;
         }
       } else {
         throw const FormatException('Unexpected archive page result');
       }
       if (!shouldContinue()) return null;
-      onPage(index + 1);
+      onPage(outputIndex + 1);
     }
     if (!shouldContinue()) return null;
     final outlines = keepLinks
@@ -88,6 +108,7 @@ Future<Uint8List?> studioBuildPdfArchive({
             await _pdfArchiveChannel.invokeMethod<Object?>('readOutline', {
               'path': source.path,
             }),
+            outputPages,
           )
         : const <PdfOutlineItem>[];
     if (!shouldContinue()) return null;
@@ -126,7 +147,10 @@ Future<Uint8List?> studioBuildPdfArchive({
 double? _finiteCoordinate(Object? value) =>
     value is num && value.isFinite ? value.toDouble() : null;
 
-List<PdfLinkAnnot> _decodeArchiveLinks(Object? payload) {
+List<PdfLinkAnnot> _decodeArchiveLinks(
+  Object? payload,
+  Map<int, int> outputPages,
+) {
   if (payload is! List) return const [];
   final links = <PdfLinkAnnot>[];
   for (final item in payload) {
@@ -136,14 +160,16 @@ List<PdfLinkAnnot> _decodeArchiveLinks(Object? payload) {
     final width = _finiteCoordinate(item['width']);
     final height = _finiteCoordinate(item['height']);
     final uri = item['uri'];
-    final page = item['pageIndex'];
+    final sourcePage = item['pageIndex'];
+    final destination = sourcePage is int ? outputPages[sourcePage] : null;
     if (x == null ||
         y == null ||
         width == null ||
         height == null ||
         width <= 0 ||
         height <= 0 ||
-        (uri is! String && page is! int)) {
+        (uri is! String && destination == null) ||
+        (uri is String && sourcePage != null)) {
       continue;
     }
     links.add(
@@ -153,7 +179,7 @@ List<PdfLinkAnnot> _decodeArchiveLinks(Object? payload) {
         width: width,
         height: height,
         uri: uri is String ? uri : null,
-        destPage: page is int ? page : null,
+        destPage: destination,
         destX: _finiteCoordinate(item['targetX']),
         destY: _finiteCoordinate(item['targetY']),
       ),
@@ -162,7 +188,10 @@ List<PdfLinkAnnot> _decodeArchiveLinks(Object? payload) {
   return links;
 }
 
-List<PdfOutlineItem> _decodeArchiveOutline(Object? payload) {
+List<PdfOutlineItem> _decodeArchiveOutline(
+  Object? payload,
+  Map<int, int> outputPages,
+) {
   var remaining = 4096;
   List<PdfOutlineItem> collect(Object? items, int depth) {
     if (items is! List || depth >= 64) return const [];
@@ -178,7 +207,10 @@ List<PdfOutlineItem> _decodeArchiveOutline(Object? payload) {
         continue;
       }
       final isOpen = item['isOpen'] != false;
-      outlines.add(switch (item['pageIndex']) {
+      final page = item['pageIndex'];
+      final destination = page is int ? outputPages[page] : null;
+      if (destination == null && children.isEmpty) continue;
+      outlines.add(switch (destination) {
         final int index => PdfOutlineItem(
           title: title,
           pageIndex: index,

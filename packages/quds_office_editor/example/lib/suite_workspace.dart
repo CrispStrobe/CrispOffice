@@ -4199,12 +4199,22 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       return;
     }
     final info = source.info;
+    final revision = controller.contentRevision;
+    bool isSourceCurrent() =>
+        mounted &&
+        _app == SuiteApp.pdf &&
+        _hasActiveFile &&
+        identical(controller, _pdfController) &&
+        identical(source, controller.file) &&
+        revision == controller.contentRevision;
     await showDialog<void>(
       context: _themedContext,
       barrierDismissible: false,
       builder: (_) => StudioPdfArchiveDialog(
         name: _pdfName,
         pageCount: source.pageCount,
+        initialPage: controller.pageIndex,
+        isSourceCurrent: isSourceCurrent,
         readBytes: controller.saveBytesAsync,
         sourcePath: _pdfPath,
         properties: PdfDocInfo(
