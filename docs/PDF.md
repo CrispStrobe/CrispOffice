@@ -421,7 +421,10 @@ The outline honors the source's initial expansion state and builds visible
 rows on demand. Page previews retain their aspect ratios in uniformly sized
 rows so moving to a distant page avoids measuring intervening thumbnails.
 Scrolling within one page updates the viewer independently of Studio's ribbon
-and status controls.
+and status controls. Inserting a page or deleting an earlier page preserves
+the view on the same surviving page. Deleting the active page moves to the
+next page, or to the previous one at the end of the document. Structural
+edits retire search hits and selections tied to the old page order.
 Internal destinations handle crop and rotation on both axes, including XYZ
 zoom and rectangle fit. Content-fit destinations use the crop box when
 content bounds are unavailable.
@@ -971,8 +974,8 @@ cross-platform renderer remain open.
   use. A 24-page, 6.8 MB image-heavy AOT fixture took a median 22 ms to open
   and prepare the starting page, compared with 515 ms when interpreting every
   page on open. The measurement ends before Flutter rasterizes the first page.
-- Find, Select All and reading order use a text pass for pages that have not
-  been rendered. It keeps selectable text positions and image ActualText while
+- Find, Select All, Select Page and reading order use a text pass for pages
+  that have not been rendered. It keeps selectable text positions and image ActualText while
   skipping image XObject decoding. On a 24-page AOT fixture with one image and
   text label per page, median cold text scanning fell from 618 ms to 1.1 ms,
   with the same 24 matches. The measurement excludes opening and painting.
