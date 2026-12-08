@@ -13,7 +13,7 @@ import 'package:quds_office_studio/studio_chrome.dart';
 import 'package:quds_office_studio/studio_pdf_reading_pane.dart';
 import 'package:quds_office_studio/studio_pdf_surface.dart';
 
-Uint8List _taggedPdf() {
+Uint8List _taggedPdf({String language = 'en-US'}) {
   String stream(String value) =>
       '<</Length ${value.length}>>\nstream\n$value\nendstream';
   const page =
@@ -25,7 +25,7 @@ Uint8List _taggedPdf() {
       '<rdf:Description rdf:about="" xmlns:pdfuaid="http://www.aiim.org/pdfua/ns/id/" pdfuaid:part="1"/>'
       '</rdf:RDF></x:xmpmeta>';
   final objects = [
-    '<</Type/Catalog /Pages 2 0 R /StructTreeRoot 8 0 R /MarkInfo<</Marked true>> /Lang(en-US) /Metadata 10 0 R>>',
+    '<</Type/Catalog /Pages 2 0 R /PageLabels<</Nums[0<</P(front)>>1<</P(detail)>>]>> /StructTreeRoot 8 0 R /MarkInfo<</Marked true>> /Lang($language) /Metadata 10 0 R>>',
     '<</Type/Pages /Kids [3 0 R 4 0 R] /Count 2>>',
     '<<$page /Contents 6 0 R /StructParents 0>>',
     '<<$page /Contents 7 0 R /StructParents 1>>',
@@ -164,7 +164,18 @@ void main() {
         tester.getTopLeft(heading).dy,
         lessThan(tester.getTopLeft(body).dy),
       );
-      await tester.tap(heading);
+      final headingTile = find.ancestor(
+        of: heading,
+        matching: find.byType(ListTile),
+      );
+      final actions = find.descendant(
+        of: headingTile,
+        matching: find.byTooltip('Reading block actions'),
+      );
+      expect(tester.widget<EditableText>(heading).readOnly, isTrue);
+      await tester.tap(actions);
+      await _pump(tester);
+      await tester.tap(find.text('Go to text'));
       await _pump(tester);
       expect(controller.pageIndex, 1);
       expect(controller.canGoBack, isTrue);
@@ -178,6 +189,52 @@ void main() {
       expect(logical, contains('Figure description'));
       expect(logical, contains('Extra page text'));
       expect(logical, isNot(contains('Footer artifact')));
+      expect(find.byTooltip('Copied'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 2));
+      expect(find.byTooltip('Copy reading text'), findsOneWidget);
+      await tester.tap(actions);
+      await _pump(tester);
+      await tester.tap(find.text('Copy block'));
+      await _pump(tester);
+      expect(clipboard.local!.plain, 'Heading on page two');
+
+      clipboard.useSystem = true;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          throw PlatformException(code: 'clipboard-unavailable');
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      await tester.tap(find.byTooltip('Copied'));
+      await _pump(tester);
+      expect(find.byTooltip('Copy failed'), findsOneWidget);
+      clipboard.useSystem = false;
+
+      final search = find.byKey(const ValueKey('pdf-reading-search'));
+      await tester.enterText(search, 'body   on page');
+      await _pump(tester);
+      expect(body, findsOneWidget);
+      expect(heading, findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await _pump(tester);
+      expect(controller.pageIndex, 0);
+
+      await tester.enterText(search, 'detail');
+      await _pump(tester);
+      expect(heading, findsOneWidget);
+      expect(body, findsNothing);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await _pump(tester);
+      expect(controller.pageIndex, 1);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await _pump(tester);
+      expect(find.byTooltip('Clear search'), findsNothing);
+      expect(body, findsOneWidget);
 
       await tester.tap(find.byTooltip('Reading scope'));
       await _pump(tester);
@@ -187,7 +244,6 @@ void main() {
       expect(heading, findsOneWidget);
       expect(find.text('Spoken symbol'), findsOneWidget);
 
-      final search = find.byKey(const ValueKey('pdf-reading-search'));
       await tester.enterText(search, 'symbol');
       await _pump(tester);
       expect(heading, findsNothing);
@@ -204,6 +260,7 @@ void main() {
       await tester.tap(find.text('Cancel'));
       await _pump(tester);
 
+      clipboard.clear();
       controller.selectAll();
       expect(controller.copySelection(), startsWith('Body on page one'));
       await tester.tapAt(
@@ -270,6 +327,47 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.linux),
   );
 
+  testWidgets('localized role search and source script survive RTL UI', (
+    tester,
+  ) async {
+    final controller = PdfViewerController.fromBytes(
+      _taggedPdf(language: 'en-Arab'),
+    );
+    addTearDown(controller.dispose);
+    final heading = find.text('Heading on page two');
+    final body = find.text('Body on page one');
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Directionality(
+              textDirection: TextDirection.rtl,
+              child: StudioPdfReadingPane(
+                controller: controller,
+                t: (_, de, _) => de,
+                onOpenStandards: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await _until(tester, () => heading.evaluate().isNotEmpty);
+    });
+    final search = find.byKey(const ValueKey('pdf-reading-search'));
+    await tester.enterText(search, 'überschrift');
+    await _pump(tester);
+    expect(heading, findsOneWidget);
+    expect(
+      tester.widget<EditableText>(heading).textDirection,
+      TextDirection.rtl,
+    );
+    expect(body, findsNothing);
+    await tester.tap(find.byTooltip('Suche löschen'));
+    await _pump(tester);
+    expect(body, findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('a compact RTL reader respects PDF copying permissions', (
     tester,
   ) async {
@@ -318,6 +416,8 @@ void main() {
     );
     expect(tester.widget<IconButton>(copy).onPressed, isNull);
     expect(clipboard.local!.plain, 'Existing clipboard');
+    final protected = tester.widget<Text>(find.text('Protected PDF fixture'));
+    expect(protected.textDirection, TextDirection.ltr);
     expect(find.text('ترتيب محتوى الصفحة'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
