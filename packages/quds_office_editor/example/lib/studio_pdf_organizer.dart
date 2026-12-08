@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:math' as math;
+import 'dart:typed_data' show BytesBuilder;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
@@ -11,6 +12,15 @@ import 'package:quds_office_editor/quds_office_editor.dart' show PdfPageThumb;
 import 'package:quds_office_engine/pdf_file.dart';
 
 part 'studio_pdf_organizer_previews.dart';
+
+enum _GroupOrder { first, last, reverse }
+
+enum _ImportIssue { unreadable, tooLarge, pageLimit, unsupported }
+
+class _ImportError implements Exception {
+  const _ImportError(this.issue);
+  final _ImportIssue issue;
+}
 
 /// A source file plus the position and clockwise rotation of a page within it.
 /// A negative source index represents an A4 blank page.
@@ -135,6 +145,8 @@ class _PdfPageOrganizerDialogState extends State<PdfPageOrganizerDialog> {
   final _redo = <_Arrangement>[];
   late final _sources = [_Source(widget.bytes, widget.name)];
   late List<_Slot> _pages = _sourcePages(0, widget.file.pageCount);
+  late Map<int, int> _positions = _indexPages();
+  PdfPageOrganizerPlan? _lastPlan;
   late int _nextId = widget.file.pageCount;
   late int _anchor = widget.initialPage.clamp(
     0,
@@ -145,7 +157,9 @@ class _PdfPageOrganizerDialogState extends State<PdfPageOrganizerDialog> {
   bool _busy = false;
   bool _initialScroll = true;
   int _columns = 1;
+  int _rowsPerViewport = 1;
   String? _error;
+  String? _errorDetails;
 
   String _t(String en, String de, String ar) =>
       switch (widget.locale.languageCode) {
@@ -175,38 +189,47 @@ class _PdfPageOrganizerDialogState extends State<PdfPageOrganizerDialog> {
       (pages: _pages, selection: _selected, anchor: _anchor, lead: _lead);
 
   void _edit(List<_Slot> pages, {Set<int>? selection, int? lead}) {
+    _lastPlan = null;
     setState(() {
       if (_undo.length == _historyLimit) _undo.removeAt(0);
       _undo.add(_arrangement);
       _redo.clear();
       _pages = pages;
+      _positions = _indexPages();
       _selected = selection ?? _selected;
       _lead = lead ?? _lead;
       _anchor = lead ?? _anchor;
       _error = null;
+      _errorDetails = null;
     });
   }
 
   void _restore(List<_Arrangement> from, List<_Arrangement> to) {
     if (from.isEmpty) return;
+    _lastPlan = null;
     setState(() {
       to.add(_arrangement);
       final entry = from.removeLast();
       _pages = entry.pages;
+      _positions = _indexPages();
       _selected = entry.selection;
       _anchor = entry.anchor;
       _lead = entry.lead;
       _error = null;
+      _errorDetails = null;
     });
     _reveal(_indexOf(_lead));
   }
 
-  int _indexOf(int id) => _pages.indexWhere((page) => page.id == id);
+  Map<int, int> _indexPages() => {
+    for (final (index, slot) in _pages.indexed) slot.id: index,
+  };
+
+  int _indexOf(int id) => _positions[id] ?? -1;
 
   int? _childIndex(Key key) {
     if (key is! ValueKey<int>) return null;
-    final index = _indexOf(key.value);
-    return index == -1 ? null : index;
+    return _positions[key.value];
   }
 
   void _select(int index, {bool toggle = false, bool range = false}) {
@@ -261,12 +284,57 @@ class _PdfPageOrganizerDialogState extends State<PdfPageOrganizerDialog> {
     });
   }
 
+  Future<void> _selectRange() async {
+    final indices = await showDialog<List<int>>(
+      context: context,
+      builder: (context) => Directionality(
+        textDirection: widget.locale.languageCode == 'ar'
+            ? TextDirection.rtl
+            : TextDirection.ltr,
+        child: _OrganizerRangeDialog(count: _pages.length, t: _t),
+      ),
+    );
+    if (!mounted || indices == null || indices.isEmpty) return;
+    final first = indices.first;
+    setState(() {
+      _selected = {for (final index in indices) _pages[index].id};
+      _lead = _anchor = _pages[first].id;
+    });
+    _gridFocus.requestFocus();
+    _reveal(first);
+  }
+
+  void _orderGroup(_GroupOrder order) {
+    final picked = [
+      for (final page in _pages)
+        if (_selected.contains(page.id)) page,
+    ];
+    if (picked.isEmpty) return;
+    final rest = [
+      for (final page in _pages)
+        if (!_selected.contains(page.id)) page,
+    ];
+    var reverseIndex = picked.length - 1;
+    final reordered = switch (order) {
+      _GroupOrder.first => [...picked, ...rest],
+      _GroupOrder.last => [...rest, ...picked],
+      _GroupOrder.reverse => [
+        for (final page in _pages)
+          if (_selected.contains(page.id)) picked[reverseIndex--] else page,
+      ],
+    };
+    if (listEquals(_pages, reordered)) return;
+    _edit(reordered);
+    _reveal(_indexOf(_lead));
+  }
+
   void _rotate(int delta) => _edit([
     for (final page in _pages)
       _selected.contains(page.id) ? page.rotate(delta) : page,
   ]);
 
   void _duplicate() {
+    if (_selected.isEmpty || !_canAdd(_selected.length)) return;
     final copies = <int>{};
     final pages = <_Slot>[];
     for (final page in _pages) {
@@ -296,6 +364,7 @@ class _PdfPageOrganizerDialogState extends State<PdfPageOrganizerDialog> {
   }
 
   void _insertBlank() {
+    if (!_canAdd(1)) return;
     final blank = _Slot(_nextId++, (
       sourceIndex: -1,
       pageIndex: 0,
@@ -362,30 +431,85 @@ class _PdfPageOrganizerDialogState extends State<PdfPageOrganizerDialog> {
     _reveal(_indexOf(moved));
   }
 
+  Future<Uint8List> _readImport(PlatformFile picked, String? path) async {
+    if (picked.size > PdfFile.maxSourceBytes) {
+      throw const _ImportError(_ImportIssue.tooLarge);
+    }
+    if (picked.bytes case final bytes? when bytes.isNotEmpty) {
+      if (bytes.length > PdfFile.maxSourceBytes) {
+        throw const _ImportError(_ImportIssue.tooLarge);
+      }
+      return bytes;
+    }
+    final stream =
+        picked.readStream ?? (path == null ? null : File(path).openRead());
+    if (stream == null) throw const _ImportError(_ImportIssue.unreadable);
+    final buffer = BytesBuilder(copy: false);
+    await for (final chunk in stream) {
+      if (!mounted) throw const _ImportError(_ImportIssue.unreadable);
+      if (buffer.length + chunk.length > PdfFile.maxSourceBytes) {
+        throw const _ImportError(_ImportIssue.tooLarge);
+      }
+      buffer.add(chunk);
+    }
+    if (buffer.isEmpty) throw const _ImportError(_ImportIssue.unreadable);
+    return buffer.takeBytes();
+  }
+
+  String _importIssue(_ImportIssue issue) => switch (issue) {
+    _ImportIssue.unreadable => _t(
+      'Unreadable PDF',
+      'PDF nicht lesbar',
+      'ملف PDF غير قابل للقراءة',
+    ),
+    _ImportIssue.tooLarge => _t(
+      'File exceeds 256 MiB',
+      'Datei überschreitet 256 MiB',
+      'حجم الملف يتجاوز 256 ميبي بايت',
+    ),
+    _ImportIssue.pageLimit => _t(
+      'Page limit exceeded',
+      'Seitengrenze überschritten',
+      'تم تجاوز الحد الأقصى للصفحات',
+    ),
+    _ImportIssue.unsupported => _t(
+      'Protected or unsupported PDF',
+      'Geschütztes oder nicht unterstütztes PDF',
+      'ملف PDF محمي أو غير مدعوم',
+    ),
+  };
+
   Future<void> _addFiles() async {
     if (_busy) return;
     setState(() {
       _busy = true;
       _error = null;
+      _errorDetails = null;
     });
     final invalid = <String>[];
+    final issues = <String>[];
+    final selectedEnd = _pages.lastIndexWhere(
+      (page) => _selected.contains(page.id),
+    );
+    final insertion = selectedEnd < 0 ? _pages.length : selectedEnd + 1;
     final added = <_Slot>[];
     try {
       final files = await FilePicker.platform.pickFiles(
         type: FileType.custom,
         allowedExtensions: const ['pdf'],
         allowMultiple: true,
-        withData: kIsWeb,
+        withData: false,
+        withReadStream: true,
       );
       if (!mounted || files == null) return;
       for (final picked in files.files) {
         try {
           final path = kIsWeb ? null : picked.path;
-          final bytes =
-              picked.bytes ??
-              (path == null ? null : await File(path).readAsBytes());
+          if (!_canAdd(added.length + 1)) {
+            throw const _ImportError(_ImportIssue.pageLimit);
+          }
+          final bytes = await _readImport(picked, path);
           if (!mounted) return;
-          if (bytes == null || bytes.isEmpty) throw const FormatException();
           final source = _sources.length;
           final previews = _imports ??= _OrganizerPreviews();
           final labels = await previews.add(
@@ -397,19 +521,22 @@ class _PdfPageOrganizerDialogState extends State<PdfPageOrganizerDialog> {
           if (!mounted) return;
           _sources.add(_Source(bytes, picked.name, path: path, labels: labels));
           added.addAll(_sourcePages(source, labels.length));
-        } on Object {
+        } on Object catch (error) {
           invalid.add(picked.name);
+          final issue = error is _ImportError
+              ? error.issue
+              : _ImportIssue.unreadable;
+          issues.add('${picked.name} · ${_importIssue(issue)}');
         }
       }
       if (!mounted) return;
       if (added.isNotEmpty) {
-        final first = _pages.length;
         _edit(
-          [..._pages, ...added],
+          [..._pages]..insertAll(insertion, added),
           selection: {for (final page in added) page.id},
           lead: added.first.id,
         );
-        _reveal(first);
+        _reveal(insertion);
       }
       if (invalid.isNotEmpty) {
         _error = _t(
@@ -417,6 +544,7 @@ class _PdfPageOrganizerDialogState extends State<PdfPageOrganizerDialog> {
           'Diese PDFs konnten nicht hinzugefügt werden: ${invalid.join(', ')}',
           'تعذرت إضافة ملفات PDF هذه: ${invalid.join('، ')}',
         );
+        _errorDetails = issues.join('\n');
       }
     } on Object {
       _error = _t(
@@ -451,7 +579,7 @@ class _PdfPageOrganizerDialogState extends State<PdfPageOrganizerDialog> {
         rotation: page.rotation,
       ));
     }
-    final plan = PdfPageOrganizerPlan(
+    final next = PdfPageOrganizerPlan(
       sources: sources,
       sourcePaths: [
         for (final source in _sources)
@@ -460,6 +588,16 @@ class _PdfPageOrganizerDialogState extends State<PdfPageOrganizerDialog> {
       pages: pages,
       extract: extract,
     );
+    final previous = _lastPlan;
+    final plan =
+        previous != null &&
+            previous.extract == next.extract &&
+            listEquals(previous.pages, next.pages) &&
+            listEquals(previous.sources, next.sources) &&
+            listEquals(previous.sourcePaths, next.sourcePaths)
+        ? previous
+        : next;
+    _lastPlan = plan;
     final onSave = widget.onSave;
     if (onSave == null) {
       Navigator.pop(context, plan);
@@ -468,6 +606,7 @@ class _PdfPageOrganizerDialogState extends State<PdfPageOrganizerDialog> {
     setState(() {
       _busy = true;
       _error = null;
+      _errorDetails = null;
     });
     try {
       final saved = await onSave(plan);
@@ -493,7 +632,12 @@ class _PdfPageOrganizerDialogState extends State<PdfPageOrganizerDialog> {
     final modified = keyboard.isMetaPressed || keyboard.isControlPressed;
     final shift = keyboard.isShiftPressed;
     final key = event.logicalKey;
-    if (modified && key == LogicalKeyboardKey.keyA) {
+    if (modified && key == LogicalKeyboardKey.keyS ||
+        !modified &&
+            (key == LogicalKeyboardKey.enter ||
+                key == LogicalKeyboardKey.numpadEnter)) {
+      if (event is KeyDownEvent) unawaited(_save(extract: false));
+    } else if (modified && key == LogicalKeyboardKey.keyA) {
       setState(() => _selected = {for (final page in _pages) page.id});
     } else if (modified && key == LogicalKeyboardKey.keyZ) {
       if (shift) {
@@ -503,6 +647,16 @@ class _PdfPageOrganizerDialogState extends State<PdfPageOrganizerDialog> {
       }
     } else if (modified && key == LogicalKeyboardKey.keyY) {
       _restore(_redo, _undo);
+    } else if (key == LogicalKeyboardKey.home ||
+        key == LogicalKeyboardKey.end) {
+      final first = key == LogicalKeyboardKey.home;
+      if (modified) {
+        _orderGroup(first ? _GroupOrder.first : _GroupOrder.last);
+      } else {
+        final index = first ? 0 : _pages.length - 1;
+        _select(index, range: shift);
+        _reveal(index);
+      }
     } else if (key == LogicalKeyboardKey.delete ||
         key == LogicalKeyboardKey.backspace) {
       _delete();
@@ -513,6 +667,8 @@ class _PdfPageOrganizerDialogState extends State<PdfPageOrganizerDialog> {
         LogicalKeyboardKey.arrowRight => rtl ? -1 : 1,
         LogicalKeyboardKey.arrowUp => -_columns,
         LogicalKeyboardKey.arrowDown => _columns,
+        LogicalKeyboardKey.pageUp => -_columns * _rowsPerViewport,
+        LogicalKeyboardKey.pageDown => _columns * _rowsPerViewport,
         _ => null,
       };
       if (delta == null || _pages.isEmpty) return KeyEventResult.ignored;
@@ -568,6 +724,15 @@ class _PdfPageOrganizerDialogState extends State<PdfPageOrganizerDialog> {
         _toggleAll,
       ),
       _command(
+        Icons.filter_list,
+        _t(
+          'Select page ranges…',
+          'Seitenbereiche auswählen…',
+          'تحديد نطاقات الصفحات…',
+        ),
+        _selectRange,
+      ),
+      _command(
         Icons.note_add_outlined,
         _t('Insert blank page', 'Leere Seite einfügen', 'إدراج صفحة فارغة'),
         _canAdd(1) ? _insertBlank : null,
@@ -586,6 +751,50 @@ class _PdfPageOrganizerDialogState extends State<PdfPageOrganizerDialog> {
         Icons.arrow_forward,
         _t('Move later', 'Nach hinten verschieben', 'نقل إلى موضع لاحق'),
         _canStep(1) ? () => _step(1) : null,
+      ),
+      PopupMenuButton<_GroupOrder>(
+        enabled: !_busy && _selected.isNotEmpty,
+        icon: const Icon(Icons.swap_vert),
+        tooltip: _t(
+          'More page ordering options',
+          'Weitere Optionen zur Seitenreihenfolge',
+          'خيارات إضافية لترتيب الصفحات',
+        ),
+        onSelected: (order) {
+          _orderGroup(order);
+          _gridFocus.requestFocus();
+        },
+        itemBuilder: (_) => [
+          PopupMenuItem(
+            value: _GroupOrder.first,
+            enabled: _canStep(-1),
+            child: Text(
+              _t(
+                'Move to start',
+                'An den Anfang verschieben',
+                'نقل إلى البداية',
+              ),
+            ),
+          ),
+          PopupMenuItem(
+            value: _GroupOrder.last,
+            enabled: _canStep(1),
+            child: Text(
+              _t('Move to end', 'Ans Ende verschieben', 'نقل إلى النهاية'),
+            ),
+          ),
+          PopupMenuItem(
+            value: _GroupOrder.reverse,
+            enabled: _selected.length > 1,
+            child: Text(
+              _t(
+                'Reverse selected pages',
+                'Ausgewählte Seiten umkehren',
+                'عكس ترتيب الصفحات المحددة',
+              ),
+            ),
+          ),
+        ],
       ),
       _command(
         Icons.rotate_left,
@@ -851,12 +1060,20 @@ class _PdfPageOrganizerDialogState extends State<PdfPageOrganizerDialog> {
                 Expanded(
                   child: Focus(
                     focusNode: _gridFocus,
+                    autofocus: true,
                     onKeyEvent: _onKey,
                     child: LayoutBuilder(
                       builder: (context, constraints) {
                         _columns = math.max(
                           1,
-                          (constraints.maxWidth / 132).floor(),
+                          ((constraints.maxWidth - _padding * 2 + _spacing) /
+                                  132)
+                              .floor(),
+                        );
+                        _rowsPerViewport = math.max(
+                          1,
+                          (constraints.maxHeight / (_tileExtent + _spacing))
+                              .floor(),
                         );
                         if (_initialScroll) {
                           _initialScroll = false;
@@ -887,12 +1104,15 @@ class _PdfPageOrganizerDialogState extends State<PdfPageOrganizerDialog> {
                 if (_error case final String error)
                   Semantics(
                     liveRegion: true,
-                    child: Text(
-                      error,
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.error,
+                    child: Tooltip(
+                      message: _errorDetails ?? error,
+                      child: Text(
+                        error,
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.error,
+                        ),
                       ),
                     ),
                   ),
@@ -919,7 +1139,6 @@ class _PdfPageOrganizerDialogState extends State<PdfPageOrganizerDialog> {
             ),
             FilledButton(
               key: const ValueKey('pdf-organizer-save'),
-              autofocus: true,
               onPressed: _busy || count == 0
                   ? null
                   : () => _save(extract: false),
@@ -930,6 +1149,76 @@ class _PdfPageOrganizerDialogState extends State<PdfPageOrganizerDialog> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _OrganizerRangeDialog extends StatefulWidget {
+  const _OrganizerRangeDialog({required this.count, required this.t});
+
+  final int count;
+  final String Function(String, String, String) t;
+
+  @override
+  State<_OrganizerRangeDialog> createState() => _OrganizerRangeDialogState();
+}
+
+class _OrganizerRangeDialogState extends State<_OrganizerRangeDialog> {
+  var _typed = '';
+  var _invalid = false;
+
+  void _apply() {
+    try {
+      final input = _typed.trim();
+      if (input.isEmpty || input.length > 4096) throw const FormatException();
+      final pages = PdfToolbox.resolveRange(input, widget.count);
+      if (pages.isEmpty) throw const FormatException();
+      Navigator.pop(context, pages);
+    } on ArgumentError {
+      setState(() => _invalid = true);
+    } on FormatException {
+      setState(() => _invalid = true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = widget.t;
+    return AlertDialog(
+      title: Text(t('Select pages', 'Seiten auswählen', 'تحديد الصفحات')),
+      content: TextField(
+        autofocus: true,
+        onChanged: (value) => setState(() {
+          _typed = value;
+          _invalid = false;
+        }),
+        onSubmitted: (_) => _apply(),
+        decoration: InputDecoration(
+          labelText: t(
+            'Page numbers or ranges',
+            'Seitenzahlen oder Bereiche',
+            'أرقام الصفحات أو نطاقاتها',
+          ),
+          hintText: '1–3, 5',
+          errorText: _invalid
+              ? t(
+                  'Enter pages from 1 to ${widget.count}.',
+                  'Seiten von 1 bis ${widget.count} eingeben.',
+                  'أدخل صفحات من 1 إلى ${widget.count}.',
+                )
+              : null,
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(t('Cancel', 'Abbrechen', 'إلغاء')),
+        ),
+        FilledButton(
+          onPressed: _apply,
+          child: Text(t('Select', 'Auswählen', 'تحديد')),
+        ),
+      ],
     );
   }
 }

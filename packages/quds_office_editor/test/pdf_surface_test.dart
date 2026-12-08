@@ -1,7 +1,9 @@
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
 
@@ -80,6 +82,54 @@ void main() {
     addTearDown(thumb.dispose);
     thumb.list = pages.last;
     expect(pages.every((page) => !page.isResolved), isTrue);
+  });
+
+  testWidgets('constrained thumbnails fit the page and avoid link tints', (
+    tester,
+  ) async {
+    final document = PdfDocument();
+    final canvas = PdfCanvas(100, 100)..fillRect(20, 70, 60, 25, 'C80000');
+    document.addPage(
+      PdfPage(width: 100, height: 100, content: canvas.toStream()),
+    );
+    final file = PdfFile.open(document.save());
+    final link = PdfAnnot(
+      id: 1,
+      subtype: 'Link',
+      rect: const PdfRect(x: 0, y: 0, width: 100, height: 100),
+      color: 0xff00ff00,
+    );
+    final key = GlobalKey();
+    await tester.pumpWidget(
+      Center(
+        child: RepaintBoundary(
+          key: key,
+          child: SizedBox(
+            width: 100,
+            height: 40,
+            child: PdfPageThumb(list: file.displayList(0), annots: [link]),
+          ),
+        ),
+      ),
+    );
+    final raster = await tester.runAsync(() async {
+      final image =
+          await (key.currentContext!.findRenderObject()
+                  as RenderRepaintBoundary)
+              .toImage();
+      try {
+        return await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+      } finally {
+        image.dispose();
+      }
+    });
+    List<int> pixel(int x, int y) => [
+      for (var index = 0; index < 4; index++)
+        raster!.getUint8((y * 100 + x) * 4 + index),
+    ];
+    expect(pixel(50, 33), [200, 0, 0, 255]);
+    expect(pixel(50, 10), [255, 255, 255, 255]);
+    expect(pixel(15, 33), [255, 255, 255, 255]);
   });
 
   test('editor highlight then save grows the package', () {
