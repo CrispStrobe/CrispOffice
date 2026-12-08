@@ -770,9 +770,13 @@ class PdfFile {
         if (index == first)
           displayList(index)
         else
-          DeferredPdfDisplayList._(file: this, page: _pages[index].info),
+          deferredDisplayList(index),
     ];
   }
+
+  /// One page with geometry available before its content is interpreted.
+  DeferredPdfDisplayList deferredDisplayList(int index) =>
+      DeferredPdfDisplayList._(file: this, page: _pages[index].info);
 
   /// addAnnot API.
   PdfAnnot addAnnot(int pageIndex, PdfAnnot annot) {
@@ -801,8 +805,17 @@ class PdfFile {
     final PdfPageRec rec = _pages[pageIndex.clamp(0, _pages.length - 1)];
     final int before = rec.annots.length;
     rec.annots.removeWhere((PdfAnnot a) => a.id == annotId);
-    rec.dirty = rec.annots.length != before;
-    return rec.dirty;
+    if (rec.annots.length == before) return false;
+    rec.dirty = true;
+    return true;
+  }
+
+  /// Restores an annotation removed by an edit, with its original identity.
+  void restoreAnnot(int pageIndex, int index, PdfAnnot annot) {
+    final rec = _pages[pageIndex];
+    if (rec.annots.any((existing) => existing.id == annot.id)) return;
+    rec.annots.insert(index.clamp(0, rec.annots.length), annot);
+    rec.dirty = true;
   }
 
   /// markDirty API.

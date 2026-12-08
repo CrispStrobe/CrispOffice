@@ -64,11 +64,13 @@ class PdfViewerController extends ChangeNotifier {
   PdfFile? _readingFile;
   List<PdfDisplayList>? _readingLists;
   PdfStructNode? _readingTree;
-  int _readingRedactions = 0;
+  List<PdfRedactRect> _readingRedactions = const [];
+  String? _readingLanguage;
   int _readingRequest = 0;
   Future<void>? _readingWorker;
   Future<List<PdfReadingBlock>>? _readingOrder;
   bool _disposed = false;
+  int _openRequest = 0;
   OfficeSurfaceConfig config;
   final VirtualViewport viewport = VirtualViewport();
   PdfTextSelection? selection;
@@ -142,35 +144,53 @@ class PdfViewerController extends ChangeNotifier {
     }
   }
 
-  /// loadBytesAsync API.
+  /// Installs the most recently requested PDF once it has opened.
   ///
-  /// On failure the error is rethrown after [onLoadError] and [onError] run.
+  /// Superseded requests and requests finishing after disposal are ignored.
+  /// A current failure is reported to [onLoadError] and [onError] and rethrown.
   Future<void> loadBytesAsync(
     Uint8List bytes, {
     String? password,
     void Function(OfficeOpenProgress progress)? onProgress,
     void Function(Object error)? onLoadError,
   }) async {
+    if (_disposed) return;
+    final request = ++_openRequest;
+    bool isCurrent() => !_disposed && request == _openRequest;
+    final PdfOpenPayload payload;
     try {
-      final PdfOpenPayload payload = await OfficeIsolateOpen.pdf(
+      payload = await OfficeIsolateOpen.pdf(
         bytes,
         password: password ?? options.password,
         initialPage: options.defaultPage,
-        onProgress: onProgress,
+        onProgress: onProgress == null
+            ? null
+            : (progress) {
+                if (isCurrent()) onProgress(progress);
+              },
       );
-      _file = payload.file;
-      _lists = payload.lists;
-      selection = null;
-      _clearNavigationHistory();
-      _clearFind();
-      pageIndex = options.defaultPage.clamp(0, mathMax(0, pageCount - 1));
-      viewport.origin = Offset.zero;
-      goToPage(pageIndex, history: false);
     } catch (error) {
+      if (!isCurrent()) return;
       onLoadError?.call(error);
-      onError?.call(error);
+      if (isCurrent()) onError?.call(error);
       rethrow;
     }
+    if (!isCurrent()) return;
+    _file = payload.file;
+    _lists = payload.lists;
+    _clearTextInteraction();
+    _clearNavigationHistory();
+    _discardReadingOrder();
+    _didInstallDocument();
+    viewport.origin = Offset.zero;
+    goToPage(options.defaultPage, history: false);
+  }
+
+  void _didInstallDocument() {}
+
+  void _clearTextInteraction() {
+    selection = null;
+    _clearFind();
   }
 
   /// goToPage API.
@@ -612,7 +632,9 @@ class PdfViewerController extends ChangeNotifier {
     if (_readingOrder != null &&
         (!identical(_readingFile, _file) ||
             !identical(_readingLists, _lists) ||
-            !identical(_readingTree, _file?.structTree))) {
+            !identical(_readingTree, _file?.structTree) ||
+            _readingLanguage != _file?.info.language ||
+            !listEquals(_readingRedactions, _file?.redactions))) {
       _discardReadingOrder();
     }
     super.notifyListeners();
@@ -623,6 +645,8 @@ class PdfViewerController extends ChangeNotifier {
     _readingFile = null;
     _readingLists = null;
     _readingTree = null;
+    _readingLanguage = null;
+    _readingRedactions = const [];
     _readingOrder = null;
   }
 
@@ -639,37 +663,46 @@ class PdfViewerController extends ChangeNotifier {
   Future<List<PdfReadingBlock>> readingBlocksAsync({bool refresh = false}) {
     final file = _file;
     if (file == null || _disposed) return Future.value(const []);
-    final redactions = file.redactions.length;
     if (!refresh &&
         identical(_readingFile, file) &&
         identical(_readingLists, _lists) &&
         identical(_readingTree, file.structTree) &&
-        _readingRedactions == redactions) {
+        _readingLanguage == file.info.language &&
+        listEquals(_readingRedactions, file.redactions)) {
       return _readingOrder!;
     }
     _readingFile = file;
     _readingLists = _lists;
     _readingTree = file.structTree;
-    _readingRedactions = redactions;
+    _readingLanguage = file.info.language;
+    _readingRedactions = file.redactions.toList();
     final id = ++_readingRequest;
     final pageLists = _lists;
     final structure = file.structTree;
     final pageCount = file.pageCount;
     final language = file.info.language;
-    final masks = file.redactions.toList();
+    final masks = _readingRedactions;
     final prior = _readingWorker ?? Future<void>.value();
-    final reading = prior.then<List<PdfReadingBlock>>((_) {
-      if (_disposed || id != _readingRequest) return const [];
-      return compute(_readPdfBlocks, (
-        structure: structure,
-        pageCount: pageCount,
-        language: language,
-        redactions: masks,
-        lists: [
-          for (final list in pageLists)
-            PdfDisplayList(page: list.page, runs: list.selectableRuns),
-        ],
-      ), debugLabel: 'Read PDF structure');
+    bool isCurrent() => !_disposed && id == _readingRequest;
+    final reading = prior.then<List<PdfReadingBlock>>((_) async {
+      if (!isCurrent()) return const [];
+      try {
+        final blocks = await compute(_readPdfBlocks, (
+          structure: structure,
+          pageCount: pageCount,
+          language: language,
+          redactions: masks,
+          lists: [
+            for (final list in pageLists)
+              PdfDisplayList(page: list.page, runs: list.selectableRuns),
+          ],
+        ), debugLabel: 'Read PDF structure');
+        return isCurrent() ? blocks : const [];
+      } catch (_) {
+        if (!isCurrent()) return const [];
+        _discardReadingOrder();
+        rethrow;
+      }
     });
     _readingWorker = reading.then<void>(
       (_) {},
@@ -713,7 +746,7 @@ class PdfViewerController extends ChangeNotifier {
     }
     final range = selected.normalized;
     final tree = file.structTree;
-    final redactions = file.redactions.length;
+    final redactions = file.redactions.toList();
     final List<PdfReadingBlock> blocks;
     try {
       blocks = await readingBlocksAsync();
@@ -721,7 +754,7 @@ class PdfViewerController extends ChangeNotifier {
       return;
     }
     if (_disposed ||
-        file.redactions.length != redactions ||
+        !listEquals(file.redactions, redactions) ||
         !identical(tree, file.structTree) ||
         !identical(file, _file) ||
         !identical(lists, _lists) ||
@@ -868,8 +901,9 @@ class PdfViewerController extends ChangeNotifier {
     if (index < 0 || index >= _lists.length) {
       return;
     }
-    final List<PdfTextRun> runs = _lists[index].runs;
+    final List<PdfTextRun> runs = _lists[index].selectableRuns;
     if (runs.isEmpty) {
+      setSelection(null);
       return;
     }
     selection = PdfTextSelection(
@@ -885,10 +919,9 @@ class PdfViewerController extends ChangeNotifier {
 
   /// selectRun API.
   void selectRun(int page, PdfTextRun run) {
-    final int index = page < 0 || page >= _lists.length
-        ? 0
-        : _runIndex(_lists[page], run);
-    setSelection(PdfTextSelection.run(page, index, run));
+    if (page < 0 || page >= _lists.length) return;
+    final int index = _runIndex(_lists[page].selectableRuns, run);
+    if (index >= 0) setSelection(PdfTextSelection.run(page, index, run));
   }
 
   /// setSelection API.
@@ -903,15 +936,18 @@ class PdfViewerController extends ChangeNotifier {
     notifyListeners();
   }
 
-  static int _runIndex(PdfDisplayList list, PdfTextRun run) {
-    for (int i = 0; i < list.runs.length; i++) {
-      final PdfTextRun item = list.runs[i];
-      if (identical(item, run) ||
-          (item.x == run.x && item.y == run.y && item.text == run.text)) {
-        return i;
-      }
-    }
-    return 0;
+  static int _runIndex(List<PdfTextRun> runs, PdfTextRun run) {
+    final exact = runs.indexOf(run);
+    if (exact >= 0) return exact;
+    return runs.indexWhere(
+      (item) => item.x == run.x && item.y == run.y && item.text == run.text,
+    );
+  }
+
+  void _refreshVisibleLayers(PdfFile file) {
+    _lists = file.deferredDisplayLists();
+    _clearTextInteraction();
+    notifyListeners();
   }
 
   /// followLink API.
@@ -920,8 +956,7 @@ class PdfViewerController extends ChangeNotifier {
     if (layerAction != null) {
       final file = _file;
       if (file != null && file.applyLayerAction(layerAction)) {
-        _lists = file.deferredDisplayLists();
-        notifyListeners();
+        _refreshVisibleLayers(file);
       }
       return;
     }
@@ -1073,20 +1108,16 @@ class PdfEditorController extends PdfViewerController {
   }
 
   @override
-  Future<void> loadBytesAsync(
-    Uint8List bytes, {
-    String? password,
-    void Function(OfficeOpenProgress progress)? onProgress,
-    void Function(Object error)? onLoadError,
-  }) async {
-    await super.loadBytesAsync(
-      bytes,
-      password: password,
-      onProgress: onProgress,
-      onLoadError: onLoadError,
-    );
-    commands.clear();
-    markClean();
+  void _didInstallDocument() {
+    commands.removeListener(_recordContentChange);
+    try {
+      commands.clear();
+    } finally {
+      commands.addListener(_recordContentChange);
+    }
+    _contentRevision++;
+    _savedFile = file;
+    _savedRevision = _contentRevision;
   }
 
   @override
@@ -1105,6 +1136,7 @@ class PdfEditorController extends PdfViewerController {
 
   bool _canRunHistoryCommand(OfficeCommand? command) => switch (command) {
     _PdfFileEditCommand(:final canRun) => canRun(),
+    _PdfAnnotCommand() || _PdfRemoveAnnotCommand() => canEditPdfDocument,
     CompositeCommand(:final commands) => commands.every(_canRunHistoryCommand),
     _ => true,
   };
@@ -1486,9 +1518,10 @@ class PdfEditorController extends PdfViewerController {
     if (boxes.isEmpty) {
       return;
     }
+    final edits = <OfficeCommand>[];
     for (final ({int page, Rect rect}) item in boxes) {
       final Rect box = item.rect;
-      commands.commit(
+      edits.add(
         _PdfAnnotCommand(
           file,
           item.page,
@@ -1518,13 +1551,20 @@ class PdfEditorController extends PdfViewerController {
         ),
       );
     }
-    notifyListeners();
+    commands.commit(CompositeCommand(edits));
   }
 
   /// addNote API.
   void addNote(PdfRect rect, String text) {
     final PdfFile? file = _file;
-    if (file == null || !canEditPdfDocument) {
+    if (file == null ||
+        !canEditPdfDocument ||
+        rect.width <= 0 ||
+        rect.height <= 0 ||
+        !rect.x.isFinite ||
+        !rect.y.isFinite ||
+        !rect.width.isFinite ||
+        !rect.height.isFinite) {
       return;
     }
     commands.commit(
@@ -1534,13 +1574,15 @@ class PdfEditorController extends PdfViewerController {
         PdfAnnot(id: 0, subtype: 'Text', rect: rect, contents: text),
       ),
     );
-    notifyListeners();
   }
 
   /// addInk API.
   void addInk(List<PdfPoint> points) {
     final PdfFile? file = _file;
-    if (file == null || points.length < 2 || !canEditPdfDocument) {
+    if (file == null ||
+        points.length < 2 ||
+        !canEditPdfDocument ||
+        points.any((point) => !point.x.isFinite || !point.y.isFinite)) {
       return;
     }
     var minX = points.first.x, minY = points.first.y, maxX = minX, maxY = minY;
@@ -1567,23 +1609,20 @@ class PdfEditorController extends PdfViewerController {
         ),
       ),
     );
-    notifyListeners();
   }
 
   /// Toggle an optional-content group and rebuild display lists.
   void setLayerVisible(int objectId, bool visible) {
     final file = _file;
     if (file == null || !file.setLayerVisible(objectId, visible)) return;
-    _lists = file.deferredDisplayLists();
-    notifyListeners();
+    _refreshVisibleLayers(file);
   }
 
   /// Restore the file's default layer visibility without editing it.
   void resetLayers() {
     final file = _file;
     if (file == null || !file.resetLayers()) return;
-    _lists = file.deferredDisplayLists();
-    notifyListeners();
+    _refreshVisibleLayers(file);
   }
 
   /// setFieldValue API.
@@ -1621,6 +1660,7 @@ class PdfEditorController extends PdfViewerController {
         lists[page] = file.displayList(page);
       }
       _lists = lists;
+      _clearTextInteraction();
     }
 
     commands.commit(
@@ -1634,24 +1674,48 @@ class PdfEditorController extends PdfViewerController {
     return true;
   }
 
-  /// deletePage API.
+  /// Deletes an existing page and keeps the view on the same surviving page.
   void deletePageAt(int index) {
-    if (!canEditPdfDocument) return;
-    final int before = pageCount;
-    _file?.deletePage(index);
-    _lists = _file?.deferredDisplayLists() ?? _lists;
-    if (pageCount != before) {
-      _clearNavigationHistory();
-      commands.clear();
+    final file = _file;
+    if (file == null ||
+        !canEditPdfDocument ||
+        index < 0 ||
+        index >= pageCount ||
+        pageCount <= 1) {
+      return;
     }
+    final anchor = _pageAnchor;
+    final previous = pageIndex;
+    file.deletePage(index);
+    _refreshPageStructure(
+      file,
+      index < previous ? previous - 1 : previous,
+      index == previous ? Offset.zero : anchor,
+    );
   }
 
-  /// insertBlankPage API.
+  /// Inserts a blank page without moving away from the current page.
   void insertBlankPage(int index) {
-    if (!canEditPdfDocument) return;
-    _file?.insertBlankPage(index);
-    _lists = _file?.deferredDisplayLists() ?? _lists;
+    final file = _file;
+    if (file == null || !canEditPdfDocument) return;
+    final at = index.clamp(0, pageCount);
+    final anchor = _pageAnchor;
+    final target = at <= pageIndex ? pageIndex + 1 : pageIndex;
+    file.insertBlankPage(at);
+    _refreshPageStructure(file, target, anchor);
+  }
+
+  Offset get _pageAnchor =>
+      viewport.origin - _paperOrigin(pageIndex, viewport.scale);
+
+  void _refreshPageStructure(PdfFile file, int target, Offset anchor) {
+    _stopZoomAnimation();
+    _lists = file.deferredDisplayLists();
     _clearNavigationHistory();
+    _clearTextInteraction();
+    pageIndex = target.clamp(0, mathMax(0, pageCount - 1));
+    viewport.origin = _paperOrigin(pageIndex, viewport.scale) + anchor;
+    _clampViewport();
     commands.clear();
   }
 
@@ -1662,7 +1726,9 @@ class PdfEditorController extends PdfViewerController {
   void rotatePageAt(int index, int degrees) {
     final file = _file;
     if (file == null ||
-        pageCount == 0 ||
+        index < 0 ||
+        index >= pageCount ||
+        degrees % 90 != 0 ||
         !canEditPdfDocument ||
         file.permissions?.canModify == false) {
       return;
@@ -1672,35 +1738,58 @@ class PdfEditorController extends PdfViewerController {
     if (after == before) return;
     void apply(int rotation) {
       file.rotatePage(index, rotation - file.pageAt(index).rotate);
-      _lists = file.deferredDisplayLists();
+      final anchor = _pageAnchor;
+      _stopZoomAnimation();
+      _lists = _lists.toList()
+        ..[index] = _lists[index].withPage(file.pageAt(index));
       _clearNavigationHistory();
+      viewport.origin = _paperOrigin(pageIndex, viewport.scale) + anchor;
+      _clampViewport();
     }
 
     commands.commit(
-      FormatRangeDelta(apply: () => apply(after), revert: () => apply(before)),
+      _PdfFileEditCommand(
+        canRun: () => canEditPdfDocument && identical(_file, file),
+        apply: () => apply(after),
+        revert: () => apply(before),
+        applied: false,
+      ),
     );
   }
 
   /// Remove a markup annotation, undoable.
   void deleteAnnot(int page, PdfAnnot annot) {
     final PdfFile? file = _file;
-    if (file == null || !canEditPdfDocument) {
+    if (file == null ||
+        !canEditPdfDocument ||
+        page < 0 ||
+        page >= pageCount ||
+        file.permissions?.canAnnotate == false) {
       return;
     }
-    if (file.permissions != null && !file.permissions!.canAnnotate) {
-      return;
-    }
-    commands.commit(_PdfRemoveAnnotCommand(file, page, annot));
-    notifyListeners();
+    final annotations = file.pageRec(page).annots;
+    final index = annotations.indexWhere((item) => item.id == annot.id);
+    if (index < 0) return;
+    commands.commit(
+      _PdfRemoveAnnotCommand(file, page, index, annotations[index], () {
+        _lists = _lists.toList()..[page] = file.deferredDisplayList(page);
+        _clearTextInteraction();
+      }),
+    );
   }
 
   /// mergeFrom API.
   void mergeFrom(PdfFile other) {
-    if (!canEditPdfDocument || other.encrypted || other.pageCount == 0) return;
-    _file?.appendPages(other);
-    _lists = _file?.deferredDisplayLists() ?? _lists;
-    _clearNavigationHistory();
-    commands.clear();
+    final file = _file;
+    if (file == null ||
+        !canEditPdfDocument ||
+        other.encrypted ||
+        other.pageCount == 0) {
+      return;
+    }
+    final anchor = _pageAnchor;
+    file.appendPages(other);
+    _refreshPageStructure(file, pageIndex, anchor);
   }
 
   /// extractPages API.
@@ -1722,8 +1811,9 @@ class PdfEditorController extends PdfViewerController {
     if (file == null || !canEditPdfDocument) {
       return;
     }
-    PdfXfdf.importXml(file, xml);
+    if (!PdfXfdf.importXml(file, xml)) return;
     _lists = file.deferredDisplayLists();
+    _clearTextInteraction();
     _recordContentChange();
   }
 
@@ -1850,24 +1940,39 @@ List<PdfReadingBlock> _readPdfBlocks(_PdfReadingInput input) =>
     );
 
 class _PdfRemoveAnnotCommand implements OfficeCommand {
-  _PdfRemoveAnnotCommand(this.file, this.page, this.annot);
+  _PdfRemoveAnnotCommand(
+    this.file,
+    this.page,
+    this.index,
+    this.annot,
+    this.refresh,
+  );
 
   final PdfFile file;
   final int page;
+  final int index;
   final PdfAnnot annot;
+  final VoidCallback refresh;
 
   @override
   void execute() {
     file.removeAnnot(page, annot.id);
+    refresh();
   }
 
   @override
   void undo() {
-    file.addAnnot(page, annot);
+    file.restoreAnnot(page, index, annot);
+    refresh();
   }
 
   @override
-  OfficeCommand invert() => this;
+  OfficeCommand invert() => _PdfFileEditCommand(
+    canRun: () => true,
+    apply: undo,
+    revert: execute,
+    applied: false,
+  );
 }
 
 class _PdfAnnotCommand implements OfficeCommand {
@@ -1876,20 +1981,24 @@ class _PdfAnnotCommand implements OfficeCommand {
   final PdfFile file;
   final int page;
   final PdfAnnot annot;
-  int? _id;
+  PdfAnnot? _created;
+  int? _index;
 
   @override
   void execute() {
-    final PdfAnnot created = file.addAnnot(page, annot);
-    _id = created.id;
+    final created = _created;
+    if (created == null) {
+      _index = file.pageRec(page).annots.length;
+      _created = file.addAnnot(page, annot);
+    } else {
+      file.restoreAnnot(page, _index!, created);
+    }
   }
 
   @override
   void undo() {
-    final int? id = _id;
-    if (id != null) {
-      file.removeAnnot(page, id);
-    }
+    final created = _created;
+    if (created != null) file.removeAnnot(page, created.id);
   }
 
   @override

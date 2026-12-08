@@ -35,43 +35,70 @@ abstract final class PdfXfdf {
     return buf.toString();
   }
 
-  /// Applies field values and simple highlight/text annots from [xml].
-  static void importXml(PdfFile file, String xml) {
+  /// Applies field values and simple annotations. Returns whether any changed.
+  static bool importXml(PdfFile file, String xml) {
+    var changed = false;
     final Iterable<RegExpMatch> fields = RegExp(
       r'<field name="([^"]*)">\s*<value>([^<]*)</value>',
     ).allMatches(xml);
     for (final RegExpMatch match in fields) {
       final PdfFormField? field = file.form.field(_unesc(match.group(1)!));
-      if (field != null && !field.readOnly) {
-        field.value = _unesc(match.group(2)!);
+      final value = _unesc(match.group(2)!);
+      if (field != null &&
+          field.canEdit &&
+          field.value != value &&
+          field.acceptsValue(value)) {
+        field.value = value;
         file.markDirty(field.pageIndex);
+        changed = true;
       }
     }
     final Iterable<RegExpMatch> annots = RegExp(
-      r'<(highlight|text|ink|square|circle) page="(\d+)" rect="([^"]+)"[^>]*>(?:<contents>([^<]*)</contents>)?',
+      r'<(highlight|text|ink|square|circle) page="(\d+)" rect="([^"]+)"([^>]*)>(?:<contents>([^<]*)</contents>)?',
       caseSensitive: false,
     ).allMatches(xml);
     for (final RegExpMatch match in annots) {
-      final int page = int.tryParse(match.group(2) ?? '') ?? 0;
-      final List<String> parts = (match.group(3) ?? '').split(',');
-      if (parts.length < 4) {
+      final page = int.tryParse(match.group(2)!);
+      if (page == null || page >= file.pageCount) continue;
+      final parts = match.group(3)!.split(',');
+      if (parts.length != 4) continue;
+      final coordinates = parts.map(double.tryParse).toList();
+      if (coordinates.any((value) => value == null || !value.isFinite)) {
         continue;
       }
-      final double x = double.tryParse(parts[0]) ?? 0;
-      final double y = double.tryParse(parts[1]) ?? 0;
-      final double x2 = double.tryParse(parts[2]) ?? x;
-      final double y2 = double.tryParse(parts[3]) ?? y;
+      final x = coordinates[0]!;
+      final y = coordinates[1]!;
+      final x2 = coordinates[2]!;
+      final y2 = coordinates[3]!;
+      final width = (x2 - x).abs();
+      final height = (y2 - y).abs();
+      if (!width.isFinite || !height.isFinite) continue;
+      final colorText = RegExp(
+        r'\bcolor="#([0-9a-f]{6})"',
+        caseSensitive: false,
+      ).firstMatch(match.group(4)!)?.group(1);
+      final color = colorText == null
+          ? 0xFFFFE066
+          : 0xFF000000 | int.parse(colorText, radix: 16);
       final String subtype = _subtype(match.group(1)!);
       file.addAnnot(
         page,
         PdfAnnot(
           id: 0,
           subtype: subtype,
-          rect: PdfRect(x: x, y: y, width: x2 - x, height: y2 - y),
-          contents: _unesc(match.group(4) ?? ''),
+          rect: PdfRect(
+            x: x < x2 ? x : x2,
+            y: y < y2 ? y : y2,
+            width: width,
+            height: height,
+          ),
+          color: color,
+          contents: _unesc(match.group(5) ?? ''),
         ),
       );
+      changed = true;
     }
+    return changed;
   }
 
   static String _subtype(String tag) {
