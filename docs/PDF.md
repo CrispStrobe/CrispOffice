@@ -970,6 +970,11 @@ cross-platform renderer remain open.
   180-page text fixture, four query refinements took a median 21 ms, down from
   289 ms. A query returning 8,100 hits took 61 ms, down from 95 ms. The two
   implementations returned identical matches and highlight boxes on the fixture.
+- The canvas prepares selection highlights for nearby pages and keeps geometry
+  for up to eight pages of the current selection. For a synthetic 1,800-page
+  selection with 120 runs per page, median highlight preparation for three
+  nearby pages fell from 85.6 ms to 0.046 ms in the Flutter test runner. The
+  visible rectangles matched, and the timing excludes text extraction and paint.
 
 #### Scroll timing for scanned pages
 
