@@ -947,6 +947,9 @@ cross-platform renderer remain open.
   soft masks on a shared worker queue. The canvas cancels obsolete image work
   and discards late results after a page leaves view. Raw and encoded images
   honor the output pixel budget, including very wide or tall rasters.
+  In the paired Flutter test with a 7.2-megapixel JPEG and a soft mask, the
+  median longest gap in a 2 ms UI-isolate timer fell from 205 ms to 26 ms.
+  End-to-end image-ready time changed from 281 ms to 331 ms in that run.
 - A thumbnail limits each decoded image and mask to 1 Mi pixels, and changing
   its source keeps unseen pages deferred until paint. Canvas and thumbnail
   image keys include alpha interpretation and the mask, so identical bytes
