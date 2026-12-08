@@ -5492,6 +5492,30 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                     _pdf.highlightSelection();
                   },
           ),
+          for (final (subtype, icon, label) in [
+            (
+              'Underline',
+              Icons.format_underlined,
+              _t('Underline', 'Unterstreichen', 'تسطير'),
+            ),
+            (
+              'StrikeOut',
+              Icons.strikethrough_s,
+              _t('Strike through', 'Durchstreichen', 'يتوسطه خط'),
+            ),
+            (
+              'Squiggly',
+              Icons.gesture,
+              _t('Squiggly underline', 'Wellenlinie', 'تسطير متموج'),
+            ),
+          ])
+            _cmd(
+              icon,
+              label,
+              _pdf.canEditPdfDocument
+                  ? () => _pdf.markSelection(subtype)
+                  : null,
+            ),
           _cmd(
             Icons.sticky_note_2_outlined,
             _t('Note', StudioStrings.de('Note'), 'ملاحظة'),

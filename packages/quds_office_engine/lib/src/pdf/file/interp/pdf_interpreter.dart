@@ -108,10 +108,16 @@ class PdfInterpreter {
     final PdfCosDict resources =
         store.asDict(pageDict['Resources']) ?? PdfCosDict();
     final (content, streams) = _pageContent(pageDict, frame.issues);
+    final annots = _searchBudget == null
+        ? store.asArray(pageDict['Annots'])
+        : null;
+    final hasAnnotations = annots != null && annots.items.isNotEmpty;
+    if (hasAnnotations) frame.ops.add(const PdfSaveGState());
     _run(content, resources, frame, 0, pageStreams: streams);
-    if (_searchBudget == null) {
+    if (hasAnnotations) {
+      frame.finishPaintScope();
       try {
-        _paintAnnotAppearances(pageDict, frame, 0);
+        _paintAnnotAppearances(annots, frame, 0);
       } on Exception catch (error) {
         frame.recordFailure('Annotations: $error');
       }
@@ -126,34 +132,36 @@ class PdfInterpreter {
     );
   }
 
-  void _paintAnnotAppearances(PdfCosDict pageDict, _Frame frame, int depth) {
-    final PdfCosArray? arr = store.asArray(pageDict['Annots']);
-    if (arr == null) {
-      return;
-    }
-    for (final PdfCos item in arr.items) {
+  void _paintAnnotAppearances(PdfCosArray annots, _Frame page, int depth) {
+    for (final PdfCos item in annots.items) {
       final PdfCosDict? dict = store.asDict(item);
       if (dict == null || !_visible(dict['OC'])) {
         continue;
       }
-      if (printing) {
-        final flags = pdfCosInt(store.deref(dict['F'])) ?? 0;
-        // Hidden suppresses both viewing and printing. NoView applies to the
-        // viewer only, so a printable NoView annotation still has a plate.
-        if ((flags & 4) == 0 || (flags & 2) != 0) continue;
+      final flags = pdfCosInt(store.deref(dict['F'])) ?? 0;
+      // A printable NoView annotation still appears in the print job.
+      if ((flags & 2) != 0 ||
+          (printing ? (flags & 4) == 0 : (flags & 32) != 0)) {
+        continue;
       }
       final PdfCosStream? form = _annotAppearance(dict);
       if (form == null) {
         continue;
       }
       final ({double llx, double lly, double urx, double ury})? rect =
-          pdfCosRect(dict['Rect']);
+          pdfCosRect(store.asArray(dict['Rect']));
       if (rect == null) {
         continue;
       }
-      frame.save();
+      // Each appearance starts in page user space, independently of any
+      // transform or clip left active by the page content or a prior appearance.
+      final frame = _Frame(page.page, this);
       frame.ops.add(const PdfSaveGState());
-      frame.ctm.multiply(1, 0, 0, 1, rect.llx, rect.lly);
+      frame.ctm.multiply(
+        1, 0, 0, 1,
+        math.min(rect.llx, rect.urx),
+        math.min(rect.lly, rect.ury),
+      );
       final ({double llx, double lly, double urx, double ury})? box =
           pdfCosRect(form.dict['BBox']);
       if (box != null) {
@@ -191,8 +199,11 @@ class PdfInterpreter {
           annotation: item is PdfCosRef ? item : null,
         );
       }
-      frame.ops.add(const PdfRestoreGState());
-      frame.restore();
+      frame.finishPaintScope();
+      page.ops.addAll(frame.ops);
+      page.runs.addAll(frame.runs);
+      page.issues.addAll(frame.issues);
+      page.error ??= frame.error;
     }
   }
 
@@ -365,8 +376,10 @@ class PdfInterpreter {
         frame.save();
         frame.ops.add(const PdfSaveGState());
       case 'Q':
-        frame.restore();
-        frame.ops.add(const PdfRestoreGState());
+        if (frame._stack.isNotEmpty) {
+          frame.restore();
+          frame.ops.add(const PdfRestoreGState());
+        }
       case 'cm':
         if (stack.length >= 6) {
           frame.ctm.multiply(
@@ -2459,6 +2472,14 @@ class _Frame {
     horizScale = s.horizScale;
     leading = s.leading;
     rise = s.rise;
+  }
+
+  void finishPaintScope() {
+    while (_stack.isNotEmpty) {
+      restore();
+      ops.add(const PdfRestoreGState());
+    }
+    ops.add(const PdfRestoreGState());
   }
 
   (double, double) map(double x, double y) {

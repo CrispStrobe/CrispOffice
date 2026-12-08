@@ -1501,13 +1501,19 @@ class PdfEditorController extends PdfViewerController {
     markSelection('Highlight', color: color);
   }
 
-  /// Markup the current selection (`Highlight`, `StrikeOut`, `Underline`).
-  void markSelection(String subtype, {int color = 0x66FFE066}) {
+  /// Mark up the current selection with a highlight, line, or squiggle.
+  void markSelection(String subtype, {int? color}) {
     final PdfFile? file = _file;
     final PdfTextSelection? range = selection;
     if (file == null ||
         range == null ||
         range.isCollapsed ||
+        !const {
+          'Highlight',
+          'StrikeOut',
+          'Underline',
+          'Squiggly',
+        }.contains(subtype) ||
         !canEditPdfDocument) {
       return;
     }
@@ -1518,7 +1524,7 @@ class PdfEditorController extends PdfViewerController {
     if (boxes.isEmpty) {
       return;
     }
-    final edits = <OfficeCommand>[];
+    final edits = <_PdfAnnotCommand>[];
     for (final ({int page, Rect rect}) item in boxes) {
       final Rect box = item.rect;
       edits.add(
@@ -1546,12 +1552,12 @@ class PdfEditorController extends PdfViewerController {
                 y4: box.bottom,
               ),
             ],
-            color: color,
+            color: color ?? (subtype == 'Highlight' ? 0x66FFE066 : 0xFFBD2C2C),
           ),
         ),
       );
     }
-    commands.commit(CompositeCommand(edits));
+    _addAnnotations(file, edits);
   }
 
   /// addNote API.
@@ -1567,13 +1573,13 @@ class PdfEditorController extends PdfViewerController {
         !rect.height.isFinite) {
       return;
     }
-    commands.commit(
+    _addAnnotations(file, [
       _PdfAnnotCommand(
         file,
         pageIndex,
         PdfAnnot(id: 0, subtype: 'Text', rect: rect, contents: text),
       ),
-    );
+    ]);
   }
 
   /// addInk API.
@@ -1592,23 +1598,56 @@ class PdfEditorController extends PdfViewerController {
       if (p.x > maxX) maxX = p.x;
       if (p.y > maxY) maxY = p.y;
     }
-    commands.commit(
+    if (![maxX - minX, maxY - minY].every((value) => value.isFinite) ||
+        (minX == maxX && minY == maxY)) {
+      return;
+    }
+    const inset = 1.0;
+    _addAnnotations(file, [
       _PdfAnnotCommand(
         file,
         pageIndex,
         PdfAnnot(
           id: 0,
           subtype: 'Ink',
+          color: 0xFF24486E,
           rect: PdfRect(
-            x: minX,
-            y: minY,
-            width: maxX - minX,
-            height: maxY - minY,
+            x: minX - inset,
+            y: minY - inset,
+            width: maxX - minX + inset * 2,
+            height: maxY - minY + inset * 2,
           ),
-          ink: <List<PdfPoint>>[points],
+          ink: [List<PdfPoint>.unmodifiable(points)],
         ),
       ),
+    ]);
+  }
+
+  void _addAnnotations(PdfFile file, List<_PdfAnnotCommand> edits) {
+    final batch = CompositeCommand(edits);
+    final pages = edits.map((edit) => edit.page).toSet();
+    commands.commit(
+      _PdfFileEditCommand(
+        canRun: () => canEditPdfDocument && identical(_file, file),
+        apply: () {
+          batch.execute();
+          _refreshAnnotationPages(file, pages);
+        },
+        revert: () {
+          batch.undo();
+          _refreshAnnotationPages(file, pages);
+        },
+        applied: false,
+      ),
     );
+  }
+
+  void _refreshAnnotationPages(PdfFile file, Iterable<int> pages) {
+    final lists = _lists.toList();
+    for (final page in pages) {
+      lists[page] = file.deferredDisplayList(page);
+    }
+    _lists = lists;
   }
 
   /// Toggle an optional-content group and rebuild display lists.
@@ -1773,7 +1812,7 @@ class PdfEditorController extends PdfViewerController {
     if (index < 0) return;
     commands.commit(
       _PdfRemoveAnnotCommand(file, page, index, annotations[index], () {
-        _lists = _lists.toList()..[page] = file.deferredDisplayList(page);
+        _refreshAnnotationPages(file, [page]);
         _clearTextInteraction();
       }),
     );
@@ -1842,6 +1881,7 @@ class PdfEditorController extends PdfViewerController {
         mode: mode,
       );
     }
+    _refreshAnnotationPages(file, boxes.map((box) => box.page).toSet());
     _recordContentChange();
   }
 

@@ -14,6 +14,7 @@ import '../interp/pdf_decoded_image_cache.dart';
 import '../interp/pdf_display_list.dart';
 import '../interp/pdf_interpreter.dart';
 import '../io/pdf_form_preview.dart';
+import '../io/pdf_markup_appearance.dart';
 import '../tools/pdf_page_graft.dart';
 import 'pdf_annot.dart';
 import 'pdf_extra.dart';
@@ -637,14 +638,16 @@ class PdfFile {
   /// annotsOn API.
   List<PdfAnnot> annotsOn(int index) {
     final annots = _pages[index].annots;
-    if (layers.isEmpty ||
-        !annots.any((annot) => annot.optionalContent != null)) {
+    if (annots.every(
+      (annot) => annot.flags & 34 == 0 && annot.optionalContent == null,
+    )) {
       return annots;
     }
     final states = {for (final layer in layers) ?layer.objectId: layer.visible};
     return [
       for (final annot in annots)
-        if (pdfOptionalContentVisible(store, annot.optionalContent, states))
+        if (annot.flags & 34 == 0 &&
+            pdfOptionalContentVisible(store, annot.optionalContent, states))
           annot,
     ];
   }
@@ -710,7 +713,11 @@ class PdfFile {
         paintImages: paintImages,
         decodedImages: identical(preview, store) ? _decodedImages : null,
         layerStates: printing ? _printLayerStates() : null,
-      ).interpret(page: rec.info, pageDict: rec.dict, hotspots: spots);
+      ).interpret(
+        page: rec.info,
+        pageDict: _annotationPage(rec),
+        hotspots: spots,
+      );
     } on Exception catch (error) {
       return PdfDisplayList(
         page: rec.info,
@@ -723,6 +730,37 @@ class PdfFile {
             : const {PdfPageRenderIssue.interpreterFailure},
       );
     }
+  }
+
+  PdfCosDict _annotationPage(PdfPageRec rec) {
+    bool needsMarkup(PdfAnnot annot) =>
+        !annot.hasAppearance && PdfMarkupAppearance.supports(annot.subtype);
+    if (!rec.dirty && !rec.annots.any(needsMarkup)) return rec.dict;
+    final items = <PdfCos>[];
+    for (final annot in rec.annots) {
+      final ref = switch (annot.objectId) {
+        final int id => PdfCosRef(id, store.xref.entries[id]?.gen ?? 0),
+        _ => null,
+      };
+      if (needsMarkup(annot) && annot.rect.width > 0 && annot.rect.height > 0) {
+        items.add(
+          PdfCosDict({
+            'Rect': PdfMarkupAppearance.annotationRect(
+              annot.rect,
+              rec.info.cropBox,
+            ),
+            'F': PdfCosInt(annot.flags),
+            'OC': ?annot.optionalContent,
+            'AP': PdfCosDict({'N': PdfMarkupAppearance.draw(annot)}),
+          }),
+        );
+      } else if (ref != null) {
+        items.add(ref);
+      } else if (annot.directSource case final source?) {
+        items.add(source);
+      }
+    }
+    return PdfCosDict({...rec.dict.values, 'Annots': PdfCosArray(items)});
   }
 
   Map<int, bool> _printLayerStates() {
@@ -800,6 +838,7 @@ class PdfFile {
       destination: annot.destination,
       ink: annot.ink,
       fieldName: annot.fieldName,
+      flags: annot.flags,
     );
     rec.annots.add(next);
     rec.dirty = true;
@@ -2101,9 +2140,9 @@ class PdfFile {
         continue;
       }
       final ({double llx, double lly, double urx, double ury})? r = pdfCosRect(
-        dict['Rect'],
+        store.asArray(dict['Rect']),
       );
-      if (r == null) {
+      if (r == null || ![r.llx, r.lly, r.urx, r.ury].every((v) => v.isFinite)) {
         continue;
       }
       final PdfLinkAction action = _dest(
@@ -2116,6 +2155,8 @@ class PdfFile {
       final double llx = r.llx < r.urx ? r.llx : r.urx;
       final double urx = r.llx < r.urx ? r.urx : r.llx;
       final double lly = r.lly < r.ury ? r.lly : r.ury;
+      final opacity = pdfCosNumber(store.deref(dict['CA']));
+      final color = _annotRgb(store, dict) ?? 0xFFFFE066;
       final double ury = r.lly < r.ury ? r.ury : r.lly;
       out.add(
         PdfAnnot(
@@ -2128,7 +2169,14 @@ class PdfFile {
             height: ury - lly,
           ),
           contents: pdfCosText(dict['Contents']) ?? '',
-          color: _annotRgb(store, dict) ?? 0xFFFFE066,
+          color: opacity != null && opacity.isFinite
+              ? (color & 0xFFFFFF) | ((opacity.clamp(0, 1) * 255).round() << 24)
+              : color,
+          quads: _annotationQuads(store, dict['QuadPoints'], crop),
+          ink: _annotationInk(store, dict['InkList'], crop),
+          flags: pdfCosInt(store.deref(dict['F'])) ?? 0,
+          hasAppearance: _hasNormalAppearance(store, dict),
+          directSource: item is PdfCosDict ? item : null,
           uri: action.uri,
           destination: action.destination,
           layerAction: subtype == 'Link'
@@ -2140,6 +2188,86 @@ class PdfFile {
       );
     }
     return out;
+  }
+
+  static bool _hasNormalAppearance(PdfCosStore store, PdfCosDict dict) {
+    final appearance = store.asDict(dict['AP']);
+    final normal = store.deref(appearance?['N']);
+    return normal is PdfCosStream ||
+        normal is PdfCosDict &&
+            normal.values.values.any(
+              (value) => store.deref(value) is PdfCosStream,
+            );
+  }
+
+  static List<double>? _annotationCoordinates(
+    PdfCosStore store,
+    PdfCos? value,
+  ) {
+    final coordinates = store.asArray(value)?.items;
+    if (coordinates == null || coordinates.length > 32768) return null;
+    final result = <double>[];
+    for (final item in coordinates) {
+      final number = pdfCosNumber(store.deref(item));
+      if (number == null || !number.isFinite) return null;
+      result.add(number);
+    }
+    return result;
+  }
+
+  static List<PdfQuad> _annotationQuads(
+    PdfCosStore store,
+    PdfCos? value,
+    PdfBox crop,
+  ) {
+    final coords = _annotationCoordinates(store, value);
+    if (coords == null || coords.length % 8 != 0) return const [];
+    final quads = <PdfQuad>[];
+    for (var i = 0; i < coords.length; i += 8) {
+      final dx = coords[i + 2] - coords[i];
+      final dy = coords[i + 3] - coords[i + 1];
+      final bottomDirection =
+          (coords[i + 6] - coords[i + 4]) * dx +
+          (coords[i + 7] - coords[i + 5]) * dy;
+      final right = bottomDirection >= 0 ? i + 6 : i + 4;
+      final left = bottomDirection >= 0 ? i + 4 : i + 6;
+      quads.add(
+        PdfQuad(
+          x1: coords[i] - crop.llx,
+          y1: crop.ury - coords[i + 1],
+          x2: coords[i + 2] - crop.llx,
+          y2: crop.ury - coords[i + 3],
+          x3: coords[right] - crop.llx,
+          y3: crop.ury - coords[right + 1],
+          x4: coords[left] - crop.llx,
+          y4: crop.ury - coords[left + 1],
+        ),
+      );
+    }
+    return quads;
+  }
+
+  static List<List<PdfPoint>> _annotationInk(
+    PdfCosStore store,
+    PdfCos? value,
+    PdfBox crop,
+  ) {
+    final items = store.asArray(value)?.items;
+    if (items == null) return const [];
+    final strokes = <List<PdfPoint>>[];
+    var remaining = 16384;
+    for (final item in items.take(1024)) {
+      final points = _annotationCoordinates(store, item);
+      if (points == null || points.length < 4 || points.length.isOdd) continue;
+      final count = points.length ~/ 2;
+      if (count > remaining) break;
+      remaining -= count;
+      strokes.add([
+        for (var i = 0; i < points.length; i += 2)
+          PdfPoint(points[i] - crop.llx, crop.ury - points[i + 1]),
+      ]);
+    }
+    return strokes;
   }
 
   static PdfLayerAction? _readLayerAction(PdfCosStore store, PdfCos? value) {
