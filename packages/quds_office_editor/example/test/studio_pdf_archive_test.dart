@@ -282,6 +282,192 @@ void main() {
     expect(closeCount, 3);
   });
 
+  testWidgets('image review reorders duplicate names by identity', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(340, 500));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final files = [
+      PlatformFile(name: 'scan.png', size: 1),
+      PlatformFile(name: 'scan.png', size: 2),
+      PlatformFile(name: 'last.jpg', size: 3),
+    ];
+    List<PlatformFile>? reviewed;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async {
+                reviewed = await showStudioImageArchiveOrder(
+                  context,
+                  files,
+                  (en, de, ar) => en,
+                );
+              },
+              child: const Text('Open image review'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open image review'));
+    await tester.pumpAndSettle();
+    Finder row(int index) => find.byKey(ValueKey('image-archive-page-$index'));
+    Finder inRow(int index, String tooltip) =>
+        find.descendant(of: row(index), matching: find.byTooltip(tooltip));
+    void expectOrder(List<int> ids) {
+      final positions = ids.map((id) => tester.getTopLeft(row(id)).dy).toList();
+      expect(positions, [...positions]..sort());
+    }
+
+    expect(find.text('Pages · 3'), findsOneWidget);
+    final start = tester.getCenter(inRow(0, 'Drag to reorder'));
+    final drag = await tester.startGesture(start);
+    await drag.moveBy(const Offset(0, 98));
+    await tester.pump(const Duration(milliseconds: 350));
+    await drag.up();
+    await tester.pumpAndSettle();
+    expectOrder([1, 0, 2]);
+
+    await tester.tap(inRow(0, 'Remove scan.png'));
+    await tester.pumpAndSettle();
+    expect(row(0), findsNothing);
+    expect(find.text('Pages · 2'), findsOneWidget);
+    await tester.tap(find.byTooltip('Restore removed page'));
+    await tester.pumpAndSettle();
+    expectOrder([1, 0, 2]);
+
+    Future<void> action(String text) async {
+      await tester.tap(find.byTooltip('Page order actions'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(text));
+      await tester.pumpAndSettle();
+    }
+
+    await action('Reverse order');
+    expectOrder([2, 0, 1]);
+    await action('Reset page list');
+    expectOrder([0, 1, 2]);
+    await tester.tap(inRow(1, 'Remove scan.png'));
+    await tester.pumpAndSettle();
+    await tester.tap(inRow(2, 'Remove last.jpg'));
+    await tester.pumpAndSettle();
+    expect(find.text('Pages · 1'), findsOneWidget);
+    final remaining = find.ancestor(
+      of: inRow(0, 'Remove scan.png'),
+      matching: find.byType(IconButton),
+    );
+    expect(tester.widget<IconButton>(remaining).onPressed, isNull);
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    expect(reviewed, hasLength(1));
+    expect(reviewed!.single, same(files.first));
+    expect(tester.takeException(), isNull);
+  });
+
+  test(
+    'review cannot inject a new file or duplicate an existing file',
+    () async {
+      final files = [
+        PlatformFile(name: 'first.png', size: 0),
+        PlatformFile(name: 'second.png', size: 0),
+      ];
+      final previous = FilePicker.platform;
+      FilePicker.platform = _ArchivePicker(files, null);
+      addTearDown(() => FilePicker.platform = previous);
+      final foreign = PlatformFile(name: 'first.png', size: 0);
+      for (final returned in [
+        [foreign],
+        [files.first, files.first],
+      ]) {
+        await expectLater(
+          studioExportImageArchive(
+            isActive: () => true,
+            onConvert: () => fail('Invalid review started conversion'),
+            onSaveStage: (_) => fail('Invalid review opened the save picker'),
+            confirmOrder: (_) async => returned,
+          ),
+          throwsFormatException,
+        );
+      }
+    },
+  );
+
+  test(
+    'cancellation at conversion start leaves image streams unread',
+    () async {
+      var active = true;
+      Stream<List<int>> unread() async* {
+        fail('A cancelled conversion opened an image');
+      }
+
+      final previous = FilePicker.platform;
+      FilePicker.platform = _ArchivePicker([
+        PlatformFile(name: 'first.png', size: 0, readStream: unread()),
+      ], null);
+      addTearDown(() => FilePicker.platform = previous);
+      expect(
+        await studioExportImageArchive(
+          isActive: () => active,
+          onConvert: () => active = false,
+          onSaveStage: (_) => fail('A cancelled conversion opened the picker'),
+        ),
+        isFalse,
+      );
+    },
+  );
+
+  testWidgets('omitted image paths stay protected and survivors export', (
+    tester,
+  ) async {
+    final directory = Directory.systemTemp.createTempSync(
+      'image-review-export-',
+    );
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final content = base64Decode(examples.first.$2);
+    final omitted = File('${directory.path}/omitted.pdf')
+      ..writeAsBytesSync(content);
+    Stream<List<int>> unread() async* {
+      fail('An omitted image was read');
+    }
+
+    final picker = _ArchivePicker([
+      PlatformFile(
+        name: 'omitted.png',
+        path: omitted.path,
+        size: content.length,
+        readStream: unread(),
+      ),
+      PlatformFile(name: 'included.png', size: content.length, bytes: content),
+    ], omitted.path);
+    final previous = FilePicker.platform;
+    FilePicker.platform = picker;
+    addTearDown(() => FilePicker.platform = previous);
+    Future<bool> export() => studioExportImageArchive(
+      isActive: () => true,
+      onConvert: () {},
+      onSaveStage: (_) {},
+      confirmOrder: (images) async => [images.last],
+    );
+    await tester.runAsync(() async {
+      await expectLater(export(), throwsA(isA<StudioExportSourceCollision>()));
+      expect(omitted.readAsBytesSync(), content);
+      final destination = File('${directory.path}/included.pdf');
+      picker.destination = destination.path;
+      expect(await export(), isTrue);
+      final bytes = destination.readAsBytesSync();
+      final file = PdfFile.open(bytes);
+      expect(file.pageCount, 1);
+      expect(file.info.title, 'included');
+      expect(file.pdfAProfile, 'PDF/A-2B');
+      final output = Platform.environment['CRISP_PDF_ARCHIVE_OUTPUT'];
+      if (output != null) {
+        File('$output/reviewed-images.pdf').writeAsBytesSync(bytes);
+      }
+    });
+  });
+
   testWidgets('an invalid later image prevents the archive save', (
     tester,
   ) async {
@@ -301,7 +487,13 @@ void main() {
           onConvert: () {},
           onSaveStage: (_) => fail('Save started after an invalid image'),
         ),
-        throwsFormatException,
+        throwsA(
+          isA<StudioImageArchivePageError>().having(
+            (error) => error.name,
+            'name',
+            'empty.png',
+          ),
+        ),
       );
     });
     expect(picker.proposedName, isNull);
