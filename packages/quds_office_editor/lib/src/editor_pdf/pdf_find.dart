@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:ui' show Rect;
 
 import 'package:quds_office_engine/quds_office_engine.dart';
@@ -27,6 +28,43 @@ class PdfFindMark {
 
   /// Short excerpt around the match.
   final String preview;
+}
+
+/// A stable snapshot of search hits in page order.
+final class PdfFindResults extends UnmodifiableListView<PdfFindMark> {
+  /// Snapshots [marks], which must be sorted by ascending page index.
+  PdfFindResults.ordered(Iterable<PdfFindMark> marks)
+    : super(List<PdfFindMark>.of(marks)) {
+    assert(_inPageOrder());
+  }
+
+  bool _inPageOrder() {
+    for (var i = 1; i < length; i++) {
+      if (this[i - 1].page > this[i].page) return false;
+    }
+    return true;
+  }
+
+  /// Indices of hits on [page], in their original navigation order.
+  Iterable<int> indicesOnPage(int page) sync* {
+    var first = 0;
+    var end = length;
+    while (first < end) {
+      final mid = first + ((end - first) >> 1);
+      if (this[mid].page < page) {
+        first = mid + 1;
+      } else {
+        end = mid;
+      }
+    }
+    for (
+      var index = first;
+      index < length && this[index].page == page;
+      index++
+    ) {
+      yield index;
+    }
+  }
 }
 
 /// Display-list search. Matches the text the viewer can select, including a

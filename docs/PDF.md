@@ -975,6 +975,11 @@ cross-platform renderer remain open.
   selection with 120 runs per page, median highlight preparation for three
   nearby pages fell from 85.6 ms to 0.046 ms in the Flutter test runner. The
   visible rectangles matched, and the timing excludes text extraction and paint.
+- PDF Find keeps a read-only result snapshot in page order while navigating.
+  The canvas locates each visible page's hits by binary search. In a paired
+  Flutter test with 120,000 hits, lookup for three visible pages returned the
+  same 300 hit indices in a median 0.072 ms, down from 5.55 ms when grouping
+  every result after a viewer rebuild. The timing covers lookup only.
 
 #### Scroll timing for scanned pages
 
