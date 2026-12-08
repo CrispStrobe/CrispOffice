@@ -822,16 +822,24 @@ values persist.
   available in Studio.
 
 **File → Organize pages…**, the PDF View ribbon, and the page preview context
-menu open the visual organizer. Select a page or range, drag or move the
-selection with the toolbar, rotate or duplicate pages, remove pages, insert
-A4 blanks, and add PDFs. The organizer has its own undo and redo. Save the
-arrangement or extract the selected pages as a separate PDF while the active
-document keeps its edits, view, and history. Cancel or correct the destination
-and retry from the same arrangement. The export protects each source file from
-overwrite, including paths that refer to the same file.
-On desktop, imported PDFs are parsed in a preview worker that interprets
-visible pages on demand. The worker prioritizes recent requests and keeps
-up to 36 previews. The active PDF reuses the editor's page display lists.
+menu open the visual organizer. Select pages with the grid or enter page
+ranges such as `1–3, 5`. Drag, move the selection to either end, or reverse
+the selected pages in their existing slots. Home, End, Page Up, and Page
+Down navigate the grid. Enter or the platform Save shortcut creates the
+copy from the grid.
+
+Rotate, duplicate, or remove pages, insert A4 blanks, and add PDFs after the
+last selected page. On desktop, imports are read as streams and validated
+before entering the arrangement. Individual PDFs are limited to 256 MiB.
+Hover over an import warning for the reason for each failed file. The
+preview worker prioritizes recent viewport requests and keeps up to 36
+previews. The active PDF reuses the editor's page display lists.
+
+The organizer has separate undo and redo. Save the arrangement or extract
+the selected pages as a separate PDF while the active document keeps its
+edits, view, and history. Retrying an unchanged export reuses its prepared
+copy. The export protects each source file from overwrite, including paths
+that refer to the same file.
 
 `PdfToolbox.organize` copies page content, fonts, images, boxes, and markup
 without rasterizing. Custom page labels follow their pages and ordinary

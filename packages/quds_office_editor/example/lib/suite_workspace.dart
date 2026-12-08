@@ -4787,6 +4787,23 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         revision != _pdf.contentRevision) {
       return;
     }
+    PdfPageOrganizerPlan? preparedPlan;
+    Uint8List? preparedBytes;
+    Future<Uint8List> prepare(PdfPageOrganizerPlan plan) async {
+      if (identical(plan, preparedPlan) && preparedBytes != null) {
+        return preparedBytes!;
+      }
+      preparedPlan = null;
+      preparedBytes = null;
+      final bytes = await compute(
+        _buildOrganizedPdf,
+        plan,
+        debugLabel: 'Organize PDF pages',
+      );
+      preparedPlan = plan;
+      return preparedBytes = bytes;
+    }
+
     final saved = await showDialog<PdfPageOrganizerPlan>(
       context: _themedContext,
       barrierDismissible: false,
@@ -4797,7 +4814,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         locale: Locale(_t('en', 'de', 'ar')),
         initialPage: page ?? _pdf.pageIndex,
         previews: _pdf.lists,
-        onSave: (plan) => _saveOrganizedPdf(plan, name, path),
+        onSave: (plan) => _saveOrganizedPdf(plan, name, path, prepare),
       ),
     );
     if (saved != null && mounted) {
@@ -4811,15 +4828,12 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     PdfPageOrganizerPlan plan,
     String name,
     String? sourcePath,
+    Future<Uint8List> Function(PdfPageOrganizerPlan) prepare,
   ) async {
     if (!mounted || _isSaving) return false;
     setState(() => _savePhase = _SavePhase.saving);
     try {
-      final bytes = await compute(
-        _buildOrganizedPdf,
-        plan,
-        debugLabel: 'Organize PDF pages',
-      );
+      final bytes = await prepare(plan);
       if (!mounted) return false;
       final suffix = plan.extract
           ? _t('extracted', 'extrahiert', 'مستخرجة')
@@ -4834,6 +4848,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         ensureExtension: true,
         sourcePath: sourcePath,
         additionalSourcePaths: plan.sourcePaths,
+        shouldContinue: () => mounted,
       );
     } on StudioExportSourceCollision {
       throw FormatException(

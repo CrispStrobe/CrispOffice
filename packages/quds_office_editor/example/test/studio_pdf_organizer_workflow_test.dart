@@ -299,8 +299,10 @@ void main() {
         combined.displayList(0).plainText,
       );
       expect(combined.displayList(2).plainText, isEmpty);
-      expect(combined.displayList(3).plainText, contains('navigation fixture'));
-      expect(combined.displayList(6).plainText, contains('Section-1'));
+      expect(combined.displayList(3).plainText, contains('Section-1'));
+      expect(combined.displayList(4).plainText, contains('navigation fixture'));
+      expect(combined.displayList(5).plainText, contains('Section-1'));
+      expect(combined.displayList(6).plainText, contains('final page'));
       expect(combined.info.title, 'Pending edit');
       expect(controller.file, same(activeFile));
       expect(source.readAsBytesSync(), bytes);

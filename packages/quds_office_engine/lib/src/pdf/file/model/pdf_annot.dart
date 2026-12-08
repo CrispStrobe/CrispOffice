@@ -83,6 +83,14 @@ class PdfAnnot {
   /// fieldName API.
   String fieldName;
 
+  /// Placeholder tint for annotation types without a usable vector appearance.
+  bool get needsPreviewTint =>
+      !hasAppearance &&
+      switch (subtype) {
+        'Caret' || 'Stamp' || 'FreeText' || 'Polygon' || 'PolyLine' => true,
+        _ => false,
+      };
+
   /// Annotation flags from the PDF dictionary. Authored markup is printable.
   final int flags;
 
