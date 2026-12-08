@@ -910,11 +910,14 @@ for extraction.
 ### P6.6 — Conformance, redact, signatures
 
 **View → Reading order** opens a text pane beside the PDF. Follow the
-document's tags, switch to the current page or headings, search the reading
-text, and click a row to jump to its page position. The pane signals when
-it uses page-level fallback text. **Copy in reading order** in the PDF
-canvas menu follows the tags for the selected text. Ordinary Copy retains
-the canvas selection order. Copy commands respect the PDF's copy permission.
+document's tags, or limit the view to the current page or headings. The
+search field matches text, role labels, and page labels or physical page
+numbers. Enter and Shift+Enter jump to the next or previous matching text
+in the PDF, and Escape clears the focused search field. Select text in a
+block or use its menu to copy the whole block or jump to its page position.
+The pane indicates when it uses page-level fallback text. **Copy in reading
+order** in the PDF canvas menu follows the tags for the selected text.
+Copy commands respect the PDF's copy permission.
 
 The reader resolves scoped marked-content references, annotation links,
 role mappings, inherited language, alternate text, and ActualText. It

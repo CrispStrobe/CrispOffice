@@ -687,15 +687,23 @@ class PdfViewerController extends ChangeNotifier {
     final reading = prior.then<List<PdfReadingBlock>>((_) async {
       if (!isCurrent()) return const [];
       try {
+        final textLists = <PdfDisplayList>[];
+        for (final list in pageLists) {
+          if (textLists.isNotEmpty && textLists.length % 8 == 0) {
+            await Future<void>.delayed(Duration.zero);
+            if (!isCurrent()) return const [];
+          }
+          textLists.add(
+            PdfDisplayList(page: list.page, runs: list.selectableRuns),
+          );
+        }
+        if (!isCurrent()) return const [];
         final blocks = await compute(_readPdfBlocks, (
           structure: structure,
           pageCount: pageCount,
           language: language,
           redactions: masks,
-          lists: [
-            for (final list in pageLists)
-              PdfDisplayList(page: list.page, runs: list.selectableRuns),
-          ],
+          lists: textLists,
         ), debugLabel: 'Read PDF structure');
         return isCurrent() ? blocks : const [];
       } catch (_) {
@@ -716,7 +724,9 @@ class PdfViewerController extends ChangeNotifier {
     final span = onPage == null
         ? block.spans.firstOrNull
         : block.spans.where((span) => span.pageIndex == onPage).firstOrNull;
-    final index = span?.pageIndex ?? block.pageIndex;
+    final index =
+        span?.pageIndex ?? (block.spans.isEmpty ? block.pageIndex : null);
+    if (onPage != null && index != onPage) return;
     if (index == null || index < 0 || index >= _lists.length) return;
     if (span == null) {
       goToPage(index);
@@ -746,17 +756,21 @@ class PdfViewerController extends ChangeNotifier {
     }
     final range = selected.normalized;
     final tree = file.structTree;
+    final language = file.info.language;
     final redactions = file.redactions.toList();
+    final reading = readingBlocksAsync();
     final List<PdfReadingBlock> blocks;
     try {
-      blocks = await readingBlocksAsync();
+      blocks = await reading;
     } on Object {
       return;
     }
     if (_disposed ||
         !listEquals(file.redactions, redactions) ||
         !identical(tree, file.structTree) ||
+        language != file.info.language ||
         !identical(file, _file) ||
+        !identical(reading, _readingOrder) ||
         !identical(lists, _lists) ||
         !identical(selected, selection) ||
         !canCopyText) {

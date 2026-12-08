@@ -410,6 +410,38 @@ void main() {
     },
   );
 
+  test('retired reads leave later pages untouched between batches', () async {
+    final file = PdfFile.open(_document(pages: 20));
+    var touched = 0;
+    final editor = PdfEditorController(
+      file: file,
+      lists: [
+        for (var index = 0; index < file.pageCount; index++)
+          _ReadProbe(file.displayList(index), () => touched++),
+      ],
+    );
+    addTearDown(editor.dispose);
+    final obsolete = editor.readingBlocksAsync();
+    await Future<void>.delayed(Duration.zero, () {
+      editor.replaceDocumentInfo(const PdfDocInfo(language: 'fr'));
+    });
+    expect(await obsolete, isEmpty);
+    expect(touched, inInclusiveRange(1, 19));
+    final latest = await editor.readingBlocksAsync();
+    expect(latest, hasLength(20));
+    expect(latest.every((block) => block.language == 'fr'), isTrue);
+  });
+
+  test('reading links with an explicit page stay on that page', () async {
+    final editor = PdfEditorController.fromBytes(_document());
+    addTearDown(editor.dispose);
+    final blocks = await editor.readingBlocksAsync();
+    editor.goToReadingBlock(blocks[1], onPage: 2);
+    expect(editor.pageIndex, 0);
+    editor.goToReadingBlock(blocks[1], onPage: 1);
+    expect(editor.pageIndex, 1);
+  });
+
   test(
     'reading order retires in-flight results when document language changes',
     () async {
