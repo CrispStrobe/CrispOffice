@@ -18,6 +18,8 @@ OverlayEntry? showStudioPdfNavigationMenu({
   String? pageLabel,
   VoidCallback? onGoTo,
   bool bookmark = false,
+  String? bookmarkTitle,
+  String? bookmarkLocation,
   bool branchExpanded = false,
   VoidCallback? onToggleBranch,
   List<StudioMenuAction> editActions = const [],
@@ -26,6 +28,7 @@ OverlayEntry? showStudioPdfNavigationMenu({
   final pageNumber = pageIndex == null ? null : '${pageIndex + 1}';
   final hasCustomLabel =
       pageLabel != null && pageLabel.isNotEmpty && pageLabel != pageNumber;
+  final hasTitle = bookmarkTitle?.trim().isNotEmpty ?? false;
   return OfficeContextMenu.show(
     context: context,
     globalPosition: globalPosition,
@@ -53,12 +56,24 @@ OverlayEntry? showStudioPdfNavigationMenu({
               : t('Expand branch', 'Zweig ausklappen', 'توسيع الفرع'),
           icon: branchExpanded ? Icons.expand_less : Icons.expand_more,
         ),
+      if (hasTitle)
+        OfficeContextAction(
+          id: 'copyBookmarkTitle',
+          label: t(
+            'Copy bookmark title',
+            'Lesezeichentitel kopieren',
+            'نسخ عنوان الإشارة المرجعية',
+          ),
+          icon: Icons.content_copy,
+          separatorBefore: onGoTo != null || onToggleBranch != null,
+        ),
       if (pageNumber != null) ...[
         OfficeContextAction(
           id: 'copyNumber',
           label: t('Copy page number', 'Seitenzahl kopieren', 'نسخ رقم الصفحة'),
           icon: Icons.content_copy,
-          separatorBefore: onGoTo != null || onToggleBranch != null,
+          separatorBefore:
+              !hasTitle && (onGoTo != null || onToggleBranch != null),
         ),
         if (hasCustomLabel)
           OfficeContextAction(
@@ -80,6 +95,16 @@ OverlayEntry? showStudioPdfNavigationMenu({
           icon: Icons.link,
         ),
       ],
+      if (bookmarkLocation != null)
+        OfficeContextAction(
+          id: 'copyBookmarkLocation',
+          label: t(
+            'Copy bookmark location',
+            'Lesezeichenposition kopieren',
+            'نسخ موضع الإشارة المرجعية',
+          ),
+          icon: Icons.link,
+        ),
       for (var index = 0; index < editActions.length; index++)
         OfficeContextAction(
           id: 'pdf-edit-${editActions[index].id}',
@@ -88,7 +113,10 @@ OverlayEntry? showStudioPdfNavigationMenu({
           enabled: editActions[index].onSelected != null,
           separatorBefore:
               index == 0 &&
-              (pageNumber != null || onGoTo != null || onToggleBranch != null),
+              (pageNumber != null ||
+                  hasTitle ||
+                  onGoTo != null ||
+                  onToggleBranch != null),
         ),
     ],
     onSelect: (id) async {
@@ -98,6 +126,10 @@ OverlayEntry? showStudioPdfNavigationMenu({
           onGoTo?.call();
         case 'toggleBranch':
           onToggleBranch?.call();
+        case 'copyBookmarkTitle' when bookmarkTitle != null:
+          await Clipboard.setData(ClipboardData(text: bookmarkTitle));
+        case 'copyBookmarkLocation' when bookmarkLocation != null:
+          await Clipboard.setData(ClipboardData(text: bookmarkLocation));
         case 'copyNumber' when pageNumber != null:
           await Clipboard.setData(ClipboardData(text: pageNumber));
         case 'copyLabel' when pageLabel != null:

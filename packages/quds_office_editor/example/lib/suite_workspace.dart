@@ -50,6 +50,7 @@ import 'studio_tasks_unavailable.dart' if (dart.library.io) 'studio_tasks.dart';
 import 'studio_pdf_gallery.dart';
 import 'studio_pdf_gallery_dialog.dart';
 import 'studio_pdf_go_to.dart';
+import 'studio_pdf_location.dart' show studioBookmarkLocation;
 import 'studio_pdf_forms.dart';
 import 'studio_pdf_layers.dart';
 import 'studio_pdf_navigation_edit.dart';
@@ -1323,7 +1324,12 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     if (targetApp == SuiteApp.pdf) {
       final file = _pdf.file;
       if (file == null) return;
-      final target = await showStudioPdfGoTo(_themedContext, file: file, t: _t);
+      final target = await showStudioPdfGoTo(
+        _themedContext,
+        file: file,
+        currentPage: _pdf.pageIndex,
+        t: _t,
+      );
       if (!mounted ||
           target == null ||
           _app != targetApp ||
@@ -14861,6 +14867,8 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     int? page,
     VoidCallback? onGoTo,
     bool bookmark = false,
+    String? bookmarkTitle,
+    String? bookmarkLocation,
     bool branchExpanded = false,
     VoidCallback? onToggleBranch,
     List<StudioMenuAction> editActions = const [],
@@ -14875,6 +14883,8 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       pageLabel: page == null ? null : file?.pageAt(page).label,
       onGoTo: onGoTo,
       bookmark: bookmark,
+      bookmarkTitle: bookmarkTitle,
+      bookmarkLocation: bookmarkLocation,
       branchExpanded: branchExpanded,
       onToggleBranch: onToggleBranch,
       editActions: editActions,
@@ -15148,6 +15158,11 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
               ),
               onChanged: (value) =>
                   _updateNavigationState(() => _pdfOutline.setQuery(value)),
+              onFieldSubmitted: (_) {
+                if (_pdfOutline.singleMatchingTarget case final bookmark?) {
+                  _pdf.goToOutline(bookmark);
+                }
+              },
             ),
           ),
         if (rows.isEmpty)
@@ -15187,7 +15202,14 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     final hasChildren = node.children.isNotEmpty;
     final filtering = _pdfOutline.filtering;
     final open = filtering || _pdfOutline.isOpen(node);
-    final page = node.destination?.pageIndex ?? node.pageIndex;
+    final file = _pdf.file;
+    final targetPage = node.destination?.pageIndex ?? node.pageIndex;
+    final page =
+        targetPage != null &&
+            targetPage >= 0 &&
+            targetPage < (file?.pageCount ?? 0)
+        ? targetPage
+        : null;
     final title = node.title.trim().isEmpty
         ? _t('(Untitled)', StudioStrings.de('(Untitled)'), '(بدون عنوان)')
         : node.title.trim();
@@ -15201,7 +15223,11 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       context,
       position,
       page: page,
-      onGoTo: page == null ? null : goTo,
+      onGoTo: goTo,
+      bookmarkTitle: _pdf.canCopyText ? node.title : null,
+      bookmarkLocation: page != null && node.destination != null
+          ? studioBookmarkLocation(file!.pageAt(page), node.destination!)
+          : null,
       bookmark: true,
       branchExpanded: open,
       onToggleBranch: hasChildren && !filtering ? toggle : null,
@@ -15293,7 +15319,10 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                     ),
                   ),
                 ),
-              if (_canEditPdfNavigation)
+              if (_canEditPdfNavigation ||
+                  goTo != null ||
+                  (hasChildren && !filtering) ||
+                  (_pdf.canCopyText && node.title.trim().isNotEmpty))
                 SizedBox(
                   width: 30,
                   height: 28,

@@ -34,6 +34,41 @@ Future<void> _rightClick(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('bookmark context copies its title and exact local view', (
+    tester,
+  ) async {
+    final clipboard = <String>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        clipboard.add((call.arguments as Map)['text'] as String);
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    await tester.pumpWidget(
+      _host((context, position) {
+        showStudioPdfNavigationMenu(
+          context: context,
+          globalPosition: position,
+          t: (en, de, ar) => en,
+          pageIndex: 2,
+          bookmark: true,
+          bookmarkTitle: 'Quoted appendix',
+          bookmarkLocation: '#page=3&zoom=125,40,70',
+        );
+      }),
+    );
+    for (final label in ['Copy bookmark title', 'Copy bookmark location']) {
+      await _rightClick(tester);
+      await tester.tap(find.text(label));
+      await tester.pump();
+    }
+    expect(clipboard, ['Quoted appendix', '#page=3&zoom=125,40,70']);
+  });
+
   testWidgets(
     'thumbnail menu navigates and copies the number, label and location',
     (tester) async {
