@@ -181,6 +181,7 @@ class PdfCanvasView extends LeafRenderObjectWidget {
       ..selection = selection
       ..findMarks = findMarks
       .._indexedFindMarks = null
+      .._findIndices = const {}
       ..findIndex = findIndex
       ..annots = annots
       ..pageAnnotations = pageAnnotations
@@ -257,6 +258,8 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
   final _selectionBoxes = <int, List<Rect>>{};
   List<PdfFindMark>? _indexedFindMarks;
   Map<int, List<int>> _findIndices = const {};
+  final _currentFindPaint = Paint()..color = const Color(0x99F59E0B);
+  final _otherFindPaint = Paint()..color = const Color(0x55C9A227);
 
   List<Rect> _selectionBoxesFor(PdfTextSelection? selection, int page) {
     if (!identical(selection, _cachedSelection)) {
@@ -278,7 +281,10 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
     return _selectionBoxes[page] = boxes;
   }
 
-  List<int> _findMarksFor(int page) {
+  Iterable<int> _findMarksFor(int page) {
+    final marks = findMarks;
+    if (marks.isEmpty) return const [];
+    if (marks is PdfFindResults) return marks.indicesOnPage(page);
     if (!identical(_indexedFindMarks, findMarks)) {
       _indexedFindMarks = findMarks;
       final hits = <int, List<int>>{};
@@ -1347,9 +1353,7 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
       }
       for (final h in _findMarksFor(i)) {
         final mark = findMarks[h];
-        final bool current = h == findIndex;
-        final Paint fill = Paint()
-          ..color = current ? const Color(0x99F59E0B) : const Color(0x55C9A227);
+        final fill = h == findIndex ? _currentFindPaint : _otherFindPaint;
         for (final Rect rect in mark.rects) {
           canvas.drawRect(rect, fill);
         }

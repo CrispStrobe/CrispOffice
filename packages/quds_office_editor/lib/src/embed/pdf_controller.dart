@@ -73,7 +73,10 @@ class PdfViewerController extends ChangeNotifier {
   final VirtualViewport viewport = VirtualViewport();
   PdfTextSelection? selection;
   final PdfFind _pdfFind = PdfFind();
-  final List<PdfFindMark> findMarks = <PdfFindMark>[];
+  List<PdfFindMark> _findMarks = const [];
+
+  /// Read-only snapshot of the current search hits, in navigation order.
+  List<PdfFindMark> get findMarks => _findMarks;
   var findIndex = -1;
   var pageIndex = 0;
 
@@ -771,9 +774,7 @@ class PdfViewerController extends ChangeNotifier {
       notifyListeners();
       return const <PdfFindMark>[];
     }
-    findMarks
-      ..clear()
-      ..addAll(_pdfFind.find(_lists, query));
+    _findMarks = PdfFindResults.ordered(_pdfFind.find(_lists, query));
     findIndex = findMarks.isEmpty ? -1 : 0;
     _revealFind(history: false);
     return findMarks;
@@ -800,7 +801,7 @@ class PdfViewerController extends ChangeNotifier {
   }
 
   void _clearFind() {
-    findMarks.clear();
+    _findMarks = const [];
     findIndex = -1;
   }
 

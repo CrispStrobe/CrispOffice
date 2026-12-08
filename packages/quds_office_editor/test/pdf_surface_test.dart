@@ -559,6 +559,57 @@ void main() {
     expect(session.find([list], 'cat').single.preview, 'a😀b cat');
   });
 
+  testWidgets('viewer keeps search results stable when navigating hits', (
+    tester,
+  ) async {
+    const box = PdfBox(llx: 0, lly: 0, urx: 300, ury: 400);
+    final controller = PdfViewerController(
+      lists: List.generate(
+        4,
+        (page) => PdfDisplayList(
+          page: PdfPageInfo(index: page, mediaBox: box, cropBox: box),
+          runs: [
+            if (page != 1)
+              const PdfTextRun(
+                text: 'sample sample',
+                x: 10,
+                y: 20,
+                width: 120,
+                height: 12,
+              ),
+          ],
+        ),
+      ),
+    );
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: QudsPdfViewer(controller: controller),
+      ),
+    );
+    final snapshot = controller.find('sample') as PdfFindResults;
+    final canvas = find.byType(PdfCanvasView);
+    await tester.pump();
+    expect(tester.widget<PdfCanvasView>(canvas).findMarks, same(snapshot));
+    expect(snapshot.indicesOnPage(0), [0, 1]);
+    expect(snapshot.indicesOnPage(1), isEmpty);
+    expect(snapshot.indicesOnPage(2), [2, 3]);
+    expect(snapshot.indicesOnPage(3), [4, 5]);
+    expect(snapshot.indicesOnPage(4), isEmpty);
+    expect(controller.findPrevious()?.page, 3);
+    await tester.pump();
+    expect(tester.widget<PdfCanvasView>(canvas).findIndex, 5);
+    expect(tester.widget<PdfCanvasView>(canvas).findMarks, same(snapshot));
+
+    controller.find('nomatch');
+    await tester.pump();
+    expect(tester.widget<PdfCanvasView>(canvas).findMarks, isEmpty);
+    expect(tester.widget<PdfCanvasView>(canvas).findIndex, -1);
+    expect(snapshot.indicesOnPage(3), [4, 5]);
+    expect(() => snapshot.clear(), throwsUnsupportedError);
+  });
+
   test('find highlights the matching span on its page only', () {
     const PdfTextRun other = PdfTextRun(
       text: 'alpha',
