@@ -978,8 +978,12 @@ verification.
 unencrypted PDF on macOS. Drag rectangles on the page preview, or seed marks
 with **Redact selected text…** in the canvas menu or **Redact search matches…**
 in Find. The text commands propose whole intersecting text runs. Review those
-rectangles before exporting. You can remove or undo new marks, navigate marked
-pages, and see existing PDF redaction annotations as locked marks.
+rectangles before exporting. Select a mark in the list to locate its rectangle
+on the preview. The mark menu can clear the editable marks on the current
+page, and undo and redo restore edits across pages. Source marks stay locked.
+The page field accepts physical numbers, unique labels and signed offsets.
+The marked-pages menu shows counts and labels. Alt+Page Up and Alt+Page Down
+(Option on macOS) jump between marked pages.
 
 The preview and export use the same PDFKit rendering path with the default
 layer visibility and annotation and form-widget appearances omitted. The

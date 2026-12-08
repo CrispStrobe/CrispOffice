@@ -4609,6 +4609,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       barrierDismissible: false,
       builder: (_) => StudioPdfRedactionDialog(
         pageCount: pages.length,
+        file: file,
         readPage: (index) => lists[index],
         readPreview: (index) async => studioPreviewRedactionPage(
           source: await sourceBytes(),

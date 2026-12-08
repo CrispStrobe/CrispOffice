@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds_office_engine/quds_office_engine.dart';
 import 'package:quds_office_studio/studio_pdf_redaction_dialog.dart';
@@ -40,6 +40,7 @@ Future<void> _open(
   List<PdfRedactRect> initialMarks = const [],
   int initialPage = 0,
   int pageCount = 3,
+  PdfFile? file,
   TextDirection direction = TextDirection.ltr,
 }) async {
   await tester.pumpWidget(
@@ -55,6 +56,7 @@ Future<void> _open(
                   child: StudioPdfRedactionDialog(
                     initialPage: initialPage,
                     pageCount: pageCount,
+                    file: file,
                     initialMarks: initialMarks,
                     existingMarks: existingMarks,
                     readPage: readPage ?? _displayPage,
@@ -82,7 +84,209 @@ Future<void> _command(WidgetTester tester, String key) async {
   await tester.pumpAndSettle();
 }
 
+PdfFile _labeledFile() {
+  final document = PdfDocument();
+  for (final label in ['intro', 'review', 'appendix']) {
+    document.addPage(
+      PdfPage(width: 200, height: 140, content: Uint8List(0), label: label),
+    );
+  }
+  return PdfFile.open(document.save());
+}
+
+Future<void> _submit(WidgetTester tester, String value) async {
+  await tester.enterText(_key('page-field'), value);
+  await tester.testTextInput.receiveAction(TextInputAction.go);
+  await tester.pumpAndSettle();
+}
+
+Future<void> _markAction(WidgetTester tester, String action) async {
+  await tester.tap(find.byTooltip('Mark actions'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text(action));
+  await tester.pumpAndSettle();
+}
+
 void main() {
+  testWidgets('review finds labeled, physical and relative pages', (
+    tester,
+  ) async {
+    final visited = <int>[];
+    await _open(
+      tester,
+      file: _labeledFile(),
+      readPage: (page) {
+        visited.add(page);
+        return _displayPage(page);
+      },
+      onExport: (_, _, _) async => false,
+    );
+    await _submit(tester, 'missing');
+    expect(find.byTooltip('Page not found'), findsOneWidget);
+    expect(
+      tester.widget<TextField>(_key('page-field')).controller!.text,
+      'missing',
+    );
+    await _submit(tester, ' appendix ');
+    expect(find.byTooltip('Page not found'), findsNothing);
+    await _submit(tester, '−٢');
+    await _submit(tester, '٢');
+    expect(visited, [0, 2, 0, 1]);
+  });
+
+  testWidgets('marked page navigation includes locked marks and page labels', (
+    tester,
+  ) async {
+    final visited = <int>[];
+    await _open(
+      tester,
+      file: _labeledFile(),
+      existingMarks: [_sourceMark],
+      initialMarks: const [
+        PdfRedactRect(
+          pageIndex: 2,
+          rect: PdfRect(x: 2, y: 3, width: 4, height: 5),
+        ),
+        PdfRedactRect(
+          pageIndex: 2,
+          rect: PdfRect(x: 8, y: 9, width: 6, height: 7),
+        ),
+      ],
+      readPage: (page) {
+        visited.add(page);
+        return _displayPage(page);
+      },
+      onExport: (_, _, _) async => false,
+    );
+    Future<void> jump(LogicalKeyboardKey key) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+      await tester.sendKeyEvent(key);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+      await tester.pumpAndSettle();
+    }
+
+    await jump(LogicalKeyboardKey.pageDown);
+    await jump(LogicalKeyboardKey.pageDown);
+    await jump(LogicalKeyboardKey.pageUp);
+    expect(visited, [0, 1, 2, 1]);
+
+    await tester.tap(find.byTooltip('Marked pages'));
+    await tester.pumpAndSettle();
+    final entry = find.ancestor(
+      of: find.text('Page appendix (3)'),
+      matching: find.byType(PopupMenuItem<int>),
+    );
+    expect(
+      find.descendant(of: entry, matching: find.text('2')),
+      findsOneWidget,
+    );
+    await tester.tap(entry);
+    await tester.pumpAndSettle();
+    expect(visited.last, 2);
+  });
+
+  testWidgets('page clear, undo and redo keep source and other pages intact', (
+    tester,
+  ) async {
+    const first = PdfRedactRect(
+      pageIndex: 1,
+      rect: PdfRect(x: 2, y: 3, width: 4, height: 5),
+    );
+    const second = PdfRedactRect(
+      pageIndex: 1,
+      rect: PdfRect(x: 8, y: 9, width: 4, height: 5),
+    );
+    const other = PdfRedactRect(
+      pageIndex: 2,
+      rect: PdfRect(x: 8, y: 9, width: 4, height: 5),
+    );
+    late List<PdfRedactRect> marks;
+    await _open(
+      tester,
+      initialPage: 1,
+      existingMarks: [_sourceMark],
+      initialMarks: [first, other, second],
+      onExport: (selection, _, _) async {
+        marks = selection;
+        return true;
+      },
+    );
+    await tester.tap(_key('mark-2'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<ListTile>(_key('mark-2')).selected, isTrue);
+    final highlight = find.descendant(
+      of: _key('preview'),
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is DecoratedBox &&
+            widget.decoration is BoxDecoration &&
+            (widget.decoration as BoxDecoration).border?.dimensions
+                    .resolve(TextDirection.ltr)
+                    .left ==
+                3,
+      ),
+    );
+    expect(highlight, findsOneWidget);
+    await _markAction(tester, 'Clear editable marks on page');
+    expect(_key('mark-0'), findsNothing);
+    expect(find.text('Source marks (1)'), findsOneWidget);
+    await _command(tester, 'undo');
+    expect(_key('mark-0'), findsOneWidget);
+    expect(_key('mark-2'), findsOneWidget);
+    await _markAction(tester, 'Redo');
+    expect(_key('mark-0'), findsNothing);
+    await _command(tester, 'export');
+    await _command(tester, 'confirm');
+    expect(marks, [other]);
+  });
+
+  testWidgets('export progress is monotonic and retired callbacks are inert', (
+    tester,
+  ) async {
+    final finish = <Completer<bool>>[];
+    final progress = <ValueChanged<int>>[];
+    final isCurrent = <bool Function()>[];
+    await _open(
+      tester,
+      existingMarks: [_sourceMark],
+      onExport: (_, active, onPage) {
+        isCurrent.add(active);
+        progress.add(onPage);
+        final result = Completer<bool>();
+        finish.add(result);
+        return result.future;
+      },
+    );
+    Future<void> start() async {
+      await _command(tester, 'export');
+      await tester.tap(_key('confirm'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+    }
+
+    await start();
+    progress[0](2);
+    progress[0](1);
+    await tester.pump();
+    expect(find.text('Pages processed 2 / 3'), findsOneWidget);
+    finish[0].complete(false);
+    await tester.pumpAndSettle();
+    expect(isCurrent[0](), isFalse);
+
+    await start();
+    progress[0](3);
+    await tester.pump();
+    expect(isCurrent[0](), isFalse);
+    expect(isCurrent[1](), isTrue);
+    expect(find.text('Pages processed 0 / 3'), findsOneWidget);
+    progress[1](1);
+    await tester.pump();
+    expect(find.text('Pages processed 1 / 3'), findsOneWidget);
+    finish[1].complete(true);
+    await tester.pumpAndSettle();
+    expect(isCurrent[1](), isFalse);
+  });
+
   for (final (rotation, from, to) in [
     (0, const Offset(50, 35), const Offset(155, 115)),
     (90, const Offset(25, 50), const Offset(105, 155)),
