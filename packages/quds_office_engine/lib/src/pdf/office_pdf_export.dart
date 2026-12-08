@@ -5434,7 +5434,9 @@ abstract final class OfficePdfExport {
         if (explicitHeight) {
           // Map manual heights from the worksheet cache to whole points
           // on the inherited Arial print grid.
-          return (points * .925 + .19).floorToDouble();
+          return compactPortraitColumnRows && fixedPrintPercent == 100
+              ? projectScreenRowHeight(points)
+              : (points * .925 + .19).floorToDouble();
         }
         var printedLines = 0;
         for (final cell in sheet.rows[row]?.cells.values ?? <SmlCell>[]) {
@@ -8128,9 +8130,24 @@ abstract final class OfficePdfExport {
                     family == 'calibri' &&
                     stored.fontSize == 11 &&
                     simpleInlineLabel(stored, shown.text);
+                final compactArialTopLabel =
+                    compactPortraitColumnRows &&
+                    nativeArialColumnGrid &&
+                    fixedPrintPercent == 100 &&
+                    !rtl &&
+                    !wrap &&
+                    merge == null &&
+                    !splitLabel &&
+                    vertical == SmlVAlign.top &&
+                    (align == _TextAlign.auto || align == _TextAlign.left) &&
+                    shown.number == null &&
+                    family == 'arial' &&
+                    stored.fontSize == 10 &&
+                    simpleInlineLabel(stored, shown.text);
                 final nativePlain =
                     rich.isEmpty &&
                     (bandCenteredCalibriLabel ||
+                        compactArialTopLabel ||
                         timesSpillCaption ||
                         scaledSourceSansLabel ||
                         inferredCalibriMergeHeading ||
@@ -9325,6 +9342,10 @@ abstract final class OfficePdfExport {
                       stored.fontSize == 10 &&
                       textVertical == SmlVAlign.top &&
                       rich.isEmpty;
+                  final compactPortraitArialTop =
+                      inheritedArialTop &&
+                      compactPortraitColumnRows &&
+                      fixedPrintPercent == 100;
                   final mixedArial =
                       nativeScaledArialRows &&
                       native &&
@@ -9892,6 +9913,7 @@ abstract final class OfficePdfExport {
                               legacyArialWrap ||
                               nativeArial11Wrap ||
                               inheritedArialCenter ||
+                              compactPortraitArialTop ||
                               borderedArialWrap ||
                               narrowArialHeading ||
                               wrappedTimesHeader ||
@@ -9966,6 +9988,8 @@ abstract final class OfficePdfExport {
                         ? (y + (spanH + size * 0.65) / 2).roundToDouble()
                         : proseAscent != null && native
                         ? y + proseAscent * scale
+                        : compactPortraitArialTop
+                        ? y.floorToDouble() + 11
                         : inheritedArialTop || topCalibriNote && native
                         ? y + 11 * scale
                         : inheritedLargeArialWrap

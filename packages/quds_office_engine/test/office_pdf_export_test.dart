@@ -10393,21 +10393,26 @@ void main() {
       expect(sheet.rowHeightAt(1), SmlWorksheet.rowHeightFromExcel(22.5));
     });
 
-    test(
-      'compact portrait rows retain their pitch with a missing column font',
-      () {
+    for (final family in ['Arial', 'Unavailable Workbook Font']) {
+      test('compact portrait rows use printer heights with $family', () {
         final styles = SmlStyleSheet.parse("""
 <styleSheet xmlns="${OfficeNamespaces.x}">
   <fonts count="2">
     <font><sz val="11"/><name val="Calibri"/></font>
-    <font><sz val="10"/><name val="Unavailable Workbook Font"/></font>
+    <font><sz val="10"/><name val="$family"/></font>
   </fonts>
   <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
-  <cellXfs count="2">
+  <cellXfs count="4">
     <xf xfId="0" fontId="0" applyAlignment="1">
       <alignment vertical="top" horizontal="left"/>
     </xf>
     <xf xfId="0" fontId="1" applyFont="1"/>
+    <xf xfId="0" fontId="1" applyFont="1" applyAlignment="1">
+      <alignment vertical="top" horizontal="left"/>
+    </xf>
+    <xf xfId="0" fontId="1" applyFont="1" applyAlignment="1">
+      <alignment vertical="top" horizontal="left" wrapText="1"/>
+    </xf>
   </cellXfs>
   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>""");
@@ -10418,6 +10423,7 @@ void main() {
                 pageSetup: SmlPageSetup(
                   paperSize: 9,
                   orientation: SmlPageOrientation.portrait,
+                  marginTopIn: 20 / 25.4,
                 ),
                 columnProperties: {
                   for (var col = 0; col < SmlWorksheet.excelColumnCount; col++)
@@ -10427,9 +10433,20 @@ void main() {
               ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(
                 12.75,
               )
-              ..printArea = SmlRange.parse('A1:A6')
-              ..setColumnWidth(0, 130);
-        const screenHeights = <double?>[24.95, 24.95, 12.75, 38.25, null, null];
+              ..printArea = SmlRange.parse('A1:B9')
+              ..setColumnWidth(0, 130)
+              ..setColumnWidth(1, 42);
+        const screenHeights = <double?>[
+          24.95,
+          24.95,
+          12.75,
+          38.25,
+          82.9,
+          131.25,
+          139.15,
+          null,
+          null,
+        ];
         for (final (row, height) in screenHeights.indexed) {
           if (height != null) {
             sheet.setRowHeight(row, SmlWorksheet.rowHeightFromExcel(height));
@@ -10439,18 +10456,58 @@ void main() {
             ..styleIndex = 0
             ..fontSize = 11;
         }
+        sheet.cellA1('B1')
+          ..value = 'nnZ'
+          ..styleIndex = 2
+          ..fontSize = 10;
+        sheet.cellA1('B4')
+          ..value = 'pp pp'
+          ..styleIndex = 3
+          ..fontSize = 10
+          ..wrapText = true;
         final book = SmlWorkbook(sheets: [sheet], styles: styles);
-        final rows = PdfFile.open(
+        final page = PdfFile.open(
           OfficePrint.workbook(book, font: printFont),
-        ).displayList(0).runs.where((run) => run.text == 'X').toList();
-        expect(rows, hasLength(6));
-        expect([
-          for (var row = 1; row < rows.length; row++)
-            rows[row].y - rows[row - 1].y,
-        ], [23, 23, 12, 35, 12].map((height) => closeTo(height, .01)));
+        ).displayList(0);
+        final rows = page.runs.where((run) => run.text == 'X').toList();
+        expect(rows, hasLength(9));
+        expect(
+          [
+            for (var row = 1; row < rows.length; row++)
+              rows[row].y - rows[row - 1].y,
+          ],
+          [
+            23,
+            23,
+            12,
+            35,
+            77,
+            122,
+            130,
+            12,
+          ].map((height) => closeTo(height, .01)),
+        );
         expect(sheet.rowHeightAt(0), SmlWorksheet.rowHeightFromExcel(24.95));
-      },
-    );
+        if (family == 'Arial') {
+          final glyphs = page.ops
+              .whereType<PdfDrawText>()
+              .where((glyph) => glyph.text == 'n')
+              .toList();
+          expect(glyphs, hasLength(2));
+          final advance =
+              printFont.advanceWidth(printFont.glyphIdFor(0x6e)) *
+              10 /
+              printFont.unitsPerEm;
+          expect(glyphs[1].x - glyphs[0].x, closeTo(advance.round(), .001));
+          final wrappedBaselines = page.ops
+              .whereType<PdfDrawText>()
+              .where((glyph) => glyph.text == 'p')
+              .map((glyph) => glyph.y)
+              .toSet();
+          expect(wrappedBaselines, [115, 128].map((y) => closeTo(y, .001)));
+        }
+      });
+    }
 
     test('inherited Arial rows paginate without a blank final band', () {
       final styles = SmlStyleSheet.parse("""
