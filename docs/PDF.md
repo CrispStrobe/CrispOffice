@@ -480,11 +480,15 @@ Resolve, do not execute unsafe actions:
 
 Open **File → Document properties…** or choose **Properties** from the PDF
 canvas menu. On macOS press Option+Command+I. On Windows and Linux press
-Ctrl+Alt+I. The dialog shows the PDF format, permissions, and current XMP.
+Ctrl+Alt+I. Details shows the effective PDF version, original byte size,
+declared profiles, permissions, and the active page’s label, rotation, and
+physical dimensions. Visible dimensions include cropping and rotation.
+Copy details and Copy XMP honor the PDF copy permission.
 In editing mode, change the title, author, subject, keywords, creator
-application, or default document language. Apply makes a single undoable
-change. Save appends a PDF revision and keeps unrelated metadata and the
-original page streams.
+application, or default document language. Reset restores the values shown
+when the dialog opened. Apply focuses the first invalid field or makes a
+single undoable change. Save appends a PDF revision and keeps unrelated
+metadata and the original page streams.
 
 The engine updates the PDF information dictionary and corresponding document
 XMP properties. It writes the default language to the catalog. Encryption,

@@ -4248,6 +4248,8 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       fileName: _pdfName,
       canEdit: canEdit,
       showStandards: standards,
+      currentPage: controller.pageIndex,
+      hasUnsavedChanges: controller.isDirty,
       t: _t,
       onApply: canEdit
           ? (edit) {
