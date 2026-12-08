@@ -2,7 +2,10 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 /// Two pages share a passive form field and the same optional-content groups.
-Uint8List interactivePdfFixture() {
+Uint8List interactivePdfFixture({
+  String layerOrder = '10 0 R 11 0 R',
+  String alternateLayers = '',
+}) {
   const page =
       '/Type/Page /Parent 2 0 R /MediaBox[0 0 300 400] '
       '/Resources<</Font<</F1 6 0 R>> /Properties<</Detail 10 0 R /Fixed 11 0 R>>>>';
@@ -13,7 +16,7 @@ Uint8List interactivePdfFixture() {
   final objects = [
     '<</Type/Catalog /Pages 2 0 R /AcroForm 5 0 R '
         '/OCProperties<</OCGs[10 0 R 11 0 R] /D<</BaseState/OFF /ON[11 0 R] '
-        '/Order[10 0 R 11 0 R] /Locked[11 0 R]>>>>>>',
+        '/Order[$layerOrder] /Locked[11 0 R]>> $alternateLayers>>>>',
     '<</Type/Pages /Kids [3 0 R 4 0 R] /Count 2>>',
     '<<$page /Contents 12 0 R /Annots [8 0 R 13 0 R]>>',
     '<<$page /Contents 12 0 R /Annots [9 0 R]>>',
