@@ -31,22 +31,103 @@ class _PdfFormsDialog extends StatefulWidget {
 class _PdfFormsDialogState extends State<_PdfFormsDialog> {
   final _changes = <String, String>{};
   final _invalid = <String>{};
+  final _inputVersions = <PdfFormField, int>{};
+  final _search = TextEditingController();
+  late final _nameCounts = <String, int>{
+    for (final field in widget.fields) field.name: 0,
+  };
   var _query = '';
 
-  void _edit(PdfFormField field, String value) {
-    setState(() {
-      if (value == field.value) {
-        _changes.remove(field.name);
+  @override
+  void initState() {
+    super.initState();
+    for (final field in widget.fields) {
+      _nameCounts.update(field.name, (count) => count + 1);
+    }
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  bool _canEdit(PdfFormField field) =>
+      widget.canEdit &&
+      field.canEdit &&
+      field.name.isNotEmpty &&
+      _nameCounts[field.name] == 1;
+
+  String _value(PdfFormField field) =>
+      _canEdit(field) ? _changes[field.name] ?? field.value : field.value;
+
+  void _edit(PdfFormField field, String value, {bool replaceInput = false}) {
+    setState(() => _stage(field, value, replaceInput: replaceInput));
+  }
+
+  void _stage(PdfFormField field, String value, {required bool replaceInput}) {
+    if (replaceInput) {
+      _inputVersions.update(field, (version) => version + 1, ifAbsent: () => 1);
+    }
+    if (value == field.value) {
+      _changes.remove(field.name);
+      _invalid.remove(field.name);
+    } else {
+      _changes[field.name] = value;
+      if (field.acceptsValue(value)) {
         _invalid.remove(field.name);
       } else {
-        _changes[field.name] = value;
-        if (field.acceptsValue(value)) {
-          _invalid.remove(field.name);
-        } else {
-          _invalid.add(field.name);
+        _invalid.add(field.name);
+      }
+    }
+  }
+
+  String? _pendingReset(PdfFormField field) {
+    final reset = _canEdit(field) ? field.resetValue : null;
+    return reset == _value(field) ? null : reset;
+  }
+
+  void _resetForm() {
+    setState(() {
+      for (final field in widget.fields) {
+        if (_pendingReset(field) case final String reset) {
+          _stage(field, reset, replaceInput: true);
         }
       }
     });
+  }
+
+  bool get _canApply => _changes.isNotEmpty && _invalid.isEmpty;
+
+  void _apply() {
+    if (_canApply) {
+      Navigator.pop(context, Map<String, String>.of(_changes));
+    }
+  }
+
+  bool _matches(PdfFormField field) =>
+      _query.isEmpty ||
+      field.name.toLowerCase().contains(_query) ||
+      field.label.toLowerCase().contains(_query);
+
+  Widget _fieldRow(PdfFormField field) {
+    final reset = _canEdit(field) ? field.resetValue : null;
+    final t = widget.t;
+    return Row(
+      key: ObjectKey(field),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(child: _fieldEditor(field)),
+        if (reset != null)
+          IconButton(
+            tooltip: t('Reset field', 'Feld zurücksetzen', 'إعادة ضبط الحقل'),
+            icon: const Icon(Icons.restart_alt),
+            onPressed: reset == _value(field)
+                ? null
+                : () => _edit(field, reset, replaceInput: true),
+          ),
+      ],
+    );
   }
 
   String _pageLabel(PdfFormField field) {
@@ -64,8 +145,9 @@ class _PdfFormsDialogState extends State<_PdfFormsDialog> {
 
   Widget _fieldEditor(PdfFormField field) {
     final t = widget.t;
-    final value = _changes[field.name] ?? field.value;
-    final label = field.isRequired ? '${field.name} *' : field.name;
+    final value = _value(field);
+    final name = field.label.trim().isNotEmpty ? field.label : field.name;
+    final label = field.isRequired ? '$name *' : name;
     final pages = _pageLabel(field);
     final decoration = InputDecoration(
       labelText: label,
@@ -76,8 +158,8 @@ class _PdfFormsDialogState extends State<_PdfFormsDialog> {
       border: const OutlineInputBorder(),
       isDense: true,
     );
-    final key = ValueKey(field.name);
-    if (!widget.canEdit || !field.canEdit) {
+    final key = ValueKey(_inputVersions[field] ?? 0);
+    if (!_canEdit(field)) {
       final displayed = field.isPassword && value.isNotEmpty ? '••••••' : value;
       return ListTile(
         dense: true,
@@ -106,7 +188,8 @@ class _PdfFormsDialogState extends State<_PdfFormsDialog> {
       return _choices(
         field,
         {
-          'Off': t('None', 'Keine Auswahl', 'بلا اختيار'),
+          if (field.acceptsValue('Off') || value == 'Off')
+            'Off': t('None', 'Keine Auswahl', 'بلا اختيار'),
           for (final state in states)
             if (state != 'Off') state: state,
         },
@@ -129,17 +212,35 @@ class _PdfFormsDialogState extends State<_PdfFormsDialog> {
         value,
       );
     }
+    final isMultiline = field.multiline && !field.isPassword;
     return TextFormField(
       key: key,
       initialValue: value,
       obscureText: field.isPassword,
       autocorrect: !field.isPassword,
       enableSuggestions: !field.isPassword,
-      maxLines: field.multiline && !field.isPassword ? 3 : 1,
-      textInputAction: field.multiline && !field.isPassword
+      maxLines: isMultiline ? 3 : 1,
+      textInputAction: isMultiline
           ? TextInputAction.newline
-          : TextInputAction.next,
-      decoration: decoration,
+          : TextInputAction.done,
+      onFieldSubmitted: isMultiline ? null : (_) => _apply(),
+      decoration: field.allowsCustomChoice && field.options.isNotEmpty
+          ? decoration.copyWith(
+              suffixIcon: PopupMenuButton<String>(
+                tooltip: t('Choices', 'Auswahl', 'الخيارات'),
+                onSelected: (choice) =>
+                    _edit(field, choice, replaceInput: true),
+                itemBuilder: (_) => [
+                  for (final (index, option) in field.options.indexed)
+                    if (index < field.optionValues.length)
+                      PopupMenuItem(
+                        value: field.optionValues[index],
+                        child: Text(option),
+                      ),
+                ],
+              ),
+            )
+          : decoration,
       onChanged: (value) => _edit(field, value),
     );
   }
@@ -170,9 +271,10 @@ class _PdfFormsDialogState extends State<_PdfFormsDialog> {
   @override
   Widget build(BuildContext context) {
     final t = widget.t;
-    final fields = widget.fields
-        .where((field) => field.name.toLowerCase().contains(_query))
-        .toList(growable: false);
+    final fields = widget.fields.where(_matches).toList(growable: false);
+    final filteredError =
+        _invalid.isNotEmpty &&
+        !fields.any((field) => _invalid.contains(field.name));
     return AlertDialog(
       title: Text(t('Form fields', 'Formularfelder', 'حقول النموذج')),
       content: SizedBox(
@@ -184,6 +286,7 @@ class _PdfFormsDialogState extends State<_PdfFormsDialog> {
               Padding(
                 padding: const EdgeInsets.only(bottom: 12),
                 child: TextField(
+                  controller: _search,
                   decoration: InputDecoration(
                     prefixIcon: const Icon(Icons.search),
                     labelText: t(
@@ -196,6 +299,20 @@ class _PdfFormsDialogState extends State<_PdfFormsDialog> {
                   ),
                   onChanged: (value) =>
                       setState(() => _query = value.trim().toLowerCase()),
+                ),
+              ),
+            if (filteredError)
+              TextButton(
+                onPressed: () {
+                  _search.clear();
+                  setState(() => _query = '');
+                },
+                child: Text(
+                  t(
+                    'Show fields with errors',
+                    'Felder mit Fehlern anzeigen',
+                    'اعرض الحقول التي تحتوي على أخطاء',
+                  ),
                 ),
               ),
             Expanded(
@@ -212,7 +329,7 @@ class _PdfFormsDialogState extends State<_PdfFormsDialog> {
                   : ListView.separated(
                       padding: const EdgeInsets.only(top: 6),
                       itemCount: fields.length,
-                      itemBuilder: (_, index) => _fieldEditor(fields[index]),
+                      itemBuilder: (_, index) => _fieldRow(fields[index]),
                       separatorBuilder: (_, _) => const SizedBox(height: 10),
                     ),
             ),
@@ -220,6 +337,16 @@ class _PdfFormsDialogState extends State<_PdfFormsDialog> {
         ),
       ),
       actions: [
+        if (widget.canEdit)
+          TextButton(
+            onPressed:
+                widget.fields.any((field) => _pendingReset(field) != null)
+                ? _resetForm
+                : null,
+            child: Text(
+              t('Reset form', 'Formular zurücksetzen', 'إعادة ضبط النموذج'),
+            ),
+          ),
         TextButton(
           onPressed: () => Navigator.pop(context),
           child: Text(
@@ -231,10 +358,7 @@ class _PdfFormsDialogState extends State<_PdfFormsDialog> {
         if (widget.canEdit)
           FilledButton(
             autofocus: true,
-            onPressed: _changes.isEmpty || _invalid.isNotEmpty
-                ? null
-                : () =>
-                      Navigator.pop(context, Map<String, String>.of(_changes)),
+            onPressed: _canApply ? _apply : null,
             child: Text(t('Apply', 'Übernehmen', 'تطبيق')),
           ),
       ],
