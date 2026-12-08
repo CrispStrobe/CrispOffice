@@ -5439,6 +5439,7 @@ abstract final class OfficePdfExport {
               : (points * .925 + .19).floorToDouble();
         }
         var printedLines = 0;
+        var hasTopAlignedWrap = false;
         for (final cell in sheet.rows[row]?.cells.values ?? <SmlCell>[]) {
           final col = cell.ref.col;
           if (!cell.hasContent ||
@@ -5477,9 +5478,18 @@ abstract final class OfficePdfExport {
             preserveFinalEmptyLine: true,
           );
           printedLines = math.max(printedLines, lines);
+          hasTopAlignedWrap |=
+              book.styles?.verticalAlignAt(cell.styleIndex) == SmlVAlign.top;
         }
-        if (compactInheritedArialRows && printedLines == 1) {
-          // A single wrapped line still uses the inherited Arial row pitch.
+        final usesTopLinePitch =
+            compactPortraitColumnRows &&
+            fixedPrintPercent == 100 &&
+            hasTopAlignedWrap;
+        if (compactInheritedArialRows &&
+            printedLines == 1 &&
+            !usesTopLinePitch) {
+          // A centered or bottom-aligned single line uses the column pitch.
+          // Top-aligned lines keep the full Arial line height in portrait.
           return styledDefaultRowHeight!;
         }
         if (printedLines > 0) {
@@ -8662,6 +8672,7 @@ abstract final class OfficePdfExport {
                       : largest * 0.28;
                   final baseline =
                       (arial11TopPrintLabel ||
+                              compactArialTopLabel ||
                               customArial11PortraitGrid &&
                                   fallbackTimesHeading &&
                                   vertical == SmlVAlign.top
@@ -8670,7 +8681,8 @@ abstract final class OfficePdfExport {
                       switch (vertical) {
                         SmlVAlign.top =>
                           nativePlain &&
-                                  usesArial10OnCalibriGrid(stored, family)
+                                  (compactArialTopLabel ||
+                                      usesArial10OnCalibriGrid(stored, family))
                               ? 11 * scale
                               : arial11TopPrintLabel
                               ? 12 * scale

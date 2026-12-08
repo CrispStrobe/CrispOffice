@@ -10490,7 +10490,7 @@ void main() {
               ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(
                 12.75,
               )
-              ..printArea = SmlRange.parse('A1:B9')
+              ..printArea = SmlRange.parse('A1:B10')
               ..setColumnWidth(0, 130)
               ..setColumnWidth(1, 42);
         const screenHeights = <double?>[
@@ -10501,6 +10501,7 @@ void main() {
           82.9,
           131.25,
           139.15,
+          null,
           null,
           null,
         ];
@@ -10522,12 +10523,21 @@ void main() {
           ..styleIndex = 3
           ..fontSize = 10
           ..wrapText = true;
+        sheet.cellA1('B8')
+          ..value = 't'
+          ..styleIndex = 3
+          ..fontSize = 10
+          ..wrapText = true;
+        sheet.cellA1('B9')
+          ..value = 'v'
+          ..styleIndex = 2
+          ..fontSize = 10;
         final book = SmlWorkbook(sheets: [sheet], styles: styles);
         final page = PdfFile.open(
           OfficePrint.workbook(book, font: printFont),
         ).displayList(0);
         final rows = page.runs.where((run) => run.text == 'X').toList();
-        expect(rows, hasLength(9));
+        expect(rows, hasLength(10));
         expect(
           [
             for (var row = 1; row < rows.length; row++)
@@ -10541,6 +10551,7 @@ void main() {
             77,
             122,
             130,
+            if (family == 'Arial') 13 else 12,
             12,
           ].map((height) => closeTo(height, .01)),
         );
@@ -10551,6 +10562,7 @@ void main() {
               .where((glyph) => glyph.text == 'n')
               .toList();
           expect(glyphs, hasLength(2));
+          expect(glyphs.first.y, closeTo(57, .001));
           final advance =
               printFont.advanceWidth(printFont.glyphIdFor(0x6e)) *
               10 /
