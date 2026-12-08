@@ -24,6 +24,7 @@ class StudioPdfOcrDialog extends StatefulWidget {
     required this.readBytes,
     this.sourcePath,
     this.archivalProfile,
+    this.searchableCopyAllowed = true,
   });
 
   final StudioOcrModel model;
@@ -34,6 +35,7 @@ class StudioPdfOcrDialog extends StatefulWidget {
   final Future<Uint8List> Function() readBytes;
   final String? sourcePath;
   final String? archivalProfile;
+  final bool searchableCopyAllowed;
 
   @override
   State<StudioPdfOcrDialog> createState() => _StudioPdfOcrDialogState();
@@ -49,7 +51,7 @@ typedef _RecognizedTable = ({
 class _StudioPdfOcrDialogState extends State<StudioPdfOcrDialog> {
   late final _pages = TextEditingController(text: '${widget.currentPage + 1}');
   final _output = TextEditingController();
-  final _recognized = <String>[];
+  final _recognized = <int, String>{};
   final _positioned = <int, List<PdfOcrLine>>{};
   final _tables = <_RecognizedTable>[];
   Uint8List? _snapshot;
@@ -61,6 +63,8 @@ class _StudioPdfOcrDialogState extends State<StudioPdfOcrDialog> {
   var _saving = false;
   var _forceRaster = false;
   var _includeTextTables = false;
+  Object? _scan;
+  var _failed = 0;
   var _done = 0;
   var _total = 0;
 
@@ -101,6 +105,9 @@ class _StudioPdfOcrDialogState extends State<StudioPdfOcrDialog> {
   }
 
   Future<void> _run(String packageId) async {
+    if (_running || _saving || widget.model.busy || widget.model.scanReserved) {
+      return;
+    }
     final List<int> pages;
     try {
       pages = PdfToolbox.resolveRange(
@@ -117,11 +124,14 @@ class _StudioPdfOcrDialogState extends State<StudioPdfOcrDialog> {
       );
       return;
     }
+    final scan = _scan = Object();
+    final pending = pages.toSet();
     setState(() {
       _running = true;
       _stopped = false;
       _message = null;
       _done = 0;
+      _failed = 0;
       _total = pages.length;
       _recognized.clear();
       _positioned.clear();
@@ -133,7 +143,7 @@ class _StudioPdfOcrDialogState extends State<StudioPdfOcrDialog> {
       await widget.model.recognizePdf(
         readBytes: () async {
           final bytes = await widget.readBytes();
-          if (mounted) _snapshot = bytes;
+          if (mounted && identical(scan, _scan) && !_stopped) _snapshot = bytes;
           return bytes;
         },
         packageId: packageId,
@@ -142,9 +152,16 @@ class _StudioPdfOcrDialogState extends State<StudioPdfOcrDialog> {
         forceRaster: _forceRaster,
         includeTextTables: _includeTextTables,
         onPage: (page, result) {
-          if (!mounted) return;
+          if (!mounted ||
+              !identical(scan, _scan) ||
+              _stopped ||
+              !pending.remove(page)) {
+            return;
+          }
           final text = result?.text;
-          if (result != null && result.lines.isNotEmpty) {
+          if (widget.searchableCopyAllowed &&
+              result != null &&
+              result.lines.isNotEmpty) {
             _positioned[page] = result.lines;
           }
           if (result != null) {
@@ -159,21 +176,30 @@ class _StudioPdfOcrDialogState extends State<StudioPdfOcrDialog> {
               ));
             }
           }
-          if (text != null && text.isNotEmpty) {
+          if (text != null && text.trim().isNotEmpty) {
             final number = page + 1;
-            _recognized.add(
-              '${_t('Page $number', 'Seite $number', 'صفحة $number')}\n$text',
-            );
+            _recognized[page] =
+                '${_t('Page $number', 'Seite $number', 'صفحة $number')}\n$text';
           }
-          setState(() => _done++);
+          setState(() {
+            _done++;
+            if (result == null) _failed++;
+          });
         },
       );
       if (mounted) {
+        final unreadable = _failed + pending.length;
         _message = _stopped
             ? _t(
                 'Stopped after $_done of $_total pages.',
                 'Nach $_done von $_total Seiten gestoppt.',
                 'توقفت بعد $_done من $_total صفحة.',
+              )
+            : unreadable > 0
+            ? _t(
+                'Processed ${_total - unreadable} of $_total pages. $unreadable could not be read.',
+                '${_total - unreadable} von $_total Seiten verarbeitet. $unreadable konnten nicht gelesen werden.',
+                'تمت معالجة ${_total - unreadable} من $_total صفحة. تعذّرت قراءة $unreadable.',
               )
             : _recognized.isEmpty
             ? _t(
@@ -197,8 +223,15 @@ class _StudioPdfOcrDialogState extends State<StudioPdfOcrDialog> {
       }
     } finally {
       if (mounted) {
+        _scan = null;
         if (_positioned.isEmpty) _snapshot = null;
-        _output.text = _recognized.join('\n\n');
+        _output.text = [
+          for (final page in pages) ?_recognized[page],
+        ].join('\n\n');
+        _tables.sort((a, b) {
+          final page = a.page.compareTo(b.page);
+          return page == 0 ? a.number.compareTo(b.number) : page;
+        });
         setState(() => _running = false);
       }
     }
@@ -209,6 +242,7 @@ class _StudioPdfOcrDialogState extends State<StudioPdfOcrDialog> {
     _RecognizedTable? table,
     bool workbook = false,
   }) async {
+    if (_saving || _running) return;
     setState(() => _saving = true);
     try {
       final stem = widget.name.replaceFirst(
@@ -221,16 +255,29 @@ class _StudioPdfOcrDialogState extends State<StudioPdfOcrDialog> {
         await StudioFiles.installBundledAssets();
         final font = StudioFiles.bundledFont('LiberationSans-Regular.ttf');
         if (font == null) throw StateError('OCR font unavailable');
+        final source = _snapshot!;
         bytes = await compute(_writeSearchableCopy, (
-          source: _snapshot!,
+          source: source,
           lines: _positioned,
           font: font,
         ));
+        if (bytes.length == source.length) {
+          if (mounted) {
+            setState(
+              () => _message = _t(
+                'No usable text positions are available for a searchable copy.',
+                'Für eine durchsuchbare Kopie fehlen nutzbare Textpositionen.',
+                'لا تتوفر مواضع نصية صالحة لإنشاء نسخة قابلة للبحث.',
+              ),
+            );
+          }
+          return;
+        }
         fileName = '$stem-searchable.pdf';
       } else if (table != null) {
         bytes = workbook
             ? await compute(_writeTableWorkbook, table)
-            : utf8.encode('${table.text}\n');
+            : utf8.encode('${normalizeOcrTableTsv(table.text)}\n');
         final extension = workbook ? 'xlsx' : 'tsv';
         fileName = '$stem-page-${table.page}-table-${table.number}.$extension';
       } else {
@@ -238,12 +285,31 @@ class _StudioPdfOcrDialogState extends State<StudioPdfOcrDialog> {
         fileName = '$stem-ocr.txt';
       }
       if (!mounted) return;
-      await StudioFiles.save(
+      final saved = await StudioFiles.save(
         bytes: bytes,
         fileName: fileName,
         ensureExtension: true,
         sourcePath: pdf ? widget.sourcePath : null,
       );
+      if (mounted && saved) {
+        setState(
+          () => _message = _t(
+            'Saved $fileName.',
+            '$fileName gespeichert.',
+            'تم حفظ $fileName.',
+          ),
+        );
+      }
+    } on StudioExportSourceCollision {
+      if (mounted) {
+        setState(
+          () => _message = _t(
+            'Choose a different file for the searchable copy.',
+            'Wählen Sie für die durchsuchbare Kopie eine andere Datei.',
+            'اختر ملفًا آخر للنسخة القابلة للبحث.',
+          ),
+        );
+      }
     } on Object {
       if (mounted) {
         _message = _t(
@@ -455,6 +521,17 @@ class _StudioPdfOcrDialogState extends State<StudioPdfOcrDialog> {
                     const SizedBox(height: 12),
                     Text(message, style: theme.textTheme.bodySmall),
                   ],
+                  if (hasText && !widget.searchableCopyAllowed) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      _t(
+                        'This PDF permits text export only.',
+                        'Bei dieser PDF-Datei ist nur der Textexport möglich.',
+                        'يمكن تصدير نص هذا الملف فقط.',
+                      ),
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ],
                   if (!_running && _positioned.isNotEmpty)
                     if (widget.archivalProfile case final profile?) ...[
                       const SizedBox(height: 8),
@@ -534,8 +611,8 @@ class _StudioPdfOcrDialogState extends State<StudioPdfOcrDialog> {
                       ? null
                       : () {
                           if (_running) {
-                            widget.model.cancelRecognition(this);
                             setState(() => _stopped = true);
+                            widget.model.cancelRecognition(this);
                           } else {
                             Navigator.of(context).pop();
                           }

@@ -61,4 +61,15 @@ void main() {
     expect(sheet.cellA1('D1').value, 'Keep');
     expect(sheet.cellA1('C2').value, 'Last');
   });
+
+  test('normalizes Windows OCR lines and keeps the workbook XML valid', () {
+    const source = '\uFEFFHeader\tCount\r\nA\u0000B\t001\r\n';
+    expect(normalizeOcrTableTsv(source), 'Header\tCount\nA\u0000B\t001');
+    final bytes = buildOcrTableXlsx(source);
+    expect(XlsxGridReader.readSheet(bytes), [
+      ['Header', 'Count'],
+      ['A\uFFFDB', '001'],
+    ]);
+    expect(normalizeOcrTableTsv('A\n\n'), 'A\n');
+  });
 }

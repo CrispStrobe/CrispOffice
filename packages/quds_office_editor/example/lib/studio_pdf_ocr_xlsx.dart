@@ -2,6 +2,19 @@ import 'dart:typed_data';
 
 import 'package:quds_office_engine/quds_office_engine.dart';
 
+/// Normalizes OCR table line endings and removes one terminal record marker.
+String normalizeOcrTableTsv(String tsv) {
+  final clean = tsv
+      .replaceFirst(RegExp(r'^\uFEFF'), '')
+      .replaceAll('\r\n', '\n')
+      .replaceAll('\r', '\n');
+  return clean.endsWith('\n') ? clean.substring(0, clean.length - 1) : clean;
+}
+
+final _invalidXmlCharacters = RegExp(
+  r'[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]',
+);
+
 /// Exports one OCR table. Merge coordinates are inclusive, zero-based TSV
 /// positions. The first reading-order column becomes column A in either
 /// sheet direction.
@@ -10,7 +23,11 @@ Uint8List buildOcrTableXlsx(
   Iterable<({int r1, int c1, int r2, int c2})> merges = const [],
   bool rightToLeft = false,
 }) {
-  final rows = tsv.split('\n').map((line) => line.split('\t')).toList();
+  final rows = normalizeOcrTableTsv(tsv)
+      .replaceAll(_invalidXmlCharacters, '\uFFFD')
+      .split('\n')
+      .map((line) => line.split('\t'))
+      .toList();
   final workbook = XlsxWorkbookBuilder();
   final sheet = workbook.addSheet('OCR Table')..rightToLeft = rightToLeft;
   final occupied = <(int, int)>{};
