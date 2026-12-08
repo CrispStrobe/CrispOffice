@@ -681,7 +681,9 @@ abstract final class StudioFiles {
     String? sourcePath,
     Iterable<String> additionalSourcePaths = const [],
     void Function(StudioSaveStage stage)? onStage,
+    bool Function()? shouldContinue,
   }) async {
+    if (shouldContinue?.call() == false) return false;
     final String ext = fileName.split('.').last;
     onStage?.call(StudioSaveStage.picking);
     final String? path = await FilePicker.platform.saveFile(
@@ -694,9 +696,7 @@ abstract final class StudioFiles {
     if (kIsWeb) {
       return true;
     }
-    if (path == null) {
-      return false;
-    }
+    if (path == null || shouldContinue?.call() == false) return false;
     onStage?.call(StudioSaveStage.writing);
     final destination = ensureExtension ? withExtension(path, fileName) : path;
     final target = File(destination);
@@ -716,6 +716,7 @@ abstract final class StudioFiles {
         }
       }
     }
+    if (shouldContinue?.call() == false) return false;
     await target.writeAsBytes(bytes, flush: true);
     return true;
   }

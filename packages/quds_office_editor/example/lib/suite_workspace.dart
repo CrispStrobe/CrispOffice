@@ -4153,19 +4153,23 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       );
     } on Object catch (error) {
       if (mounted) {
-        _toast(
-          error is UnsupportedError
-              ? _t(
-                  'Choose sRGB images.',
-                  'Wählen Sie Bilder in sRGB.',
-                  'اختر صورًا بألوان sRGB.',
-                )
-              : _t(
-                  'Could not export the images as PDF/A.',
-                  'Die Bilder konnten nicht als PDF/A exportiert werden.',
-                  'تعذّر تصدير الصور بصيغة PDF/A.',
-                ),
-        );
+        _toast(switch (error) {
+          StudioExportSourceCollision() => _t(
+            'Choose a different destination to keep the source images.',
+            'Wählen Sie ein anderes Ziel, um die Originalbilder zu behalten.',
+            'اختر وجهة أخرى للاحتفاظ بالصور الأصلية.',
+          ),
+          UnsupportedError() => _t(
+            'Choose sRGB images.',
+            'Wählen Sie Bilder in sRGB.',
+            'اختر صورًا بألوان sRGB.',
+          ),
+          _ => _t(
+            'Could not export the images as PDF/A.',
+            'Die Bilder konnten nicht als PDF/A exportiert werden.',
+            'تعذّر تصدير الصور بصيغة PDF/A.',
+          ),
+        });
       }
     } finally {
       if (mounted) setState(() => _savePhase = _SavePhase.idle);

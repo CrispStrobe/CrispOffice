@@ -279,7 +279,7 @@ abstract final class PdfImageCodec {
 
   /// decodePng API.
   static PdfRaster? decodePng(Uint8List bytes) {
-    final ({int width, int height})? size = _pngSize(bytes);
+    final ({int width, int height})? size = pngSize(bytes);
     if (size == null ||
         size.width > 65535 ||
         size.height > 65535 ||
@@ -292,7 +292,8 @@ abstract final class PdfImageCodec {
     return _decodePngCore(bytes, size.width, size.height);
   }
 
-  static ({int width, int height})? _pngSize(Uint8List bytes) {
+  /// Reads the declared PNG dimensions without decoding pixels.
+  static ({int width, int height})? pngSize(Uint8List bytes) {
     if (bytes.length < 24 ||
         bytes[0] != 0x89 ||
         bytes[1] != 0x50 ||

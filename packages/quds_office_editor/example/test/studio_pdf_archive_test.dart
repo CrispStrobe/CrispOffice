@@ -14,7 +14,8 @@ class _ArchivePicker extends FilePicker {
   _ArchivePicker(this.images, this.destination);
 
   final List<PlatformFile>? images;
-  final String destination;
+  String? destination;
+  VoidCallback? onSave;
   String? proposedName;
 
   @override
@@ -52,6 +53,7 @@ class _ArchivePicker extends FilePicker {
   }) async {
     proposedName = fileName;
     expect(allowedExtensions, ['pdf']);
+    onSave?.call();
     return destination;
   }
 }
@@ -301,6 +303,207 @@ void main() {
     },
   ];
 
+  testWidgets('image export rejects input size before consuming the stream', (
+    tester,
+  ) async {
+    Stream<List<int>> unread() async* {
+      fail('Oversized image stream was opened');
+    }
+
+    final previous = FilePicker.platform;
+    FilePicker.platform = _ArchivePicker([
+      PlatformFile(
+        name: 'large.png',
+        size: PdfFile.maxSourceBytes + 1,
+        readStream: unread(),
+      ),
+    ], null);
+    addTearDown(() => FilePicker.platform = previous);
+    await expectLater(
+      studioExportImageArchive(
+        isActive: () => true,
+        onConvert: () {},
+        onSaveStage: (_) => fail('The save picker opened'),
+      ),
+      throwsFormatException,
+    );
+  });
+
+  test('cancelled image read stops consuming the stream', () async {
+    var active = true;
+    Stream<List<int>> chunks() async* {
+      active = false;
+      yield png;
+      fail('Read continued after cancellation');
+    }
+
+    final previous = FilePicker.platform;
+    FilePicker.platform = _ArchivePicker([
+      PlatformFile(name: 'stop.png', size: png.length, readStream: chunks()),
+    ], null);
+    addTearDown(() => FilePicker.platform = previous);
+    expect(
+      await studioExportImageArchive(
+        isActive: () => active,
+        onConvert: () {},
+        onSaveStage: (_) => fail('The save picker opened'),
+      ),
+      isFalse,
+    );
+  });
+
+  testWidgets('preflights declared PNG dimensions before decoding', (
+    tester,
+  ) async {
+    final oversized = Uint8List.fromList(png);
+    ByteData.sublistView(oversized).setUint32(16, 30000);
+    ByteData.sublistView(oversized).setUint32(20, 20000);
+    final previous = FilePicker.platform;
+    FilePicker.platform = _ArchivePicker([
+      PlatformFile(name: 'large.png', size: oversized.length, bytes: oversized),
+    ], null);
+    addTearDown(() => FilePicker.platform = previous);
+    await expectLater(
+      studioExportImageArchive(
+        isActive: () => true,
+        onConvert: () {},
+        onSaveStage: (_) => fail('The save picker opened'),
+      ),
+      throwsA(
+        isA<FormatException>().having(
+          (error) => error.message,
+          'message',
+          contains('raster size limit'),
+        ),
+      ),
+    );
+  });
+
+  for (final collision in [false, true]) {
+    testWidgets(
+      collision
+          ? 'protects all selected image source paths'
+          : 'skips writing after save picker cancellation',
+      (tester) async {
+        final directory = Directory.systemTemp.createTempSync(
+          'image-archive-save-',
+        );
+        addTearDown(() => directory.deleteSync(recursive: true));
+        final source = File('${directory.path}/second.pdf')
+          ..writeAsBytesSync(png);
+        final target = collision
+            ? source
+            : File('${directory.path}/output.pdf');
+        var active = true;
+        final picker = _ArchivePicker([
+          PlatformFile(name: 'first.png', size: png.length, bytes: png),
+          PlatformFile(
+            name: 'second.pdf',
+            path: source.path,
+            size: png.length,
+            bytes: Uint8List(0),
+          ),
+        ], target.path);
+        if (!collision) picker.onSave = () => active = false;
+        final previous = FilePicker.platform;
+        FilePicker.platform = picker;
+        addTearDown(() => FilePicker.platform = previous);
+        final stages = <StudioSaveStage>[];
+        await tester.runAsync(() async {
+          final result = studioExportImageArchive(
+            isActive: () => active,
+            onConvert: () {},
+            onSaveStage: stages.add,
+          );
+          if (collision) {
+            await expectLater(
+              result,
+              throwsA(isA<StudioExportSourceCollision>()),
+            );
+          } else {
+            expect(await result, isFalse);
+            expect(stages, [StudioSaveStage.picking]);
+            expect(target.existsSync(), isFalse);
+          }
+        });
+        expect(picker.proposedName, 'first-PDF-A.pdf');
+        expect(source.readAsBytesSync(), png);
+      },
+    );
+  }
+
+  test(
+    'rejects invalid page counts and empty snapshots before rendering',
+    () async {
+      for (final pageCount in [0, PdfFile.maxPageCount + 1, 1]) {
+        await expectLater(
+          studioBuildPdfArchive(
+            readBytes: () async {
+              expect(pageCount, 1);
+              return Uint8List(0);
+            },
+            pageCount: pageCount,
+            title: 'Snapshot',
+            shouldContinue: () => true,
+            onPage: (_) => fail('Unexpected page'),
+          ),
+          throwsFormatException,
+        );
+      }
+    },
+  );
+
+  test(
+    'cancellation during snapshot read takes precedence over validation',
+    () async {
+      var active = true;
+      final result = await studioBuildPdfArchive(
+        readBytes: () async {
+          active = false;
+          return Uint8List(0);
+        },
+        pageCount: 1,
+        title: 'Snapshot',
+        shouldContinue: () => active,
+        onPage: (_) => fail('Unexpected page'),
+      );
+      expect(result, isNull);
+    },
+  );
+
+  testWidgets('rejects invalid physical page sizes before image decoding', (
+    tester,
+  ) async {
+    messenger.setMockMethodCallHandler(
+      channel,
+      (_) async => {
+        'png': Uint8List(0),
+        'width': double.infinity,
+        'height': 400,
+        'pageCount': 1,
+      },
+    );
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.runAsync(
+      () => expectLater(
+        studioBuildPdfArchive(
+          readBytes: () async => snapshot,
+          pageCount: 1,
+          title: 'Snapshot',
+          shouldContinue: () => true,
+          onPage: (_) => fail('Unexpected page'),
+        ),
+        throwsA(
+          isA<FormatException>().having(
+            (error) => error.message,
+            'message',
+            contains('page dimensions'),
+          ),
+        ),
+      ),
+    );
+  });
+
   testWidgets('renders the staged PDF in order and preserves page boxes', (
     tester,
   ) async {
@@ -316,7 +519,16 @@ void main() {
       expect(await File(path).readAsBytes(), snapshot);
       if (call.method == 'readOutline') {
         outlineReads++;
-        return outlinePayload;
+        return [
+          ...outlinePayload,
+          {
+            'title': 'Malformed coordinates',
+            'pageIndex': 0,
+            'targetX': 'bad',
+            'targetY': double.nan,
+            'children': true,
+          },
+        ];
       }
       expect(call.method, 'renderPage');
       final index = args['pageIndex'] as int;
@@ -330,8 +542,16 @@ void main() {
         'height': index == 0 ? 841.89 : 400.0,
         'pageCount': 2,
         'label': index == 0 ? 'iv' : 'ملحق 章',
+        if (index == 1) 'links': 'invalid',
         if (index == 0)
           'links': [
+            {
+              'x': double.nan,
+              'y': 35,
+              'width': 80,
+              'height': 16,
+              'pageIndex': 1,
+            },
             {
               'x': 20,
               'y': 35,
@@ -357,6 +577,8 @@ void main() {
             },
           ],
         'textLines': [
+          'malformed row',
+          {'text': 'missing geometry'},
           {
             'text': index == 0 ? 'Zürich 東京 𐐷' : 'مرحبا 2026',
             'x': 30.0,
@@ -369,6 +591,10 @@ void main() {
                 {'start': 0.0, 'end': 0.3},
                 {'start': 0.5, 'end': 0.7},
                 {'start': 0.81, 'end': 1.0},
+              ]
+            else
+              'words': [
+                {'start': 'malformed', 'end': 0.5},
               ],
           },
         ],
@@ -434,7 +660,10 @@ void main() {
     expect(links.first.uri, 'https://example.test/scan');
     expect(links.last.goToPage, 1);
     expect(links.last.goToY, closeTo(304.9, .001));
-    final chapter = archive.outline!.children.single;
+    final bookmarks = archive.outline!.children;
+    expect(bookmarks.last.title, 'Malformed coordinates');
+    expect(bookmarks.last.pageIndex, 0);
+    final chapter = bookmarks.first;
     expect(chapter.title, 'Kapitel Zürich');
     expect(chapter.pageIndex, isNull);
     final bookmark = chapter.children.single;
@@ -516,71 +745,104 @@ void main() {
     );
   }
 
-  testWidgets('PDF archive dialog keeps the existing source file', (
-    tester,
-  ) async {
-    final directory = Directory.systemTemp.createTempSync(
-      'pdf-archive-dialog-',
-    );
-    addTearDown(() => directory.deleteSync(recursive: true));
-    final source = File('${directory.path}/source.pdf')
-      ..writeAsBytesSync(snapshot);
-    final previous = FilePicker.platform;
-    final picker = _ArchivePicker(null, source.path);
-    FilePicker.platform = picker;
-    addTearDown(() => FilePicker.platform = previous);
-    messenger.setMockMethodCallHandler(channel, (call) async {
-      expect(call.method, 'renderPage');
-      expect((call.arguments as Map<dynamic, dynamic>)['includeText'], isFalse);
-      expect(
-        (call.arguments as Map<dynamic, dynamic>)['includeLinks'],
-        isFalse,
+  testWidgets(
+    'PDF archive dialog protects the source and reuses rendered pages when retrying',
+    (tester) async {
+      final directory = Directory.systemTemp.createTempSync(
+        'pdf-archive-dialog-',
       );
-      return {'png': png, 'width': 300.0, 'height': 400.0, 'pageCount': 1};
-    });
-    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Builder(
-          builder: (context) => Scaffold(
-            body: FilledButton(
-              onPressed: () => showDialog<void>(
-                context: context,
-                builder: (_) => StudioPdfArchiveDialog(
-                  name: 'Source.pdf',
-                  pageCount: 1,
-                  readBytes: source.readAsBytes,
-                  sourcePath: source.path,
-                  t: (en, de, ar) => en,
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final source = File('${directory.path}/source.pdf')
+        ..writeAsBytesSync(snapshot);
+      final previous = FilePicker.platform;
+      final picker = _ArchivePicker(null, source.path);
+      FilePicker.platform = picker;
+      addTearDown(() => FilePicker.platform = previous);
+      var renders = 0;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        renders++;
+        expect(call.method, 'renderPage');
+        expect(
+          (call.arguments as Map<dynamic, dynamic>)['includeText'],
+          isFalse,
+        );
+        expect(
+          (call.arguments as Map<dynamic, dynamic>)['includeLinks'],
+          isFalse,
+        );
+        return {
+          'png': png,
+          'width': 300.0,
+          'height': 400.0,
+          'pageCount': 1,
+          'label': 42,
+        };
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: FilledButton(
+                onPressed: () => showDialog<void>(
+                  context: context,
+                  builder: (_) => StudioPdfArchiveDialog(
+                    name: 'Source.pdf',
+                    pageCount: 1,
+                    readBytes: source.readAsBytes,
+                    sourcePath: source.path,
+                    t: (en, de, ar) => en,
+                  ),
                 ),
+                child: const Text('Open export'),
               ),
-              child: const Text('Open export'),
             ),
           ),
         ),
-      ),
-    );
-    await tester.tap(find.text('Open export'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Keep selectable text'));
-    await tester.tap(find.text('Keep links and bookmarks'));
-    await tester.pump();
-    await tester.runAsync(() async {
-      await tester.tap(find.text('Export'));
-      final deadline = DateTime.now().add(const Duration(seconds: 45));
-      while (find
-              .text('Could not export this PDF as PDF/A.')
-              .evaluate()
-              .isEmpty &&
-          DateTime.now().isBefore(deadline)) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-        await tester.pump();
-      }
-    });
-    expect(find.text('Could not export this PDF as PDF/A.'), findsOneWidget);
-    expect(picker.proposedName, 'Source-PDF-A.pdf');
-    expect(source.readAsBytesSync(), snapshot);
-  });
+      );
+      await tester.tap(find.text('Open export'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Keep selectable text'));
+      await tester.tap(find.text('Keep links and bookmarks'));
+      await tester.pump();
+      await tester.runAsync(() async {
+        await tester.tap(find.text('Export'));
+        final deadline = DateTime.now().add(const Duration(seconds: 45));
+        while (find
+                .text(
+                  'Choose a different destination to keep the original PDF.',
+                )
+                .evaluate()
+                .isEmpty &&
+            DateTime.now().isBefore(deadline)) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+          await tester.pump();
+        }
+      });
+      expect(
+        find.text('Choose a different destination to keep the original PDF.'),
+        findsOneWidget,
+      );
+      expect(picker.proposedName, 'Source-PDF-A.pdf');
+      expect(source.readAsBytesSync(), snapshot);
+      expect(renders, 1);
+
+      final destination = File('${directory.path}/output.pdf');
+      picker.destination = destination.path;
+      await tester.runAsync(() async {
+        await tester.tap(find.text('Export'));
+        final deadline = DateTime.now().add(const Duration(seconds: 45));
+        while (find.byType(StudioPdfArchiveDialog).evaluate().isNotEmpty &&
+            DateTime.now().isBefore(deadline)) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+          await tester.pump(const Duration(milliseconds: 20));
+        }
+      });
+      expect(find.byType(StudioPdfArchiveDialog), findsNothing);
+      expect(renders, 1);
+      expect(PdfFile.open(destination.readAsBytesSync()).pageAt(0).label, '');
+    },
+  );
 
   testWidgets('PDF archive dialog can omit source document properties', (
     tester,

@@ -37,13 +37,22 @@ class _StudioPdfArchiveDialogState extends State<StudioPdfArchiveDialog> {
   var _keepProperties = true;
   var _completed = 0;
   String? _message;
+  Uint8List? _prepared;
+
+  void _changeOption(VoidCallback change) {
+    setState(() {
+      change();
+      _prepared = null;
+      _message = null;
+    });
+  }
 
   Future<void> _export() async {
     if (_running) return;
     setState(() {
       _running = true;
       _stopping = false;
-      _completed = 0;
+      _completed = _prepared == null ? 0 : widget.pageCount;
       _message = null;
     });
     final stem = widget.name.replaceFirst(
@@ -51,16 +60,18 @@ class _StudioPdfArchiveDialogState extends State<StudioPdfArchiveDialog> {
       '',
     );
     try {
-      final archive = await studioBuildPdfArchive(
-        readBytes: widget.readBytes,
-        pageCount: widget.pageCount,
-        title: stem,
-        keepText: _keepText,
-        keepLinks: _keepLinks,
-        properties: _keepProperties ? widget.properties : null,
-        shouldContinue: () => mounted && !_stopping,
-        onPage: (completed) => setState(() => _completed = completed),
-      );
+      final archive =
+          _prepared ??
+          await studioBuildPdfArchive(
+            readBytes: widget.readBytes,
+            pageCount: widget.pageCount,
+            title: stem,
+            keepText: _keepText,
+            keepLinks: _keepLinks,
+            properties: _keepProperties ? widget.properties : null,
+            shouldContinue: () => mounted && !_stopping,
+            onPage: (completed) => setState(() => _completed = completed),
+          );
       if (!mounted) return;
       if (_stopping || archive == null) {
         setState(
@@ -72,22 +83,32 @@ class _StudioPdfArchiveDialogState extends State<StudioPdfArchiveDialog> {
         );
         return;
       }
-      setState(() => _saving = true);
+      setState(() {
+        _prepared = archive;
+        _saving = true;
+      });
       final saved = await StudioFiles.save(
         bytes: archive,
         fileName: '$stem-PDF-A.pdf',
         ensureExtension: true,
         sourcePath: widget.sourcePath,
+        shouldContinue: () => mounted && !_stopping,
       );
       if (saved && mounted) Navigator.of(context).pop();
-    } on Object {
+    } on Object catch (error) {
       if (mounted && !_stopping) {
         setState(
-          () => _message = widget.t(
-            'Could not export this PDF as PDF/A.',
-            'Die Datei konnte nicht als PDF/A exportiert werden.',
-            'تعذّر تصدير الملف بصيغة PDF/A.',
-          ),
+          () => _message = error is StudioExportSourceCollision
+              ? widget.t(
+                  'Choose a different destination to keep the original PDF.',
+                  'Wählen Sie ein anderes Ziel, um das Original-PDF zu behalten.',
+                  'اختر وجهة أخرى للاحتفاظ بملف PDF الأصلي.',
+                )
+              : widget.t(
+                  'Could not export this PDF as PDF/A.',
+                  'Die Datei konnte nicht als PDF/A exportiert werden.',
+                  'تعذّر تصدير الملف بصيغة PDF/A.',
+                ),
         );
       }
     } finally {
@@ -128,7 +149,7 @@ class _StudioPdfArchiveDialogState extends State<StudioPdfArchiveDialog> {
                 value: _keepText,
                 onChanged: _running
                     ? null
-                    : (value) => setState(() => _keepText = value ?? true),
+                    : (value) => _changeOption(() => _keepText = value ?? true),
                 title: Text(
                   t(
                     'Keep selectable text',
@@ -144,7 +165,8 @@ class _StudioPdfArchiveDialogState extends State<StudioPdfArchiveDialog> {
                 value: _keepLinks,
                 onChanged: _running
                     ? null
-                    : (value) => setState(() => _keepLinks = value ?? true),
+                    : (value) =>
+                          _changeOption(() => _keepLinks = value ?? true),
                 title: Text(
                   t(
                     'Keep links and bookmarks',
@@ -161,8 +183,9 @@ class _StudioPdfArchiveDialogState extends State<StudioPdfArchiveDialog> {
                   value: _keepProperties,
                   onChanged: _running
                       ? null
-                      : (value) =>
-                            setState(() => _keepProperties = value ?? true),
+                      : (value) => _changeOption(
+                          () => _keepProperties = value ?? true,
+                        ),
                   title: Text(
                     t(
                       'Keep document properties',
