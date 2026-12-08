@@ -92,7 +92,10 @@ class PdfInterpreter {
 
   late final _layerStates =
       _layerStatesOverride ??
-      {for (final layer in layers) ?layer.objectId: layer.visible};
+      {
+        for (final layer in layers)
+          if (layer.matchesIntent) ?layer.objectId: layer.visible,
+      };
 
   bool _visible(PdfCos? optionalContent) =>
       optionalContent == null ||

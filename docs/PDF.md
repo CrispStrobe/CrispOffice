@@ -870,10 +870,17 @@ or calculated fields, and rich-text fields remain outside the organizer's
 supported scope. The organizer requires unencrypted input.
 
 Layered copies retain optional-content groups, membership, configurations,
-visibility defaults, and local layer-toggle links. **Layers…** in View changes
-visibility for the current view and restores the document defaults. Locked
-groups and radio groups follow the loaded document's rules. Choosing alternate
-configurations in Studio and evaluating usage application rules remain open.
+visibility defaults, and local layer-toggle links. **Layers…** in View offers
+the document default and authored alternate configurations. The panel respects
+the configured order, shows named groups and sublayers, and searches their
+labels. Locks and radio groups follow the active configuration. Reset restores
+the states established when that configuration was selected. Switching or
+resetting the view leaves the saved PDF and undo history intact.
+
+The engine uses matching layer intents for rendering. It applies supported
+static View rules on configuration activation and Print rules when building
+the print display list. Zoom, language, and visible-page layer filtering
+remain roadmap items.
 [PDF 1.7 optional content and interactive forms](https://opensource.adobe.com/dc-acrobat-sdk-docs/standards/pdfstandards/pdf/PDF32000_2008.pdf)
 
 The separate **PDF tools** dialog supports range-driven jobs, including split,

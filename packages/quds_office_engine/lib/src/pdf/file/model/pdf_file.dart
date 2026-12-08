@@ -25,6 +25,7 @@ import 'pdf_page_info.dart';
 
 part 'pdf_deferred_display_list.dart';
 part 'pdf_struct_tree.dart';
+part 'pdf_layer_configurations.dart';
 part 'pdf_signature_policy.dart';
 
 /// Opened PDF file (ISO 32000). Parallel to OOXML models — not the writer.
@@ -53,6 +54,7 @@ class PdfFile {
     required this.pagesObjectId,
     required this.infoObjectId,
     required this.layers,
+    required this._layerCatalog,
     required this.embeddedFiles,
     this.structTree,
     this.viewerPrefs = const PdfViewerPrefs(),
@@ -101,6 +103,18 @@ class PdfFile {
 
   /// Optional content groups.
   List<PdfLayer> layers;
+  _LayerCatalog _layerCatalog;
+  var _activeLayerConfiguration = 0;
+
+  /// Available optional-content configurations in document order.
+  List<PdfLayerConfiguration> get layerConfigurations => _layerCatalog.options;
+
+  /// Index of the active view configuration. Zero is the document default.
+  int get activeLayerConfiguration => _activeLayerConfiguration;
+
+  /// Layer rows in the active configuration's display order.
+  List<PdfLayerOrderEntry> get layerOrder =>
+      _layerCatalog.order(_activeLayerConfiguration);
 
   /// Embedded files (not loaded until listed).
   List<PdfEmbeddedFile> embeddedFiles;
@@ -223,6 +237,7 @@ class PdfFile {
     final PdfCos? rootRef = xref.trailer['Root'];
     final PdfCos? pagesRef = catalog['Pages'];
     final PdfCos? infoRef = xref.trailer['Info'];
+    final layerCatalog = _LayerCatalog.read(store, catalog);
     final PdfFile file = PdfFile._(
       originalBytes: source,
       version: version,
@@ -239,7 +254,8 @@ class PdfFile {
       catalogObjectId: rootRef is PdfCosRef ? rootRef.id : 1,
       pagesObjectId: pagesRef is PdfCosRef ? pagesRef.id : 0,
       infoObjectId: infoRef is PdfCosRef ? infoRef.id : null,
-      layers: _readLayers(store, catalog),
+      layers: layerCatalog.activate(0),
+      layerCatalog: layerCatalog,
       embeddedFiles: _readEmbedded(store, catalog),
       structTree: _PdfStructTreeReader.read(store, catalog, pages),
       viewerPrefs: _readViewerPrefs(store, catalog),
@@ -280,7 +296,7 @@ class PdfFile {
     final interpreter = PdfInterpreter(
       store,
       maxFormDepth: 8,
-      layers: _readLayers(store, catalog),
+      layers: _LayerCatalog.read(store, catalog).activate(0),
     );
     final out = StringBuffer();
     for (final page in pages) {
@@ -643,7 +659,7 @@ class PdfFile {
     )) {
       return annots;
     }
-    final states = {for (final layer in layers) ?layer.objectId: layer.visible};
+    final states = _visibleLayerStates();
     return [
       for (final annot in annots)
         if (annot.flags & 34 == 0 &&
@@ -657,7 +673,7 @@ class PdfFile {
       _displayList(pageIndex, printing: false);
 
   /// Paint operations for a permitted print job. Applies printable
-  /// annotation flags and the default configuration's print usage rules.
+  /// annotation flags and the active configuration's print usage rules.
   PdfDisplayList printDisplayList(int pageIndex) {
     if (printQuality == PdfPrintQuality.denied || redactions.isNotEmpty) {
       throw UnsupportedError('This PDF does not permit printing');
@@ -763,37 +779,16 @@ class PdfFile {
     return PdfCosDict({...rec.dict.values, 'Annots': PdfCosArray(items)});
   }
 
+  Map<int, bool> _visibleLayerStates() => {
+    for (final layer in layers)
+      if (layer.matchesIntent) ?layer.objectId: layer.visible,
+  };
+
   Map<int, bool> _printLayerStates() {
-    final states = {for (final layer in layers) ?layer.objectId: layer.visible};
-    if (states.isEmpty) return states;
-    final catalog = store.asDict(store.xref.trailer['Root']);
-    final properties = store.asDict(catalog?['OCProperties']);
-    final config = store.asDict(properties?['D']);
-    final applications = store.asArray(config?['AS'])?.items ?? const [];
-    for (final item in applications) {
-      final application = store.asDict(item);
-      if (pdfCosName(store.deref(application?['Event'])) != 'Print' ||
-          !(store
-                  .asArray(application?['Category'])
-                  ?.items
-                  .any((value) => pdfCosName(store.deref(value)) == 'Print') ??
-              false)) {
-        continue;
-      }
-      final configured = application?['OCGs'];
-      final groups =
-          store.asArray(configured)?.items ??
-          (configured == null
-              ? store.asArray(properties?['OCGs'])?.items ?? const <PdfCos>[]
-              : const <PdfCos>[]);
-      for (final group in groups) {
-        if (group is! PdfCosRef || !states.containsKey(group.id)) continue;
-        final dictionary = store.asDict(group);
-        final usage = store.asDict(dictionary?['Usage']);
-        final print = store.asDict(usage?['Print']);
-        final state = pdfCosName(store.deref(print?['PrintState']));
-        if (state == 'ON' || state == 'OFF') states[group.id] = state == 'ON';
-      }
+    final states = _visibleLayerStates();
+    final overrides = _layerCatalog.usage(_activeLayerConfiguration, 'Print');
+    for (final entry in overrides.entries) {
+      if (states.containsKey(entry.key)) states[entry.key] = entry.value;
     }
     return states;
   }
@@ -1220,6 +1215,8 @@ class PdfFile {
     pagesObjectId = src.pagesObjectId;
     infoObjectId = src.infoObjectId;
     layers = src.layers;
+    _layerCatalog = src._layerCatalog;
+    _activeLayerConfiguration = src._activeLayerConfiguration;
     embeddedFiles = src.embeddedFiles;
     structTree = src.structTree;
     viewerPrefs = src.viewerPrefs;
@@ -1282,6 +1279,24 @@ class PdfFile {
     ]);
   }
 
+  /// Applies a configuration to the current view without editing the PDF.
+  bool selectLayerConfiguration(int index) {
+    if (index < 0 ||
+        index >= layerConfigurations.length ||
+        index == _activeLayerConfiguration) {
+      return false;
+    }
+    layers = _layerCatalog.activate(index, previous: index == 0 ? const [] : layers);
+    _activeLayerConfiguration = index;
+    return true;
+  }
+
+  /// Whether a manual toggle can change a layer without violating its policy.
+  bool canSetLayerVisible(int objectId, bool visible) {
+    final layer = layers.where((item) => item.objectId == objectId).firstOrNull;
+    return layer != null && _canChangeLayer(layer, visible);
+  }
+
   /// Updates a manually selectable layer and its radio peers.
   bool setLayerVisible(int objectId, bool visible) {
     final layer = layers
@@ -1296,7 +1311,7 @@ class PdfFile {
       index < layers.length &&
       _changeLayer(layers[index], visible, manual: true);
 
-  /// Restore the default visibility of all optional content groups.
+  /// Restore the visibility established when the active configuration loaded.
   bool resetLayers() {
     var changed = false;
     for (final layer in layers) {
@@ -1333,13 +1348,26 @@ class PdfFile {
     return changed;
   }
 
+  bool _canChangeLayer(PdfLayer layer, bool visible) =>
+      !layer.locked &&
+      layer.matchesIntent &&
+      (!visible ||
+          layer.radioGroups.isEmpty ||
+          !layers.any(
+            (peer) =>
+                !identical(peer, layer) &&
+                peer.locked &&
+                peer.visible &&
+                peer.radioGroups.any(layer.radioGroups.contains),
+          ));
+
   bool _changeLayer(
     PdfLayer layer,
     bool visible, {
     required bool manual,
     bool preserveRadio = true,
   }) {
-    if (manual && layer.locked) return false;
+    if (manual && !_canChangeLayer(layer, visible)) return false;
     final peers = visible && preserveRadio && layer.radioGroups.isNotEmpty
         ? [
             for (final peer in layers)
@@ -1349,7 +1377,6 @@ class PdfFile {
                 peer,
           ]
         : const <PdfLayer>[];
-    if (manual && peers.any((peer) => peer.locked)) return false;
     final changed = layer.visible != visible || peers.isNotEmpty;
     for (final peer in peers) {
       peer.visible = false;
@@ -2512,51 +2539,6 @@ class PdfFile {
       hideWindowUI: _flag(dict['HideWindowUI']),
       displayDocTitle: _flag(dict['DisplayDocTitle']),
     );
-  }
-
-  static List<PdfLayer> _readLayers(PdfCosStore store, PdfCosDict catalog) {
-    final PdfCosDict? oc = store.asDict(catalog['OCProperties']);
-    if (oc == null) {
-      return <PdfLayer>[];
-    }
-    final PdfCosArray? occds = store.asArray(oc['OCGs']);
-    final PdfCosDict? config = store.asDict(oc['D']);
-    Set<int> ids(PdfCos? value) => {
-      for (final item in store.asArray(value)?.items ?? const [])
-        if (item is PdfCosRef) item.id,
-    };
-    final baseOn = pdfCosName(store.deref(config?['BaseState'])) != 'OFF';
-    final on = ids(config?['ON']);
-    final off = ids(config?['OFF']);
-    final locked = ids(config?['Locked']);
-    final radio = <int, Set<int>>{};
-    final groups = store.asArray(config?['RBGroups'])?.items ?? const [];
-    for (final (index, group) in groups.indexed) {
-      for (final id in ids(group)) {
-        (radio[id] ??= {}).add(index);
-      }
-    }
-    final List<PdfLayer> out = <PdfLayer>[];
-    if (occds == null) {
-      return out;
-    }
-    for (final PdfCos item in occds.items) {
-      final PdfCosDict? dict = store.asDict(item);
-      if (dict == null) {
-        continue;
-      }
-      final int? id = item is PdfCosRef ? item.id : null;
-      out.add(
-        PdfLayer(
-          name: pdfCosText(store.deref(dict['Name'])) ?? 'Layer',
-          visible: (baseOn || on.contains(id)) && !off.contains(id),
-          objectId: id,
-          locked: locked.contains(id),
-          radioGroups: Set.unmodifiable(radio[id] ?? const <int>{}),
-        ),
-      );
-    }
-    return out;
   }
 
   static List<PdfEmbeddedFile> _readEmbedded(

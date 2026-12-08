@@ -944,6 +944,27 @@ class PdfViewerController extends ChangeNotifier {
     );
   }
 
+  /// Select a view configuration without editing the PDF.
+  void selectLayerConfiguration(int index) {
+    final file = _file;
+    if (file == null || !file.selectLayerConfiguration(index)) return;
+    _refreshVisibleLayers(file);
+  }
+
+  /// Toggle an optional-content group and rebuild display lists.
+  void setLayerVisible(int objectId, bool visible) {
+    final file = _file;
+    if (file == null || !file.setLayerVisible(objectId, visible)) return;
+    _refreshVisibleLayers(file);
+  }
+
+  /// Restore the active configuration’s starting layer visibility.
+  void resetLayers() {
+    final file = _file;
+    if (file == null || !file.resetLayers()) return;
+    _refreshVisibleLayers(file);
+  }
+
   void _refreshVisibleLayers(PdfFile file) {
     _lists = file.deferredDisplayLists();
     _clearTextInteraction();
@@ -1648,20 +1669,6 @@ class PdfEditorController extends PdfViewerController {
       lists[page] = file.deferredDisplayList(page);
     }
     _lists = lists;
-  }
-
-  /// Toggle an optional-content group and rebuild display lists.
-  void setLayerVisible(int objectId, bool visible) {
-    final file = _file;
-    if (file == null || !file.setLayerVisible(objectId, visible)) return;
-    _refreshVisibleLayers(file);
-  }
-
-  /// Restore the file's default layer visibility without editing it.
-  void resetLayers() {
-    final file = _file;
-    if (file == null || !file.resetLayers()) return;
-    _refreshVisibleLayers(file);
   }
 
   /// setFieldValue API.
