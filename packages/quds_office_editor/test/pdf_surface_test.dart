@@ -445,6 +445,43 @@ void main() {
     expect(boxes[1].rect.width, greaterThan(200));
   });
 
+  test('page-limited selection keeps whole-document drag geometry', () {
+    const box = PdfBox(llx: 0, lly: 0, urx: 300, ury: 400);
+    final pages = List.generate(
+      4,
+      (i) => PdfDisplayList(
+        page: PdfPageInfo(index: i, mediaBox: box, cropBox: box),
+        runs: const [
+          PdfTextRun(text: 'alpha', x: 10, y: 12, width: 50, height: 12),
+          PdfTextRun(text: 'beta', x: 10, y: 24, width: 40, height: 12),
+        ],
+      ),
+    );
+    for (final selection in const [
+      PdfTextSelection(
+        anchor: PdfTextHit(page: 3, run: 1, offset: 2),
+        extent: PdfTextHit(page: 1, run: 0, offset: 2),
+      ),
+      PdfTextSelection(
+        anchor: PdfTextHit(page: 1, run: 0, offset: 0),
+        extent: PdfTextHit(page: 3, run: 1, offset: 4),
+      ),
+      PdfTextSelection(
+        anchor: PdfTextHit(page: 2, run: 0, offset: 1),
+        extent: PdfTextHit(page: 2, run: 0, offset: 4),
+      ),
+    ]) {
+      final all = selection.boxes(pages);
+      expect(all, isNotEmpty);
+      for (var page = 0; page < pages.length; page++) {
+        expect(
+          selection.boxes(pages, page: page),
+          all.where((box) => box.page == page).toList(),
+        );
+      }
+    }
+  });
+
   test('find and select all leave offscreen picture pages deferred', () {
     final doc = PdfDocument();
     for (var index = 0; index < 3; index++) {

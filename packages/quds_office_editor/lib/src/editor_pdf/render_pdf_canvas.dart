@@ -254,21 +254,28 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
 
   PdfTextSelection? _selection;
   PdfTextSelection? _cachedSelection;
-  Map<int, List<Rect>>? _selectionBoxes;
+  final _selectionBoxes = <int, List<Rect>>{};
   List<PdfFindMark>? _indexedFindMarks;
   Map<int, List<int>> _findIndices = const {};
 
-  Map<int, List<Rect>>? _selectionBoxesFor(PdfTextSelection? selection) {
-    if (selection == null || selection.isCollapsed) return null;
-    if (!identical(selection, _cachedSelection) || _selectionBoxes == null) {
+  List<Rect> _selectionBoxesFor(PdfTextSelection? selection, int page) {
+    if (!identical(selection, _cachedSelection)) {
       _cachedSelection = selection;
-      final boxes = <int, List<Rect>>{};
-      for (final box in selection.boxes(_lists)) {
-        (boxes[box.page] ??= []).add(box.rect);
-      }
-      _selectionBoxes = boxes;
+      _selectionBoxes.clear();
     }
-    return _selectionBoxes;
+    if (selection == null || selection.isCollapsed) return const [];
+    final cached = _selectionBoxes.remove(page);
+    if (cached != null) {
+      _selectionBoxes[page] = cached;
+      return cached;
+    }
+    final boxes = [
+      for (final box in selection.boxes(_lists, page: page)) box.rect,
+    ];
+    if (_selectionBoxes.length >= _maxRetainedPages) {
+      _selectionBoxes.remove(_selectionBoxes.keys.first);
+    }
+    return _selectionBoxes[page] = boxes;
   }
 
   List<int> _findMarksFor(int page) {
@@ -483,7 +490,7 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
     _stopFling();
     _scrollMotion.stop();
     _lists = value;
-    _selectionBoxes = null;
+    _selectionBoxes.clear();
     _clearImages();
     _clearTiles();
     _live = null;
@@ -1270,7 +1277,6 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
         ? const <int>{}
         : _rasterCandidates(first, _pageAtOffset(limit), focus, scale);
     final sel = _selecting ? _live : selection;
-    final selectionBoxes = _selectionBoxesFor(sel);
     final rasterRequests = <int, List<PdfDrawImage>>{};
     for (int i = first; i < _lists.length; i++) {
       final start = _pageStart(i);
@@ -1332,8 +1338,8 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
       }
       canvas.save();
       applyPdfPageRotation(canvas, list.page);
-      final boxes = selectionBoxes?[i];
-      if (boxes != null) {
+      final boxes = _selectionBoxesFor(sel, i);
+      if (boxes.isNotEmpty) {
         final fill = Paint()..color = _config.theme.selectionFill;
         for (final box in boxes) {
           canvas.drawRect(box, fill);
