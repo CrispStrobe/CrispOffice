@@ -3601,7 +3601,7 @@ abstract final class OfficePdfExport {
       );
     }
 
-    final portraitArialColumnRows =
+    final compactPortraitColumnRows =
         useGridOrigin &&
         calibri11Grid &&
         gridDefault == 12.75 &&
@@ -3614,7 +3614,7 @@ abstract final class OfficePdfExport {
         options.scalePercentOverride == null;
 
     final compactInheritedArialRows =
-        (portraitArialColumnRows && fixedPrintPercent == 100) ||
+        (compactPortraitColumnRows && fixedPrintPercent == 100) ||
         scaledCompactCalibriRows;
 
     final compactSourceSansGrid =
@@ -3633,7 +3633,7 @@ abstract final class OfficePdfExport {
           styles?.italicAt(style) != true;
     }
 
-    ({double height, bool nativeArial})? columnDefaultRowMetrics() {
+    ({double height, _ColumnPrintRowPitch pitch})? columnDefaultRowMetrics() {
       final styles = book.styles;
       final columns = sheet.columnProperties;
       if (styles == null || columns.length != SmlWorksheet.excelColumnCount) {
@@ -3675,17 +3675,17 @@ abstract final class OfficePdfExport {
                   normalFont?.sizePoints == 10 &&
                   fixedPrintPercent == 100) ||
               compactInheritedArialRows)) {
-        return (height: 12, nativeArial: true);
+        return (height: 12, pitch: _ColumnPrintRowPitch.arial);
       }
       if (refitLegacyArialRows &&
           family == 'arial' &&
           size == 10 &&
           !bold &&
           !italic) {
-        return (height: 13, nativeArial: false);
+        return (height: 13, pitch: _ColumnPrintRowPitch.standard);
       }
       if (compactSourceSansGrid && usesCompactSourceSans(style)) {
-        return (height: 10, nativeArial: false);
+        return (height: 10, pitch: _ColumnPrintRowPitch.standard);
       }
       final stored = _sheetPxToPt(sheet.effectiveDefaultRowHeightPx);
       if (family == 'arial narrow') {
@@ -3704,7 +3704,7 @@ abstract final class OfficePdfExport {
         };
         return (
           height: heights[size] ?? stored.roundToDouble(),
-          nativeArial: false,
+          pitch: _ColumnPrintRowPitch.standard,
         );
       }
       final face = pack.set.resolve(
@@ -3714,19 +3714,33 @@ abstract final class OfficePdfExport {
         italic: italic,
       );
       if (face?.family.trim().toLowerCase() != family) {
-        return (height: stored.roundToDouble(), nativeArial: false);
+        if (compactPortraitColumnRows &&
+            !fit &&
+            fixedPrintPercent == 100 &&
+            size == 10 &&
+            !bold &&
+            !italic) {
+          // A substituted regular 10-point column font still uses the
+          // compact print grid. Manual heights use its printer pitch too.
+          return (height: 12, pitch: _ColumnPrintRowPitch.fallback);
+        }
+        return (
+          height: stored.roundToDouble(),
+          pitch: _ColumnPrintRowPitch.standard,
+        );
       }
       final height = rowMeasure
           .lineHeight(size, family: family, bold: bold, italic: italic)
           .roundToDouble();
-      return (height: height, nativeArial: false);
+      return (height: height, pitch: _ColumnPrintRowPitch.standard);
     }
 
     final styledRows = authoredRows && !legacyPictureGrid
         ? columnDefaultRowMetrics()
         : null;
     final styledDefaultRowHeight = styledRows?.height;
-    final nativeArialColumnGrid = styledRows?.nativeArial == true;
+    final nativeArialColumnGrid =
+        styledRows?.pitch == _ColumnPrintRowPitch.arial;
     final firstStyle = int.tryParse(sheet.columnProperties[0]?['style'] ?? '');
     final compactSourceSansColumns =
         compactSourceSansGrid &&
@@ -5411,6 +5425,10 @@ abstract final class OfficePdfExport {
       }
       if (nativeStyledArialRows && usesSheetDefault && !explicitHeight) {
         return points.floorToDouble();
+      }
+      if (styledRows?.pitch == _ColumnPrintRowPitch.fallback &&
+          explicitHeight) {
+        return projectScreenRowHeight(points);
       }
       if (nativeArialColumnGrid) {
         if (explicitHeight) {
@@ -12629,6 +12647,8 @@ typedef _WorksheetPrintPlan = ({
   int? startPage,
   void Function(int startPage, int totalPages) draw,
 });
+
+enum _ColumnPrintRowPitch { standard, arial, fallback }
 
 enum _ArrowDirection { down, up, left, right }
 

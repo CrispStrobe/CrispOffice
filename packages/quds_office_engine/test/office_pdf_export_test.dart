@@ -10393,6 +10393,65 @@ void main() {
       expect(sheet.rowHeightAt(1), SmlWorksheet.rowHeightFromExcel(22.5));
     });
 
+    test(
+      'compact portrait rows retain their pitch with a missing column font',
+      () {
+        final styles = SmlStyleSheet.parse("""
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="11"/><name val="Calibri"/></font>
+    <font><sz val="10"/><name val="Unavailable Workbook Font"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf xfId="0" fontId="0" applyAlignment="1">
+      <alignment vertical="top" horizontal="left"/>
+    </xf>
+    <xf xfId="0" fontId="1" applyFont="1"/>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>""");
+        final sheet =
+            SmlWorksheet(
+                name: 'Rows',
+                sheetId: 1,
+                pageSetup: SmlPageSetup(
+                  paperSize: 9,
+                  orientation: SmlPageOrientation.portrait,
+                ),
+                columnProperties: {
+                  for (var col = 0; col < SmlWorksheet.excelColumnCount; col++)
+                    col: {'style': '1'},
+                },
+              )
+              ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(
+                12.75,
+              )
+              ..printArea = SmlRange.parse('A1:A6')
+              ..setColumnWidth(0, 130);
+        const screenHeights = <double?>[24.95, 24.95, 12.75, 38.25, null, null];
+        for (final (row, height) in screenHeights.indexed) {
+          if (height != null) {
+            sheet.setRowHeight(row, SmlWorksheet.rowHeightFromExcel(height));
+          }
+          sheet.cell(SmlCellRef(0, row))
+            ..value = 'X'
+            ..styleIndex = 0
+            ..fontSize = 11;
+        }
+        final book = SmlWorkbook(sheets: [sheet], styles: styles);
+        final rows = PdfFile.open(
+          OfficePrint.workbook(book, font: printFont),
+        ).displayList(0).runs.where((run) => run.text == 'X').toList();
+        expect(rows, hasLength(6));
+        expect([
+          for (var row = 1; row < rows.length; row++)
+            rows[row].y - rows[row - 1].y,
+        ], [23, 23, 12, 35, 12].map((height) => closeTo(height, .01)));
+        expect(sheet.rowHeightAt(0), SmlWorksheet.rowHeightFromExcel(24.95));
+      },
+    );
+
     test('inherited Arial rows paginate without a blank final band', () {
       final styles = SmlStyleSheet.parse("""
 <styleSheet xmlns="${OfficeNamespaces.x}">
