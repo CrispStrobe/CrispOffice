@@ -115,6 +115,7 @@ class _PdfPropertiesDialogState extends State<_PdfPropertiesDialog>
       entry.key: TextEditingController(text: entry.value),
   };
 
+  final _metadataFormKey = GlobalKey<FormState>();
   late final _focus = {
     for (final field in _PdfMetadataField.values) field: FocusNode(),
   };
@@ -247,6 +248,7 @@ class _PdfPropertiesDialogState extends State<_PdfPropertiesDialog>
         final field = _fields[entry.key]!;
         if (field.text != entry.value) field.text = entry.value;
       }
+      if (_showValidation) _metadataFormKey.currentState?.validate();
       _showValidation = false;
       _error = null;
     });
@@ -512,6 +514,7 @@ class _PdfPropertiesDialogState extends State<_PdfPropertiesDialog>
     key: const PageStorageKey('pdf-properties-scroll-metadata'),
     padding: const EdgeInsets.all(20),
     child: Form(
+      key: _metadataFormKey,
       autovalidateMode: _showValidation
           ? AutovalidateMode.always
           : AutovalidateMode.disabled,
