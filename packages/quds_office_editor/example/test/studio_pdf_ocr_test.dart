@@ -6,7 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds_office_engine/quds_office_engine.dart'
-    show SheetDeserializer;
+    show PdfCanvas, PdfDocument, PdfPage, SheetDeserializer;
 import 'package:quds_office_studio/studio_ocr_model.dart';
 import 'package:quds_office_studio/studio_pdf_ocr.dart';
 import 'package:quds_office_studio/studio_strings.dart';
@@ -42,6 +42,7 @@ class _PdfModel extends StudioOcrModel {
   bool? raster;
   bool? textTables;
   bool cancelled = false;
+  VoidCallback? lateResult;
 
   @override
   bool get available => true;
@@ -106,6 +107,14 @@ class _PdfModel extends StudioOcrModel {
         ),
       ],
     ));
+    onPage(requested.first, null);
+    onPage(-1, null);
+    lateResult = () => onPage(requested.last, (
+      text: 'Late recognition',
+      tables: [],
+      lines: [],
+      tableLayouts: [],
+    ));
     started.complete();
     await done.future;
   }
@@ -114,8 +123,70 @@ class _PdfModel extends StudioOcrModel {
   void cancelRecognition(Object owner) {
     expect(owner, same(runningOwner));
     cancelled = true;
+    lateResult?.call();
     done.complete();
   }
+}
+
+class _ScriptedPdfModel extends _PdfModel {
+  _ScriptedPdfModel(this.responses);
+
+  final List<(int, StudioPdfOcrPage?)> responses;
+
+  @override
+  Future<void> recognizePdf({
+    required Future<Uint8List> Function() readBytes,
+    required String packageId,
+    required Iterable<int> pages,
+    required Object owner,
+    required void Function(int page, StudioPdfOcrPage? result) onPage,
+    bool forceRaster = false,
+    bool includeTextTables = false,
+  }) async {
+    await readBytes();
+    for (final (page, result) in responses) {
+      onPage(page, result);
+    }
+  }
+}
+
+StudioPdfOcrPage _recognized(String text, {double height = 10}) => (
+  text: text,
+  tables: [],
+  tableLayouts: [],
+  lines: [
+    (text: text, x: 10, y: 80, dx: 50, dy: 0, height: height, words: null),
+  ],
+);
+
+Future<void> _openDialog(
+  WidgetTester tester,
+  StudioOcrModel model, {
+  int pageCount = 1,
+  bool searchableCopyAllowed = true,
+  String? sourcePath,
+}) async {
+  final pdf = PdfDocument();
+  final canvas = PdfCanvas(200, 300);
+  pdf.addPage(PdfPage(width: 200, height: 300, content: canvas.toStream()));
+  final bytes = pdf.save();
+  await tester.pumpWidget(
+    MaterialApp(
+      home: Scaffold(
+        body: StudioPdfOcrDialog(
+          model: model,
+          language: StudioLanguage.en,
+          name: 'sample.pdf',
+          pageCount: pageCount,
+          currentPage: 0,
+          readBytes: () async => bytes,
+          searchableCopyAllowed: searchableCopyAllowed,
+          sourcePath: sourcePath,
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
 }
 
 void main() {
@@ -212,6 +283,7 @@ void main() {
 
     await export('pdf-ocr-save-table', saved);
     expect(picker.name, 'sample-page-2-table-2.tsv');
+    expect(find.text('Saved sample-page-2-table-2.tsv.'), findsOneWidget);
     expect(picker.extensions, ['tsv']);
     expect(saved.readAsStringSync(), 'Item\tCount\tCode\nPaper\t\tA71\n');
 
@@ -226,4 +298,106 @@ void main() {
     expect(sheet.cellA1('A2').value, 'Paper');
     expect(sheet.cellA1('C2').value, 'A71');
   });
+
+  testWidgets(
+    'OCR preserves page order, reports failed pages and allows text-only export',
+    (tester) async {
+      final model = _ScriptedPdfModel([
+        (2, _recognized('Third')),
+        (1, null),
+        (0, _recognized('First')),
+      ]);
+      addTearDown(model.dispose);
+      await _openDialog(
+        tester,
+        model,
+        pageCount: 3,
+        searchableCopyAllowed: false,
+      );
+      await tester.enterText(find.byKey(const ValueKey('pdf-ocr-pages')), '');
+      await tester.tap(find.byKey(const ValueKey('pdf-ocr-run')));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Processed 2 of 3 pages. 1 could not be read.'),
+        findsOneWidget,
+      );
+      final output = tester.widget<TextField>(
+        find.byKey(const ValueKey('pdf-ocr-result')),
+      );
+      expect(output.controller!.text, 'Page 1\nFirst\n\nPage 3\nThird');
+      expect(find.text('Save text…'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('pdf-ocr-save-searchable')),
+        findsNothing,
+      );
+      expect(find.text('This PDF permits text export only.'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'searchable export with unusable positions does not open a file picker',
+    (tester) async {
+      final model = _ScriptedPdfModel([
+        (0, _recognized('Copyable', height: 0)),
+      ]);
+      final picker = _TablePicker('/does-not-write/fixture');
+      FilePicker.platform = picker;
+      addTearDown(() {
+        model.dispose();
+        FilePicker.platform = FilePickerIO();
+      });
+      await _openDialog(tester, model);
+      await tester.tap(find.byKey(const ValueKey('pdf-ocr-run')));
+      await tester.pumpAndSettle();
+      await tester.runAsync(() async {
+        await tester.tap(find.byKey(const ValueKey('pdf-ocr-save-searchable')));
+        final deadline = DateTime.now().add(const Duration(seconds: 10));
+        final notice = find.text(
+          'No usable text positions are available for a searchable copy.',
+        );
+        while (DateTime.now().isBefore(deadline)) {
+          await tester.pump();
+          if (notice.evaluate().isNotEmpty) return;
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        fail('Searchable export did not report unusable positions');
+      });
+      expect(picker.name, isNull);
+    },
+  );
+
+  testWidgets(
+    'searchable export preserves the original when its path is selected',
+    (tester) async {
+      final directory = Directory.systemTemp.createTempSync('pdf-ocr-output-');
+      final source = File('${directory.path}/source.pdf')
+        ..writeAsStringSync('Original');
+      final picker = _TablePicker(source.path);
+      final model = _ScriptedPdfModel([(0, _recognized('Recognized text'))]);
+      FilePicker.platform = picker;
+      addTearDown(() {
+        model.dispose();
+        FilePicker.platform = FilePickerIO();
+        directory.deleteSync(recursive: true);
+      });
+      await _openDialog(tester, model, sourcePath: source.path);
+      await tester.tap(find.byKey(const ValueKey('pdf-ocr-run')));
+      await tester.pumpAndSettle();
+      final warning = find.text(
+        'Choose a different file for the searchable copy.',
+      );
+      await tester.runAsync(() async {
+        await tester.tap(find.byKey(const ValueKey('pdf-ocr-save-searchable')));
+        final deadline = DateTime.now().add(const Duration(seconds: 10));
+        while (DateTime.now().isBefore(deadline)) {
+          await tester.pump();
+          if (warning.evaluate().isNotEmpty) return;
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        fail('Searchable export did not report the source path collision');
+      });
+      expect(picker.name, 'sample-searchable.pdf');
+      expect(source.readAsStringSync(), 'Original');
+    },
+  );
 }

@@ -680,6 +680,12 @@ keywords, creator application, and language into a newly generated PDF/A
 metadata packet. Clear the option to use the source filename stem as its
 title and omit those source fields.
 
+**Recognize text** keeps completed OCR pages in document order and reports
+pages it could not read. A searchable copy adds a new invisible text layer
+using usable line and word positions. Signed and certified PDFs offer text
+and table export. Table exports normalize line endings and preserve recognized
+cell values as text in XLSX.
+
 From the repository root, run the test with two image-only PDFs after resolving
 the workspace's Dart dependencies. Use an archival scan that matches the
 selected profile and a regular PDF as the ordinary input. Use a PDF/A-3 source

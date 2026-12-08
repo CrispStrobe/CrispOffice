@@ -4115,6 +4115,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
 
   Future<void> _openPdfOcr() {
     final controller = _pdf;
+    final file = controller.file;
     return showDialog<void>(
       context: _themedContext,
       barrierDismissible: false,
@@ -4126,7 +4127,8 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         currentPage: controller.pageIndex,
         readBytes: controller.saveBytesAsync,
         sourcePath: _pdfPath,
-        archivalProfile: controller.file?.pdfAProfile,
+        archivalProfile: file?.pdfAProfile,
+        searchableCopyAllowed: file != null && PdfOcrTextLayer.canWrite(file),
       ),
     );
   }

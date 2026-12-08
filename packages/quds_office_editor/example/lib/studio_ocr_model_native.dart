@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
@@ -8,10 +7,9 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
-import 'package:quds_office_editor/quds_office_editor.dart'
-    show PdfOcrLine, PdfOcrWordRange;
 
 import 'studio_ocr_model.dart';
+import 'studio_pdf_ocr_response.dart';
 
 StudioOcrModel createStudioOcrModel() => NativeStudioOcrModel();
 
@@ -371,6 +369,10 @@ class NativeStudioOcrModel extends StudioOcrModel {
     bool forceRaster = false,
     bool includeTextTables = false,
   }) async {
+    final requested = pages.toSet().toList(growable: false);
+    if (requested.isEmpty || requested.any((page) => page < 0)) {
+      throw ArgumentError('Expected nonnegative PDF page indices');
+    }
     if (!available ||
         busy ||
         !packageInstalled(packageId) ||
@@ -389,26 +391,36 @@ class NativeStudioOcrModel extends StudioOcrModel {
       if (stop.isCompleted) return;
       if (bytes.isEmpty) throw StateError('PDF is empty');
       final temporary = await _temporaryDirectory();
+      if (stop.isCompleted) return;
       stage = await temporary.createTemp('crispoffice-ocr-');
+      if (stop.isCompleted) return;
       final source = await File(
         p.join(stage.path, 'source.pdf'),
       ).writeAsBytes(bytes);
       final empty = Uint8List(0);
-      for (final page in pages) {
+      for (final page in requested) {
         if (stop.isCompleted) break;
-        final text = await _recognize(
-          packageId,
-          empty,
-          pdf: true,
-          owner: owner,
-          pdfPath: source.path,
-          pdfPage: page,
-          forceRaster: forceRaster,
-          includeTextTables: includeTextTables,
-        );
-        if (!stop.isCompleted) {
-          onPage(page, text == null ? null : _decodePdfPage(text));
+        StudioPdfOcrPage? result;
+        try {
+          final text = await _recognize(
+            packageId,
+            empty,
+            pdf: true,
+            owner: owner,
+            pdfPath: source.path,
+            pdfPage: page,
+            forceRaster: forceRaster,
+            includeTextTables: includeTextTables,
+          );
+          if (text != null && !stop.isCompleted) {
+            result = decodeStudioPdfOcrPage(text);
+          }
+        } on PlatformException {
+          // A native page failure leaves the remaining pages available.
+        } on FormatException {
+          // An unreadable page response must not retire earlier results.
         }
+        if (!stop.isCompleted) onPage(page, result);
       }
     } finally {
       try {
@@ -419,64 +431,6 @@ class NativeStudioOcrModel extends StudioOcrModel {
         releaseScan(owner);
       }
     }
-  }
-
-  StudioPdfOcrPage _decodePdfPage(String response) {
-    final page = jsonDecode(response) as Map<String, dynamic>;
-    final lines = <PdfOcrLine>[];
-    for (final line in page['lines'] as List<dynamic>) {
-      lines.add((
-        text: line['text'] as String,
-        x: (line['x'] as num).toDouble(),
-        y: (line['y'] as num).toDouble(),
-        dx: (line['dx'] as num).toDouble(),
-        dy: (line['dy'] as num).toDouble(),
-        height: (line['height'] as num).toDouble(),
-        words: switch (line['words']) {
-          final List<dynamic> words => <PdfOcrWordRange>[
-            for (final word in words)
-              (
-                start: (word['start'] as num).toDouble(),
-                end: (word['end'] as num).toDouble(),
-              ),
-          ],
-          _ => null,
-        },
-      ));
-    }
-    final tables =
-        (page['tables'] as List<dynamic>?)?.cast<String>() ?? const [];
-    final layouts = page['tableLayouts'];
-    return (
-      text: page['text'] as String,
-      lines: lines,
-      tables: tables,
-      tableLayouts: layouts is List && layouts.length == tables.length
-          ? layouts.map(_decodeTableLayout).toList()
-          : const [],
-    );
-  }
-
-  StudioPdfOcrTableLayout? _decodeTableLayout(Object? json) {
-    if (json case {
-      'merges': final List<dynamic> merges,
-      'rightToLeft': final bool rightToLeft,
-    }) {
-      return (
-        rightToLeft: rightToLeft,
-        merges: [
-          for (final merge in merges)
-            if (merge case {
-              'r1': final int r1,
-              'c1': final int c1,
-              'r2': final int r2,
-              'c2': final int c2,
-            })
-              (r1: r1, c1: c1, r2: r2, c2: c2),
-        ],
-      );
-    }
-    return null;
   }
 
   Future<String?> _recognize(
