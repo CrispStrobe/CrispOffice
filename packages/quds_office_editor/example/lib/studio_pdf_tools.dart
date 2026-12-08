@@ -569,9 +569,9 @@ class _PdfToolsLabDialogState extends State<PdfToolsLabDialog> {
     return _pad(<Widget>[
       _note(
         _t(
-          'Order is 1-based. Repeating a number repeats the page. Remove uses the range field of the selected file.',
-          'الترتيب يبدأ من 1. تكرار الرقم يكرر الصفحة. الحذف يستخدم مدى الملف المحدد.',
-          'Die Reihenfolge beginnt bei 1. Wiederholte Zahlen vervielfältigen die Seite. Entfernen verwendet die Bereiche der ausgewählten Datei.',
+          'Use page numbers or ranges. Repeating a number repeats the page.',
+          'أدخل أرقام الصفحات أو نطاقاتها. تكرار الرقم يكرّر الصفحة.',
+          'Seitenzahlen oder Bereiche eingeben. Wiederholte Zahlen vervielfältigen die Seite.',
         ),
       ),
       const SizedBox(height: 8),
@@ -581,7 +581,7 @@ class _PdfToolsLabDialogState extends State<PdfToolsLabDialog> {
         onChanged: _settingsChanged,
         decoration: InputDecoration(
           labelText: _t('Page order', 'ترتيب الصفحات', 'Seitenreihenfolge'),
-          hintText: '3, 1, 2, 2',
+          hintText: '3, 1–2, 2',
         ),
       ),
       const SizedBox(height: 8),
@@ -673,9 +673,9 @@ class _PdfToolsLabDialogState extends State<PdfToolsLabDialog> {
     return _pad(<Widget>[
       _note(
         _t(
-          'Overlay uses Helvetica and an opacity flag. It does not reshape Arabic, embed a font, or rewrite the page content. Crop only shrinks CropBox.',
-          'الطبقة العلوية بخط Helvetica وعلامة شفافية. لا تشكّل العربية ولا تُضمّن خطاً ولا تعيد كتابة محتوى الصفحة. القصّ يصغّر CropBox فقط.',
-          'Die Überlagerung verwendet Helvetica und Transparenz. Beim Zuschneiden wird der sichtbare Seitenbereich angepasst.',
+          'Stamps use Latin text. Crop follows the visible page edges.',
+          'تستخدم الأختام نصاً لاتينياً. يتبع القص حواف الصفحة الظاهرة.',
+          'Stempel verwenden lateinischen Text. Der Beschnitt folgt den sichtbaren Seitenkanten.',
         ),
       ),
       const SizedBox(height: 8),
@@ -990,9 +990,9 @@ class _PdfToolsLabDialogState extends State<PdfToolsLabDialog> {
       'Eine positive Seitenzahl pro Datei eingeben.',
     ),
     _ToolInputError.order => _t(
-      'Enter valid page numbers separated by commas.',
-      'أدخل أرقام صفحات صحيحة تفصل بينها فواصل.',
-      'Gültige, durch Kommas getrennte Seitenzahlen eingeben.',
+      'Enter page numbers or ranges separated by commas.',
+      'أدخل أرقام صفحات أو نطاقات تفصل بينها فواصل.',
+      'Seitenzahlen oder Bereiche durch Kommas trennen.',
     ),
     _ToolInputError.insert => _t(
       'Enter an insertion position from 1 through the page count plus one.',
@@ -1205,11 +1205,11 @@ List<PdfToolOutput> _runTool(_ToolRequest request) {
           ? _single('extract', files.single)
           : _multiple('extract', files);
     case _Tool.reorder:
-      final order = [
-        for (final part in request.order.split(','))
-          _positive(part, _ToolInputError.order) - 1,
-      ];
-      if (order.any((page) => page >= request.pages)) {
+      if (request.order.trim().isEmpty) throw _ToolInputError.order;
+      final List<int> order;
+      try {
+        order = PdfToolbox.resolveRange(request.order, request.pages);
+      } on ArgumentError {
         throw _ToolInputError.order;
       }
       return _single('reordered', PdfToolbox.reorder(bytes, order));

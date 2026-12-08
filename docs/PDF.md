@@ -846,6 +846,13 @@ crop, numbering, and watermarking. Desktop input parsing and assembly run in
 worker isolates. Multi-file results can be saved together in a fresh folder,
 and opening a result asks before replacing an active document with unsaved edits.
 
+Page ranges and reorder accept Arabic-Indic digits and pasted en dashes.
+Crop measurements follow the visible edges after rotation. Watermarks,
+headers, footers, and Bates labels follow that same orientation and use
+isolated resources so the original page keeps its fonts, clipping, and paint.
+The default font accepts WinAnsi text. Embedded stamps retain authored text
+for extraction.
+
 **Exit:** merge two files; toggle a layer; export XFDF.
 
 ### P6.6 — Conformance, redact, signatures

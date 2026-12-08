@@ -199,15 +199,38 @@ void main() {
     await _worker(
       tester,
       _action('Apply order'),
-      find.text('Enter valid page numbers separated by commas.'),
+      find.text('Enter page numbers or ranges separated by commas.'),
     );
     expect(find.text('reordered.pdf'), findsNothing);
 
-    await tester.enterText(order, '3,1,1');
+    await tester.enterText(order, '٣، ١–٢، ١');
     await _worker(tester, _action('Apply order'), find.text('reordered.pdf'));
     await tester.tap(find.text('reordered.pdf'));
     await tester.pumpAndSettle();
-    expect(_widths(result!.bytes), [220, 200, 200]);
+    expect(_widths(result!.bytes), [220, 200, 210, 200]);
+  });
+
+  testWidgets('stamping a rotated PDF keeps accented text and page rotation', (
+    tester,
+  ) async {
+    final bytes = PdfToolbox.rotate(_pdf([200]), degrees: 90);
+    PdfToolOutput? result;
+    await _show(tester, bytes: bytes, onResult: (value) => result = value);
+    await _worker(tester, find.text('Use open PDF'), find.text('Input.pdf'));
+    await tester.tap(find.text('Appearance'));
+    await tester.pumpAndSettle();
+    const label = 'Révisé (Étage)';
+    final stamp = find.widgetWithText(TextField, 'Stamp (Latin)');
+    await tester.ensureVisible(stamp);
+    await tester.enterText(stamp, label);
+    await _worker(tester, _action('Stamp'), find.text('stamped.pdf'));
+    await tester.tap(find.text('stamped.pdf'));
+    await tester.pumpAndSettle();
+    final file = PdfFile.open(result!.bytes);
+    expect(file.pageAt(0).rotate, 90);
+    final list = file.displayList(0);
+    expect(list.plainText, contains(label));
+    expect(list.ops.whereType<PdfDrawImage>(), hasLength(1));
   });
 
   testWidgets(
