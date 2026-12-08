@@ -6085,11 +6085,23 @@ abstract final class OfficePdfExport {
       colBands.removeRange(fitWidth, colBands.length);
     }
     final centeredContinuations = <int, Map<int, ({int first, int last})>>{};
+    // A centered label on this unscaled grid can create the next print
+    // band even when all stored cells fit on the first page.
+    final aptosNarrowPortraitContinuation =
+        aptosNarrow12Grid &&
+        scale == 1 &&
+        setup?.paperSize == 9 &&
+        setup?.orientation == SmlPageOrientation.portrait &&
+        options.paperOverride == null &&
+        options.landscapeOverride == null &&
+        options.marginOverride == null;
     if (useGridOrigin &&
         area == null &&
         !rtl &&
         !fit &&
-        (colBands.length > 1 || colPts.first > nativeColumnBudget)) {
+        (colBands.length > 1 ||
+            colPts.first > nativeColumnBudget ||
+            aptosNarrowPortraitContinuation)) {
       final originalMaxCol = maxCol;
       for (final cell in sheet.allCells) {
         final SmlCellRef ref = cell.ref;

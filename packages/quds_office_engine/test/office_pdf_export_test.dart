@@ -3594,6 +3594,63 @@ void main() {
     },
   );
 
+  test('centered Aptos text can create an inferred print continuation', () {
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final styles = SmlStyleSheet.parse("""
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="12"/><name val="Aptos Narrow"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf fontId="0"/>
+    <xf fontId="0" applyAlignment="1"><alignment horizontal="center"/></xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>""");
+    final sheet = SmlWorksheet(name: 'Spill', sheetId: 1)
+      ..pageSetup = SmlPageSetup(
+        paperSize: 9,
+        orientation: SmlPageOrientation.portrait,
+        marginLeftIn: .7,
+        marginRightIn: .7,
+      )
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(16);
+    for (var col = 0; col <= 6; col++) {
+      sheet.setColumnWidth(col, (col == 5 ? 105 : 65) * 4 / 3);
+    }
+    sheet.cellA1('A2').value = 'First';
+    sheet.cellA1('F2').value = 'Last';
+    final label = sheet.cellA1('D1')
+      ..styleIndex = 1
+      ..horizontalAlign = SmlHAlign.center
+      ..fontSize = 12;
+    final fonts = OfficeFontSet(
+      primary: face,
+      faces: [OfficeFontFace(font: face, family: 'Aptos Narrow')],
+    );
+    PdfFile render() => PdfFile.open(
+      OfficePrint.workbook(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+        fonts: fonts,
+      ),
+    );
+
+    label.value = 'Short title';
+    expect(render().pageCount, 1);
+
+    // All stored cells fit on the first A4 band. The last glyph extends
+    // beyond it into an otherwise empty column.
+    label.value = List.filled(37, 'W').join();
+    final continued = render();
+    expect(continued.pageCount, 2);
+
+    sheet.printArea = SmlRange.parse('A1:F2');
+    expect(render().pageCount, 1);
+  });
+
   test('native centered labels keep their center across print bands', () {
     final face = SfntFont.parse(
       File(
