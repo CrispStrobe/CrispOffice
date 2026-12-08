@@ -20,6 +20,9 @@ class PdfAnnot {
     this.ink = const <List<PdfPoint>>[],
     this.fieldName = '',
     this.objectId,
+    this.flags = 4,
+    this.hasAppearance = false,
+    this.directSource,
   });
 
   /// Stable editor id (not the COS object number).
@@ -79,6 +82,15 @@ class PdfAnnot {
 
   /// fieldName API.
   String fieldName;
+
+  /// Annotation flags from the PDF dictionary. Authored markup is printable.
+  final int flags;
+
+  /// Whether the source supplies a normal appearance.
+  final bool hasAppearance;
+
+  /// Original dictionary for a direct annotation in the page array.
+  final PdfCosDict? directSource;
 
   /// COS object number when loaded from the file.
   int? objectId;

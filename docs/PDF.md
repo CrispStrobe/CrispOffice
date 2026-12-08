@@ -206,6 +206,14 @@ Every created annotation **must** have an appearance stream (`/AP /N`) we
 generate, so Adobe/LibreOffice show the same ink. Incremental save must
 preserve unknown annotation keys.
 
+The Annotate ribbon offers highlight, underline, strikeout, and squiggly
+markup for the current text selection. CrispOffice shares vector appearances
+between editing, saving, and printing for these marks, ink, notes, squares,
+and circles. Existing appearances are reused. Standalone markup is painted
+in page coordinates even when the page content leaves a transform or clip
+active. New annotations print by default. Existing Hidden and NoView flags
+are respected.
+
 ### 3.8 Interactive forms (ISO 32000-1 §12.7)
 
 | Item | Wave | Notes |
