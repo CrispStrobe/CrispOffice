@@ -3,6 +3,58 @@ import 'package:quds_office_editor/quds_office_editor.dart';
 import 'package:quds_office_studio/studio_pdf_outline_presentation.dart';
 
 void main() {
+  test('authored branch expansion survives renaming', () {
+    final child = PdfOutlineNode(title: 'Child');
+    final group = PdfOutlineNode(
+      title: 'Closed',
+      isOpen: false,
+      sourceDictionary: PdfCosDict({}),
+      children: [child],
+    );
+    final doc = Object();
+    final view = StudioPdfOutlinePresentation()
+      ..attach(doc, PdfOutlineNode(title: '', children: [group]))
+      ..toggle(group);
+    final renamed = group.copyWith(title: 'Renamed');
+    view.attach(doc, PdfOutlineNode(title: '', children: [renamed]));
+    expect(view.isOpen(renamed), isTrue);
+    expect(view.rows.map((row) => row.node), [renamed, child]);
+  });
+
+  test('search indexes page labels and exposes one actionable match', () {
+    final document = PdfDocument();
+    for (final label in ['Overview', 'Résumé']) {
+      document.addPage(
+        PdfPage(
+          width: 200,
+          height: 300,
+          label: label,
+          content: PdfCanvas(200, 300).toStream(),
+        ),
+      );
+    }
+    final file = PdfFile.open(document.save());
+    final child = PdfOutlineNode(title: 'Related document', pageIndex: 1);
+    final group = PdfOutlineNode(title: 'Group', children: [child]);
+    final root = PdfOutlineNode(title: '', children: [group]);
+    final view = StudioPdfOutlinePresentation()
+      ..attach(file, root)
+      ..setQuery('résumé');
+    expect(view.rows.map((row) => row.node), [group, child]);
+    expect(view.singleMatchingTarget, same(child));
+    file.replacePageLabelRanges([
+      const PdfPageLabelRange(
+        pageIndex: 1,
+        prefix: 'Annex',
+        style: PdfPageLabelStyle.prefixOnly,
+      ),
+    ]);
+    view.attach(file, root);
+    expect(view.rows, isEmpty);
+    view.setQuery('٢');
+    expect(view.singleMatchingTarget, same(child));
+  });
+
   test(
     'search finds a descendant of a closed branch and retains its ancestry',
     () {

@@ -325,21 +325,89 @@ class PdfFile {
   /// pageCount API.
   int get pageCount => _pages.length;
 
-  /// Resolves an exact displayed label or a one-based physical page number.
-  /// Duplicate labels resolve to their first page. Set [physical] to accept
-  /// page numbers without looking up labels.
-  int? resolvePageLabel(String input, {bool physical = false}) {
+  /// Physical indices whose printed page label matches the supplied text.
+  /// An exact label takes priority over a match after trimming pasted spaces.
+  Iterable<int> matchingPageLabels(String input) sync* {
     final trimmed = input.trim();
-    if (trimmed.isEmpty) return null;
-    if (!physical) {
-      final index = _pages.indexWhere((page) => page.info.label == input);
-      if (index >= 0) return index;
+    if (trimmed.isEmpty) return;
+    var found = false;
+    for (final (index, page) in _pages.indexed) {
+      if (page.info.label == input) {
+        found = true;
+        yield index;
+      }
     }
-    if (!RegExp(r'^[0-9]+$').hasMatch(trimmed)) return null;
-    final number = int.tryParse(trimmed);
+    if (!found && input != trimmed) {
+      for (final (index, page) in _pages.indexed) {
+        if (page.info.label == trimmed) yield index;
+      }
+    }
+  }
+
+  /// Resolves a displayed label or a one-based physical page number.
+  /// Duplicate labels resolve to their first page for callers needing a
+  /// single result. Use [matchingPageLabels] to present all candidates.
+  int? resolvePageLabel(String input, {bool physical = false}) {
+    if (!physical) {
+      final match = matchingPageLabels(input).firstOrNull;
+      if (match != null) return match;
+    }
+    final number = _parsePageNumber(input);
     return number != null && number >= 1 && number <= pageCount
         ? number - 1
         : null;
+  }
+
+  /// Resolves an explicit signed offset from a zero-based physical page.
+  int? resolveRelativePage(String input, {required int from}) {
+    if (from < 0 || from >= pageCount) return null;
+    final step = _parsePageNumber(input, relative: true);
+    return step != null && step >= -from && step < pageCount - from
+        ? from + step
+        : null;
+  }
+
+  static int? _parsePageNumber(String input, {bool relative = false}) {
+    final normalized = String.fromCharCodes(
+      input.trim().runes.map(
+        (rune) => switch (rune) {
+          >= 0x0660 && <= 0x0669 => rune - 0x0660 + 0x30,
+          >= 0x06f0 && <= 0x06f9 => rune - 0x06f0 + 0x30,
+          0x2212 => 0x2d,
+          _ => rune,
+        },
+      ),
+    );
+    final pattern = relative ? _relativePageNumber : _absolutePageNumber;
+    return pattern.hasMatch(normalized) ? int.tryParse(normalized) : null;
+  }
+
+  static final _absolutePageNumber = RegExp(r'^[0-9]+$');
+  static final _relativePageNumber = RegExp(r'^[+-][0-9]+$');
+
+  /// Finds named local destinations from the name tree and legacy dictionary.
+  /// Prefix matches precede substring matches. Checks up to 256 matching
+  /// entries so malformed destinations cannot overwhelm the search.
+  Iterable<({String name, PdfDestination destination})> findNamedDestinations(
+    String input,
+  ) sync* {
+    final query = input.trim().toLowerCase();
+    var remaining = 256;
+    for (final prefix in [true, false]) {
+      for (final name in _namedDestinations.names) {
+        final folded = name.toLowerCase();
+        if (prefix
+            ? !folded.startsWith(query)
+            : folded.startsWith(query) || !folded.contains(query)) {
+          continue;
+        }
+        if (remaining-- == 0) return;
+        if (resolveNamedDestination(name) case final destination?) {
+          yield (name: name, destination: destination);
+        }
+      }
+      if (query.isEmpty) return;
+    }
   }
 
   /// Resolves a named destination to a page and view in this document.
@@ -2575,6 +2643,10 @@ class _NamedPdfDestinations {
   final PdfCosDict catalog;
   late final PdfCosDict? _legacy = store.asDict(catalog['Dests']);
   late final Map<String, PdfCos> _entries = _readNameTree();
+  late final List<String> names = {
+    ..._entries.keys,
+    ...?_legacy?.values.keys.take(32768),
+  }.where((name) => name.isNotEmpty).toList()..sort();
 
   PdfCos? lookup(String name, {required bool preferTree}) {
     if (name.isEmpty) return null;

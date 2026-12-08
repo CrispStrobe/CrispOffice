@@ -419,11 +419,19 @@ history alone. On macOS use Command+[ and Command+]. On Windows and Linux use
 Alt+Left and Alt+Right.
 
 Use **Go To…** or F5 to enter a page label, physical page number or named
-destination. Label mode checks for an exact label first and uses the first
-occurrence of duplicate labels. Use **Physical page number** or a `#page=N`
-fragment to disambiguate a numeric label. A `#nameddest=…` fragment also works.
-Right-click a thumbnail or bookmark to copy the page number, custom label or
-path-free page fragment, or to expand or collapse a bookmark branch.
+destination. Label mode checks printed labels first and lists the matching
+physical pages when a label occurs more than once. Physical numbers accept
+Arabic-Indic and Eastern Arabic-Indic digits. In label mode, a signed offset
+such as `+3` or `−2` moves from the current page. The dialog also offers
+first-page and last-page buttons. Named destination mode lists searchable
+targets from both the name tree and the legacy destination table.
+
+Local fragments such as `#page=3&zoom=125,40,70`, `#page=3&view=FitH,20`,
+`#page=3&viewrect=40,70,100,150`, and `#nameddest=…` work in Go To. Offsets
+follow the displayed page after cropping and rotation. Right-click a
+thumbnail or bookmark to copy a page number, label, or page fragment.
+Bookmark actions also copy the title and, when representable, a fragment
+that includes its view. [PDF fragment parameters](https://www.rfc-editor.org/rfc/rfc3778.html#section-3)
 
 The outline honors the source's initial expansion state and builds visible
 rows on demand. Page previews retain their aspect ratios in uniformly sized
@@ -444,7 +452,9 @@ the bookmark editor. A bookmark can capture the current view, jump to a
 physical page, or serve as a heading. Existing bookmarks keep their target
 when you rename them. From a bookmark's menu you can edit its target, add a
 child, change its order or nesting, or delete its branch. **Find bookmarks**
-shows matching titles and their ancestors without changing expansion settings.
+matches titles and target page labels or physical page numbers. Enter
+opens a single matching destination. Ancestors stay visible, and renaming an
+authored branch preserves its expansion.
 
 **Page numbering** changes the displayed labels for an inclusive page range.
 Choose decimal, Roman, alphabetic, or fixed labels, with an optional prefix and
