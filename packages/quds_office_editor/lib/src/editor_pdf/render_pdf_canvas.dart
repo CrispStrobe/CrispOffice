@@ -385,11 +385,11 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
   /// Fired after pan/fling settles (for page snap).
   VoidCallback? onGestureSettled;
 
-  final _images = Map<Uint8List, ui.Image>.identity();
-  final _decoding = Set<Uint8List>.identity();
-  final _failedImages = Set<Uint8List>.identity();
-  final _visibleImages = Set<Uint8List>.identity();
-  final _pageImages = <int, List<PdfDrawImage>>{};
+  final _images = <PdfRasterKey, ui.Image>{};
+  final _decoding = <PdfRasterKey>{};
+  final _failedImages = <PdfRasterKey>{};
+  final _visibleImages = <PdfRasterKey>{};
+  final _pageAssets = <int, ({List<PdfDrawImage> images, Set<Uint8List> fonts})>{};
   int _decodedPixels = 0;
   var _imageEpoch = 0;
   final _pageBackdrops = <(Size, Color, Color), ui.Picture>{};
@@ -876,8 +876,8 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
         _failedRasters[pageIndex] == targetScale ||
         images.any(
           (op) =>
-              !_images.containsKey(op.bytes) &&
-              !_failedImages.contains(op.bytes),
+              !_images.containsKey(PdfRaster.keyFor(op)) &&
+              !_failedImages.contains(PdfRaster.keyFor(op)),
         )) {
       return;
     }
@@ -1015,7 +1015,7 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
         !PdfRaster.isOpaqueScan(image)) {
       return null;
     }
-    final decoded = _images[image.bytes];
+    final decoded = _decodedImage(image);
     if (decoded == null ||
         decoded.width * decoded.height > _maxRasterPixels ||
         !_scanFitsViewport(decoded, list, scale)) {
@@ -1048,7 +1048,7 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
     PaintPdfDisplayList.paint(
       canvas,
       list,
-      decodeImage: (Uint8List bytes, bool _) => _images[bytes],
+      resolveImage: _decodedImage,
     );
     canvas.restore();
     final ui.Picture picture = recorder.endRecording();
@@ -1301,7 +1301,7 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
       List<PdfDrawImage>? images;
       if (tile == null || rasterCandidate) {
         images = _warmImages(i, list);
-        _warmFonts(list);
+        _warmFonts(i, list);
       }
       canvas.save();
       canvas.translate(left, top);
@@ -1332,7 +1332,7 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
         PaintPdfDisplayList.paint(
           canvas,
           list,
-          decodeImage: (Uint8List bytes, bool _) => _images[bytes],
+          resolveImage: _decodedImage,
         );
         canvas.restore();
         if (nightMode && !editing) {
@@ -1863,7 +1863,7 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
     if (dest != _previewPage) {
       _previewPage = dest;
       if (dest != null) {
-        _warmFonts(_lists[dest]);
+        _warmFonts(dest, _lists[dest]);
         _warmImages(dest, _lists[dest]);
       }
       markNeedsPaint();
@@ -1960,7 +1960,7 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
     PaintPdfDisplayList.paint(
       canvas,
       list,
-      decodeImage: (Uint8List bytes, bool _) => _images[bytes],
+      resolveImage: _decodedImage,
     );
     canvas.restore();
     if (destRegion != null || destOffset != Offset.zero) {
@@ -2006,32 +2006,43 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
     label.dispose();
   }
 
-  void _warmFonts(PdfDisplayList list) {
-    final seen = Set<Uint8List>.identity();
-    for (final PdfPaintOp op in list.ops) {
-      if (op is PdfDrawText &&
-          op.fontBytes != null &&
-          seen.add(op.fontBytes!)) {
-        PdfFontFaces.ensure(op.fontBytes!, _fontReadyListener);
+  ({List<PdfDrawImage> images, Set<Uint8List> fonts}) _assetsFor(
+    int page,
+    PdfDisplayList list,
+  ) {
+    final cached = _pageAssets.remove(page);
+    if (cached != null) return _pageAssets[page] = cached;
+    final images = <PdfDrawImage>[];
+    final fonts = Set<Uint8List>.identity();
+    for (final op in list.ops) {
+      if (op is PdfDrawText && op.fontBytes != null) fonts.add(op.fontBytes!);
+      if (op is PdfDrawImage && !op.placeholder && op.bytes.isNotEmpty) {
+        images.add(op);
       }
     }
+    if (_pageAssets.length >= _maxRetainedPages * 3) {
+      _pageAssets.remove(_pageAssets.keys.first);
+    }
+    return _pageAssets[page] = (images: images, fonts: fonts);
   }
+
+  void _warmFonts(int page, PdfDisplayList list) {
+    for (final bytes in _assetsFor(page, list).fonts) {
+      PdfFontFaces.ensure(bytes, _fontReadyListener);
+    }
+  }
+
+  ui.Image? _decodedImage(PdfDrawImage op) => _images[PdfRaster.keyFor(op)];
 
   void _onFontReady() {
     if (attached) markNeedsPaint();
   }
 
   List<PdfDrawImage> _warmImages(int page, PdfDisplayList list) {
-    final images = _pageImages.putIfAbsent(
-      page,
-      () => [
-        for (final op in list.ops)
-          if (op is PdfDrawImage && !op.placeholder && op.bytes.isNotEmpty) op,
-      ],
-    );
+    final images = _assetsFor(page, list).images;
     final epoch = _imageEpoch;
     for (final op in images) {
-      final key = op.bytes;
+      final key = PdfRaster.keyFor(op);
       _visibleImages.add(key);
       final cached = _images.remove(key);
       if (cached != null) {
@@ -2050,10 +2061,14 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
                 image.dispose();
                 return;
               }
+              _decoding.remove(key);
+              if (!attached || !_visibleImages.contains(key)) {
+                image.dispose();
+                return;
+              }
               _images[key] = image;
               _decodedPixels += image.width * image.height;
-              _decoding.remove(key);
-              if (attached) markNeedsPaint();
+              markNeedsPaint();
             },
             onError: (Object error) {
               if (_disposed || epoch != _imageEpoch) return;
@@ -2088,7 +2103,7 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
     _decodedPixels = 0;
     _decoding.clear();
     _failedImages.clear();
-    _pageImages.clear();
+    _pageAssets.clear();
     _visibleImages.clear();
   }
 

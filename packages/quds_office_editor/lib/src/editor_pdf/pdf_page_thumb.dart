@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -58,8 +59,10 @@ class RenderPdfPageThumb extends RenderBox {
   PdfDisplayList _list;
   bool _selected;
   List<PdfAnnot> _annots;
-  final Map<int, ui.Image> _images = <int, ui.Image>{};
-  final Set<int> _decoding = <int>{};
+  final _images = <PdfRasterKey, ui.Image>{};
+  final _decoding = <PdfRasterKey>{};
+  final _failedImages = <PdfRasterKey>{};
+  static const _maxThumbnailImagePixels = 1024 * 1024;
   bool _disposed = false;
   var _imageEpoch = 0;
   late final VoidCallback _fontReadyListener = _onFontReady;
@@ -69,7 +72,12 @@ class RenderPdfPageThumb extends RenderBox {
     if (identical(_list, value)) {
       return;
     }
-    if (!identical(_list.ops, value.ops)) _clearImages();
+    final previous = _list;
+    if ((previous is DeferredPdfDisplayList && !previous.isResolved) ||
+        (value is DeferredPdfDisplayList && !value.isResolved) ||
+        !identical(previous.ops, value.ops)) {
+      _clearImages();
+    }
     _list = value;
     markNeedsLayout();
     markNeedsPaint();
@@ -122,17 +130,36 @@ class RenderPdfPageThumb extends RenderBox {
         PdfFontFaces.ensure(op.fontBytes!, _fontReadyListener);
       }
       if (op is PdfDrawImage && !op.placeholder && op.bytes.isNotEmpty) {
-        final int key = identityHashCode(op.bytes);
-        if (!_images.containsKey(key) && _decoding.add(key)) {
-          PdfRaster.decode(op, (ui.Image image) {
-            if (_disposed || epoch != _imageEpoch) {
-              image.dispose();
-              return;
-            }
-            _images[key] = image;
-            _decoding.remove(key);
-            if (attached) markNeedsPaint();
-          });
+        final key = PdfRaster.keyFor(op);
+        if (!_images.containsKey(key) &&
+            !_failedImages.contains(key) &&
+            _decoding.add(key)) {
+          unawaited(
+            PdfRaster.decodeAsync(
+              op,
+              maxPixels: _maxThumbnailImagePixels,
+              stillNeeded: () => attached && epoch == _imageEpoch,
+            ).then(
+              (image) {
+                if (_disposed || epoch != _imageEpoch) {
+                  image.dispose();
+                  return;
+                }
+                _images[key] = image;
+                _decoding.remove(key);
+                if (attached) markNeedsPaint();
+              },
+              onError: (Object error) {
+                if (_disposed || epoch != _imageEpoch) return;
+                _decoding.remove(key);
+                if (error is PdfRasterDecodeCancelled) {
+                  if (attached) markNeedsPaint();
+                } else {
+                  _failedImages.add(key);
+                }
+              },
+            ),
+          );
         }
       }
     }
@@ -152,8 +179,7 @@ class RenderPdfPageThumb extends RenderBox {
     PaintPdfDisplayList.paint(
       canvas,
       _list,
-      decodeImage: (Uint8List bytes, bool _) =>
-          _images[identityHashCode(bytes)],
+      resolveImage: (op) => _images[PdfRaster.keyFor(op)],
     );
     for (final PdfAnnot annot in _annots) {
       canvas.drawRect(
@@ -184,6 +210,7 @@ class RenderPdfPageThumb extends RenderBox {
     }
     _images.clear();
     _decoding.clear();
+    _failedImages.clear();
   }
 
   void _onFontReady() {

@@ -63,6 +63,25 @@ void main() {
     controller.dispose();
   });
 
+  test('changing a thumbnail source does not interpret unseen PDF pages', () {
+    final doc = PdfDocument();
+    for (var index = 0; index < 2; index++) {
+      final canvas = PdfCanvas(300, 400)..fillRect(5, 5, 10, 10, '1565C0');
+      doc.addPage(PdfPage(width: 300, height: 400, content: canvas.toStream()));
+    }
+    final pages = PdfFile.open(
+      doc.save(),
+    ).deferredDisplayLists().cast<DeferredPdfDisplayList>();
+    final thumb = RenderPdfPageThumb(
+      list: pages.first,
+      selected: false,
+      annots: const [],
+    );
+    addTearDown(thumb.dispose);
+    thumb.list = pages.last;
+    expect(pages.every((page) => !page.isResolved), isTrue);
+  });
+
   test('editor highlight then save grows the package', () {
     final PdfDocument doc = PdfDocument();
     final PdfCanvas canvas = PdfCanvas(300, 400);

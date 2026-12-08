@@ -943,10 +943,21 @@ cross-platform renderer remain open.
 - Scroll regression tests use a 4,096-page document in both stack directions.
   The Studio demo test samples all three page 7 gradients in the main view and
   thumbnail.
-- Native PDF raster decoding converts large raw RGB and RGBA images on a worker
-  isolate. The viewer can paint and respond to scroll events while scans decode.
-  Conversion jobs run one at a time to bound simultaneous pixel buffer copies.
-  The canvas skips queued conversions for images that have left the viewport.
+- Native PDF raster decoding converts large raw images and applies large JPEG
+  soft masks on a shared worker queue. The canvas cancels obsolete image work
+  and discards late results after a page leaves view. Raw and encoded images
+  honor the output pixel budget, including very wide or tall rasters.
+  In the paired Flutter test with a 7.2-megapixel JPEG and a soft mask, the
+  median longest gap in a 2 ms UI-isolate timer fell from 205 ms to 26 ms.
+  End-to-end image-ready time changed from 281 ms to 331 ms in that run.
+- A thumbnail limits each decoded image and mask to 1 Mi pixels, and changing
+  its source keeps unseen pages deferred until paint. Canvas and thumbnail
+  image keys include alpha interpretation and the mask, so identical bytes
+  can appear with distinct transparency. Protected printing decodes repeated
+  placements of the same image once per page.
+- The canvas retains image and font discovery results for the 24 most
+  recently used pages. Repainting a page reuses its asset list instead of
+  scanning all paint commands again.
 - A document caches recent decoded image XObjects by source and opacity. Pages
   that reuse a picture share the same sample buffer and the canvas can reuse
   its decoded GPU image. The cache holds up to 48 entries and 32 MiB of
