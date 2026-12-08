@@ -644,6 +644,8 @@ page order before converting multiple scans. The exporter decodes and
 compresses one scan at a time, keeps each image's pixel dimensions, composites
 transparency on white, and sizes each page at 150 dpi within PDF/A page limits.
 The writer embeds the generated LittleCMS sRGB profile shared with CrispEmbed.
+Input and output byte limits and the PDF page limit apply to both archive
+workflows. Desktop export checks every selected source path before writing.
 Open the archive in the PDF editor to add a searchable OCR layer.
 
 On macOS, **File → Convert → PDF to PDF/A…** opens a visual export of the
@@ -661,7 +663,10 @@ its internal destinations. Link areas and bookmark positions follow the
 rotated crop boxes. Links intersecting redaction annotations are omitted.
 Bookmarks that point outside the source file are omitted, though their
 headings can remain as groups for surviving bookmarks. Export uses one page
-raster at a time, shows progress, and can stop between pages. Keep the source
+raster at a time and shows progress. Stop can cancel during snapshot loading
+or between pages. If the save dialog is cancelled or the destination matches
+the source, Export reuses the rendered archive until an option changes.
+Keep the source
 for forms, attachments, and signatures. Open image-only pages
 in the archive to add OCR. Preserving editable content in PDF-to-PDF/A
 conversion, tagged archival profiles, nonrectangular layouts, and more

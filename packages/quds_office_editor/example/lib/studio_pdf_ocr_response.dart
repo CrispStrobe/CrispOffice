@@ -12,10 +12,6 @@ StudioPdfOcrPage decodeStudioPdfOcrPage(String response) {
   if (decoded is! Map<String, dynamic> || decoded['text'] is! String) {
     throw const FormatException('Invalid PDF OCR page');
   }
-  final lines = <PdfOcrLine>[
-    if (decoded['lines'] case final List<Object?> rawLines)
-      for (final raw in rawLines) ?_decodeLine(raw),
-  ];
   final tables = <String>[];
   final layouts = <StudioPdfOcrTableLayout?>[];
   final rawLayouts = decoded['tableLayouts'];
@@ -32,11 +28,16 @@ StudioPdfOcrPage decodeStudioPdfOcrPage(String response) {
   }
   return (
     text: decoded['text'] as String,
-    lines: lines,
+    lines: decodeStudioPdfOcrLines(decoded['lines']),
     tables: tables,
     tableLayouts: layouts,
   );
 }
+
+List<PdfOcrLine> decodeStudioPdfOcrLines(Object? payload) => [
+  if (payload case final List<Object?> items)
+    for (final raw in items) ?_decodeLine(raw),
+];
 
 PdfOcrLine? _decodeLine(Object? raw) {
   if (raw is! Map) return null;

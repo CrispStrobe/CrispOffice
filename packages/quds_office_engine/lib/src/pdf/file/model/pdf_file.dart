@@ -31,6 +31,9 @@ class PdfFile {
   /// Maximum supported number of pages in a PDF.
   static const maxPageCount = 10000;
 
+  /// Maximum supported size of a PDF in bytes.
+  static const maxSourceBytes = 256 * 1024 * 1024;
+
   /// PdfFile API.
   PdfFile._({
     required this.originalBytes,
@@ -150,7 +153,7 @@ class PdfFile {
 
   /// open API.
   static PdfFile open(Uint8List bytes, {String? password}) {
-    if (bytes.length > 256 * 1024 * 1024) {
+    if (bytes.length > maxSourceBytes) {
       throw const PdfOpenException(PdfOpenError.limit, 'File too large');
     }
     final Uint8List source = _trimLeadingNoise(bytes);

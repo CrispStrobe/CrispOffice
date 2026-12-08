@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
 
 import 'studio_files.dart';
+import 'studio_pdf_ocr_response.dart';
 
 const _pdfArchiveChannel = MethodChannel('com.crispoffice/pdf_archive');
 
@@ -24,13 +25,19 @@ Future<Uint8List?> studioBuildPdfArchive({
   bool keepLinks = true,
   PdfDocInfo? properties,
 }) async {
-  if (pageCount <= 0) throw const FormatException('Archive requires pages');
+  if (pageCount <= 0 || pageCount > PdfFile.maxPageCount) {
+    throw const FormatException('Archive page count is outside PDF limits');
+  }
   if (!shouldContinue()) return null;
+  final snapshot = await readBytes();
+  if (!shouldContinue()) return null;
+  _checkInputSize(snapshot.length);
   final staging = await Directory.systemTemp.createTemp('office-pdf-archive-');
   try {
     final source = File.fromUri(staging.uri.resolve('source.pdf'));
-    await source.writeAsBytes(await readBytes());
-    final pages = <PdfImageArchivePage>[];
+    if (!shouldContinue()) return null;
+    await source.writeAsBytes(snapshot);
+    final pages = _ArchivePages();
     final text = <int, List<PdfOcrLine>>{};
     for (var index = 0; index < pageCount; index++) {
       if (!shouldContinue()) return null;
@@ -49,16 +56,24 @@ Future<Uint8List?> studioBuildPdfArchive({
         'height': final num height,
         'pageCount': final int count,
       } when count == pageCount) {
-        pages.add(
-          await _encodePage(
-            png,
-            pageSize: (width: width.toDouble(), height: height.toDouble()),
-            label: page['label'] as String?,
-            links: keepLinks ? _decodeArchiveLinks(page['links']) : const [],
-          ),
+        if (!PdfImageArchive.supportsPageSize(width, height)) {
+          throw const FormatException(
+            'Archive page dimensions are outside PDF/A limits',
+          );
+        }
+        final encoded = await _encodePage(
+          png,
+          pageSize: (width: width.toDouble(), height: height.toDouble()),
+          label: switch (page['label']) {
+            final String label => label,
+            _ => null,
+          },
+          links: keepLinks ? _decodeArchiveLinks(page['links']) : const [],
         );
+        if (!shouldContinue()) return null;
+        pages.add(encoded);
         if (keepText) {
-          final lines = _decodeArchiveText(page['textLines']);
+          final lines = decodeStudioPdfOcrLines(page['textLines']);
           if (lines.isNotEmpty) text[index] = lines;
         }
       } else {
@@ -70,14 +85,14 @@ Future<Uint8List?> studioBuildPdfArchive({
     if (!shouldContinue()) return null;
     final outlines = keepLinks
         ? _decodeArchiveOutline(
-            await _pdfArchiveChannel.invokeListMethod<Object?>('readOutline', {
+            await _pdfArchiveChannel.invokeMethod<Object?>('readOutline', {
               'path': source.path,
             }),
           )
         : const <PdfOutlineItem>[];
     if (!shouldContinue()) return null;
     final input = (
-      pages: pages,
+      pages: pages.items,
       title: title,
       outlines: outlines,
       properties: properties,
@@ -98,85 +113,77 @@ Future<Uint8List?> studioBuildPdfArchive({
         font: font,
       ));
     }
-    return shouldContinue() ? archive : null;
+    if (!shouldContinue()) return null;
+    if (archive.length > PdfFile.maxSourceBytes) {
+      throw const FormatException('Archive exceeds PDF size limits');
+    }
+    return archive;
   } finally {
     await staging.delete(recursive: true);
   }
 }
 
-List<PdfOcrLine> _decodeArchiveText(Object? payload) {
-  if (payload == null) return const [];
-  if (payload is! List) {
-    throw const FormatException('Unexpected archive text result');
-  }
-  return [
-    for (final item in payload)
-      switch (item) {
-        {
-          'text': final String text,
-          'x': final num x,
-          'y': final num y,
-          'dx': final num dx,
-          'dy': final num dy,
-          'height': final num height,
-        } =>
-          (
-            text: text,
-            x: x.toDouble(),
-            y: y.toDouble(),
-            dx: dx.toDouble(),
-            dy: dy.toDouble(),
-            height: height.toDouble(),
-            words: _decodeArchiveWordPositions((item)['words']),
-          ),
-        _ => throw const FormatException('Unexpected archive text position'),
-      },
-  ];
-}
+double? _finiteCoordinate(Object? value) =>
+    value is num && value.isFinite ? value.toDouble() : null;
 
 List<PdfLinkAnnot> _decodeArchiveLinks(Object? payload) {
-  if (payload == null) return const [];
-  if (payload is! List) {
-    throw const FormatException('Unexpected archive links result');
+  if (payload is! List) return const [];
+  final links = <PdfLinkAnnot>[];
+  for (final item in payload) {
+    if (item is! Map) continue;
+    final x = _finiteCoordinate(item['x']);
+    final y = _finiteCoordinate(item['y']);
+    final width = _finiteCoordinate(item['width']);
+    final height = _finiteCoordinate(item['height']);
+    final uri = item['uri'];
+    final page = item['pageIndex'];
+    if (x == null ||
+        y == null ||
+        width == null ||
+        height == null ||
+        width <= 0 ||
+        height <= 0 ||
+        (uri is! String && page is! int)) {
+      continue;
+    }
+    links.add(
+      PdfLinkAnnot(
+        x: x,
+        y: y,
+        width: width,
+        height: height,
+        uri: uri is String ? uri : null,
+        destPage: page is int ? page : null,
+        destX: _finiteCoordinate(item['targetX']),
+        destY: _finiteCoordinate(item['targetY']),
+      ),
+    );
   }
-  return [
-    for (final item in payload)
-      if (item case {
-        'x': final num x,
-        'y': final num y,
-        'width': final num width,
-        'height': final num height,
-      })
-        PdfLinkAnnot(
-          x: x.toDouble(),
-          y: y.toDouble(),
-          width: width.toDouble(),
-          height: height.toDouble(),
-          uri: item['uri'] is String ? item['uri'] as String : null,
-          destPage: item['pageIndex'] is int ? item['pageIndex'] as int : null,
-          destX: item['targetX'] is num
-              ? (item['targetX'] as num).toDouble()
-              : null,
-          destY: item['targetY'] is num
-              ? (item['targetY'] as num).toDouble()
-              : null,
-        ),
-  ];
+  return links;
 }
 
-List<PdfOutlineItem> _decodeArchiveOutline(List<Object?>? payload) {
-  if (payload == null) return const [];
-  final outlines = <PdfOutlineItem>[];
-  for (final item in payload) {
-    if (item case {'title': final String title}) {
-      final children = _decodeArchiveOutline(item['children'] as List?);
+List<PdfOutlineItem> _decodeArchiveOutline(Object? payload) {
+  var remaining = 4096;
+  List<PdfOutlineItem> collect(Object? items, int depth) {
+    if (items is! List || depth >= 64) return const [];
+    final outlines = <PdfOutlineItem>[];
+    for (final item in items) {
+      if (remaining == 0) break;
+      remaining--;
+      if (item is! Map) continue;
+      final children = collect(item['children'], depth + 1);
+      final title = item['title'];
+      if (title is! String || title.trim().isEmpty) {
+        outlines.addAll(children);
+        continue;
+      }
       final isOpen = item['isOpen'] != false;
-      outlines.add(switch (item) {
-        {'pageIndex': final int pageIndex} => PdfOutlineItem(
+      outlines.add(switch (item['pageIndex']) {
+        final int index => PdfOutlineItem(
           title: title,
-          pageIndex: pageIndex,
-          destX: (item['targetX'] as num?)?.toDouble() ?? 0,
-          destY: (item['targetY'] as num?)?.toDouble() ?? 0,
+          pageIndex: index,
+          destX: _finiteCoordinate(item['targetX']) ?? 0,
+          destY: _finiteCoordinate(item['targetY']) ?? 0,
           children: children,
           isOpen: isOpen,
         ),
@@ -187,25 +194,23 @@ List<PdfOutlineItem> _decodeArchiveOutline(List<Object?>? payload) {
         ),
       });
     }
+    return outlines;
   }
-  return outlines;
+
+  return collect(payload, 0);
 }
 
-List<PdfOcrWordRange>? _decodeArchiveWordPositions(Object? payload) {
-  if (payload == null) return null;
-  if (payload is! List) {
-    throw const FormatException('Unexpected archive word result');
+class _ArchivePages {
+  final items = <PdfImageArchivePage>[];
+  var _encodedBytes = 0;
+
+  void add(PdfImageArchivePage page) {
+    _encodedBytes += page.encodedImageBytes;
+    if (_encodedBytes > PdfFile.maxSourceBytes) {
+      throw const FormatException('Archive exceeds PDF size limits');
+    }
+    items.add(page);
   }
-  return [
-    for (final item in payload)
-      switch (item) {
-        {'start': final num start, 'end': final num end} => (
-          start: start.toDouble(),
-          end: end.toDouble(),
-        ),
-        _ => throw const FormatException('Unexpected archive word position'),
-      },
-  ];
 }
 
 Future<bool> studioExportImageArchive({
@@ -221,23 +226,29 @@ Future<bool> studioExportImageArchive({
     withReadStream: true,
   );
   if (selection == null || selection.files.isEmpty || !isActive()) return false;
+  if (selection.files.length > PdfFile.maxPageCount) {
+    throw const FormatException('Archive page count is outside PDF limits');
+  }
   final files = selection.files.length > 1 && confirmOrder != null
       ? await confirmOrder(selection.files)
       : selection.files;
   if (files == null || files.isEmpty || !isActive()) return false;
+  if (files.length > PdfFile.maxPageCount) {
+    throw const FormatException('Archive page count is outside PDF limits');
+  }
   final firstName = files.first.name;
   final dot = firstName.lastIndexOf('.');
   final title = dot > 0 ? firstName.substring(0, dot) : firstName;
   onConvert();
-  final pages = <PdfImageArchivePage>[];
+  final pages = _ArchivePages();
   for (final file in files) {
-    final image = await _readImage(file);
-    if (!isActive()) return false;
+    final image = await _readImage(file, isActive);
+    if (image == null || !isActive()) return false;
     pages.add(await _encodePage(image));
     if (!isActive()) return false;
   }
   final bytes = await compute(_writeArchive, (
-    pages: pages,
+    pages: pages.items,
     title: title,
     outlines: const <PdfOutlineItem>[],
     properties: null,
@@ -248,6 +259,12 @@ Future<bool> studioExportImageArchive({
     fileName: '$title-PDF-A.pdf',
     ensureExtension: true,
     onStage: onSaveStage,
+    shouldContinue: isActive,
+    additionalSourcePaths: [
+      if (!kIsWeb)
+        for (final file in files)
+          if (file.path case final String path) path,
+    ],
   );
 }
 
@@ -340,25 +357,44 @@ Future<List<PlatformFile>?> showStudioImageArchiveOrder(
   );
 }
 
-Future<Uint8List> _readImage(PlatformFile file) async {
-  final Uint8List? bytes;
-  if (file.bytes case final data?) {
-    bytes = data;
-  } else if (file.readStream case final stream?) {
-    final buffer = BytesBuilder(copy: false);
-    await for (final chunk in stream) {
-      buffer.add(chunk);
-    }
-    bytes = buffer.takeBytes();
-  } else {
-    bytes = !kIsWeb && file.path != null
-        ? await file.xFile.readAsBytes()
-        : null;
+void _checkInputSize(int length) {
+  if (length <= 0 || length > PdfFile.maxSourceBytes) {
+    throw const FormatException('Archive input is empty or too large');
   }
-  if (bytes == null || bytes.isEmpty) {
-    throw const FormatException('Empty image');
+}
+
+Future<Uint8List?> _readImage(
+  PlatformFile file,
+  bool Function() isActive,
+) async {
+  if (file.size > PdfFile.maxSourceBytes) _checkInputSize(file.size);
+  if (file.bytes case final data? when data.isNotEmpty) {
+    _checkInputSize(data.length);
+    return data;
   }
-  return bytes;
+  final stream =
+      file.readStream ??
+      (!kIsWeb && file.path != null ? File(file.path!).openRead() : null);
+  if (stream == null) throw const FormatException('Empty image');
+  final buffer = BytesBuilder(copy: false);
+  await for (final chunk in stream) {
+    if (!isActive()) return null;
+    if (chunk.isEmpty) continue;
+    _checkInputSize(buffer.length + chunk.length);
+    buffer.add(chunk);
+  }
+  _checkInputSize(buffer.length);
+  return buffer.takeBytes();
+}
+
+void _checkRasterSize(int width, int height) {
+  if (width <= 0 ||
+      height <= 0 ||
+      width > 65535 ||
+      height > 65535 ||
+      width > PdfImageCodec.maxPixels ~/ height) {
+    throw const FormatException('Image exceeds the PDF raster size limit');
+  }
 }
 
 Future<PdfImageArchivePage> _encodePage(
@@ -367,15 +403,23 @@ Future<PdfImageArchivePage> _encodePage(
   String? label,
   List<PdfLinkAnnot> links = const [],
 }) async {
+  _checkInputSize(bytes.length);
+  // Encoded image descriptors expose dimensions only on native platforms.
+  if (PdfImageCodec.pngSize(bytes) case (
+    width: final width,
+    height: final height,
+  )) {
+    _checkRasterSize(width, height);
+  } else {
+    final jpeg = PdfImageCodec.jpegFrame(bytes);
+    if (jpeg != null) _checkRasterSize(jpeg.width, jpeg.height);
+  }
   final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
   final ui.Image image;
   try {
     final descriptor = await ui.ImageDescriptor.encoded(buffer);
     try {
-      if (!kIsWeb &&
-          descriptor.width * descriptor.height > PdfImageCodec.maxPixels) {
-        throw const FormatException('Image exceeds the PDF raster size limit');
-      }
+      if (!kIsWeb) _checkRasterSize(descriptor.width, descriptor.height);
       final codec = await descriptor.instantiateCodec();
       try {
         if (codec.frameCount != 1) {
@@ -396,9 +440,7 @@ Future<PdfImageArchivePage> _encodePage(
   final height = image.height;
   final ByteData? data;
   try {
-    if (width * height > PdfImageCodec.maxPixels) {
-      throw const FormatException('Image exceeds the PDF raster size limit');
-    }
+    _checkRasterSize(width, height);
     if (image.colorSpace != ui.ColorSpace.sRGB) {
       throw UnsupportedError('Archival export requires sRGB pixel data');
     }
