@@ -28,6 +28,16 @@ void main() {
       addTearDown(
         () => messenger.setMockMethodCallHandler(SystemChannels.menu, null),
       );
+      String? detailCopy;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          detailCopy = (call.arguments as Map)['text'] as String;
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
       final bytes = PdfImageArchive.writePages(
         [
           PdfImageArchive.encodePage(
@@ -52,6 +62,12 @@ void main() {
               255,
             ]),
             pageSize: (width: 350, height: 500),
+          ),
+          PdfImageArchive.encodePage(
+            width: 1,
+            height: 1,
+            rgba: Uint8List.fromList([20, 40, 100, 255]),
+            pageSize: (width: 420, height: 580),
           ),
         ],
         properties: const PdfDocInfo(
@@ -78,6 +94,8 @@ void main() {
           .controller;
       await tester.runAsync(() => editor.loadBytesAsync(bytes));
       await _pump(tester);
+      editor.goToPage(1);
+      await _pump(tester);
 
       final modifier = defaultTargetPlatform == TargetPlatform.macOS
           ? LogicalKeyboardKey.metaLeft
@@ -91,6 +109,14 @@ void main() {
 
       Finder field(String name) => find.byKey(ValueKey('pdf-properties-$name'));
       expect(field('title'), findsOneWidget);
+      await tester.tap(find.text('File details'));
+      await _pump(tester);
+      await tester.tap(find.text('Copy details'));
+      await _pump(tester);
+      expect(detailCopy, contains('Current page: 2'));
+      expect(detailCopy, contains('Visible page size: 420 × 580 pt'));
+      await tester.tap(find.text('Metadata'));
+      await _pump(tester);
       await tester.enterText(field('title'), 'Edited & 東京');
       await tester.enterText(field('author'), 'مريم Müller');
       await tester.enterText(field('subject'), '');
