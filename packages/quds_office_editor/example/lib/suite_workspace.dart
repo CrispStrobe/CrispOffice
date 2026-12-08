@@ -4141,10 +4141,12 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
 
   Future<void> _exportImageArchive() async {
     if (!_fileActionsAvailable) return;
+    final app = _app;
+    bool isActive() => mounted && _app == app;
     setState(() => _savePhase = _SavePhase.picking);
     try {
       await studioExportImageArchive(
-        isActive: () => mounted,
+        isActive: isActive,
         confirmOrder: (images) =>
             showStudioImageArchiveOrder(_themedContext, images, _t),
         onConvert: () => setState(() => _savePhase = _SavePhase.saving),
@@ -4158,17 +4160,23 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         },
       );
     } on Object catch (error) {
-      if (mounted) {
+      if (isActive()) {
         _toast(switch (error) {
           StudioExportSourceCollision() => _t(
             'Choose a different destination to keep the source images.',
             'Wählen Sie ein anderes Ziel, um die Originalbilder zu behalten.',
             'اختر وجهة أخرى للاحتفاظ بالصور الأصلية.',
           ),
-          UnsupportedError() => _t(
-            'Choose sRGB images.',
-            'Wählen Sie Bilder in sRGB.',
-            'اختر صورًا بألوان sRGB.',
+          StudioImageArchivePageError(:final name, cause: UnsupportedError()) =>
+            _t(
+              'Choose an sRGB version of $name.',
+              'Wählen Sie eine sRGB-Version von $name.',
+              'اختر نسخة sRGB من $name.',
+            ),
+          StudioImageArchivePageError(:final name) => _t(
+            'Could not convert $name.',
+            '$name konnte nicht konvertiert werden.',
+            'تعذّر تحويل $name.',
           ),
           _ => _t(
             'Could not export the images as PDF/A.',

@@ -245,6 +245,19 @@ class _ArchivePages {
   }
 }
 
+/// A selected image could not be read or converted.
+class StudioImageArchivePageError extends FormatException {
+  StudioImageArchivePageError(this.name, this.cause)
+    : super(
+        cause is FormatException
+            ? cause.message
+            : 'Could not convert a selected archive image',
+      );
+
+  final String name;
+  final Object cause;
+}
+
 Future<bool> studioExportImageArchive({
   required bool Function() isActive,
   required VoidCallback onConvert,
@@ -261,23 +274,45 @@ Future<bool> studioExportImageArchive({
   if (selection.files.length > PdfFile.maxPageCount) {
     throw const FormatException('Archive page count is outside PDF limits');
   }
-  final files = selection.files.length > 1 && confirmOrder != null
-      ? await confirmOrder(selection.files)
-      : selection.files;
-  if (files == null || files.isEmpty || !isActive()) return false;
-  if (files.length > PdfFile.maxPageCount) {
-    throw const FormatException('Archive page count is outside PDF limits');
+  final original = List<PlatformFile>.unmodifiable(selection.files);
+  final reviewed = original.length > 1 && confirmOrder != null
+      ? await confirmOrder(original)
+      : original;
+  if (reviewed == null || reviewed.isEmpty || !isActive()) return false;
+  if (reviewed.length > original.length) {
+    throw const FormatException('Invalid archive page selection');
   }
-  final firstName = files.first.name;
+  final files = List<PlatformFile>.of(reviewed);
+  final available = Map<PlatformFile, int>.identity();
+  for (final file in original) {
+    available.update(file, (count) => count + 1, ifAbsent: () => 1);
+  }
+  for (final file in files) {
+    final remaining = available[file] ?? 0;
+    if (remaining == 0) {
+      throw const FormatException('Invalid archive page selection');
+    }
+    available[file] = remaining - 1;
+  }
+  final firstName = files.first.name.trim();
   final dot = firstName.lastIndexOf('.');
-  final title = dot > 0 ? firstName.substring(0, dot) : firstName;
+  final stem = dot > 0 ? firstName.substring(0, dot).trim() : firstName;
+  final title = stem.isEmpty ? 'Archive' : stem;
   onConvert();
   final pages = _ArchivePages();
   for (final file in files) {
-    final image = await _readImage(file, isActive);
-    if (image == null || !isActive()) return false;
-    pages.add(await _encodePage(image));
     if (!isActive()) return false;
+    final PdfImageArchivePage page;
+    try {
+      final image = await _readImage(file, isActive);
+      if (image == null || !isActive()) return false;
+      page = await _encodePage(image);
+    } on Object catch (error) {
+      if (!isActive()) return false;
+      throw StudioImageArchivePageError(file.name, error);
+    }
+    if (!isActive()) return false;
+    pages.add(page);
   }
   final bytes = await compute(_writeArchive, (
     pages: pages.items,
@@ -286,6 +321,7 @@ Future<bool> studioExportImageArchive({
     properties: null,
   ));
   if (!isActive()) return false;
+  _checkInputSize(bytes.length);
   return StudioFiles.save(
     bytes: bytes,
     fileName: '$title-PDF-A.pdf',
@@ -294,7 +330,7 @@ Future<bool> studioExportImageArchive({
     shouldContinue: isActive,
     additionalSourcePaths: [
       if (!kIsWeb)
-        for (final file in files)
+        for (final file in original)
           if (file.path case final String path) path,
     ],
   );
@@ -305,88 +341,241 @@ Future<List<PlatformFile>?> showStudioImageArchiveOrder(
   List<PlatformFile> files,
   String Function(String en, String de, String ar) t,
 ) {
-  final ordered = List<PlatformFile>.of(files);
+  final original = List<PlatformFile>.unmodifiable(files);
   return showDialog<List<PlatformFile>>(
     context: context,
-    builder: (context) => StatefulBuilder(
-      builder: (context, setState) {
-        void move(int from, int to) => setState(() {
-          ordered.insert(to, ordered.removeAt(from));
-        });
+    builder: (_) => _ImageArchiveOrderDialog(files: original, t: t),
+  );
+}
 
-        const rowHeight = 48.0;
-        final height = math.min(
-          ordered.length * rowHeight,
-          math.min(288.0, MediaQuery.sizeOf(context).height * .45),
-        );
-        return AlertDialog(
-          title: Text(t('Page order', 'Seitenreihenfolge', 'ترتيب الصفحات')),
-          content: SizedBox(
-            width: 420,
-            height: height,
-            child: ListView.builder(
-              itemCount: ordered.length,
-              itemExtent: rowHeight,
-              itemBuilder: (context, index) {
-                final name = ordered[index].name;
-                return ListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  leading: Text('${index + 1}'),
-                  title: Tooltip(
-                    message: name,
-                    child: Text(
-                      name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+enum _ImageOrderAction { reverse, reset }
+
+class _ImageArchiveOrderDialog extends StatefulWidget {
+  const _ImageArchiveOrderDialog({required this.files, required this.t});
+
+  final List<PlatformFile> files;
+  final String Function(String, String, String) t;
+
+  @override
+  State<_ImageArchiveOrderDialog> createState() =>
+      _ImageArchiveOrderDialogState();
+}
+
+class _ImageArchiveOrderDialogState extends State<_ImageArchiveOrderDialog> {
+  late final _order = List<int>.generate(widget.files.length, (index) => index);
+  final _removed = <({int id, int? before})>[];
+
+  bool get _changed =>
+      _order.length != widget.files.length ||
+      _order.indexed.any((item) => item.$1 != item.$2);
+
+  void _move(int from, int to) => setState(() {
+    _order.insert(to, _order.removeAt(from));
+  });
+
+  void _remove(int index) => setState(() {
+    _removed.add((
+      id: _order[index],
+      before: index + 1 < _order.length ? _order[index + 1] : null,
+    ));
+    _order.removeAt(index);
+  });
+
+  void _restoreLast() {
+    if (_removed.isEmpty) return;
+    setState(() {
+      final entry = _removed.removeLast();
+      final index = entry.before == null ? -1 : _order.indexOf(entry.before!);
+      _order.insert(index < 0 ? _order.length : index, entry.id);
+    });
+  }
+
+  void _changeOrder(_ImageOrderAction action) => setState(() {
+    final next = switch (action) {
+      _ImageOrderAction.reverse => _order.reversed.toList(),
+      _ImageOrderAction.reset => [
+        for (var index = 0; index < widget.files.length; index++) index,
+      ],
+    };
+    _order
+      ..clear()
+      ..addAll(next);
+    if (action == _ImageOrderAction.reset) _removed.clear();
+  });
+
+  Widget _rowButton(IconData icon, String tooltip, VoidCallback? onPressed) =>
+      IconButton(
+        icon: Icon(icon, size: 19),
+        tooltip: tooltip,
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints.tightFor(width: 34, height: 40),
+        onPressed: onPressed,
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final t = widget.t;
+    const rowHeight = 48.0;
+    final count = _order.length;
+    final total = MaterialLocalizations.of(context).formatDecimal(count);
+    final height = math.min(
+      math.max(count, 1) * rowHeight,
+      math.min(288.0, MediaQuery.sizeOf(context).height * .40),
+    );
+    return AlertDialog(
+      scrollable: true,
+      title: Text(t('Page order', 'Seitenreihenfolge', 'ترتيب الصفحات')),
+      content: SizedBox(
+        width: 420,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    t('Pages · $total', 'Seiten · $total', 'الصفحات · $total'),
+                  ),
+                ),
+                _rowButton(
+                  Icons.undo,
+                  t(
+                    'Restore removed page',
+                    'Entfernte Seite wiederherstellen',
+                    'استعادة الصفحة المحذوفة',
+                  ),
+                  _removed.isEmpty ? null : _restoreLast,
+                ),
+                PopupMenuButton<_ImageOrderAction>(
+                  tooltip: t(
+                    'Page order actions',
+                    'Reihenfolge ändern',
+                    'إجراءات ترتيب الصفحات',
+                  ),
+                  onSelected: _changeOrder,
+                  itemBuilder: (_) => [
+                    PopupMenuItem(
+                      value: _ImageOrderAction.reverse,
+                      enabled: count > 1,
+                      child: Text(
+                        t(
+                          'Reverse order',
+                          'Reihenfolge umkehren',
+                          'عكس الترتيب',
+                        ),
+                      ),
                     ),
-                  ),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      IconButton(
-                        icon: const Icon(Icons.keyboard_arrow_up),
-                        tooltip: t(
-                          'Move up $name',
-                          '$name nach oben',
-                          'نقل $name لأعلى',
+                    PopupMenuItem(
+                      value: _ImageOrderAction.reset,
+                      enabled: _changed,
+                      child: Text(
+                        t(
+                          'Reset page list',
+                          'Seitenliste zurücksetzen',
+                          'إعادة ضبط قائمة الصفحات',
                         ),
-                        onPressed: index == 0
-                            ? null
-                            : () => move(index, index - 1),
                       ),
-                      IconButton(
-                        icon: const Icon(Icons.keyboard_arrow_down),
-                        tooltip: t(
-                          'Move down $name',
-                          '$name nach unten',
-                          'نقل $name لأسفل',
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            SizedBox(
+              height: height,
+              child: ReorderableListView.builder(
+                primary: false,
+                itemCount: count,
+                itemExtent: rowHeight,
+                buildDefaultDragHandles: false,
+                onReorderItem: _move,
+                itemBuilder: (context, index) {
+                  final id = _order[index];
+                  final name = widget.files[id].name;
+                  return ListTile(
+                    key: ValueKey('image-archive-page-$id'),
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    horizontalTitleGap: 6,
+                    minLeadingWidth: 18,
+                    leading: Text('${index + 1}'),
+                    title: Tooltip(
+                      message: name,
+                      child: Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _rowButton(
+                          Icons.keyboard_arrow_up,
+                          t(
+                            'Move up $name',
+                            '$name nach oben',
+                            'نقل $name لأعلى',
+                          ),
+                          index == 0 ? null : () => _move(index, index - 1),
                         ),
-                        onPressed: index == ordered.length - 1
-                            ? null
-                            : () => move(index, index + 1),
-                      ),
-                    ],
-                  ),
-                );
-              },
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: Text(t('Cancel', 'Abbrechen', 'إلغاء')),
-            ),
-            FilledButton(
-              autofocus: true,
-              onPressed: () => Navigator.pop(context, ordered),
-              child: Text(t('Continue', 'Weiter', 'متابعة')),
+                        _rowButton(
+                          Icons.keyboard_arrow_down,
+                          t(
+                            'Move down $name',
+                            '$name nach unten',
+                            'نقل $name لأسفل',
+                          ),
+                          index + 1 == count
+                              ? null
+                              : () => _move(index, index + 1),
+                        ),
+                        _rowButton(
+                          Icons.close,
+                          t('Remove $name', '$name entfernen', 'إزالة $name'),
+                          count < 2 ? null : () => _remove(index),
+                        ),
+                        if (count > 1)
+                          ReorderableDragStartListener(
+                            index: index,
+                            child: Tooltip(
+                              message: t(
+                                'Drag to reorder',
+                                'Ziehen zum Sortieren',
+                                'اسحب لإعادة الترتيب',
+                              ),
+                              child: const SizedBox(
+                                width: 26,
+                                height: 44,
+                                child: Icon(Icons.drag_handle, size: 19),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  );
+                },
+              ),
             ),
           ],
-        );
-      },
-    ),
-  );
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(t('Cancel', 'Abbrechen', 'إلغاء')),
+        ),
+        FilledButton(
+          autofocus: true,
+          onPressed: count == 0
+              ? null
+              : () => Navigator.pop(context, [
+                  for (final index in _order) widget.files[index],
+                ]),
+          child: Text(t('Continue', 'Weiter', 'متابعة')),
+        ),
+      ],
+    );
+  }
 }
 
 void _checkInputSize(int length) {

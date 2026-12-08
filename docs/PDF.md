@@ -662,12 +662,15 @@ Unicode map. The reports record conformance for the supplied inputs.
 
 In the PDF editor, **File → Convert → Images to PDF/A…** combines static PNG
 and JPEG scans with decoded sRGB pixels into one PDF/A-2b document. Review the
-page order before converting multiple scans. The exporter decodes and
+page order before converting multiple scans. Drag rows or use the arrow
+buttons to reorder. You can omit pages, restore removed pages, reverse the
+order, or reset the list to the original selection. The exporter decodes and
 compresses one scan at a time, keeps each image's pixel dimensions, composites
 transparency on white, and sizes each page at 150 dpi within PDF/A page limits.
 The writer embeds the generated LittleCMS sRGB profile shared with CrispEmbed.
 Input and output byte limits and the PDF page limit apply to both archive
-workflows. Desktop export checks every selected source path before writing.
+workflows. Desktop export checks every original source path before writing,
+including images omitted during review. A failed image is identified by name.
 Open the archive in the PDF editor to add a searchable OCR layer.
 
 On macOS, **File → Convert → PDF to PDF/A…** opens a visual export of the
