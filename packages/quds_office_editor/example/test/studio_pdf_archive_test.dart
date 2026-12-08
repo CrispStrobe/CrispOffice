@@ -960,7 +960,7 @@ void main() {
       while (find.byType(StudioPdfArchiveDialog).evaluate().isNotEmpty &&
           DateTime.now().isBefore(deadline)) {
         await Future<void>.delayed(const Duration(milliseconds: 15));
-        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 20));
       }
     });
     await tester.pumpAndSettle();
