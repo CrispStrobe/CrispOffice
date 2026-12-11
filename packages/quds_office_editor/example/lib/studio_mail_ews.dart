@@ -350,6 +350,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
   DateTime? _pollRetryAfter;
   int _pollMinutes = StudioMailPollPreferences.defaultMinutes;
   Object? _pollAttempt;
+  String? _pollFailure;
 
   MailMailbox? _mailbox;
   List<MailHeaderRecord> _headers = const [];
@@ -2726,6 +2727,11 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       final page = _value(result);
       _validateHeaderPage(page, inbox.id, limit: _pageSize, continuing: false);
       _pollRetryAfter = null;
+      final priorFailure = _pollFailure;
+      _pollFailure = null;
+      if (priorFailure != null && _error == priorFailure) {
+        setState(() => _error = null);
+      }
       widget.unifiedInboxSource?.update(
         inbox.id,
         page.messages,
@@ -2796,6 +2802,10 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       }
     } on Object catch (error) {
       if (!current()) return;
+      final String failure = error is _EwsUiFailure
+          ? _problem(error.problem, widget.strings.mailConnectionFailed)
+          : widget.strings.mailConnectionFailed;
+      _pollFailure = failure;
       if (error case _EwsUiFailure(:final problem)) {
         if (problem.retryAfter case final delay?) {
           _pollRetryAfter = DateTime.now().add(delay);
@@ -2803,6 +2813,12 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         _recordMailPoll('Inbox check failed (${problem.code.name})');
       } else {
         _recordMailPoll('Inbox check failed (${error.runtimeType})');
+      }
+      // A dropped or rejected session used to fail silently in the background;
+      // the user only saw a mailbox that stopped updating. Show the reason in
+      // the existing banner and clear it once a poll succeeds again.
+      if (mounted && _error != failure) {
+        setState(() => _error = failure);
       }
       widget.unifiedInboxSource?.failed();
       _inboxChecks.failed(retryAt: _pollRetryAfter);
