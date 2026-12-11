@@ -63,21 +63,39 @@ function cacheable(request, response) {
   return url.origin === self.location.origin;
 }
 
+// GitHub Pages cannot send COOP/COEP headers. Adding them to navigations from
+// the service worker enables cross-origin isolation on later visits, which lets
+// Skwasm use its multi-threaded renderer. Same-origin assets need no CORP.
+async function isolated(response) {
+  if (!response || response.status !== 200) return response;
+  try {
+    const headers = new Headers(response.headers);
+    headers.set('Cross-Origin-Opener-Policy', 'same-origin');
+    headers.set('Cross-Origin-Embedder-Policy', 'require-corp');
+    return new Response(await response.blob(), {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    });
+  } catch (_) {
+    return response;
+  }
+}
+
 async function networkFirst(request) {
   const cache = await caches.open(CACHE);
+  const navigation = request.mode === 'navigate';
   try {
     const response = await fetch(request);
     if (cacheable(request, response)) {
       cache.put(request, response.clone());
     }
-    return response;
+    return navigation ? isolated(response) : response;
   } catch (error) {
-    const cached = await cache.match(request, { ignoreSearch: true });
-    if (cached) return cached;
-    if (request.mode === 'navigate') {
-      const shell = await cache.match('index.html');
-      if (shell) return shell;
-    }
+    const cached = navigation
+        ? await cache.match('index.html')
+        : await cache.match(request, { ignoreSearch: true });
+    if (cached) return navigation ? isolated(cached) : cached;
     throw error;
   }
 }
