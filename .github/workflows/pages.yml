@@ -36,9 +36,15 @@ jobs:
       - name: Build web
         working-directory: packages/quds_office_editor/example
         run: >-
-          flutter build web --release
+          flutter build web --wasm --release
           --base-href /CrispOffice/
-          --pwa-strategy=none
+          --tree-shake-icons
+      - name: Install the offline service worker
+        working-directory: packages/quds_office_editor/example
+        run: |
+          set -euo pipefail
+          test -s build/web/main.dart.wasm
+          cp web/custom_service_worker.js build/web/flutter_service_worker.js
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

@@ -62,12 +62,12 @@ class PlatformSecureStorage extends SecureStorage
   PlatformSecureStorage({bool dataProtectionKeychain = true})
     : _dataProtectionKeychain = dataProtectionKeychain,
       _storage = FlutterSecureStorage(
-        aOptions: const AndroidOptions(encryptedSharedPreferences: true),
+        aOptions: const AndroidOptions(),
         iOptions: const IOSOptions(
           accessibility: KeychainAccessibility.first_unlock,
         ),
         mOptions: MacOsOptions(
-          useDataProtectionKeyChain: dataProtectionKeychain,
+          usesDataProtectionKeychain: dataProtectionKeychain,
         ),
       );
 

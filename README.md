@@ -10,7 +10,8 @@ Mohammed Asaad Asaad. The engine is also used by
 [CrispCloud](https://github.com/CrispStrobe/CrispCloud).
 
 **Try it in the browser:** <https://crispstrobe.github.io/CrispOffice/> — the
-workspace compiled for the web. Local document, spreadsheet, presentation and
+workspace compiled to WebAssembly. It installs as a PWA and keeps working
+offline after the first visit. Local document, spreadsheet, presentation and
 PDF work runs in the browser; native integrations such as direct mail account
 connections remain desktop-only.
 
