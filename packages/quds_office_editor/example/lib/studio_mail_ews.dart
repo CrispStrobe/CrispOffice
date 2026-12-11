@@ -1063,7 +1063,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     final lookupSaved =
         useRemembered ||
         (password.isEmpty && sharedStorage != null && sharedAccount == null);
-    final remember =
+    var remember =
         _rememberEwsPassword &&
         !lookupSaved &&
         target?.sharedExchangeId == null;
@@ -1084,7 +1084,16 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     }
     if (!await _prepareConnection(identity)) return;
     StudioMailEwsCredentialSnapshot? savedCredential;
-    if (lookupSaved || remember) {
+    // A typed password must also replace an existing saved one: a password
+    // changed at the server otherwise left the stale secret in place, and the
+    // next launch kept failing the saved-password connect.
+    final bool probeSavedCredential =
+        password.isNotEmpty &&
+        !lookupSaved &&
+        !remember &&
+        sharedStorage != null &&
+        target?.sharedExchangeId == null;
+    if (lookupSaved || remember || probeSavedCredential) {
       final epoch = _accountEpoch;
       bool current() =>
           mounted &&
@@ -1102,7 +1111,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
           identity,
           authentication,
           current: current,
-          allowUnlock: !quietIfMissing,
+          allowUnlock: !quietIfMissing && (lookupSaved || remember),
         );
         if (!current()) return;
         // Directory records identify an exact route but predate storing the
@@ -1135,6 +1144,11 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
           _authentication = configuration.authentication;
         }
         savedCredential = opened;
+        if (probeSavedCredential && opened.password != null) {
+          // The account already opted into a saved sign-in; rotate it to the
+          // password that just authenticated.
+          remember = true;
+        }
       } on Object {
         if (!current()) return;
         if (lookupSaved) {

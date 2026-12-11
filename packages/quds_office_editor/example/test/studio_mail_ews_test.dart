@@ -813,6 +813,46 @@ void main() {
     expect(find.text(_strings.mailConnectionFailed), findsOneWidget);
   });
 
+  testWidgets('a changed password replaces the existing saved credential', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final backend = InMemorySecureStorage();
+    final storage = StudioCredentialStorage(
+      systemStorageFactory: () async => backend,
+    );
+    addTearDown(storage.dispose);
+    final identity = StudioMailDraftAccount(
+      provider: 'ews',
+      endpoint: 'https://mail.example.test/EWS/Exchange.asmx',
+      login: jsonEncode(['', r'EXAMPLE\reader']),
+      sender: 'reader@example.test',
+    );
+    final repository = StudioMailEwsCredentials(storage);
+    await (await repository.open(
+      identity,
+      MailEwsAuthentication.ntlm,
+    )).save('stale-secret', isCurrent: () => true);
+
+    await _show(
+      tester,
+      (configuration, credentials) => _Provider(configuration, credentials),
+      credentialStorage: storage,
+    );
+    await _settings(tester);
+    expect(
+      tester.widget<CheckboxListTile>(_field('ews-remember-password')).value,
+      isFalse,
+    );
+    await tester.tap(_field('ews-connect'));
+    await _pump(tester);
+    expect(find.byType(MailMessageList), findsOneWidget);
+    expect(
+      (await repository.open(identity, MailEwsAuthentication.ntlm)).password,
+      'ephemeral-test-password',
+    );
+  });
+
   testWidgets('submitting loaded mail search searches the selected folder', (
     tester,
   ) async {
