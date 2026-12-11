@@ -257,6 +257,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   var _saveProgress = 0.0;
   Timer? _saveTicker;
   var _opening = false;
+  var _documentDropActive = false;
   WordEditorController? _wordOpenPreview;
   var _openHeavy = false;
   var _openProgress = 0.0;
@@ -806,124 +807,127 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   Widget build(BuildContext context) {
     _persistSettingsIfChanged();
     final bool dark = _look != SuiteLook.light;
-    return Theme(
-      data: _materialTheme,
-      child: Directionality(
-        textDirection: _arabic ? TextDirection.rtl : TextDirection.ltr,
-        child: Builder(
-          key: _themeScopeKey,
-          builder: (themedContext) => StudioNativeMenus(
-            fileLabel: _t('File', 'Datei', 'ملف'),
-            editLabel: _t('Edit', 'Bearbeiten', 'تحرير'),
-            viewLabel: _t('View', 'Ansicht', 'عرض'),
-            windowLabel: _t('Window', 'Fenster', 'نافذة'),
-            aboutLabel: _t(
-              'About CrispOffice',
-              'Über CrispOffice',
-              'حول CrispOffice',
-            ),
-            settingsLabel: '${_strings.settings}…',
-            fileGroups: _fileMenuGroups,
-            editGroups: _desktopEditGroups,
-            viewGroups: _desktopViewGroups,
-            onAbout: () => _showNativeDialog(_showAbout),
-            onSettings: () => _showNativeDialog(_openSettings),
-            child: CallbackShortcuts(
-              bindings: _reservedShortcutBindings(),
-              child: StudioWindowScope(
-                onCloseRequested: _confirmCloseWorkspace,
-                onChanged: () {
-                  if (mounted) {
-                    setState(() {});
-                  }
-                },
-                child: Focus(
-                  autofocus: true,
-                  onKeyEvent: _onWorkspaceKey,
-                  child: Directionality(
-                    textDirection: _arabic
-                        ? TextDirection.rtl
-                        : TextDirection.ltr,
-                    child: _app == SuiteApp.powerpoint && _slides.isPresenting
-                        ? ColoredBox(
-                            color: const Color(0xFF000000),
-                            child: Row(
-                              children: <Widget>[
-                                Expanded(
-                                  child: QudsSlideEditor(
-                                    controller: _slides,
-                                    focusNode: _slideFocus,
-                                    config: _config,
+    return _documentDropTarget(
+      _materialTheme.colorScheme.primary,
+      Theme(
+        data: _materialTheme,
+        child: Directionality(
+          textDirection: _arabic ? TextDirection.rtl : TextDirection.ltr,
+          child: Builder(
+            key: _themeScopeKey,
+            builder: (themedContext) => StudioNativeMenus(
+              fileLabel: _t('File', 'Datei', 'ملف'),
+              editLabel: _t('Edit', 'Bearbeiten', 'تحرير'),
+              viewLabel: _t('View', 'Ansicht', 'عرض'),
+              windowLabel: _t('Window', 'Fenster', 'نافذة'),
+              aboutLabel: _t(
+                'About CrispOffice',
+                'Über CrispOffice',
+                'حول CrispOffice',
+              ),
+              settingsLabel: '${_strings.settings}…',
+              fileGroups: _fileMenuGroups,
+              editGroups: _desktopEditGroups,
+              viewGroups: _desktopViewGroups,
+              onAbout: () => _showNativeDialog(_showAbout),
+              onSettings: () => _showNativeDialog(_openSettings),
+              child: CallbackShortcuts(
+                bindings: _reservedShortcutBindings(),
+                child: StudioWindowScope(
+                  onCloseRequested: _confirmCloseWorkspace,
+                  onChanged: () {
+                    if (mounted) {
+                      setState(() {});
+                    }
+                  },
+                  child: Focus(
+                    autofocus: true,
+                    onKeyEvent: _onWorkspaceKey,
+                    child: Directionality(
+                      textDirection: _arabic
+                          ? TextDirection.rtl
+                          : TextDirection.ltr,
+                      child: _app == SuiteApp.powerpoint && _slides.isPresenting
+                          ? ColoredBox(
+                              color: const Color(0xFF000000),
+                              child: Row(
+                                children: <Widget>[
+                                  Expanded(
+                                    child: QudsSlideEditor(
+                                      controller: _slides,
+                                      focusNode: _slideFocus,
+                                      config: _config,
+                                    ),
                                   ),
-                                ),
-                                SizedBox(width: 260, child: _presenterPane()),
-                              ],
+                                  SizedBox(width: 260, child: _presenterPane()),
+                                ],
+                              ),
+                            )
+                          : Scaffold(
+                              backgroundColor: dark
+                                  ? const Color(0xFF1B1B1B)
+                                  : const Color(0xFFE8E8E8),
+                              body: IndexedStack(
+                                index: _calendarOpen
+                                    ? 3
+                                    : (_tasksOpen ? 2 : (_mailOpen ? 1 : 0)),
+                                children: <Widget>[
+                                  Column(
+                                    children: <Widget>[
+                                      _titleBar(),
+                                      if (_hasActiveFile || _opening) ...[
+                                        _tabStrip(dark),
+                                        _ribbon(dark),
+                                        if (_showPasteOptions)
+                                          _pasteOptionsBar(dark),
+                                        Expanded(child: _body(dark)),
+                                        _statusBar(),
+                                      ] else
+                                        Expanded(child: _closedFileView()),
+                                    ],
+                                  ),
+                                  if (_mailEverOpened)
+                                    _mailPane()
+                                  else
+                                    const SizedBox.shrink(),
+                                  if (_tasksEverOpened)
+                                    buildStudioTasks(
+                                      _t('Tasks', 'Aufgaben', 'المهام'),
+                                      _closeTasks,
+                                      registerNewItem: (action) =>
+                                          _newTaskItem = action,
+                                      language: _language,
+                                      chromeBuilder: (_) =>
+                                          _titleBar(tasks: true),
+                                      compactRibbon: _ribbonPreferences.compact,
+                                      showCommandLabels:
+                                          _ribbonPreferences.showCommandLabels,
+                                      showGroupLabels:
+                                          _ribbonPreferences.showGroupLabels,
+                                    )
+                                  else
+                                    const SizedBox.shrink(),
+                                  if (_calendarEverOpened)
+                                    buildStudioCalendar(
+                                      _t('Calendar', 'Kalender', 'التقويم'),
+                                      (_) => _titleBar(calendar: true),
+                                      _openConnections,
+                                      active: _calendarOpen,
+                                      language: _language,
+                                      registerNewItem: (action) =>
+                                          _newCalendarItem = action,
+                                      compactRibbon: _ribbonPreferences.compact,
+                                      showCommandLabels:
+                                          _ribbonPreferences.showCommandLabels,
+                                      showGroupLabels:
+                                          _ribbonPreferences.showGroupLabels,
+                                    )
+                                  else
+                                    const SizedBox.shrink(),
+                                ],
+                              ),
                             ),
-                          )
-                        : Scaffold(
-                            backgroundColor: dark
-                                ? const Color(0xFF1B1B1B)
-                                : const Color(0xFFE8E8E8),
-                            body: IndexedStack(
-                              index: _calendarOpen
-                                  ? 3
-                                  : (_tasksOpen ? 2 : (_mailOpen ? 1 : 0)),
-                              children: <Widget>[
-                                Column(
-                                  children: <Widget>[
-                                    _titleBar(),
-                                    if (_hasActiveFile || _opening) ...[
-                                      _tabStrip(dark),
-                                      _ribbon(dark),
-                                      if (_showPasteOptions)
-                                        _pasteOptionsBar(dark),
-                                      Expanded(child: _body(dark)),
-                                      _statusBar(),
-                                    ] else
-                                      Expanded(child: _closedFileView()),
-                                  ],
-                                ),
-                                if (_mailEverOpened)
-                                  _mailPane()
-                                else
-                                  const SizedBox.shrink(),
-                                if (_tasksEverOpened)
-                                  buildStudioTasks(
-                                    _t('Tasks', 'Aufgaben', 'المهام'),
-                                    _closeTasks,
-                                    registerNewItem: (action) =>
-                                        _newTaskItem = action,
-                                    language: _language,
-                                    chromeBuilder: (_) =>
-                                        _titleBar(tasks: true),
-                                    compactRibbon: _ribbonPreferences.compact,
-                                    showCommandLabels:
-                                        _ribbonPreferences.showCommandLabels,
-                                    showGroupLabels:
-                                        _ribbonPreferences.showGroupLabels,
-                                  )
-                                else
-                                  const SizedBox.shrink(),
-                                if (_calendarEverOpened)
-                                  buildStudioCalendar(
-                                    _t('Calendar', 'Kalender', 'التقويم'),
-                                    (_) => _titleBar(calendar: true),
-                                    _openConnections,
-                                    active: _calendarOpen,
-                                    language: _language,
-                                    registerNewItem: (action) =>
-                                        _newCalendarItem = action,
-                                    compactRibbon: _ribbonPreferences.compact,
-                                    showCommandLabels:
-                                        _ribbonPreferences.showCommandLabels,
-                                    showGroupLabels:
-                                        _ribbonPreferences.showGroupLabels,
-                                  )
-                                else
-                                  const SizedBox.shrink(),
-                              ],
-                            ),
-                          ),
+                    ),
                   ),
                 ),
               ),
@@ -13273,6 +13277,106 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         }
       }
     }
+  }
+
+  /// Accepts files dropped anywhere on the workspace, not only on the Word
+  /// image target. A dropped document opens through the same path as Cmd+O.
+  Widget _documentDropTarget(Color accent, Widget child) {
+    if (kIsWeb) return child;
+    return desktop.DropTarget(
+      onDragEntered: (_) {
+        if (!mounted || _documentDropActive) return;
+        setState(() => _documentDropActive = true);
+      },
+      onDragExited: (_) {
+        if (!mounted || !_documentDropActive) return;
+        setState(() => _documentDropActive = false);
+      },
+      onDragDone: (details) {
+        if (!mounted) return;
+        setState(() => _documentDropActive = false);
+        unawaited(_openDroppedFiles(details.files));
+      },
+      child: Stack(
+        fit: StackFit.expand,
+        children: <Widget>[
+          child,
+          if (_documentDropActive)
+            IgnorePointer(
+              child: ColoredBox(
+                color: accent.withValues(alpha: 0.08),
+                child: Center(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: Theme.of(context).colorScheme.surface,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: accent, width: 1.5),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 20,
+                        vertical: 12,
+                      ),
+                      child: Text(
+                        _t(
+                          'Drop a document to open it.',
+                          'Dokument zum Öffnen ablegen.',
+                          'أفلت مستندًا لفتحه.',
+                        ),
+                        style: TextStyle(
+                          color: accent,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _openDroppedFiles(List<desktop.DropItem> items) async {
+    if (!_fileActionsAvailable) return;
+    for (final desktop.DropItem item in items) {
+      if (item is! desktop.DropItemFile) continue;
+      final String name = item.name.trim().isNotEmpty
+          ? item.name
+          : item.path.split(Platform.pathSeparator).last;
+      final String lower = name.toLowerCase();
+      if (!StudioFiles.extensions.any(
+        (String extension) => lower.endsWith('.$extension'),
+      )) {
+        continue;
+      }
+      final Uint8List? bytes = await _readWordDropFile(
+        item,
+        (String path) => File(path).readAsBytes(),
+      );
+      if (bytes == null || bytes.isEmpty) {
+        _toast(_openFailureMessage(const FormatException('unreadable drop')));
+        return;
+      }
+      await _openPickedFile(
+        PickedOfficeFile(
+          bytes: bytes,
+          name: name,
+          kind: StudioFiles.kindOf(name, bytes),
+          path: item.path,
+        ),
+      );
+      return;
+    }
+    _toast(
+      _t(
+        'Drop a supported document (Writer, Calc, Impress, PDF).',
+        'Ein unterstütztes Dokument ablegen (Writer, Calc, Impress, PDF).',
+        'أفلت مستندًا مدعومًا (Writer أو Calc أو Impress أو PDF).',
+      ),
+    );
   }
 
   Widget _wordPrintPreviewBanner() {
