@@ -445,6 +445,8 @@ class _StudioMailDialogState extends State<StudioMailDialog>
   StreamSubscription<StudioMailMailboxSnapshot>? _mailboxViewSubscription;
   Future<void> _mailboxViewClosing = Future<void>.value();
   bool _mailboxViewReleaseFailed = false;
+  bool _mailboxViewReady = false;
+  bool _draftRestoreNoticePending = false;
   int _mailboxViewGeneration = 0;
   Future<void> _draftStoreClosing = Future<void>.value();
   int _pendingDraftStoreCloses = 0;
@@ -484,7 +486,10 @@ class _StudioMailDialogState extends State<StudioMailDialog>
   bool get _mailCloseBlocked =>
       _accountNavigationPending ||
       _draftOwnershipPending ||
-      _navigationReleaseRequired;
+      _navigationReleaseRequired ||
+      // A staged observer that has not produced its first snapshot still owns
+      // the mailbox; closing now would release it without a confirmed view.
+      (_mailboxViewSession != null && !_mailboxViewReady);
 
   bool get _cacheOpenBlocked =>
       !_imapPaneActive ||
@@ -1367,7 +1372,15 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         _error = _submissionUncertain
             ? widget.strings.mailSubmissionUncertain
             : null;
-        if (restored != null) _notice = widget.strings.mailDraftRestored;
+        if (restored != null) {
+          // A staged mailbox observer publishes the draft only once its first
+          // snapshot is ready; a non-emitting store must not claim a restore.
+          if (mailboxOwner != null && records != null && !_mailboxViewReady) {
+            _draftRestoreNoticePending = true;
+          } else {
+            _notice = widget.strings.mailDraftRestored;
+          }
+        }
       });
       return true;
     } on Object catch (error) {
@@ -1481,6 +1494,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         provider: capture.provider,
       );
       _mailboxViewSession = session;
+      _mailboxViewReady = false;
       final viewGeneration = _mailboxViewGeneration;
       void accept(StudioMailMailboxSnapshot snapshot) {
         if (!current() ||
@@ -1540,6 +1554,11 @@ class _StudioMailDialogState extends State<StudioMailDialog>
               ..clear()
               ..addAll(flags);
             _cacheViewWarning = null;
+            _mailboxViewReady = true;
+            if (_draftRestoreNoticePending) {
+              _draftRestoreNoticePending = false;
+              _notice = widget.strings.mailDraftRestored;
+            }
           });
         } on Object {
           setState(
@@ -1563,7 +1582,15 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       }
     } on Object {
       if (current()) {
-        setState(() => _cacheViewWarning = widget.strings.mailCacheSaveFailed);
+        setState(() {
+          if (_mailboxViewReleaseFailed) {
+            // The view owner is quarantined; the release banner is the
+            // actionable message, not a generic cache warning.
+            _error = widget.strings.mailDraftStorageFailed;
+          } else {
+            _cacheViewWarning = widget.strings.mailCacheSaveFailed;
+          }
+        });
       }
     }
   }
@@ -1690,14 +1717,17 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         ]);
       } on Object {
         _mailboxViewReleaseFailed = true;
-        if (mounted &&
-            (session != null && identical(_mailboxViewSession, session) ||
-                subscription != null &&
-                    identical(_mailboxViewSubscription, subscription))) {
-          // Refresh and folder replacement retire the same repository observers
-          // as account navigation. A failed cancellation must keep their owner
-          // quarantined until the user explicitly retries release.
-          _holdNavigationAccount();
+        if (mounted) {
+          if (session != null && identical(_mailboxViewSession, session) ||
+              subscription != null &&
+                  identical(_mailboxViewSubscription, subscription)) {
+            // Refresh and folder replacement retire the same repository
+            // observers as account navigation. A failed cancellation must keep
+            // their owner quarantined until the user explicitly retries.
+            _holdNavigationAccount();
+          }
+          // A concurrent refresh may already have staged its next view; the
+          // failed cancellation still needs the visible release affordance.
           setState(() => _error = widget.strings.mailDraftStorageFailed);
         }
         throw const StudioMailMailboxStoreException(
@@ -1783,6 +1813,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     final imapHost = _imapHost.text.trim();
     final smtpHost = _smtpHost.text.trim();
     final target = _navigationTarget;
+    var validationTarget = target;
     final initialTarget = widget.initialAccount;
     final directory = _localAccounts;
     final draftStoreFactory = widget.draftStoreFactory;
@@ -1794,10 +1825,11 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         identical(draftStoreFactory, widget.draftStoreFactory);
     Future<void> validateNavigation() async {
       if (!sameDestination()) throw const _StudioMailNavigationExpired();
-      if (target != null) {
+      final check = validationTarget;
+      if (check != null) {
         if (directory == null) throw const _StudioMailNavigationExpired();
         try {
-          await target.validateCurrent(directory);
+          await check.validateCurrent(directory);
         } on Object {
           throw const _StudioMailNavigationExpired();
         }
@@ -1952,7 +1984,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       adopted = true;
       _retireReader(previous);
       unawaited(_inboxChecks.attach(identity.account.value));
-      final restored = await _restoreDraftStore(
+      await _restoreDraftStore(
         client,
         account,
         generation,
@@ -1960,11 +1992,16 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         validateNavigation: validateNavigation,
         rememberNavigation: target == null || directory == null
             ? null
-            : (identity) => target.rememberConnection(
-                directory,
-                identity,
-                isCurrent: sameDestination,
-              ),
+            : (identity) async {
+                await target.rememberConnection(
+                  directory,
+                  identity,
+                  isCurrent: sameDestination,
+                );
+                // The successful remember advanced the stored revision; keep
+                // later destination checks bound to the admitted record.
+                validationTarget = await target.refreshed(directory);
+              },
       );
       if (!_currentSession(client, generation)) return;
       final result = await _fetchActivity.run(
@@ -1973,7 +2010,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
           if (loader is StudioMailMailboxBrowser) {
             final selected = await client.selectMailbox(inbox);
             if (!_currentAttempt(generation)) return null;
-            if (!restored) await validateNavigation();
+            await validateNavigation();
             if (!_currentAttempt(generation)) return null;
             final observed = (client.selectedMailbox ?? selected).copyWith();
             return (
@@ -1999,12 +2036,12 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       if (result == null) return;
       final (mailbox: observedMailbox, :page) = result;
       if (!_currentAttempt(generation)) return;
-      if (!restored) await validateNavigation();
+      await validateNavigation();
       if (!_currentAttempt(generation)) return;
       _validateHeaderPage(page, observedMailbox, limit: _pageSize);
       final membershipCapabilities = await _readMembershipCapabilities(loader);
       if (!_currentAttempt(generation)) return;
-      if (!restored) await validateNavigation();
+      await validateNavigation();
       if (!_currentAttempt(generation)) return;
       if (inbox.isInbox) unawaited(_inboxChecks.succeeded());
       setState(() {
@@ -2064,7 +2101,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       if (_pollAccount != null) {
         unawaited(_expireMailSnapshots(client, account, generation));
       }
-      if (!restored) await validateNavigation();
+      await validateNavigation();
       if (!sameDestination()) throw const _StudioMailNavigationExpired();
       // Only a fully validated session may fulfil the selected sign-in intent.
       // Remembering it can advance the directory revision, so later explicit
@@ -2415,6 +2452,10 @@ class _StudioMailDialogState extends State<StudioMailDialog>
               _folderPreview = null;
             }
             _error = widget.strings.mailWorkspaceRefreshRequired;
+          } else if (_mailboxViewReleaseFailed) {
+            // The view release failed during this refresh; keep the quarantine
+            // message instead of replacing it with a generic refresh error.
+            _error = widget.strings.mailDraftStorageFailed;
           } else {
             _error = refreshing || preview != null
                 ? widget.strings.mailMailboxRefreshFailed
@@ -5942,6 +5983,8 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       _notice = null;
       _cacheViewWarning = null;
       _cacheBodyWarning = null;
+      _draftRestoreNoticePending = false;
+      _mailboxViewReady = false;
     });
     _retireReader(previous);
     loader?.dispose();

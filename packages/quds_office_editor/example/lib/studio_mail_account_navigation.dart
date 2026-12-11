@@ -266,6 +266,22 @@ final class StudioMailAccountNavigationTarget {
     }
   }
 
+  /// Returns this route bound to the record revision that
+  /// [rememberConnection] just wrote. Later destination checks then compare
+  /// against the admitted revision instead of the pre-remember snapshot,
+  /// without mutating the caller's target object.
+  Future<StudioMailAccountNavigationTarget> refreshed(
+    StudioMailLocalAccountStore store,
+  ) async {
+    if (_shared != null) return this;
+    final targets = targetsFromRecords(await store.load());
+    final current = targets.where((target) => target.record.id == record.id);
+    if (current.length != 1 || !current.single.record.hasSameIdentity(record)) {
+      throw const StudioMailDraftStoreException(MailProblemCode.conflict);
+    }
+    return current.single;
+  }
+
   /// Revalidates the whole bounded catalog before admitting this exact record.
   /// A removed/replaced record, duplicate, or malformed sibling fails closed.
   Future<void> validateCurrent(StudioMailLocalAccountStore store) async {
