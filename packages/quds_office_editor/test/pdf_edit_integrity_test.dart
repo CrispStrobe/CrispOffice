@@ -41,6 +41,44 @@ class _ReadProbe extends PdfDisplayList {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('horizontal ink refreshes only its page and survives undo and redo', () {
+    final editor = PdfEditorController.fromBytes(_document());
+    addTearDown(editor.dispose);
+    final untouched = editor.lists[1];
+    final first = editor.lists.first;
+    final points = [const PdfPoint(20, 50), const PdfPoint(100, 50)];
+    editor.addInk(points);
+    points.clear();
+    expect(editor.lists[1], same(untouched));
+    expect(editor.lists.first, isNot(same(first)));
+    var strokes = editor.lists.first.ops.whereType<PdfStrokePath>();
+    expect(strokes.single.points.first.y, 50);
+    final ink = editor.file!.annotsOn(0).single;
+    expect(ink.rect.height, 2);
+    expect(ink.ink.single, hasLength(2));
+    editor.undo();
+    expect(editor.lists.first.ops.whereType<PdfStrokePath>(), isEmpty);
+    editor.redo();
+    strokes = editor.lists.first.ops.whereType<PdfStrokePath>();
+    expect(strokes, hasLength(1));
+
+    final reopened = PdfEditorController.fromBytes(editor.saveBytes());
+    addTearDown(reopened.dispose);
+    reopened.deleteAnnot(0, reopened.file!.annotsOn(0).single);
+    expect(reopened.lists.first.ops.whereType<PdfStrokePath>(), isEmpty);
+    reopened.undo();
+    expect(reopened.lists.first.ops.whereType<PdfStrokePath>(), hasLength(1));
+  });
+
+  test('visual redaction refreshes the rendered selection without saving', () {
+    final editor = PdfEditorController.fromBytes(_document());
+    addTearDown(editor.dispose);
+    editor.selectAll();
+    editor.redactSelection();
+    expect(editor.file!.annotsOn(0).single.subtype, 'Redact');
+    expect(editor.lists.first.ops.whereType<PdfFillPath>().single.color, 0xff000000);
+  });
+
   test('latest PDF open wins and its first notification is clean', () async {
     final editor = PdfEditorController.fromBytes(_document());
     addTearDown(editor.dispose);
@@ -371,6 +409,38 @@ void main() {
       expect(editor.isDirty, isTrue);
     },
   );
+
+  test('retired reads leave later pages untouched between batches', () async {
+    final file = PdfFile.open(_document(pages: 20));
+    var touched = 0;
+    final editor = PdfEditorController(
+      file: file,
+      lists: [
+        for (var index = 0; index < file.pageCount; index++)
+          _ReadProbe(file.displayList(index), () => touched++),
+      ],
+    );
+    addTearDown(editor.dispose);
+    final obsolete = editor.readingBlocksAsync();
+    await Future<void>.delayed(Duration.zero, () {
+      editor.replaceDocumentInfo(const PdfDocInfo(language: 'fr'));
+    });
+    expect(await obsolete, isEmpty);
+    expect(touched, inInclusiveRange(1, 19));
+    final latest = await editor.readingBlocksAsync();
+    expect(latest, hasLength(20));
+    expect(latest.every((block) => block.language == 'fr'), isTrue);
+  });
+
+  test('reading links with an explicit page stay on that page', () async {
+    final editor = PdfEditorController.fromBytes(_document());
+    addTearDown(editor.dispose);
+    final blocks = await editor.readingBlocksAsync();
+    editor.goToReadingBlock(blocks[1], onPage: 2);
+    expect(editor.pageIndex, 0);
+    editor.goToReadingBlock(blocks[1], onPage: 1);
+    expect(editor.pageIndex, 1);
+  });
 
   test(
     'reading order retires in-flight results when document language changes',

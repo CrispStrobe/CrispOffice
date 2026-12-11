@@ -2,8 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:intl/intl.dart' show NumberFormat;
 import 'package:quds_office_engine/pdf_file.dart'
-    show PdfConformanceInspection, PdfDocInfo, PdfFile;
+    show PdfConformanceInspection, PdfDocInfo, PdfFile, pdfCosNumber;
 
 import 'studio_pdf_standards.dart';
 import 'studio_pdf_signatures.dart';
@@ -30,6 +31,8 @@ Future<void> showStudioPdfProperties(
   String? fileName,
   String? language,
   bool showStandards = false,
+  int currentPage = 0,
+  bool hasUnsavedChanges = false,
   FutureOr<void> Function(StudioPdfPropertiesEdit)? onApply,
 }) => showDialog<void>(
   context: context,
@@ -41,6 +44,8 @@ Future<void> showStudioPdfProperties(
     fileName: fileName,
     language: language,
     showStandards: showStandards,
+    currentPage: currentPage,
+    hasUnsavedChanges: hasUnsavedChanges,
     onApply: onApply,
   ),
 );
@@ -57,6 +62,8 @@ class _PdfPropertiesDialog extends StatefulWidget {
     required this.fileName,
     required this.language,
     required this.showStandards,
+    required this.currentPage,
+    required this.hasUnsavedChanges,
     required this.onApply,
   });
 
@@ -66,6 +73,8 @@ class _PdfPropertiesDialog extends StatefulWidget {
   final String? fileName;
   final String? language;
   final bool showStandards;
+  final int currentPage;
+  final bool hasUnsavedChanges;
   final FutureOr<void> Function(StudioPdfPropertiesEdit)? onApply;
 
   @override
@@ -106,18 +115,30 @@ class _PdfPropertiesDialogState extends State<_PdfPropertiesDialog>
       entry.key: TextEditingController(text: entry.value),
   };
 
+  final _metadataFormKey = GlobalKey<FormState>();
+  late final _focus = {
+    for (final field in _PdfMetadataField.values) field: FocusNode(),
+  };
   bool _applying = false;
   bool _showValidation = false;
-  bool _xmpCopied = false;
+  bool _copying = false;
+  bool? _copied;
+  Timer? _copyTimer;
+  int _copyContext = 0;
   String? _error;
-  String? _copyError;
 
   bool get _editable => widget.canEdit && widget.onApply != null;
   bool get _copyAllowed => widget.file.permissions?.canCopy ?? true;
+  bool get _hasDraft =>
+      _fields.entries.any((entry) => entry.value.text != _initial[entry.key]);
 
   @override
   void dispose() {
     _tabs.dispose();
+    _copyTimer?.cancel();
+    for (final node in _focus.values) {
+      node.dispose();
+    }
     for (final controller in _fields.values) {
       controller.dispose();
     }
@@ -129,8 +150,9 @@ class _PdfPropertiesDialogState extends State<_PdfPropertiesDialog>
     if (tab == _currentTab) return;
     setState(() {
       _currentTab = tab;
-      _xmpCopied = false;
-      _copyError = null;
+      _copyContext++;
+      _copyTimer?.cancel();
+      _copied = null;
     });
   }
 
@@ -179,11 +201,17 @@ class _PdfPropertiesDialogState extends State<_PdfPropertiesDialog>
       Navigator.pop(context);
       return;
     }
-    if (values.entries.any(
-      (entry) => _fieldError(entry.key, entry.value) != null,
-    )) {
+    final invalid = values.entries
+        .where((entry) => _fieldError(entry.key, entry.value) != null)
+        .firstOrNull;
+    if (invalid != null) {
       setState(() => _showValidation = true);
-      _tabs.animateTo(_PdfPropertiesTab.metadata.index);
+      _tabs.animateTo(_availableTabs.indexOf(_PdfPropertiesTab.metadata));
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _currentTab == _PdfPropertiesTab.metadata) {
+          _focus[invalid.key]!.requestFocus();
+        }
+      });
       return;
     }
     setState(() {
@@ -214,32 +242,69 @@ class _PdfPropertiesDialogState extends State<_PdfPropertiesDialog>
     if (mounted) Navigator.pop(context);
   }
 
-  Future<void> _copyXmp() async {
-    if (!_copyAllowed || _xmp.isEmpty) return;
+  void _resetMetadata() {
+    setState(() {
+      for (final entry in _initial.entries) {
+        final field = _fields[entry.key]!;
+        if (field.text != entry.value) field.text = entry.value;
+      }
+      if (_showValidation) _metadataFormKey.currentState?.validate();
+      _showValidation = false;
+      _error = null;
+    });
+  }
+
+  Future<void> _copy(String text) async {
+    if (!_copyAllowed || _copying || text.isEmpty) return;
+    final copyContext = _copyContext;
+    _copyTimer?.cancel();
+    setState(() {
+      _copying = true;
+      _copied = null;
+    });
+    var succeeded = false;
     try {
-      await Clipboard.setData(ClipboardData(text: _xmp));
-      if (!mounted || _currentTab != _PdfPropertiesTab.xmp) return;
-      setState(() {
-        _xmpCopied = true;
-        _copyError = null;
-      });
+      await Clipboard.setData(ClipboardData(text: text));
+      succeeded = true;
     } on PlatformException {
-      _showCopyError();
+      // The platform clipboard may be temporarily unavailable.
     } on MissingPluginException {
-      _showCopyError();
+      // The host may not implement the clipboard.
+    } finally {
+      if (mounted) {
+        setState(() {
+          _copying = false;
+          if (copyContext == _copyContext) _copied = succeeded;
+        });
+      }
+    }
+    if (mounted && copyContext == _copyContext) {
+      _copyTimer = Timer(const Duration(seconds: 2), () {
+        setState(() => _copied = null);
+      });
     }
   }
 
-  void _showCopyError() {
-    if (!mounted || _currentTab != _PdfPropertiesTab.xmp) return;
-    setState(() {
-      _xmpCopied = false;
-      _copyError = widget.t(
+  Widget? _copyStatus({required bool xmp}) {
+    final t = widget.t;
+    final message = switch (_copied) {
+      true when xmp => t('XMP copied', 'XMP kopiert', 'تم نسخ XMP'),
+      true => t('Details copied', 'Details kopiert', 'تم نسخ التفاصيل'),
+      false when xmp => t(
         'XMP could not be copied.',
         'XMP konnte nicht kopiert werden.',
         'تعذّر نسخ XMP.',
-      );
-    });
+      ),
+      false => t(
+        'Details could not be copied.',
+        'Details konnten nicht kopiert werden.',
+        'تعذّر نسخ التفاصيل.',
+      ),
+      null => null,
+    };
+    return message == null
+        ? null
+        : Semantics(liveRegion: true, child: Text(message));
   }
 
   @override
@@ -270,7 +335,14 @@ class _PdfPropertiesDialogState extends State<_PdfPropertiesDialog>
                       style: Theme.of(context).textTheme.titleLarge,
                     ),
                     if (name != null && name.isNotEmpty)
-                      Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      Tooltip(
+                        message: name,
+                        child: Text(
+                          name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
                   ],
                 ),
               ),
@@ -310,6 +382,18 @@ class _PdfPropertiesDialogState extends State<_PdfPropertiesDialog>
                   spacing: 8,
                   alignment: MainAxisAlignment.end,
                   children: [
+                    if (_editable && _currentTab == _PdfPropertiesTab.metadata)
+                      IconButton(
+                        tooltip: t(
+                          'Reset metadata edits',
+                          'Metadatenänderungen zurücksetzen',
+                          'إعادة ضبط تعديلات البيانات الوصفية',
+                        ),
+                        icon: const Icon(Icons.restart_alt),
+                        onPressed: _applying || !_hasDraft
+                            ? null
+                            : _resetMetadata,
+                      ),
                     TextButton(
                       onPressed: _applying
                           ? null
@@ -430,6 +514,7 @@ class _PdfPropertiesDialogState extends State<_PdfPropertiesDialog>
     key: const PageStorageKey('pdf-properties-scroll-metadata'),
     padding: const EdgeInsets.all(20),
     child: Form(
+      key: _metadataFormKey,
       autovalidateMode: _showValidation
           ? AutovalidateMode.always
           : AutovalidateMode.disabled,
@@ -453,6 +538,7 @@ class _PdfPropertiesDialogState extends State<_PdfPropertiesDialog>
               child: TextFormField(
                 key: ValueKey('pdf-properties-${field.name}'),
                 controller: _fields[field],
+                focusNode: _focus[field],
                 autofocus: _editable && field == _PdfMetadataField.title,
                 readOnly: !_editable || _applying,
                 enableInteractiveSelection: _copyAllowed,
@@ -469,9 +555,7 @@ class _PdfPropertiesDialogState extends State<_PdfPropertiesDialog>
                 ),
                 validator: (_) =>
                     _editable ? _fieldError(field, _value(field)) : null,
-                onChanged: (_) {
-                  if (_error != null) setState(() => _error = null);
-                },
+                onChanged: (_) => setState(() => _error = null),
                 onFieldSubmitted: _editable ? (_) => _apply() : null,
               ),
             ),
@@ -488,8 +572,50 @@ class _PdfPropertiesDialogState extends State<_PdfPropertiesDialog>
     String permission(bool allowed) => allowed
         ? t('Allowed', 'Zulässig', 'مسموح')
         : t('Restricted', 'Eingeschränkt', 'مقيّد');
+    final format = NumberFormat.decimalPattern(
+      Localizations.localeOf(context).toLanguageTag(),
+    )..maximumFractionDigits = 3;
+    final index = widget.currentPage;
+    final page = index >= 0 && index < file.pageCount
+        ? file.pageAt(index)
+        : null;
+    final rawUnit = page == null ? null : file.pageDict(index)['UserUnit'];
+    final unit = rawUnit == null
+        ? 1.0
+        : pdfCosNumber(file.store.deref(rawUnit));
+    String? size(double width, double height) {
+      if (unit == null || !unit.isFinite || unit <= 0) return null;
+      final w = width * unit;
+      final h = height * unit;
+      if (!w.isFinite || !h.isFinite || w <= 0 || h <= 0) return null;
+      final dimensions = '${format.format(w)} × ${format.format(h)}';
+      return t('$dimensions pt', '$dimensions pt', '$dimensions نقطة');
+    }
+
+    final displaySize = page == null ? null : size(page.width, page.height);
+    final sheetSize = page == null
+        ? null
+        : size(page.mediaBox.width, page.mediaBox.height);
+    final ordinal = locale.formatDecimal(index + 1);
+    final pageName =
+        page == null || page.label.isEmpty || page.label == '${index + 1}'
+        ? ordinal
+        : '${page.label} ($ordinal)';
+    final bytes = locale.formatDecimal(file.originalBytes.length);
     final facts = <(String, String)>[
-      (t('PDF version', 'PDF-Version', 'إصدار PDF'), file.version),
+      (
+        t('PDF version', 'PDF-Version', 'إصدار PDF'),
+        _standards.effectivePdfVersion,
+      ),
+      if (_standards.effectivePdfVersion != file.version)
+        (
+          t(
+            'File header version',
+            'Version im Dateikopf',
+            'إصدار ترويسة الملف',
+          ),
+          file.version,
+        ),
       (t('Pages', 'Seiten', 'الصفحات'), locale.formatDecimal(file.pageCount)),
       if (_standards.pdfA case final profile?)
         (
@@ -497,6 +623,15 @@ class _PdfPropertiesDialogState extends State<_PdfPropertiesDialog>
             'Declared archival profile',
             'Deklariertes Archivprofil',
             'ملف الأرشفة المعلن',
+          ),
+          profile.label,
+        ),
+      if (_standards.pdfUa case final profile?)
+        (
+          t(
+            'Declared accessibility profile',
+            'Deklariertes Barrierefreiheitsprofil',
+            'ملف إمكانية الوصول المعلن',
           ),
           profile.label,
         ),
@@ -545,14 +680,69 @@ class _PdfPropertiesDialogState extends State<_PdfPropertiesDialog>
           permission(permissions.canAnnotate),
         ),
       ],
+      if (widget.hasUnsavedChanges)
+        (
+          t('Document state', 'Dokumentstatus', 'حالة المستند'),
+          t(
+            'Unsaved changes',
+            'Ungespeicherte Änderungen',
+            'تغييرات غير محفوظة',
+          ),
+        ),
+      (
+        t('Original file size', 'Ursprüngliche Dateigröße', 'حجم الملف الأصلي'),
+        t('$bytes bytes', '$bytes Byte', '$bytes بايت'),
+      ),
+      if (page != null) ...[
+        (t('Current page', 'Aktuelle Seite', 'الصفحة الحالية'), pageName),
+        if (displaySize != null)
+          (
+            t(
+              'Visible page size',
+              'Sichtbare Seitengröße',
+              'حجم الصفحة الظاهر',
+            ),
+            displaySize,
+          ),
+        if (sheetSize != null)
+          (t('Paper size', 'Papiergröße', 'حجم الورق'), sheetSize),
+        (
+          t('Page rotation', 'Seitendrehung', 'تدوير الصفحة'),
+          '${locale.formatDecimal(page.rotate)}°',
+        ),
+      ],
     ];
+    final copyStatus = _copyStatus(xmp: false);
+    final actions = _copyAllowed ? 1 : 0;
     return ListView.separated(
       key: const PageStorageKey('pdf-properties-scroll-details'),
       padding: const EdgeInsets.all(20),
-      itemCount: facts.length,
+      itemCount: facts.length + actions,
       separatorBuilder: (_, _) => const Divider(height: 17),
       itemBuilder: (_, index) {
-        final (label, value) = facts[index];
+        if (_copyAllowed && index == 0) {
+          return Wrap(
+            spacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              TextButton.icon(
+                onPressed: _copying
+                    ? null
+                    : () => _copy(
+                        facts
+                            .map((fact) => '${fact.$1}: ${fact.$2}')
+                            .join('\n'),
+                      ),
+                icon: const Icon(Icons.copy, size: 18),
+                label: Text(
+                  t('Copy details', 'Details kopieren', 'نسخ التفاصيل'),
+                ),
+              ),
+              ?copyStatus,
+            ],
+          );
+        }
+        final (label, value) = facts[index - actions];
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -580,9 +770,7 @@ class _PdfPropertiesDialogState extends State<_PdfPropertiesDialog>
     final rawStyle = Theme.of(
       context,
     ).textTheme.bodySmall?.copyWith(fontFamily: 'monospace');
-    final copyMessage =
-        _copyError ??
-        (_xmpCopied ? t('XMP copied', 'XMP kopiert', 'تم نسخ XMP') : null);
+    final copyStatus = _copyStatus(xmp: true);
 
     return SingleChildScrollView(
       key: const PageStorageKey('pdf-properties-scroll-xmp'),
@@ -612,14 +800,13 @@ class _PdfPropertiesDialogState extends State<_PdfPropertiesDialog>
                 ),
                 if (_copyAllowed)
                   TextButton.icon(
-                    onPressed: _copyXmp,
+                    onPressed: _copying ? null : () => _copy(_xmp),
                     icon: const Icon(Icons.copy, size: 18),
                     label: Text(t('Copy XMP', 'XMP kopieren', 'نسخ XMP')),
                   ),
               ],
             ),
-            if (copyMessage != null)
-              Semantics(liveRegion: true, child: Text(copyMessage)),
+            ?copyStatus,
             if (clipped)
               Text(
                 t(

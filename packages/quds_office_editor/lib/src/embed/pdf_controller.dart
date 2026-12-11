@@ -687,15 +687,23 @@ class PdfViewerController extends ChangeNotifier {
     final reading = prior.then<List<PdfReadingBlock>>((_) async {
       if (!isCurrent()) return const [];
       try {
+        final textLists = <PdfDisplayList>[];
+        for (final list in pageLists) {
+          if (textLists.isNotEmpty && textLists.length % 8 == 0) {
+            await Future<void>.delayed(Duration.zero);
+            if (!isCurrent()) return const [];
+          }
+          textLists.add(
+            PdfDisplayList(page: list.page, runs: list.selectableRuns),
+          );
+        }
+        if (!isCurrent()) return const [];
         final blocks = await compute(_readPdfBlocks, (
           structure: structure,
           pageCount: pageCount,
           language: language,
           redactions: masks,
-          lists: [
-            for (final list in pageLists)
-              PdfDisplayList(page: list.page, runs: list.selectableRuns),
-          ],
+          lists: textLists,
         ), debugLabel: 'Read PDF structure');
         return isCurrent() ? blocks : const [];
       } catch (_) {
@@ -716,7 +724,9 @@ class PdfViewerController extends ChangeNotifier {
     final span = onPage == null
         ? block.spans.firstOrNull
         : block.spans.where((span) => span.pageIndex == onPage).firstOrNull;
-    final index = span?.pageIndex ?? block.pageIndex;
+    final index =
+        span?.pageIndex ?? (block.spans.isEmpty ? block.pageIndex : null);
+    if (onPage != null && index != onPage) return;
     if (index == null || index < 0 || index >= _lists.length) return;
     if (span == null) {
       goToPage(index);
@@ -746,17 +756,21 @@ class PdfViewerController extends ChangeNotifier {
     }
     final range = selected.normalized;
     final tree = file.structTree;
+    final language = file.info.language;
     final redactions = file.redactions.toList();
+    final reading = readingBlocksAsync();
     final List<PdfReadingBlock> blocks;
     try {
-      blocks = await readingBlocksAsync();
+      blocks = await reading;
     } on Object {
       return;
     }
     if (_disposed ||
         !listEquals(file.redactions, redactions) ||
         !identical(tree, file.structTree) ||
+        language != file.info.language ||
         !identical(file, _file) ||
+        !identical(reading, _readingOrder) ||
         !identical(lists, _lists) ||
         !identical(selected, selection) ||
         !canCopyText) {
@@ -942,6 +956,27 @@ class PdfViewerController extends ChangeNotifier {
     return runs.indexWhere(
       (item) => item.x == run.x && item.y == run.y && item.text == run.text,
     );
+  }
+
+  /// Select a view configuration without editing the PDF.
+  void selectLayerConfiguration(int index) {
+    final file = _file;
+    if (file == null || !file.selectLayerConfiguration(index)) return;
+    _refreshVisibleLayers(file);
+  }
+
+  /// Toggle an optional-content group and rebuild display lists.
+  void setLayerVisible(int objectId, bool visible) {
+    final file = _file;
+    if (file == null || !file.setLayerVisible(objectId, visible)) return;
+    _refreshVisibleLayers(file);
+  }
+
+  /// Restore the active configuration’s starting layer visibility.
+  void resetLayers() {
+    final file = _file;
+    if (file == null || !file.resetLayers()) return;
+    _refreshVisibleLayers(file);
   }
 
   void _refreshVisibleLayers(PdfFile file) {
@@ -1501,13 +1536,19 @@ class PdfEditorController extends PdfViewerController {
     markSelection('Highlight', color: color);
   }
 
-  /// Markup the current selection (`Highlight`, `StrikeOut`, `Underline`).
-  void markSelection(String subtype, {int color = 0x66FFE066}) {
+  /// Mark up the current selection with a highlight, line, or squiggle.
+  void markSelection(String subtype, {int? color}) {
     final PdfFile? file = _file;
     final PdfTextSelection? range = selection;
     if (file == null ||
         range == null ||
         range.isCollapsed ||
+        !const {
+          'Highlight',
+          'StrikeOut',
+          'Underline',
+          'Squiggly',
+        }.contains(subtype) ||
         !canEditPdfDocument) {
       return;
     }
@@ -1518,7 +1559,7 @@ class PdfEditorController extends PdfViewerController {
     if (boxes.isEmpty) {
       return;
     }
-    final edits = <OfficeCommand>[];
+    final edits = <_PdfAnnotCommand>[];
     for (final ({int page, Rect rect}) item in boxes) {
       final Rect box = item.rect;
       edits.add(
@@ -1546,12 +1587,12 @@ class PdfEditorController extends PdfViewerController {
                 y4: box.bottom,
               ),
             ],
-            color: color,
+            color: color ?? (subtype == 'Highlight' ? 0x66FFE066 : 0xFFBD2C2C),
           ),
         ),
       );
     }
-    commands.commit(CompositeCommand(edits));
+    _addAnnotations(file, edits);
   }
 
   /// addNote API.
@@ -1567,13 +1608,13 @@ class PdfEditorController extends PdfViewerController {
         !rect.height.isFinite) {
       return;
     }
-    commands.commit(
+    _addAnnotations(file, [
       _PdfAnnotCommand(
         file,
         pageIndex,
         PdfAnnot(id: 0, subtype: 'Text', rect: rect, contents: text),
       ),
-    );
+    ]);
   }
 
   /// addInk API.
@@ -1592,37 +1633,56 @@ class PdfEditorController extends PdfViewerController {
       if (p.x > maxX) maxX = p.x;
       if (p.y > maxY) maxY = p.y;
     }
-    commands.commit(
+    if (![maxX - minX, maxY - minY].every((value) => value.isFinite) ||
+        (minX == maxX && minY == maxY)) {
+      return;
+    }
+    const inset = 1.0;
+    _addAnnotations(file, [
       _PdfAnnotCommand(
         file,
         pageIndex,
         PdfAnnot(
           id: 0,
           subtype: 'Ink',
+          color: 0xFF24486E,
           rect: PdfRect(
-            x: minX,
-            y: minY,
-            width: maxX - minX,
-            height: maxY - minY,
+            x: minX - inset,
+            y: minY - inset,
+            width: maxX - minX + inset * 2,
+            height: maxY - minY + inset * 2,
           ),
-          ink: <List<PdfPoint>>[points],
+          ink: [List<PdfPoint>.unmodifiable(points)],
         ),
+      ),
+    ]);
+  }
+
+  void _addAnnotations(PdfFile file, List<_PdfAnnotCommand> edits) {
+    final batch = CompositeCommand(edits);
+    final pages = edits.map((edit) => edit.page).toSet();
+    commands.commit(
+      _PdfFileEditCommand(
+        canRun: () => canEditPdfDocument && identical(_file, file),
+        apply: () {
+          batch.execute();
+          _refreshAnnotationPages(file, pages);
+        },
+        revert: () {
+          batch.undo();
+          _refreshAnnotationPages(file, pages);
+        },
+        applied: false,
       ),
     );
   }
 
-  /// Toggle an optional-content group and rebuild display lists.
-  void setLayerVisible(int objectId, bool visible) {
-    final file = _file;
-    if (file == null || !file.setLayerVisible(objectId, visible)) return;
-    _refreshVisibleLayers(file);
-  }
-
-  /// Restore the file's default layer visibility without editing it.
-  void resetLayers() {
-    final file = _file;
-    if (file == null || !file.resetLayers()) return;
-    _refreshVisibleLayers(file);
+  void _refreshAnnotationPages(PdfFile file, Iterable<int> pages) {
+    final lists = _lists.toList();
+    for (final page in pages) {
+      lists[page] = file.deferredDisplayList(page);
+    }
+    _lists = lists;
   }
 
   /// setFieldValue API.
@@ -1633,9 +1693,10 @@ class PdfEditorController extends PdfViewerController {
   bool setFieldValues(Map<String, String> values) {
     final file = _file;
     if (file == null || !canEditPdfDocument || values.isEmpty) return false;
+    final fields = file.form.namedFields;
     final changes = <PdfFormField, (String, String)>{};
     for (final entry in values.entries) {
-      final field = file.form.field(entry.key);
+      final field = fields[entry.key];
       if (field == null || !field.canEdit || !field.acceptsValue(entry.value)) {
         return false;
       }
@@ -1772,7 +1833,7 @@ class PdfEditorController extends PdfViewerController {
     if (index < 0) return;
     commands.commit(
       _PdfRemoveAnnotCommand(file, page, index, annotations[index], () {
-        _lists = _lists.toList()..[page] = file.deferredDisplayList(page);
+        _refreshAnnotationPages(file, [page]);
         _clearTextInteraction();
       }),
     );
@@ -1841,6 +1902,7 @@ class PdfEditorController extends PdfViewerController {
         mode: mode,
       );
     }
+    _refreshAnnotationPages(file, boxes.map((box) => box.page).toSet());
     _recordContentChange();
   }
 

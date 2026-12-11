@@ -22,6 +22,11 @@ class StudioPdfRedactionReviewError implements Exception {
   final String message;
 }
 
+typedef _MarkEntry = ({int index, PdfRedactRect mark});
+typedef _MarkChange = ({List<_MarkEntry> entries, bool add});
+
+enum _MarkAction { redo, clearPage }
+
 /// Reviews redactions against a fixed PDF snapshot.
 ///
 /// Marks stay local to the dialog. A successful export closes the route with
@@ -34,6 +39,7 @@ class StudioPdfRedactionDialog extends StatefulWidget {
     required this.t,
     required this.onExport,
     this.readPreview,
+    this.file,
     this.initialPage = 0,
     this.initialMarks = const [],
     this.existingMarks = const [],
@@ -44,6 +50,9 @@ class StudioPdfRedactionDialog extends StatefulWidget {
 
   /// Native page pixels from the same PDF snapshot and crop as the export.
   final Future<Uint8List> Function(int page)? readPreview;
+
+  /// Snapshot supplying logical page labels and localized page addresses.
+  final PdfFile? file;
   final String Function(String en, String de, String ar) t;
   final StudioPdfRedactionExport onExport;
   final int initialPage;
@@ -70,7 +79,11 @@ class _StudioPdfRedactionDialogState extends State<StudioPdfRedactionDialog> {
   bool _previewError = false;
   late final _pageField = TextEditingController(text: '${_page + 1}');
   late final _marks = List<PdfRedactRect>.of(widget.initialMarks);
-  final _undo = <({int index, PdfRedactRect? removed})>[];
+  final _undo = <_MarkChange>[];
+  final _redo = <_MarkChange>[];
+  PdfRedactRect? _selected;
+  bool _invalidPage = false;
+  int _exportAttempt = 0;
   bool _confirming = false;
   bool _running = false;
   bool _stopping = false;
@@ -78,6 +91,14 @@ class _StudioPdfRedactionDialogState extends State<StudioPdfRedactionDialog> {
   String? _message;
 
   bool get _hasMarks => _marks.isNotEmpty || widget.existingMarks.isNotEmpty;
+
+  Map<int, int> get _markedPages {
+    final counts = <int, int>{};
+    for (final mark in widget.existingMarks.followedBy(_marks)) {
+      counts.update(mark.pageIndex, (count) => count + 1, ifAbsent: () => 1);
+    }
+    return counts;
+  }
 
   @override
   void initState() {
@@ -148,9 +169,11 @@ class _StudioPdfRedactionDialogState extends State<StudioPdfRedactionDialog> {
 
   void _switchPage(int index) {
     if (index != _page) {
+      _selected = null;
       _page = index;
       _loadPage(index);
     }
+    _invalidPage = false;
     _pageField.text = '${index + 1}';
   }
 
@@ -160,49 +183,93 @@ class _StudioPdfRedactionDialogState extends State<StudioPdfRedactionDialog> {
   }
 
   void _submitPage(String value) {
-    final number = int.tryParse(value);
-    if (number == null || number < 1 || number > widget.pageCount) {
-      _pageField.text = '${_page + 1}';
+    final file = widget.file;
+    final int? index;
+    if (file == null) {
+      final number = int.tryParse(value.trim());
+      index = number == null ? null : number - 1;
+    } else {
+      final direct =
+          file.resolvePageLabel(value, physical: true) ??
+          file.resolveRelativePage(value, from: _page);
+      final labels = direct == null
+          ? file.matchingPageLabels(value).take(2).toList()
+          : const <int>[];
+      index = direct ?? labels.singleOrNull;
+    }
+    if (index == null || index < 0 || index >= widget.pageCount) {
+      setState(() => _invalidPage = true);
       return;
     }
-    _goTo(number - 1);
+    _goTo(index);
   }
 
-  void _remember(int index, PdfRedactRect? removed) {
-    _undo.add((index: index, removed: removed));
-    if (_undo.length > _historyLimit) _undo.removeAt(0);
+  void _stepMarked(int direction) {
+    final pages = _markedPages.keys.toList()..sort();
+    final index = direction > 0
+        ? pages.where((page) => page > _page).firstOrNull
+        : pages.reversed.where((page) => page < _page).firstOrNull;
+    if (index != null) _goTo(index);
+  }
+
+  void _applyChange(_MarkChange change, {required bool forward}) {
+    final add = change.add == forward;
+    if (add) {
+      for (final entry in change.entries) {
+        _marks.insert(entry.index, entry.mark);
+      }
+    } else {
+      for (final entry in change.entries.reversed) {
+        _marks.removeAt(entry.index);
+      }
+    }
+    final mark = change.entries.first.mark;
+    _switchPage(mark.pageIndex);
+    _selected = add && change.entries.length == 1 ? mark : null;
+    _message = null;
+  }
+
+  void _edit(_MarkChange change) {
+    if (_running) return;
+    setState(() {
+      _applyChange(change, forward: true);
+      _undo.add(change);
+      if (_undo.length > _historyLimit) _undo.removeAt(0);
+      _redo.clear();
+    });
   }
 
   void _add(PdfRect rect) {
-    if (_running) return;
-    setState(() {
-      _remember(_marks.length, null);
-      _marks.add(PdfRedactRect(pageIndex: _page, rect: rect));
-      _message = null;
-    });
+    final mark = PdfRedactRect(pageIndex: _page, rect: rect);
+    _edit((entries: [(index: _marks.length, mark: mark)], add: true));
   }
 
-  void _remove(int index) {
-    if (_running) return;
-    setState(() {
-      _remember(index, _marks.removeAt(index));
-      _message = null;
-    });
+  void _remove(int index) =>
+      _edit((entries: [(index: index, mark: _marks[index])], add: false));
+
+  void _clearPage() {
+    final entries = [
+      for (final (index, mark) in _marks.indexed)
+        if (mark.pageIndex == _page) (index: index, mark: mark),
+    ];
+    if (entries.isNotEmpty) _edit((entries: entries, add: false));
   }
 
   void _undoLast() {
     if (_running || _undo.isEmpty) return;
     setState(() {
       final change = _undo.removeLast();
-      final removed = change.removed;
-      if (removed == null) {
-        final added = _marks.removeAt(change.index);
-        _switchPage(added.pageIndex);
-      } else {
-        _marks.insert(change.index, removed);
-        _switchPage(removed.pageIndex);
-      }
-      _message = null;
+      _applyChange(change, forward: false);
+      _redo.add(change);
+    });
+  }
+
+  void _redoLast() {
+    if (_running || _redo.isEmpty) return;
+    setState(() {
+      final change = _redo.removeLast();
+      _applyChange(change, forward: true);
+      _undo.add(change);
     });
   }
 
@@ -245,6 +312,9 @@ class _StudioPdfRedactionDialogState extends State<StudioPdfRedactionDialog> {
     _confirming = false;
     if (!mounted || confirmed != true) return;
 
+    final attempt = ++_exportAttempt;
+    bool active() => mounted && _running && attempt == _exportAttempt;
+
     setState(() {
       _running = true;
       _stopping = false;
@@ -254,10 +324,11 @@ class _StudioPdfRedactionDialogState extends State<StudioPdfRedactionDialog> {
     try {
       final saved = await widget.onExport(
         List<PdfRedactRect>.unmodifiable(_marks),
-        () => mounted && !_stopping,
+        () => active() && !_stopping,
         (completed) {
-          if (mounted && !_stopping) {
-            setState(() => _completed = completed.clamp(0, widget.pageCount));
+          final bounded = completed.clamp(0, widget.pageCount);
+          if (active() && !_stopping && bounded > _completed) {
+            setState(() => _completed = bounded);
           }
         },
       );
@@ -291,9 +362,8 @@ class _StudioPdfRedactionDialogState extends State<StudioPdfRedactionDialog> {
   Widget _navigation(BuildContext context) {
     final t = widget.t;
     final rtl = Directionality.of(context) == TextDirection.rtl;
-    final markedPages = {
-      for (final mark in [...widget.existingMarks, ..._marks]) mark.pageIndex,
-    }.toList()..sort();
+    final counts = _markedPages;
+    final markedPages = counts.keys.toList()..sort();
     return Row(
       children: [
         IconButton(
@@ -303,17 +373,32 @@ class _StudioPdfRedactionDialogState extends State<StudioPdfRedactionDialog> {
           icon: Icon(rtl ? Icons.chevron_right : Icons.chevron_left),
         ),
         SizedBox(
-          width: 72,
+          width: 82,
           child: TextField(
             key: const ValueKey('pdf-redaction-page-field'),
             controller: _pageField,
             enabled: !_running,
             decoration: InputDecoration(
               labelText: t('Page', 'Seite', 'صفحة'),
+              suffixIcon: _invalidPage
+                  ? Tooltip(
+                      message: t(
+                        'Page not found',
+                        'Seite nicht gefunden',
+                        'لم يُعثر على الصفحة',
+                      ),
+                      child: const Icon(Icons.error_outline, size: 16),
+                    )
+                  : null,
+              suffixIconConstraints: const BoxConstraints(minWidth: 22),
               isDense: true,
             ),
-            keyboardType: TextInputType.number,
-            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            keyboardType: widget.file == null
+                ? TextInputType.number
+                : TextInputType.text,
+            onChanged: (_) {
+              if (_invalidPage) setState(() => _invalidPage = false);
+            },
             textInputAction: TextInputAction.go,
             onSubmitted: _submitPage,
           ),
@@ -337,12 +422,18 @@ class _StudioPdfRedactionDialogState extends State<StudioPdfRedactionDialog> {
             for (final page in markedPages)
               PopupMenuItem(
                 value: page,
-                child: Text(
-                  t(
-                    'Page ${page + 1}',
-                    'Seite ${page + 1}',
-                    'صفحة ${page + 1}',
-                  ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        _markedPageLabel(page),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text('${counts[page]}'),
+                  ],
                 ),
               ),
           ],
@@ -361,6 +452,15 @@ class _StudioPdfRedactionDialogState extends State<StudioPdfRedactionDialog> {
     );
   }
 
+  String _markedPageLabel(int page) {
+    final number = '${page + 1}';
+    final label = widget.file?.pageAt(page).label;
+    final location = label == null || label.isEmpty || label == number
+        ? number
+        : '$label ($number)';
+    return widget.t('Page $location', 'Seite $location', 'صفحة $location');
+  }
+
   Widget _marksPanel(BuildContext context) {
     final t = widget.t;
     final existing = widget.existingMarks
@@ -376,13 +476,55 @@ class _StudioPdfRedactionDialogState extends State<StudioPdfRedactionDialog> {
       children: [
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
-          child: Text(
-            t(
-              'Marks in document ($count)',
-              'Markierungen im Dokument ($count)',
-              'التحديدات في المستند ($count)',
-            ),
-            style: Theme.of(context).textTheme.labelLarge,
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  t(
+                    'Marks in document ($count)',
+                    'Markierungen im Dokument ($count)',
+                    'التحديدات في المستند ($count)',
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.labelLarge,
+                ),
+              ),
+              if (_redo.isNotEmpty || indices.isNotEmpty)
+                PopupMenuButton<_MarkAction>(
+                  tooltip: t(
+                    'Mark actions',
+                    'Markierungsaktionen',
+                    'إجراءات التحديد',
+                  ),
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 190),
+                  iconSize: 18,
+                  enabled: !_running,
+                  onSelected: (action) => switch (action) {
+                    _MarkAction.redo => _redoLast(),
+                    _MarkAction.clearPage => _clearPage(),
+                  },
+                  itemBuilder: (_) => [
+                    PopupMenuItem(
+                      value: _MarkAction.redo,
+                      enabled: _redo.isNotEmpty,
+                      child: Text(t('Redo', 'Wiederholen', 'إعادة')),
+                    ),
+                    PopupMenuItem(
+                      value: _MarkAction.clearPage,
+                      enabled: indices.isNotEmpty,
+                      child: Text(
+                        t(
+                          'Clear editable marks on page',
+                          'Bearbeitbare Markierungen auf der Seite löschen',
+                          'مسح التحديدات القابلة للتعديل على الصفحة',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+            ],
           ),
         ),
         Expanded(
@@ -407,6 +549,10 @@ class _StudioPdfRedactionDialogState extends State<StudioPdfRedactionDialog> {
               return ListTile(
                 key: ValueKey('pdf-redaction-mark-$index'),
                 dense: true,
+                selected: identical(_marks[index], _selected),
+                onTap: _running
+                    ? null
+                    : () => setState(() => _selected = _marks[index]),
                 leading: const Icon(Icons.rectangle_outlined),
                 title: Text(
                   t(
@@ -471,6 +617,7 @@ class _StudioPdfRedactionDialogState extends State<StudioPdfRedactionDialog> {
         for (final mark in widget.existingMarks)
           if (mark.pageIndex == _page) mark.rect,
       ],
+      selected: _selected?.rect,
       onMark: _running ? null : _add,
     );
   }
@@ -491,7 +638,17 @@ class _StudioPdfRedactionDialogState extends State<StudioPdfRedactionDialog> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => CallbackShortcuts(
+    bindings: {
+      const SingleActivator(LogicalKeyboardKey.pageUp, alt: true): () =>
+          _stepMarked(-1),
+      const SingleActivator(LogicalKeyboardKey.pageDown, alt: true): () =>
+          _stepMarked(1),
+    },
+    child: Focus(autofocus: true, child: _buildDialog(context)),
+  );
+
+  Widget _buildDialog(BuildContext context) {
     final t = widget.t;
     return PopScope(
       canPop: !_running,
@@ -624,6 +781,7 @@ class _MarkablePage extends StatefulWidget {
     this.raster,
     required this.marks,
     required this.existingMarks,
+    required this.selected,
     required this.onMark,
   });
 
@@ -631,6 +789,7 @@ class _MarkablePage extends StatefulWidget {
   final ui.Image? raster;
   final List<PdfRect> marks;
   final List<PdfRect> existingMarks;
+  final PdfRect? selected;
   final ValueChanged<PdfRect>? onMark;
 
   @override
@@ -763,6 +922,14 @@ class _MarkablePageState extends State<_MarkablePage> {
                           Colors.black,
                           theme.colorScheme.primary,
                         ),
+                    if (widget.selected case final selected?)
+                      if (_project(selected, scale, size) case final projected?)
+                        _overlay(
+                          projected,
+                          Colors.transparent,
+                          theme.colorScheme.primary,
+                          stroke: 3,
+                        ),
                     if (start != null && end != null)
                       _overlay(
                         Rect.fromPoints(start, end),
@@ -779,15 +946,16 @@ class _MarkablePageState extends State<_MarkablePage> {
     );
   }
 
-  Widget _overlay(Rect rect, Color fill, Color border) => Positioned.fromRect(
-    rect: rect,
-    child: IgnorePointer(
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: fill,
-          border: Border.all(color: border),
+  Widget _overlay(Rect rect, Color fill, Color border, {double stroke = 1}) =>
+      Positioned.fromRect(
+        rect: rect,
+        child: IgnorePointer(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: fill,
+              border: Border.all(color: border, width: stroke),
+            ),
+          ),
         ),
-      ),
-    ),
-  );
+      );
 }

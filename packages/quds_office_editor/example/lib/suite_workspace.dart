@@ -50,6 +50,7 @@ import 'studio_tasks_unavailable.dart' if (dart.library.io) 'studio_tasks.dart';
 import 'studio_pdf_gallery.dart';
 import 'studio_pdf_gallery_dialog.dart';
 import 'studio_pdf_go_to.dart';
+import 'studio_pdf_location.dart' show studioBookmarkLocation;
 import 'studio_pdf_forms.dart';
 import 'studio_pdf_layers.dart';
 import 'studio_pdf_navigation_edit.dart';
@@ -1323,7 +1324,12 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     if (targetApp == SuiteApp.pdf) {
       final file = _pdf.file;
       if (file == null) return;
-      final target = await showStudioPdfGoTo(_themedContext, file: file, t: _t);
+      final target = await showStudioPdfGoTo(
+        _themedContext,
+        file: file,
+        currentPage: _pdf.pageIndex,
+        t: _t,
+      );
       if (!mounted ||
           target == null ||
           _app != targetApp ||
@@ -4135,10 +4141,12 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
 
   Future<void> _exportImageArchive() async {
     if (!_fileActionsAvailable) return;
+    final app = _app;
+    bool isActive() => mounted && _app == app;
     setState(() => _savePhase = _SavePhase.picking);
     try {
       await studioExportImageArchive(
-        isActive: () => mounted,
+        isActive: isActive,
         confirmOrder: (images) =>
             showStudioImageArchiveOrder(_themedContext, images, _t),
         onConvert: () => setState(() => _savePhase = _SavePhase.saving),
@@ -4152,20 +4160,30 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         },
       );
     } on Object catch (error) {
-      if (mounted) {
-        _toast(
-          error is UnsupportedError
-              ? _t(
-                  'Choose sRGB images.',
-                  'Wählen Sie Bilder in sRGB.',
-                  'اختر صورًا بألوان sRGB.',
-                )
-              : _t(
-                  'Could not export the images as PDF/A.',
-                  'Die Bilder konnten nicht als PDF/A exportiert werden.',
-                  'تعذّر تصدير الصور بصيغة PDF/A.',
-                ),
-        );
+      if (isActive()) {
+        _toast(switch (error) {
+          StudioExportSourceCollision() => _t(
+            'Choose a different destination to keep the source images.',
+            'Wählen Sie ein anderes Ziel, um die Originalbilder zu behalten.',
+            'اختر وجهة أخرى للاحتفاظ بالصور الأصلية.',
+          ),
+          StudioImageArchivePageError(:final name, cause: UnsupportedError()) =>
+            _t(
+              'Choose an sRGB version of $name.',
+              'Wählen Sie eine sRGB-Version von $name.',
+              'اختر نسخة sRGB من $name.',
+            ),
+          StudioImageArchivePageError(:final name) => _t(
+            'Could not convert $name.',
+            '$name konnte nicht konvertiert werden.',
+            'تعذّر تحويل $name.',
+          ),
+          _ => _t(
+            'Could not export the images as PDF/A.',
+            'Die Bilder konnten nicht als PDF/A exportiert werden.',
+            'تعذّر تصدير الصور بصيغة PDF/A.',
+          ),
+        });
       }
     } finally {
       if (mounted) setState(() => _savePhase = _SavePhase.idle);
@@ -4189,12 +4207,22 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       return;
     }
     final info = source.info;
+    final revision = controller.contentRevision;
+    bool isSourceCurrent() =>
+        mounted &&
+        _app == SuiteApp.pdf &&
+        _hasActiveFile &&
+        identical(controller, _pdfController) &&
+        identical(source, controller.file) &&
+        revision == controller.contentRevision;
     await showDialog<void>(
       context: _themedContext,
       barrierDismissible: false,
       builder: (_) => StudioPdfArchiveDialog(
         name: _pdfName,
         pageCount: source.pageCount,
+        initialPage: controller.pageIndex,
+        isSourceCurrent: isSourceCurrent,
         readBytes: controller.saveBytesAsync,
         sourcePath: _pdfPath,
         properties: PdfDocInfo(
@@ -4238,6 +4266,8 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       fileName: _pdfName,
       canEdit: canEdit,
       showStandards: standards,
+      currentPage: controller.pageIndex,
+      hasUnsavedChanges: controller.isDirty,
       t: _t,
       onApply: canEdit
           ? (edit) {
@@ -4599,6 +4629,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       barrierDismissible: false,
       builder: (_) => StudioPdfRedactionDialog(
         pageCount: pages.length,
+        file: file,
         readPage: (index) => lists[index],
         readPreview: (index) async => studioPreviewRedactionPage(
           source: await sourceBytes(),
@@ -4783,6 +4814,23 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         revision != _pdf.contentRevision) {
       return;
     }
+    PdfPageOrganizerPlan? preparedPlan;
+    Uint8List? preparedBytes;
+    Future<Uint8List> prepare(PdfPageOrganizerPlan plan) async {
+      if (identical(plan, preparedPlan) && preparedBytes != null) {
+        return preparedBytes!;
+      }
+      preparedPlan = null;
+      preparedBytes = null;
+      final bytes = await compute(
+        _buildOrganizedPdf,
+        plan,
+        debugLabel: 'Organize PDF pages',
+      );
+      preparedPlan = plan;
+      return preparedBytes = bytes;
+    }
+
     final saved = await showDialog<PdfPageOrganizerPlan>(
       context: _themedContext,
       barrierDismissible: false,
@@ -4793,7 +4841,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         locale: Locale(_t('en', 'de', 'ar')),
         initialPage: page ?? _pdf.pageIndex,
         previews: _pdf.lists,
-        onSave: (plan) => _saveOrganizedPdf(plan, name, path),
+        onSave: (plan) => _saveOrganizedPdf(plan, name, path, prepare),
       ),
     );
     if (saved != null && mounted) {
@@ -4807,15 +4855,12 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     PdfPageOrganizerPlan plan,
     String name,
     String? sourcePath,
+    Future<Uint8List> Function(PdfPageOrganizerPlan) prepare,
   ) async {
     if (!mounted || _isSaving) return false;
     setState(() => _savePhase = _SavePhase.saving);
     try {
-      final bytes = await compute(
-        _buildOrganizedPdf,
-        plan,
-        debugLabel: 'Organize PDF pages',
-      );
+      final bytes = await prepare(plan);
       if (!mounted) return false;
       final suffix = plan.extract
           ? _t('extracted', 'extrahiert', 'مستخرجة')
@@ -4830,6 +4875,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         ensureExtension: true,
         sourcePath: sourcePath,
         additionalSourcePaths: plan.sourcePaths,
+        shouldContinue: () => mounted,
       );
     } on StudioExportSourceCollision {
       throw FormatException(
@@ -5488,6 +5534,30 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                     _pdf.highlightSelection();
                   },
           ),
+          for (final (subtype, icon, label) in [
+            (
+              'Underline',
+              Icons.format_underlined,
+              _t('Underline', 'Unterstreichen', 'تسطير'),
+            ),
+            (
+              'StrikeOut',
+              Icons.strikethrough_s,
+              _t('Strike through', 'Durchstreichen', 'يتوسطه خط'),
+            ),
+            (
+              'Squiggly',
+              Icons.gesture,
+              _t('Squiggly underline', 'Wellenlinie', 'تسطير متموج'),
+            ),
+          ])
+            _cmd(
+              icon,
+              label,
+              _pdf.canEditPdfDocument
+                  ? () => _pdf.markSelection(subtype)
+                  : null,
+            ),
           _cmd(
             Icons.sticky_note_2_outlined,
             _t('Note', StudioStrings.de('Note'), 'ملاحظة'),
@@ -14818,6 +14888,8 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     int? page,
     VoidCallback? onGoTo,
     bool bookmark = false,
+    String? bookmarkTitle,
+    String? bookmarkLocation,
     bool branchExpanded = false,
     VoidCallback? onToggleBranch,
     List<StudioMenuAction> editActions = const [],
@@ -14832,6 +14904,8 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       pageLabel: page == null ? null : file?.pageAt(page).label,
       onGoTo: onGoTo,
       bookmark: bookmark,
+      bookmarkTitle: bookmarkTitle,
+      bookmarkLocation: bookmarkLocation,
       branchExpanded: branchExpanded,
       onToggleBranch: onToggleBranch,
       editActions: editActions,
@@ -15105,6 +15179,11 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
               ),
               onChanged: (value) =>
                   _updateNavigationState(() => _pdfOutline.setQuery(value)),
+              onFieldSubmitted: (_) {
+                if (_pdfOutline.singleMatchingTarget case final bookmark?) {
+                  _pdf.goToOutline(bookmark);
+                }
+              },
             ),
           ),
         if (rows.isEmpty)
@@ -15144,7 +15223,14 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     final hasChildren = node.children.isNotEmpty;
     final filtering = _pdfOutline.filtering;
     final open = filtering || _pdfOutline.isOpen(node);
-    final page = node.destination?.pageIndex ?? node.pageIndex;
+    final file = _pdf.file;
+    final targetPage = node.destination?.pageIndex ?? node.pageIndex;
+    final page =
+        targetPage != null &&
+            targetPage >= 0 &&
+            targetPage < (file?.pageCount ?? 0)
+        ? targetPage
+        : null;
     final title = node.title.trim().isEmpty
         ? _t('(Untitled)', StudioStrings.de('(Untitled)'), '(بدون عنوان)')
         : node.title.trim();
@@ -15158,7 +15244,11 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       context,
       position,
       page: page,
-      onGoTo: page == null ? null : goTo,
+      onGoTo: goTo,
+      bookmarkTitle: _pdf.canCopyText ? node.title : null,
+      bookmarkLocation: page != null && node.destination != null
+          ? studioBookmarkLocation(file!.pageAt(page), node.destination!)
+          : null,
       bookmark: true,
       branchExpanded: open,
       onToggleBranch: hasChildren && !filtering ? toggle : null,
@@ -15250,7 +15340,10 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                     ),
                   ),
                 ),
-              if (_canEditPdfNavigation)
+              if (_canEditPdfNavigation ||
+                  goTo != null ||
+                  (hasChildren && !filtering) ||
+                  (_pdf.canCopyText && node.title.trim().isNotEmpty))
                 SizedBox(
                   width: 30,
                   height: 28,

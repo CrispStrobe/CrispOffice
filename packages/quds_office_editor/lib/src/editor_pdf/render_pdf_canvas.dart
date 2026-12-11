@@ -1361,7 +1361,7 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
       for (final PdfAnnot annot in _annotationsAt(i)) {
         // Link annots carry a default yellow `/C` in many PDFs; Evince and
         // Acrobat do not fill them permanently — only markup types do.
-        if (!_paintAnnotFill(annot.subtype)) {
+        if (!annot.needsPreviewTint) {
           continue;
         }
         final double ah = annot.rect.height;
@@ -2137,29 +2137,6 @@ class _PageTile {
   final double? rasterScale;
 
   int get pixels => image.width * image.height;
-}
-
-/// Markup that Adobe/Evince paint as a tint; not navigation `/Link`.
-bool _paintAnnotFill(String subtype) {
-  switch (subtype) {
-    case 'Highlight':
-    case 'Underline':
-    case 'Squiggly':
-    case 'StrikeOut':
-    case 'Caret':
-    case 'Stamp':
-    case 'Ink':
-    case 'FreeText':
-    case 'Text':
-    case 'Square':
-    case 'Circle':
-    case 'Polygon':
-    case 'PolyLine':
-    case 'Redact':
-      return true;
-    default:
-      return false;
-  }
 }
 
 class _PageHit {

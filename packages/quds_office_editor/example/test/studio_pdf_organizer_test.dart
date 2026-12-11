@@ -95,6 +95,8 @@ class _ImportPicker extends FilePicker {
     expect(type, FileType.custom);
     expect(allowedExtensions, ['pdf']);
     expect(allowMultiple, isTrue);
+    expect(withReadStream, isTrue);
+    expect(withData, isFalse);
     return FilePickerResult(inputs);
   }
 }
@@ -229,10 +231,107 @@ void main() {
     await tester.tap(_button('save'));
     await tester.pumpAndSettle();
     expect(calls, hasLength(3));
+    expect(calls, everyElement(same(calls.first)));
     for (final plan in calls) {
       expect(plan.pages.map((page) => page.pageIndex), [1, 0, 2, 3]);
     }
     expect(result, same(calls.last));
+  });
+
+  testWidgets('selects displayed ranges by typing and Enter', (tester) async {
+    PdfPageOrganizerPlan? result;
+    await _open(tester, bytes: _pdf(6), onClose: (value) => result = value);
+    await _command(tester, 'Select page ranges…');
+    final range = find.byType(TextField);
+    await tester.enterText(range, '8');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(find.text('Enter pages from 1 to 6.'), findsOneWidget);
+    await tester.enterText(range, '٢–٣، ٥');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(range, findsNothing);
+    expect(find.text('3 selected · 6 pages'), findsOneWidget);
+    await tester.tap(_button('extract'));
+    await tester.pumpAndSettle();
+    expect(result!.pages.map((page) => page.pageIndex), [1, 2, 4]);
+  });
+
+  testWidgets('reverses disjoint slots and moves the group to either end', (
+    tester,
+  ) async {
+    PdfPageOrganizerPlan? result;
+    await _open(tester, bytes: _pdf(6), onClose: (value) => result = value);
+    await _command(tester, 'Select page ranges…');
+    await tester.enterText(find.byType(TextField), '2,5');
+    await tester.tap(find.text('Select'));
+    await tester.pumpAndSettle();
+    Future<void> order(String label) async {
+      await _command(tester, 'More page ordering options');
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+    }
+
+    await order('Reverse selected pages');
+    await order('Move to start');
+    await order('Move to end');
+    await _command(tester, 'Undo');
+    await _command(tester, 'Redo');
+    await tester.tap(_button('save'));
+    await tester.pumpAndSettle();
+    expect(result!.pages.map((page) => page.pageIndex), [0, 2, 3, 5, 4, 1]);
+  });
+
+  testWidgets('grid navigation works from opening and Enter saves', (
+    tester,
+  ) async {
+    PdfPageOrganizerPlan? result;
+    await _open(tester, bytes: _pdf(30), onClose: (value) => result = value);
+    await tester.sendKeyEvent(LogicalKeyboardKey.end);
+    await tester.pumpAndSettle();
+    expect(_slot(29).hitTestable(), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.pageUp);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.home);
+    await tester.pumpAndSettle();
+    expect(_slot(0).hitTestable(), findsOneWidget);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.end);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(result!.pages.last.pageIndex, 0);
+  });
+
+  testWidgets('edited arrangement invalidates the prepared export plan', (
+    tester,
+  ) async {
+    final calls = <PdfPageOrganizerPlan>[];
+    await _open(
+      tester,
+      save: (plan) async {
+        calls.add(plan);
+        return false;
+      },
+    );
+    await tester.tap(_button('extract'));
+    await tester.pumpAndSettle();
+    await tester.tapAt(tester.getCenter(_slot(1)));
+    await tester.pumpAndSettle();
+    await tester.tap(_button('extract'));
+    await tester.pumpAndSettle();
+    expect(calls[0].pages.single.pageIndex, 0);
+    expect(calls[1].pages.single.pageIndex, 1);
+    expect(identical(calls[0], calls[1]), isFalse);
+    await _command(tester, 'Duplicate pages');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.tapAt(tester.getCenter(_slot(0)));
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(calls[2].pages.map((page) => page.pageIndex), [0, 1, 1, 2, 3]);
+    expect(calls[2].extract, isFalse);
   });
 
   testWidgets('a narrow RTL organizer lazily reveals a distant starting page', (
@@ -261,6 +360,10 @@ void main() {
       addTearDown(() => FilePicker.platform = previous);
       final alpha = _pdf(1, title: 'Alpha');
       final beta = _pdf(1, title: 'Beta');
+      Stream<List<int>> mustNotBeRead() async* {
+        fail('The large input must be rejected before its stream is consumed.');
+      }
+
       FilePicker.platform = _ImportPicker([
         PlatformFile(
           name: 'Alpha.pdf',
@@ -270,8 +373,14 @@ void main() {
         ),
         PlatformFile(name: 'Unreadable.pdf', bytes: Uint8List(3), size: 3),
         PlatformFile(
+          name: 'Oversized.pdf',
+          size: PdfFile.maxSourceBytes + 1,
+          readStream: mustNotBeRead(),
+        ),
+        PlatformFile(
           name: 'Beta.pdf',
-          bytes: beta,
+          bytes: Uint8List(0),
+          readStream: Stream.value(beta),
           path: '/fixtures/Beta.pdf',
           size: beta.length,
         ),
@@ -294,10 +403,18 @@ void main() {
       });
       await tester.pumpAndSettle();
       expect(
-        find.text('Could not add these PDFs: Unreadable.pdf'),
+        find.text('Could not add these PDFs: Unreadable.pdf, Oversized.pdf'),
         findsOneWidget,
       );
       expect(find.text('2 selected · 6 pages'), findsOneWidget);
+      expect(
+        find.byTooltip(
+          'Unreadable.pdf · Unreadable PDF\nOversized.pdf · File exceeds 256 MiB',
+        ),
+        findsOneWidget,
+      );
+      expect(find.byTooltip('Page 2 · Alpha-1 · Alpha.pdf'), findsOneWidget);
+      expect(find.byTooltip('Page 3 · Beta-1 · Beta.pdf'), findsOneWidget);
       for (final preview in importedPreviews) {
         expect(preview, findsOneWidget);
       }

@@ -1,23 +1,33 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
 
-typedef StudioPdfGoToTarget = ({int pageIndex, PdfDestination? destination});
+import 'studio_pdf_location.dart';
+
+export 'studio_pdf_location.dart' show StudioPdfGoToTarget;
 
 enum _TargetKind { label, physicalPage, namedDestination }
 
 Future<StudioPdfGoToTarget?> showStudioPdfGoTo(
   BuildContext context, {
   required PdfFile file,
+  int currentPage = 0,
   required String Function(String, String, String) t,
 }) => showDialog<StudioPdfGoToTarget>(
   context: context,
-  builder: (_) => _PdfGoToDialog(file: file, t: t),
+  builder: (_) => _PdfGoToDialog(file: file, currentPage: currentPage, t: t),
 );
 
 class _PdfGoToDialog extends StatefulWidget {
-  const _PdfGoToDialog({required this.file, required this.t});
+  const _PdfGoToDialog({
+    required this.file,
+    required this.currentPage,
+    required this.t,
+  });
 
   final PdfFile file;
+  final int currentPage;
   final String Function(String, String, String) t;
 
   @override
@@ -37,45 +47,124 @@ class _PdfGoToDialogState extends State<_PdfGoToDialog> {
     super.dispose();
   }
 
+  List<int> get _labelMatches => _kind == _TargetKind.label
+      ? widget.file.matchingPageLabels(_input.text).toList(growable: false)
+      : const [];
+
   StudioPdfGoToTarget? _resolve() {
-    var value = _input.text;
-    final fragment = value.trim();
-    var kind = _kind;
-    if (kind == _TargetKind.label && fragment.startsWith('#page=')) {
-      kind = _TargetKind.physicalPage;
-      value = fragment.substring('#page='.length);
-    } else if (kind == _TargetKind.label &&
-        fragment.startsWith('#nameddest=')) {
-      kind = _TargetKind.namedDestination;
-      try {
-        value = Uri.decodeComponent(fragment.substring('#nameddest='.length));
-      } on ArgumentError {
-        return null;
-      } on FormatException {
-        return null;
-      }
-    }
-    if (kind == _TargetKind.namedDestination) {
-      final destination = widget.file.resolveNamedDestination(value);
+    final value = _input.text;
+    final trimmed = value.trim();
+    final file = widget.file;
+    if (_kind == _TargetKind.namedDestination) {
+      final destination =
+          file.resolveNamedDestination(value) ??
+          file.resolveNamedDestination(trimmed);
       return destination == null
           ? null
           : (pageIndex: destination.pageIndex, destination: destination);
     }
-    final page = widget.file.resolvePageLabel(
-      value,
-      physical: kind == _TargetKind.physicalPage,
-    );
+    if (_kind == _TargetKind.label) {
+      final labels = _labelMatches;
+      if (labels.length > 1) return null;
+      if (labels.length == 1) {
+        return (pageIndex: labels.single, destination: null);
+      }
+      if (trimmed.startsWith('#')) {
+        return studioResolvePdfLocation(file, trimmed);
+      }
+      final relative = file.resolveRelativePage(
+        value,
+        from: widget.currentPage,
+      );
+      if (relative != null) return (pageIndex: relative, destination: null);
+    }
+    final page = file.resolvePageLabel(value, physical: true);
     return page == null ? null : (pageIndex: page, destination: null);
+  }
+
+  void _choose(int pageIndex, [PdfDestination? destination]) {
+    Navigator.pop(context, (pageIndex: pageIndex, destination: destination));
   }
 
   void _go() {
     final target = _resolve();
     if (target != null) {
-      Navigator.pop(context, target);
+      _choose(target.pageIndex, target.destination);
       return;
     }
-    setState(() => _invalid = true);
+    if (_labelMatches.length <= 1) setState(() => _invalid = true);
     _focus.requestFocus();
+  }
+
+  Widget? _choices(List<int> labels) {
+    final t = widget.t;
+    final file = widget.file;
+    if (labels.length > 1) {
+      final extent = math.max(
+        44.0,
+        MediaQuery.textScalerOf(context).scale(16) + 22,
+      );
+      return SizedBox(
+        height: math.min(180, labels.length * extent),
+        child: ListView.builder(
+          itemExtent: extent,
+          itemCount: labels.length,
+          itemBuilder: (_, index) {
+            final page = labels[index];
+            final number = MaterialLocalizations.of(
+              context,
+            ).formatDecimal(page + 1);
+            return ListTile(
+              dense: true,
+              title: Text(
+                t(
+                  'Physical page $number',
+                  'Physische Seite $number',
+                  'الصفحة الفعلية $number',
+                ),
+              ),
+              onTap: () => _choose(page),
+            );
+          },
+        ),
+      );
+    }
+    if (_kind != _TargetKind.namedDestination) return null;
+    final suggestions = file
+        .findNamedDestinations(_input.text)
+        .take(8)
+        .toList();
+    if (suggestions.isEmpty) return null;
+    final extent = math.max(
+      54.0,
+      MediaQuery.textScalerOf(context).scale(30) + 24,
+    );
+    return SizedBox(
+      height: math.min(220, suggestions.length * extent),
+      child: ListView.builder(
+        itemExtent: extent,
+        itemCount: suggestions.length,
+        itemBuilder: (_, index) {
+          final item = suggestions[index];
+          final page = item.destination.pageIndex;
+          final number = MaterialLocalizations.of(
+            context,
+          ).formatDecimal(page + 1);
+          return ListTile(
+            dense: true,
+            title: Text(
+              item.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            subtitle: Text(
+              t('Page $number', 'Seite $number', 'الصفحة $number'),
+            ),
+            onTap: () => _choose(page, item.destination),
+          );
+        },
+      ),
+    );
   }
 
   @override
@@ -94,6 +183,9 @@ class _PdfGoToDialogState extends State<_PdfGoToDialog> {
         'اسم الوجهة',
       ),
     };
+    final labels = _labelMatches;
+    final choices = _choices(labels);
+    final duplicates = labels.length > 1;
     return AlertDialog(
       scrollable: true,
       title: Text(t('Go To…', 'Gehe zu…', 'انتقال إلى…')),
@@ -152,6 +244,13 @@ class _PdfGoToDialogState extends State<_PdfGoToDialog> {
               controller: _input,
               decoration: InputDecoration(
                 labelText: label,
+                helperText: duplicates
+                    ? t(
+                        'Choose a matching page below.',
+                        'Wählen Sie unten eine passende Seite.',
+                        'اختر صفحة مطابقة أدناه.',
+                      )
+                    : null,
                 errorText: _invalid
                     ? t(
                         'Destination not found.',
@@ -160,20 +259,34 @@ class _PdfGoToDialogState extends State<_PdfGoToDialog> {
                       )
                     : null,
               ),
-              onChanged: (_) {
-                if (_invalid) setState(() => _invalid = false);
-              },
+              onChanged: (_) => setState(() => _invalid = false),
               onSubmitted: (_) => _go(),
             ),
+            ?choices,
           ],
         ),
       ),
       actions: [
+        if (widget.file.pageCount > 1) ...[
+          IconButton(
+            tooltip: t('First page', 'Erste Seite', 'الصفحة الأولى'),
+            icon: const Icon(Icons.first_page),
+            onPressed: () => _choose(0),
+          ),
+          IconButton(
+            tooltip: t('Last page', 'Letzte Seite', 'الصفحة الأخيرة'),
+            icon: const Icon(Icons.last_page),
+            onPressed: () => _choose(widget.file.pageCount - 1),
+          ),
+        ],
         TextButton(
           onPressed: () => Navigator.pop(context),
           child: Text(t('Cancel', 'Abbrechen', 'إلغاء')),
         ),
-        FilledButton(onPressed: _go, child: Text(t('Go', 'Gehe zu', 'انتقال'))),
+        FilledButton(
+          onPressed: duplicates ? null : _go,
+          child: Text(t('Go', 'Gehe zu', 'انتقال')),
+        ),
       ],
     );
   }

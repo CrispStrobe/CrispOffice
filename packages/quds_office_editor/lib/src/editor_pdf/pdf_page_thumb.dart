@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -94,6 +95,7 @@ class RenderPdfPageThumb extends RenderBox {
 
   /// annots API.
   set annots(List<PdfAnnot> value) {
+    if (identical(_annots, value)) return;
     _annots = value;
     markNeedsPaint();
   }
@@ -164,8 +166,9 @@ class RenderPdfPageThumb extends RenderBox {
       }
     }
     final Canvas canvas = context.canvas;
-    final double scale =
-        size.width / (_list.page.width <= 0 ? 595 : _list.page.width);
+    final pageW = _list.page.width <= 0 ? 595.0 : _list.page.width;
+    final pageH = _list.page.height <= 0 ? 842.0 : _list.page.height;
+    final scale = math.min(size.width / pageW, size.height / pageH);
     canvas.save();
     canvas.translate(offset.dx, offset.dy);
     canvas.drawRect(
@@ -173,6 +176,10 @@ class RenderPdfPageThumb extends RenderBox {
       Paint()..color = const Color(0xFFFFFFFF),
     );
     canvas.clipRect(Offset.zero & size);
+    canvas.translate(
+      (size.width - pageW * scale) / 2,
+      (size.height - pageH * scale) / 2,
+    );
     canvas.scale(scale);
     canvas.save();
     applyPdfPageRotation(canvas, _list.page);
@@ -182,6 +189,7 @@ class RenderPdfPageThumb extends RenderBox {
       resolveImage: (op) => _images[PdfRaster.keyFor(op)],
     );
     for (final PdfAnnot annot in _annots) {
+      if (!annot.needsPreviewTint) continue;
       canvas.drawRect(
         Rect.fromLTWH(
           annot.rect.x,

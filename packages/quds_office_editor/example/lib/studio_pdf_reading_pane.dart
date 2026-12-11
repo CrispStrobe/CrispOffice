@@ -1,9 +1,18 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:intl/intl.dart' show Bidi;
 import 'package:quds_office_editor/quds_office_editor.dart';
 
 enum _ReadingScope { document, page, headings }
 
-typedef _ReadingRow = ({PdfReadingBlock block, String text});
+enum _RowAction { navigate, copy }
+
+typedef _ReadingRow = ({PdfReadingBlock block, String text, int? page});
+
+final _whitespace = RegExp(r'\s+');
+final _scriptSubtag = RegExp(r'^[a-z]{4}$');
 
 /// A text view of the PDF's tag order. The canvas keeps its original layout.
 class StudioPdfReadingPane extends StatefulWidget {
@@ -25,10 +34,15 @@ class StudioPdfReadingPane extends StatefulWidget {
 class _StudioPdfReadingPaneState extends State<StudioPdfReadingPane> {
   var _scope = _ReadingScope.document;
   var _query = '';
-  var _copied = false;
-  PdfReadingBlock? _current;
+  final _search = TextEditingController();
+  final _scroll = ScrollController();
+  Timer? _copyTimer;
+  var _copyRequest = 0;
+  bool? _copySucceeded;
+  int? _current;
+  var _canCopy = false;
   List<PdfReadingBlock>? _lastBlocks;
-  (int, _ReadingScope, String)? _lastFilter;
+  (int, _ReadingScope, String, String)? _lastFilter;
   List<_ReadingRow> _rows = const [];
   late Future<List<PdfReadingBlock>> _blocks;
   late int _page;
@@ -44,6 +58,7 @@ class _StudioPdfReadingPaneState extends State<StudioPdfReadingPane> {
     super.didUpdateWidget(oldWidget);
     if (!identical(widget.controller, oldWidget.controller)) {
       oldWidget.controller.removeListener(_changed);
+      _resetResult();
       _listen();
     }
   }
@@ -52,6 +67,7 @@ class _StudioPdfReadingPaneState extends State<StudioPdfReadingPane> {
     final controller = widget.controller;
     _blocks = controller.readingBlocksAsync();
     _page = controller.pageIndex;
+    _canCopy = controller.canCopyText;
     controller.addListener(_changed);
   }
 
@@ -59,13 +75,16 @@ class _StudioPdfReadingPaneState extends State<StudioPdfReadingPane> {
     final controller = widget.controller;
     final blocks = controller.readingBlocksAsync();
     final page = controller.pageIndex;
-    if (identical(_blocks, blocks) &&
+    final canCopy = controller.canCopyText;
+    if (canCopy == _canCopy &&
+        identical(_blocks, blocks) &&
         (_scope != _ReadingScope.page || _page == page)) {
       _page = page;
       return;
     }
     setState(() {
-      if (!identical(_blocks, blocks)) _copied = false;
+      _resetResult();
+      _canCopy = canCopy;
       _blocks = blocks;
       _page = page;
     });
@@ -74,38 +93,110 @@ class _StudioPdfReadingPaneState extends State<StudioPdfReadingPane> {
   @override
   void dispose() {
     widget.controller.removeListener(_changed);
+    _copyTimer?.cancel();
+    _search.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
+  void _resetResult() {
+    _current = null;
+    _lastBlocks = null;
+    _rows = const [];
+    _copyRequest++;
+    _copyTimer?.cancel();
+    _copySucceeded = null;
+  }
+
+  String _normalize(String value) =>
+      value.trim().toLowerCase().replaceAll(_whitespace, ' ');
+
+  String? _pageLabel(int? page) {
+    final file = widget.controller.file;
+    if (page == null || page < 0 || file == null || page >= file.pageCount) {
+      return null;
+    }
+    final label = file.pageAt(page).label;
+    return label.isEmpty ? '${page + 1}' : label;
+  }
+
   List<_ReadingRow> _visible(List<PdfReadingBlock> blocks, int page) {
-    final filter = (_scope == _ReadingScope.page ? page : -1, _scope, _query);
+    final filter = (
+      _scope == _ReadingScope.page ? page : -1,
+      _scope,
+      _query,
+      widget.t('en', 'de', 'ar'),
+    );
     if (identical(_lastBlocks, blocks) && filter == _lastFilter) return _rows;
     _lastBlocks = blocks;
     _lastFilter = filter;
     final rows = <_ReadingRow>[];
+    final pageLabels = <int, String?>{};
+    final file = widget.controller.file;
+    final physicalPage = _query.isEmpty
+        ? null
+        : file?.resolvePageLabel(_query, physical: true);
     for (final block in blocks) {
       if (_scope == _ReadingScope.headings && !_isHeading(block.role)) continue;
-      final text = _textForPage(block, page);
-      if (text.isEmpty ||
-          (_query.isNotEmpty &&
-              !text.toLowerCase().contains(_query) &&
-              !block.role.toLowerCase().contains(_query))) {
-        continue;
+      final pageScope = _scope == _ReadingScope.page;
+      final text = pageScope ? block.textOnPage(page) : block.text;
+      if (text.isEmpty) continue;
+      var target = pageScope
+          ? page
+          : block.spans.firstOrNull?.pageIndex ?? block.pageIndex;
+      if (_query.isNotEmpty &&
+          !_normalize(text).contains(_query) &&
+          !_normalize(block.role).contains(_query) &&
+          !_normalize(_roleLabel(block)).contains(_query)) {
+        final pages = pageScope || block.spans.isEmpty
+            ? [?target]
+            : block.spans.map((span) => span.pageIndex);
+        target = pages.where((candidate) {
+          if (candidate == physicalPage) return true;
+          final label = pageLabels.putIfAbsent(
+            candidate,
+            () => _pageLabel(candidate),
+          );
+          return label != null && _normalize(label) == _query;
+        }).firstOrNull;
+        if (target == null) continue;
       }
-      rows.add((block: block, text: text));
+      rows.add((block: block, text: text, page: target));
     }
     return _rows = rows;
   }
 
-  String _textForPage(PdfReadingBlock block, int page) {
-    if (_scope != _ReadingScope.page) return block.text;
-    if (block.spans.isEmpty) return block.pageIndex == page ? block.text : '';
-    if (block.spans.every((span) => span.pageIndex == page)) return block.text;
-    return block.selectedText((spanPage, runIndex) {
-      if (page != spanPage) return null;
-      final run = widget.controller.lists[spanPage].runs[runIndex];
-      return (0, run.text.length);
+  void _updateQuery(String value) {
+    setState(() {
+      _query = _normalize(value);
+      _resetResult();
     });
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+  }
+
+  void _clearQuery() {
+    _search.clear();
+    _updateQuery('');
+  }
+
+  void _activate(List<_ReadingRow> rows, int index) {
+    if (!identical(rows, _rows)) return;
+    final row = rows[index];
+    if (_pageLabel(row.page) == null) return;
+    setState(() => _current = index);
+    widget.controller.goToReadingBlock(row.block, onPage: row.page);
+  }
+
+  void _next(List<_ReadingRow> rows, {int step = 1}) {
+    if (_query.isEmpty || rows.isEmpty) return;
+    for (var offset = 1; offset <= rows.length; offset++) {
+      final index =
+          ((_current ?? (step > 0 ? -1 : 0)) + offset * step) % rows.length;
+      if (_pageLabel(rows[index].page) != null) {
+        _activate(rows, index);
+        return;
+      }
+    }
   }
 
   String _scopeText(_ReadingScope scope) {
@@ -151,70 +242,140 @@ class _StudioPdfReadingPaneState extends State<StudioPdfReadingPane> {
     };
   }
 
-  TextDirection? _sourceDirection(String language) {
-    if (language.isEmpty) return null;
-    final primary = language.split('-').first.toLowerCase();
-    return const {'ar', 'fa', 'he', 'ur', 'ps', 'sd', 'yi'}.contains(primary)
+  TextDirection _sourceDirection(String language, String text) {
+    final parts = language.toLowerCase().split('-');
+    const rtlScripts = {
+      'adlm',
+      'arab',
+      'hebr',
+      'mand',
+      'nkoo',
+      'rohg',
+      'samr',
+      'syrc',
+      'thaa',
+    };
+    for (final part in parts.skip(1)) {
+      if (part.length == 1) break; // Language extensions follow this subtag.
+      if (_scriptSubtag.hasMatch(part)) {
+        return rtlScripts.contains(part)
+            ? TextDirection.rtl
+            : TextDirection.ltr;
+      }
+    }
+    if (const {
+      'ar',
+      'dv',
+      'fa',
+      'he',
+      'iw',
+      'ur',
+      'ps',
+      'sd',
+      'yi',
+    }.contains(parts.first)) {
+      return TextDirection.rtl;
+    }
+    return Bidi.detectRtlDirectionality(text)
         ? TextDirection.rtl
         : TextDirection.ltr;
   }
 
-  Future<void> _copy(List<_ReadingRow> rows) async {
-    if (rows.isEmpty || !widget.controller.canCopyText) return;
-    await OfficeClipboard.instance.write(
-      OfficeClipboardPayload.fromPlain(rows.map((row) => row.text).join('\n')),
-    );
-    if (mounted && identical(rows, _rows)) setState(() => _copied = true);
+  Future<void> _copy(List<_ReadingRow> rows, {String? blockText}) async {
+    if (rows.isEmpty ||
+        !identical(rows, _rows) ||
+        !widget.controller.canCopyText) {
+      return;
+    }
+    final request = ++_copyRequest;
+    _copyTimer?.cancel();
+    var succeeded = false;
+    try {
+      await OfficeClipboard.instance.write(
+        OfficeClipboardPayload.fromPlain(
+          blockText ?? rows.map((row) => row.text).join('\n'),
+        ),
+      );
+      succeeded = true;
+    } on Object {
+      // Keep clipboard failures local to the reading pane.
+    }
+    if (!mounted || request != _copyRequest || !identical(rows, _rows)) return;
+    setState(() => _copySucceeded = succeeded);
+    _copyTimer = Timer(const Duration(seconds: 2), () {
+      setState(() => _copySucceeded = null);
+    });
   }
 
-  Widget _row(BuildContext context, _ReadingRow row, {required bool fallback}) {
+  Widget _row(
+    BuildContext context,
+    List<_ReadingRow> rows,
+    int index, {
+    required bool fallback,
+  }) {
     final t = widget.t;
-    final file = widget.controller.file;
+    final row = rows[index];
     final block = row.block;
-    final page = _scope == _ReadingScope.page
-        ? _page
-        : block.spans.firstOrNull?.pageIndex ?? block.pageIndex;
     final role = _roleLabel(block);
-    final number = page == null ? null : file?.pageAt(page).label;
-    final pageLabel = page == null
-        ? ''
-        : number == null || number.isEmpty
-        ? '${page + 1}'
-        : number;
+    final pageLabel = _pageLabel(row.page);
     final caption = [
       if (role.isNotEmpty) role,
-      if (pageLabel.isNotEmpty)
+      if (pageLabel != null)
         t('Page $pageLabel', 'Seite $pageLabel', 'الصفحة $pageLabel'),
       if (fallback) t('Page text', 'Seitentext', 'نص الصفحة'),
     ].join(' · ');
     final heading = _isHeading(block.role);
     final theme = Theme.of(context);
+    final direction = _sourceDirection(block.language, row.text);
+    final style = theme.textTheme.bodySmall?.copyWith(
+      fontWeight: heading ? FontWeight.w700 : null,
+    );
     return ListTile(
       dense: true,
       minTileHeight: 36,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
-      selected: identical(block, _current),
+      contentPadding: const EdgeInsetsDirectional.fromSTEB(12, 3, 4, 3),
+      selected: index == _current,
       selectedTileColor: theme.colorScheme.secondaryContainer,
       title: Semantics(
         header: heading,
-        child: Text(
-          row.text,
-          textDirection: _sourceDirection(block.language),
-          style: theme.textTheme.bodySmall?.copyWith(
-            fontWeight: heading ? FontWeight.w700 : null,
-          ),
-        ),
+        child: _canCopy
+            ? SelectableText(
+                row.text,
+                key: ValueKey(row),
+                textDirection: direction,
+                style: style,
+              )
+            : Text(row.text, textDirection: direction, style: style),
       ),
       subtitle: caption.isEmpty ? null : Text(caption),
-      onTap: page == null
+      onTap: pageLabel == null ? null : () => _activate(rows, index),
+      trailing: pageLabel == null && !_canCopy
           ? null
-          : () {
-              setState(() => _current = block);
-              widget.controller.goToReadingBlock(
-                block,
-                onPage: _scope == _ReadingScope.page ? _page : null,
-              );
-            },
+          : PopupMenuButton<_RowAction>(
+              tooltip: t(
+                'Reading block actions',
+                'Leseblock-Aktionen',
+                'إجراءات الكتلة',
+              ),
+              onSelected: (action) => switch (action) {
+                _RowAction.navigate => _activate(rows, index),
+                _RowAction.copy => unawaited(_copy(rows, blockText: row.text)),
+              },
+              itemBuilder: (_) => [
+                if (pageLabel != null)
+                  PopupMenuItem(
+                    value: _RowAction.navigate,
+                    child: Text(t('Go to text', 'Zum Text', 'انتقل إلى النص')),
+                  ),
+                if (_canCopy)
+                  PopupMenuItem(
+                    value: _RowAction.copy,
+                    child: Text(
+                      t('Copy block', 'Block kopieren', 'نسخ الكتلة'),
+                    ),
+                  ),
+              ],
+            ),
     );
   }
 
@@ -231,10 +392,14 @@ class _StudioPdfReadingPaneState extends State<StudioPdfReadingPane> {
               for (final scope in _ReadingScope.values)
                 PopupMenuItem(value: scope, child: Text(_scopeText(scope))),
             ],
-            onSelected: (scope) => setState(() {
-              _scope = scope;
-              _copied = false;
-            }),
+            onSelected: (scope) {
+              if (scope == _scope) return;
+              setState(() {
+                _scope = scope;
+                _resetResult();
+              });
+              if (_scroll.hasClients) _scroll.jumpTo(0);
+            },
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
               child: Row(
@@ -252,13 +417,23 @@ class _StudioPdfReadingPaneState extends State<StudioPdfReadingPane> {
           ),
         ),
         IconButton(
-          tooltip: _copied
-              ? t('Copied', 'Kopiert', 'تم النسخ')
-              : t('Copy reading text', 'Lesetext kopieren', 'نسخ نص القراءة'),
+          tooltip: switch (_copySucceeded) {
+            true => t('Copied', 'Kopiert', 'تم النسخ'),
+            false => t('Copy failed', 'Kopieren fehlgeschlagen', 'فشل النسخ'),
+            null => t(
+              'Copy reading text',
+              'Lesetext kopieren',
+              'نسخ نص القراءة',
+            ),
+          },
           onPressed: rows.isEmpty || !widget.controller.canCopyText
               ? null
               : () => _copy(rows),
-          icon: Icon(_copied ? Icons.check : Icons.content_copy, size: 18),
+          icon: Icon(switch (_copySucceeded) {
+            true => Icons.check,
+            false => Icons.error_outline,
+            null => Icons.content_copy,
+          }, size: 18),
         ),
         IconButton(
           tooltip: t(
@@ -280,7 +455,10 @@ class _StudioPdfReadingPaneState extends State<StudioPdfReadingPane> {
       final t = widget.t;
       final blocks = snapshot.data ?? const <PdfReadingBlock>[];
       final ready = snapshot.connectionState == ConnectionState.done;
-      final rows = _visible(ready ? blocks : const [], _page);
+      final rows = _visible(
+        ready && !snapshot.hasError ? blocks : const [],
+        _page,
+      );
       final tagged = widget.controller.file?.structTree != null;
       final hasTagText =
           ready && tagged && blocks.any((block) => !block.isFallback);
@@ -292,20 +470,45 @@ class _StudioPdfReadingPaneState extends State<StudioPdfReadingPane> {
           _toolbar(ready ? rows : const []),
           Padding(
             padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
-            child: TextField(
-              key: const ValueKey('pdf-reading-search'),
-              onChanged: (value) => setState(() {
-                _query = value.trim().toLowerCase();
-                _copied = false;
-              }),
-              decoration: InputDecoration(
-                isDense: true,
-                border: const OutlineInputBorder(),
-                prefixIcon: const Icon(Icons.search, size: 18),
-                hintText: t(
-                  'Find in reading text',
-                  'Im Lesetext suchen',
-                  'البحث في نص القراءة',
+            child: CallbackShortcuts(
+              bindings: {
+                if (_search.text.isNotEmpty)
+                  const SingleActivator(LogicalKeyboardKey.escape): _clearQuery,
+                if (_query.isNotEmpty)
+                  const SingleActivator(
+                    LogicalKeyboardKey.enter,
+                    shift: true,
+                  ): () =>
+                      _next(rows, step: -1),
+                if (_query.isNotEmpty)
+                  const SingleActivator(LogicalKeyboardKey.enter): () =>
+                      _next(rows),
+              },
+              child: TextField(
+                key: const ValueKey('pdf-reading-search'),
+                controller: _search,
+                onChanged: _updateQuery,
+                onSubmitted: (_) => _next(rows),
+                decoration: InputDecoration(
+                  isDense: true,
+                  border: const OutlineInputBorder(),
+                  prefixIcon: const Icon(Icons.search, size: 18),
+                  suffixIcon: _search.text.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: t(
+                            'Clear search',
+                            'Suche löschen',
+                            'مسح البحث',
+                          ),
+                          onPressed: _clearQuery,
+                          icon: const Icon(Icons.clear, size: 18),
+                        ),
+                  hintText: t(
+                    'Find in reading text',
+                    'Im Lesetext suchen',
+                    'البحث في نص القراءة',
+                  ),
                 ),
               ),
             ),
@@ -352,6 +555,7 @@ class _StudioPdfReadingPaneState extends State<StudioPdfReadingPane> {
                         ),
                         TextButton(
                           onPressed: () => setState(() {
+                            _resetResult();
                             _blocks = widget.controller.readingBlocksAsync(
                               refresh: true,
                             );
@@ -375,10 +579,12 @@ class _StudioPdfReadingPaneState extends State<StudioPdfReadingPane> {
                   )
                 : ListView.builder(
                     key: const ValueKey('pdf-reading-blocks'),
+                    controller: _scroll,
                     itemCount: rows.length,
                     itemBuilder: (context, index) => _row(
                       context,
-                      rows[index],
+                      rows,
+                      index,
                       fallback: showFallback && rows[index].block.isFallback,
                     ),
                   ),

@@ -13,10 +13,22 @@ class _PreviewSources {
 
   Object request(Object request) {
     if (request is _ImportSource) {
-      final file = PdfFile.open(request.bytes);
-      PdfToolbox.checkOrganizable(file);
-      if (file.pageCount > request.maxPages) {
-        throw ArgumentError('The PDF copy would exceed the page limit');
+      final PdfFile file;
+      try {
+        file = PdfFile.open(request.bytes);
+        if (file.pageCount > request.maxPages) {
+          throw const _ImportError(_ImportIssue.pageLimit);
+        }
+        PdfToolbox.checkOrganizable(file);
+      } on PdfOpenException catch (error) {
+        throw _ImportError(switch (error.error) {
+          PdfOpenError.encrypted ||
+          PdfOpenError.unsupportedHandler => _ImportIssue.unsupported,
+          PdfOpenError.limit => _ImportIssue.pageLimit,
+          _ => _ImportIssue.unreadable,
+        });
+      } on UnsupportedError {
+        throw const _ImportError(_ImportIssue.unsupported);
       }
       _files[request.source] = file;
       return [
@@ -38,8 +50,10 @@ void _runOrganizerPreviews(SendPort parent) {
     if (message case (final Object request, final SendPort reply)) {
       try {
         reply.send((documents.request(request), null));
-      } on Object catch (error) {
-        reply.send((null, error.toString()));
+      } on _ImportError catch (error) {
+        reply.send((null, error.issue));
+      } on Object {
+        reply.send((null, _ImportIssue.unreadable));
       }
     }
   });
@@ -70,6 +84,7 @@ class _OrganizerPreviews {
     final existing = _cache.remove(key);
     if (existing != null) {
       _cache[key] = existing;
+      if (_queue.remove(key) case final pending?) _queue[key] = pending;
       return existing;
     }
     final result = Completer<_PagePreview?>();
@@ -93,6 +108,7 @@ class _OrganizerPreviews {
         try {
           result.complete(await _send<_PagePreview>(key));
         } on Object {
+          if (identical(_cache[key], result.future)) _cache.remove(key);
           result.complete();
         }
       }
@@ -114,8 +130,8 @@ class _OrganizerPreviews {
     _replies.add(reply);
     try {
       worker.send((input, reply.sendPort));
-      final (result, error) = await reply.first as (Object?, String?);
-      if (error != null) throw FormatException(error);
+      final (result, error) = await reply.first as (Object?, _ImportIssue?);
+      if (error != null) throw _ImportError(error);
       return result as T;
     } finally {
       _replies.remove(reply);

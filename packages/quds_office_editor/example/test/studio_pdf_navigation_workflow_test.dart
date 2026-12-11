@@ -164,6 +164,11 @@ void main() {
       expect(controller.pageIndex, 3);
       await jump('#page=3');
       expect(controller.pageIndex, 2);
+      await jump('−١');
+      expect(controller.pageIndex, 1);
+      await jump('#page=2&zoom=125,40,70');
+      expect(controller.pageIndex, 1);
+      expect(controller.viewport.scale, 1.25);
       await jump('#nameddest=Fit%20region');
       expect(controller.pageIndex, 1);
       expect(controller.viewport.scale, greaterThan(1.5));

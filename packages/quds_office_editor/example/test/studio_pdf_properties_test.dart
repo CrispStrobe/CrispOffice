@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -23,10 +25,44 @@ PdfFile _archive() => PdfFile.open(
   ),
 );
 
+PdfFile _labeledPdf({String userUnit = '2'}) {
+  const xmp =
+      '<x:xmpmeta xmlns:x="adobe:ns:meta/">'
+      '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+      '<rdf:Description rdf:about="" xmlns:pdfuaid="http://www.aiim.org/pdfua/ns/id/" pdfuaid:part="1"/>'
+      '</rdf:RDF></x:xmpmeta>';
+  final objects = [
+    '<</Type/Catalog /Pages 2 0 R /Version /2.0 /Metadata 5 0 R '
+        '/PageLabels <</Nums [1 <</P(appendix)>>]>>>>',
+    '<</Type/Pages /Kids [3 0 R 4 0 R] /Count 2>>',
+    '<</Type/Page /Parent 2 0 R /MediaBox[0 0 300 400]>>',
+    '<</Type/Page /Parent 2 0 R /MediaBox[0 0 300 400] '
+        '/CropBox[10 20 110 170] /Rotate 90 /UserUnit $userUnit>>',
+    '<</Type/Metadata /Subtype/XML /Length ${xmp.length}>>\nstream\n$xmp\nendstream',
+  ];
+  final writer = StringBuffer('%PDF-1.7\n');
+  final offsets = <int>[];
+  for (final (index, object) in objects.indexed) {
+    offsets.add(writer.length);
+    writer.write('${index + 1} 0 obj\n$object\nendobj\n');
+  }
+  final xref = writer.length;
+  writer.write('xref\n0 ${objects.length + 1}\n0000000000 65535 f \n');
+  for (final offset in offsets) {
+    writer.write('${offset.toString().padLeft(10, '0')} 00000 n \n');
+  }
+  writer.write(
+    'trailer\n<</Size ${objects.length + 1} /Root 1 0 R>>\nstartxref\n$xref\n%%EOF\n',
+  );
+  return PdfFile.open(Uint8List.fromList(ascii.encode(writer.toString())));
+}
+
 Future<void> _open(
   WidgetTester tester, {
   PdfFile? file,
   bool canEdit = true,
+  int currentPage = 0,
+  bool hasUnsavedChanges = false,
   FutureOr<void> Function(StudioPdfPropertiesEdit)? onApply,
   String Function(String, String, String) t = _english,
   TextDirection direction = TextDirection.ltr,
@@ -48,6 +84,8 @@ Future<void> _open(
               context,
               file: pdf,
               canEdit: canEdit,
+              currentPage: currentPage,
+              hasUnsavedChanges: hasUnsavedChanges,
               t: t,
               fileName: 'Dokument.pdf',
               onApply: onApply,
@@ -113,7 +151,14 @@ void main() {
       await tester.tap(find.text('Apply'));
       await tester.pumpAndSettle();
       expect(applied, isFalse);
-      await tester.ensureVisible(_field('language'));
+      final languageEditor = find.descendant(
+        of: _field('language'),
+        matching: find.byType(EditableText),
+      );
+      expect(
+        tester.widget<EditableText>(languageEditor).focusNode.hasFocus,
+        isTrue,
+      );
       expect(find.text('Enter a language tag such as en-US.'), findsOneWidget);
       expect(find.byType(Dialog), findsOneWidget);
       await _enter(tester, 'language', ' ar ');
@@ -242,6 +287,161 @@ void main() {
       expect(find.byType(Dialog), findsNothing);
     },
   );
+
+  testWidgets('details copy includes the actual page geometry and profile', (
+    tester,
+  ) async {
+    final file = _labeledPdf();
+    final clipboard = <String>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        clipboard.add((call.arguments as Map)['text'] as String);
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    await _open(tester, file: file, currentPage: 1, hasUnsavedChanges: true);
+    expect(find.byTooltip('Dokument.pdf'), findsOneWidget);
+    await tester.tap(find.text('File details'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Copy details'));
+    await tester.pumpAndSettle();
+    expect(find.text('Details copied'), findsOneWidget);
+    for (final line in [
+      'PDF version: 2.0',
+      'File header version: 1.7',
+      'Declared accessibility profile: PDF/UA-1',
+      'Document state: Unsaved changes',
+      'Original file size: ${file.originalBytes.length} bytes',
+      'Current page: appendix (2)',
+      'Visible page size: 300 × 200 pt',
+      'Paper size: 600 × 800 pt',
+      'Page rotation: 90°',
+    ]) {
+      expect(clipboard.single.split('\n'), contains(line));
+    }
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.text('Details copied'), findsNothing);
+  });
+
+  testWidgets('copy-restricted PDFs show details without copy actions', (
+    tester,
+  ) async {
+    final bytes = File(
+      '../../quds_office_engine/test/fixtures/pdf_security/r6-empty.pdf',
+    ).readAsBytesSync();
+    final file = PdfFile.open(bytes);
+    expect(file.permissions!.canCopy, isFalse);
+    await _open(tester, file: file, canEdit: false);
+    await tester.tap(find.text('File details'));
+    await tester.pumpAndSettle();
+    expect(find.text('PDF version'), findsOneWidget);
+    expect(find.text('Copy details'), findsNothing);
+    expect(find.byType(SelectableText), findsNothing);
+    await tester.tap(find.text('XMP'));
+    await tester.pumpAndSettle();
+    expect(find.text('Copy XMP'), findsNothing);
+  });
+
+  testWidgets('invalid page scale leaves physical sizes unspecified', (
+    tester,
+  ) async {
+    final messenger = tester.binding.defaultBinaryMessenger;
+    var copied = '';
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied = (call.arguments as Map)['text'] as String;
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    await _open(tester, file: _labeledPdf(userUnit: '-1'), currentPage: 1);
+    await tester.tap(find.text('File details'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Copy details'));
+    await tester.pumpAndSettle();
+    expect(copied, contains('Current page: appendix (2)'));
+    expect(copied, isNot(contains('Visible page size:')));
+    expect(copied, isNot(contains('Paper size:')));
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('reset restores all local edits and clears validation', (
+    tester,
+  ) async {
+    var applied = false;
+    await _open(tester, onApply: (_) => applied = true);
+    final reset = find.byWidgetPredicate(
+      (widget) =>
+          widget is IconButton && widget.tooltip == 'Reset metadata edits',
+    );
+    expect(tester.widget<IconButton>(reset).onPressed, isNull);
+    await _enter(tester, 'title', 'Transient title');
+    await _enter(tester, 'author', 'Transient author');
+    await _enter(tester, 'language', 'bad_tag');
+    await tester.tap(find.text('Apply'));
+    await tester.pumpAndSettle();
+    expect(find.text('Enter a language tag such as en-US.'), findsOneWidget);
+    await tester.tap(reset);
+    await tester.pumpAndSettle();
+    expect(find.text('Original PDF'), findsOneWidget);
+    expect(find.text('Archiv'), findsOneWidget);
+    expect(find.text('Enter a language tag such as en-US.'), findsNothing);
+    expect(tester.widget<IconButton>(reset).onPressed, isNull);
+    await tester.tap(find.text('Apply'));
+    await tester.pumpAndSettle();
+    expect(applied, isFalse);
+  });
+
+  testWidgets('copy feedback stays on the initiating tab and permits retry', (
+    tester,
+  ) async {
+    final pending = Completer<void>();
+    final messenger = tester.binding.defaultBinaryMessenger;
+    var requests = 0;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        requests++;
+        if (requests == 1) await pending.future;
+        if (requests == 2) {
+          throw PlatformException(code: 'clipboard-unavailable');
+        }
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    await _open(tester, file: _archive());
+    await tester.tap(find.text('XMP'));
+    await tester.pumpAndSettle();
+    final copy = find.widgetWithText(TextButton, 'Copy XMP');
+    await tester.tap(copy);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextButton>(copy).onPressed, isNull);
+    await tester.tap(find.text('File details'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('XMP'));
+    await tester.pumpAndSettle();
+    pending.complete();
+    await tester.pumpAndSettle();
+    expect(requests, 1);
+    expect(find.text('XMP copied'), findsNothing);
+    await tester.tap(copy);
+    await tester.pumpAndSettle();
+    expect(find.text('XMP could not be copied.'), findsOneWidget);
+    await tester.tap(copy);
+    await tester.pumpAndSettle();
+    expect(find.text('XMP copied'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.text('XMP copied'), findsNothing);
+  });
 
   testWidgets('a narrow Arabic dialog retains scrolling and readable tabs', (
     tester,

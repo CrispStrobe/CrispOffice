@@ -206,6 +206,14 @@ Every created annotation **must** have an appearance stream (`/AP /N`) we
 generate, so Adobe/LibreOffice show the same ink. Incremental save must
 preserve unknown annotation keys.
 
+The Annotate ribbon offers highlight, underline, strikeout, and squiggly
+markup for the current text selection. CrispOffice shares vector appearances
+between editing, saving, and printing for these marks, ink, notes, squares,
+and circles. Existing appearances are reused. Standalone markup is painted
+in page coordinates even when the page content leaves a transform or clip
+active. New annotations print by default. Existing Hidden and NoView flags
+are respected.
+
 ### 3.8 Interactive forms (ISO 32000-1 §12.7)
 
 | Item | Wave | Notes |
@@ -411,11 +419,19 @@ history alone. On macOS use Command+[ and Command+]. On Windows and Linux use
 Alt+Left and Alt+Right.
 
 Use **Go To…** or F5 to enter a page label, physical page number or named
-destination. Label mode checks for an exact label first and uses the first
-occurrence of duplicate labels. Use **Physical page number** or a `#page=N`
-fragment to disambiguate a numeric label. A `#nameddest=…` fragment also works.
-Right-click a thumbnail or bookmark to copy the page number, custom label or
-path-free page fragment, or to expand or collapse a bookmark branch.
+destination. Label mode checks printed labels first and lists the matching
+physical pages when a label occurs more than once. Physical numbers accept
+Arabic-Indic and Eastern Arabic-Indic digits. In label mode, a signed offset
+such as `+3` or `−2` moves from the current page. The dialog also offers
+first-page and last-page buttons. Named destination mode lists searchable
+targets from both the name tree and the legacy destination table.
+
+Local fragments such as `#page=3&zoom=125,40,70`, `#page=3&view=FitH,20`,
+`#page=3&viewrect=40,70,100,150`, and `#nameddest=…` work in Go To. Offsets
+follow the displayed page after cropping and rotation. Right-click a
+thumbnail or bookmark to copy a page number, label, or page fragment.
+Bookmark actions also copy the title and, when representable, a fragment
+that includes its view. [PDF fragment parameters](https://www.rfc-editor.org/rfc/rfc3778.html#section-3)
 
 The outline honors the source's initial expansion state and builds visible
 rows on demand. Page previews retain their aspect ratios in uniformly sized
@@ -436,7 +452,9 @@ the bookmark editor. A bookmark can capture the current view, jump to a
 physical page, or serve as a heading. Existing bookmarks keep their target
 when you rename them. From a bookmark's menu you can edit its target, add a
 child, change its order or nesting, or delete its branch. **Find bookmarks**
-shows matching titles and their ancestors without changing expansion settings.
+matches titles and target page labels or physical page numbers. Enter
+opens a single matching destination. Ancestors stay visible, and renaming an
+authored branch preserves its expansion.
 
 **Page numbering** changes the displayed labels for an inclusive page range.
 Choose decimal, Roman, alphabetic, or fixed labels, with an optional prefix and
@@ -462,11 +480,15 @@ Resolve, do not execute unsafe actions:
 
 Open **File → Document properties…** or choose **Properties** from the PDF
 canvas menu. On macOS press Option+Command+I. On Windows and Linux press
-Ctrl+Alt+I. The dialog shows the PDF format, permissions, and current XMP.
+Ctrl+Alt+I. Details shows the effective PDF version, original byte size,
+declared profiles, permissions, and the active page’s label, rotation, and
+physical dimensions. Visible dimensions include cropping and rotation.
+Copy details and Copy XMP honor the PDF copy permission.
 In editing mode, change the title, author, subject, keywords, creator
-application, or default document language. Apply makes a single undoable
-change. Save appends a PDF revision and keeps unrelated metadata and the
-original page streams.
+application, or default document language. Reset restores the values shown
+when the dialog opened. Apply focuses the first invalid field or makes a
+single undoable change. Save appends a PDF revision and keeps unrelated
+metadata and the original page streams.
 
 The engine updates the PDF information dictionary and corresponding document
 XMP properties. It writes the default language to the catalog. Encryption,
@@ -640,16 +662,23 @@ Unicode map. The reports record conformance for the supplied inputs.
 
 In the PDF editor, **File → Convert → Images to PDF/A…** combines static PNG
 and JPEG scans with decoded sRGB pixels into one PDF/A-2b document. Review the
-page order before converting multiple scans. The exporter decodes and
+page order before converting multiple scans. Drag rows or use the arrow
+buttons to reorder. You can omit pages, restore removed pages, reverse the
+order, or reset the list to the original selection. The exporter decodes and
 compresses one scan at a time, keeps each image's pixel dimensions, composites
 transparency on white, and sizes each page at 150 dpi within PDF/A page limits.
 The writer embeds the generated LittleCMS sRGB profile shared with CrispEmbed.
+Input and output byte limits and the PDF page limit apply to both archive
+workflows. Desktop export checks every original source path before writing,
+including images omitted during review. A failed image is identified by name.
 Open the archive in the PDF editor to add a searchable OCR layer.
 
 On macOS, **File → Convert → PDF to PDF/A…** opens a visual export of the
-current unencrypted PDF. It snapshots all pages, renders the rotated crop
-boxes and visible PDFKit appearances over white, and writes an image-page
-PDF/A-2b at up to 150 dpi. Each output page keeps its physical crop dimensions.
+current unencrypted PDF. Choose all pages, the current page, or physical page
+ranges such as `1–3, 5`. Overlapping ranges export each page once in document
+order. The exporter renders the selected rotated crop boxes and visible PDFKit
+appearances over white and writes an image-page PDF/A-2b at up to 150 dpi.
+Each output page keeps its physical crop dimensions.
 **Keep selectable text** is on by default. It adds an invisible Unicode layer
 using PDFKit's visible crop selections and their estimated word positions.
 Text intersecting a redaction annotation is omitted from this layer. To
@@ -659,9 +688,15 @@ by default. It preserves visible HTTP and HTTPS links,
 resolvable links to pages in the same file, and the bookmark hierarchy with
 its internal destinations. Link areas and bookmark positions follow the
 rotated crop boxes. Links intersecting redaction annotations are omitted.
-Bookmarks that point outside the source file are omitted, though their
-headings can remain as groups for surviving bookmarks. Export uses one page
-raster at a time, shows progress, and can stop between pages. Keep the source
+Internal links and bookmarks are mapped to the exported page numbers.
+Destinations outside the selection are omitted, and their bookmark headings
+can remain as groups for surviving children. Export uses one raster at a time
+and reports rendering, building, choosing a destination, and saving. Stop can
+cancel during snapshot loading or between pages. A cancelled save or a source
+path collision preserves the prepared archive for retry. Changing the export
+options discards that prepared copy. If the source document changes, reopen
+the export dialog to use the current document.
+Keep the source
 for forms, attachments, and signatures. Open image-only pages
 in the archive to add OCR. Preserving editable content in PDF-to-PDF/A
 conversion, tagged archival profiles, nonrectangular layouts, and more
@@ -809,16 +844,24 @@ values persist.
   available in Studio.
 
 **File → Organize pages…**, the PDF View ribbon, and the page preview context
-menu open the visual organizer. Select a page or range, drag or move the
-selection with the toolbar, rotate or duplicate pages, remove pages, insert
-A4 blanks, and add PDFs. The organizer has its own undo and redo. Save the
-arrangement or extract the selected pages as a separate PDF while the active
-document keeps its edits, view, and history. Cancel or correct the destination
-and retry from the same arrangement. The export protects each source file from
-overwrite, including paths that refer to the same file.
-On desktop, imported PDFs are parsed in a preview worker that interprets
-visible pages on demand. The worker prioritizes recent requests and keeps
-up to 36 previews. The active PDF reuses the editor's page display lists.
+menu open the visual organizer. Select pages with the grid or enter page
+ranges such as `1–3, 5`. Drag, move the selection to either end, or reverse
+the selected pages in their existing slots. Home, End, Page Up, and Page
+Down navigate the grid. Enter or the platform Save shortcut creates the
+copy from the grid.
+
+Rotate, duplicate, or remove pages, insert A4 blanks, and add PDFs after the
+last selected page. On desktop, imports are read as streams and validated
+before entering the arrangement. Individual PDFs are limited to 256 MiB.
+Hover over an import warning for the reason for each failed file. The
+preview worker prioritizes recent viewport requests and keeps up to 36
+previews. The active PDF reuses the editor's page display lists.
+
+The organizer has separate undo and redo. Save the arrangement or extract
+the selected pages as a separate PDF while the active document keeps its
+edits, view, and history. Retrying an unchanged export reuses its prepared
+copy. The export protects each source file from overwrite, including paths
+that refer to the same file.
 
 `PdfToolbox.organize` copies page content, fonts, images, boxes, and markup
 without rasterizing. Custom page labels follow their pages and ordinary
@@ -835,16 +878,31 @@ appearances, including field values and inherited field properties. Removing
 a page prunes its widgets. Duplicate widgets share the same field value;
 matching field names from different PDFs remain independent. **Form fields…**
 in View or Insert edits text, checkboxes, radio buttons, and single choices.
-Edits preview in the document and apply as one undoable operation. Multiple
-choice values are carried through the organizer. XFA, signatures, scripted
+Search matches the field name and the form author's alternate label. Editable
+combo boxes offer their preset choices and accept typed values. Reset a field
+or the entire form to the valid PDF defaults or permitted empty states. Edits
+preview in the document and apply as one undoable operation. Multiple choice
+values are carried through the organizer.
+
+The XFDF API accepts nested field names, namespace-qualified XML, and escaped
+or CDATA values. Password fields are excluded from exchange. Legacy XFDF from
+CrispOffice can still be imported. The annotation subset includes notes,
+basic shapes, ink and text markup using the exported rectangles. XFA, signatures, scripted
 or calculated fields, and rich-text fields remain outside the organizer's
 supported scope. The organizer requires unencrypted input.
 
 Layered copies retain optional-content groups, membership, configurations,
-visibility defaults, and local layer-toggle links. **Layers…** in View changes
-visibility for the current view and restores the document defaults. Locked
-groups and radio groups follow the loaded document's rules. Choosing alternate
-configurations in Studio and evaluating usage application rules remain open.
+visibility defaults, and local layer-toggle links. **Layers…** in View offers
+the document default and authored alternate configurations. The panel respects
+the configured order, shows named groups and sublayers, and searches their
+labels. Locks and radio groups follow the active configuration. Reset restores
+the states established when that configuration was selected. Switching or
+resetting the view leaves the saved PDF and undo history intact.
+
+The engine uses matching layer intents for rendering. It applies supported
+static View rules on configuration activation and Print rules when building
+the print display list. Zoom, language, and visible-page layer filtering
+remain roadmap items.
 [PDF 1.7 optional content and interactive forms](https://opensource.adobe.com/dc-acrobat-sdk-docs/standards/pdfstandards/pdf/PDF32000_2008.pdf)
 
 The separate **PDF tools** dialog supports range-driven jobs, including split,
@@ -864,11 +922,14 @@ for extraction.
 ### P6.6 — Conformance, redact, signatures
 
 **View → Reading order** opens a text pane beside the PDF. Follow the
-document's tags, switch to the current page or headings, search the reading
-text, and click a row to jump to its page position. The pane signals when
-it uses page-level fallback text. **Copy in reading order** in the PDF
-canvas menu follows the tags for the selected text. Ordinary Copy retains
-the canvas selection order. Copy commands respect the PDF's copy permission.
+document's tags, or limit the view to the current page or headings. The
+search field matches text, role labels, and page labels or physical page
+numbers. Enter and Shift+Enter jump to the next or previous matching text
+in the PDF, and Escape clears the focused search field. Select text in a
+block or use its menu to copy the whole block or jump to its page position.
+The pane indicates when it uses page-level fallback text. **Copy in reading
+order** in the PDF canvas menu follows the tags for the selected text.
+Copy commands respect the PDF's copy permission.
 
 The reader resolves scoped marked-content references, annotation links,
 role mappings, inherited language, alternate text, and ActualText. It
@@ -929,8 +990,12 @@ verification.
 unencrypted PDF on macOS. Drag rectangles on the page preview, or seed marks
 with **Redact selected text…** in the canvas menu or **Redact search matches…**
 in Find. The text commands propose whole intersecting text runs. Review those
-rectangles before exporting. You can remove or undo new marks, navigate marked
-pages, and see existing PDF redaction annotations as locked marks.
+rectangles before exporting. Select a mark in the list to locate its rectangle
+on the preview. The mark menu can clear the editable marks on the current
+page, and undo and redo restore edits across pages. Source marks stay locked.
+The page field accepts physical numbers, unique labels and signed offsets.
+The marked-pages menu shows counts and labels. Alt+Page Up and Alt+Page Down
+(Option on macOS) jump between marked pages.
 
 The preview and export use the same PDFKit rendering path with the default
 layer visibility and annotation and form-widget appearances omitted. The

@@ -2092,7 +2092,18 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       );
     } on Object catch (error) {
       if (!_currentAttempt(generation)) return;
-      if (adopted && error is _StudioMailNavigationExpired) _disconnect();
+      if (adopted) {
+        // A session that never produced its first page must not keep the only
+        // connection slot. Release it so the user can connect again with the
+        // credentials that are still in the form.
+        final typedPassword = _password.text;
+        final typedEmail = _email.text;
+        _disconnect();
+        if (mounted) {
+          _password.text = typedPassword;
+          _email.text = typedEmail;
+        }
+      }
       setState(() {
         _connecting = false;
         _busy = false;
@@ -2275,7 +2286,23 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       _error = null;
       _notice = null;
       _openingFolder = replacing && !unreadOnly ? mailbox : null;
-      if (preview != null) replaceFolder();
+      if (preview != null) {
+        replaceFolder();
+      } else if (replacing) {
+        // A different folder never keeps the previous folder's rows on screen
+        // while its own headers load. The mailbox itself is adopted by the
+        // commit or the failure, so the failure banner still names the switch.
+        final previous = _reader;
+        _selected = null;
+        _messages = const <mail.MimeMessage>[];
+        _cachedTailBoundary = null;
+        _nextHeaders = null;
+        _usedHeaderCursors.clear();
+        _confirmedFlags.clear();
+        _reader = null;
+        _showCompactMessage = false;
+        _retireReader(previous);
+      }
     });
 
     var mailboxEpochChanged = false;
