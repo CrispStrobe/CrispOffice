@@ -252,6 +252,52 @@ void main() {
     },
   );
 
+  test('fixed pictures use the fitted trailing column marker', () {
+    final sheet = SmlWorksheet(name: 'Cover', sheetId: 1)
+      ..pageSetup = (SmlPageSetup(
+        fitToPage: true,
+        marginLeftIn: 1,
+        marginRightIn: 1,
+      )..setExcelPaperSize(1))
+      ..printArea = SmlRange.parse('A1:C6')
+      ..setColumnWidth(0, 90 * 4 / 3)
+      ..setColumnWidth(1, 600 * 4 / 3)
+      ..setColumnWidth(2, 150 * 4 / 3)
+      ..drawings.add(
+        SmlDrawing(
+          col: 1,
+          row: 0,
+          offsetX: 400 * 4 / 3,
+          importedEndMarker: (col: 2, row: 2, colEmu: 381000, rowEmu: 0),
+          twoCellEditAs: 'oneCell',
+          importedFixedPictureExtent: (width: 150, height: 24),
+          visual: OfficeVisual(
+            kind: OfficeVisualKind.picture,
+            width: 150,
+            height: 24,
+            imageBytes: PngBytes.studioCard(width: 8, height: 8),
+          ),
+        ),
+      );
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1"><xf fontId="0" xfId="0"/></cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final bytes = OfficePrint.workbook(
+      SmlWorkbook(sheets: [sheet], styles: styles),
+    );
+    expect(_pageCount(bytes), 1);
+    // The full-size start offset is 400 points into the oversized column.
+    // Its trailing marker is 30 points into the following column.
+    expect(
+      _inflated(bytes).join(),
+      matches(r'98(?:\.000)? 0 0 -24(?:\.000)? 0 24(?:\.000)? cm\n/Im1 Do'),
+    );
+  });
+
   test('native print projects picture offsets past a shortened row', () {
     final sheet = SmlWorksheet(name: 'Pictures', sheetId: 1)
       ..pageSetup = SmlPageSetup(

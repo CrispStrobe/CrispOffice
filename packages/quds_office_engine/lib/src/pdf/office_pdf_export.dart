@@ -4893,6 +4893,12 @@ abstract final class OfficePdfExport {
         options.landscapeOverride == null;
     final capOversizedFitColumns =
         fitInferredOversizedColumns || fitExplicitOversizedColumn;
+    final fittedOversizedColumn = fitExplicitOversizedColumn
+        ? colPts.indexWhere((width) => width > usableW)
+        : null;
+    final fittedOversizedWidth = fittedOversizedColumn == null
+        ? 0.0
+        : colPts[fittedOversizedColumn] - usableW;
     final projectFittedPortraitRows =
         fitExplicitOversizedColumn &&
         native15PointCalibriGrid &&
@@ -6041,7 +6047,23 @@ abstract final class OfficePdfExport {
           ? null
           : drawing.importedFixedPictureExtent;
       if (end == null || fixedPicture != null) {
-        right = x + (fixedPicture?.width ?? drawing.visual.width) * scale;
+        final fixedRight =
+            x + (fixedPicture?.width ?? drawing.visual.width) * scale;
+        if (end != null &&
+            fittedOversizedColumn != null &&
+            drawing.col <= minCol + fittedOversizedColumn &&
+            end.col > minCol + fittedOversizedColumn) {
+          // A fixed picture crossing the oversized column ends at its
+          // trailing marker on the fitted grid. Its start stays anchored to
+          // the original worksheet, including the offset within the cell.
+          final cappedRight =
+              markerPosition(end.col, minCol, columnOffsets, sheet.columnLeft) +
+              DrawingmlVisualIo.emuToPoints(end.colEmu) * scale -
+              fittedOversizedWidth * scale;
+          right = math.min(fixedRight, cappedRight);
+        } else {
+          right = fixedRight;
+        }
         bottom = y + (fixedPicture?.height ?? drawing.visual.height) * scale;
       } else {
         final endRowOffset = DrawingmlVisualIo.emuToPoints(end.rowEmu);
