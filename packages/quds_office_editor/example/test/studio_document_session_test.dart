@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as paths;
 import 'package:quds_office_editor/quds_office_editor.dart';
+import 'package:quds_office_studio/studio_document_recovery.dart';
 import 'package:quds_office_studio/studio_document_session.dart';
 import 'package:quds_office_studio/studio_recent_files.dart';
 import 'package:quds_office_studio/studio_ribbon_preferences.dart';
@@ -129,7 +130,53 @@ void main() {
     expect(released, ['scope']);
   });
 
-  testWidgets('same-editor documents save, close and reopen independently', (
+  test(
+    'two recovery copies survive a restart and resolve independently',
+    () async {
+      final directory = await Directory.systemTemp.createTemp('word-recovery');
+      addTearDown(() => directory.delete(recursive: true));
+      final writer = StudioDocumentRecovery(directory);
+      final serializer = WordSerializer();
+      Uint8List snapshot(String content) =>
+          serializer.writeBytes(WmlDocument.empty(text: content));
+
+      final first = await writer.write(
+        'Notes.docx',
+        snapshot('First unsaved edit'),
+      );
+      final second = await writer.write(
+        'Notes.docx',
+        snapshot('Second unsaved edit'),
+      );
+      expect(first, isNot(second));
+      await writer.write(
+        'Notes.docx',
+        snapshot('Updated first edit'),
+        id: first,
+      );
+      final partial = await directory.createTemp('writing-');
+      await File(paths.join(partial.path, 'copy')).writeAsString('interrupted');
+
+      final nextLaunch = StudioDocumentRecovery(directory);
+      final copies = {
+        for (final copy in await nextLaunch.list()) copy.id: copy,
+      };
+      expect(copies.keys, unorderedEquals([first, second]));
+      Future<String> recover(String id) async => WordDeserializer()
+          .readBytes(await nextLaunch.read(copies[id]!))
+          .paragraphs
+          .single
+          .text;
+      expect(await recover(first), 'Updated first edit');
+      expect(await recover(second), 'Second unsaved edit');
+
+      await nextLaunch.delete(copies[first]!);
+      expect((await nextLaunch.list()).single.id, second);
+      expect(await recover(second), 'Second unsaved edit');
+    },
+  );
+
+  testWidgets('same-editor documents save, close and recover independently', (
     tester,
   ) async {
     final directory = Directory.systemTemp.createTempSync(
@@ -143,6 +190,8 @@ void main() {
     final first = write('First.docx', 'First original');
     final second = write('Second.docx', 'Second original');
     final firstBytes = first.readAsBytesSync();
+    final recoveryDirectory = Directory(paths.join(directory.path, 'recovery'));
+    final recovery = StudioDocumentRecovery(recoveryDirectory);
     final picker = _WordPicker()..input = first;
     FilePicker.platform = picker;
     final supported = StudioWindow.supported;
@@ -162,7 +211,7 @@ void main() {
       directory.deleteSync(recursive: true);
     });
 
-    await tester.pumpWidget(
+    Future<void> startWorkspace() => tester.pumpWidget(
       MaterialApp(
         home: SuiteWorkspace(
           ribbonPreferences: preferences,
@@ -170,9 +219,11 @@ void main() {
             backend: MemoryStudioSettingsBackend(),
           ),
           recentFiles: StudioRecentFiles(MemoryStudioSettingsBackend()),
+          documentRecovery: StudioDocumentRecovery(recoveryDirectory),
         ),
       ),
     );
+    await startWorkspace();
     await tester.pump();
 
     WordEditorController word() =>
@@ -267,6 +318,60 @@ void main() {
     expect(word().isDirty, isFalse);
     expect(firstController.document.paragraphs.first.text, 'First unsaved');
     expect(firstController.isDirty, isTrue);
+
+    Future<void> checkpoint(int count) async {
+      await command('create-recovery-copy');
+      final deadline = Stopwatch()..start();
+      while (deadline.elapsed < const Duration(seconds: 15)) {
+        await tester.pump(const Duration(milliseconds: 25));
+        final copies = await tester.runAsync(recovery.list);
+        if (copies?.length == count) {
+          await tester.pump(const Duration(milliseconds: 350));
+          return;
+        }
+      }
+      fail('The workspace did not write recovery copy $count.');
+    }
+
+    edit('Second unsaved recovery edit');
+    await checkpoint(1);
+    await command('switch-document');
+    await tester.tap(find.text('First.docx').last);
+    await waitFor(() => text() == 'First unsaved');
+    await checkpoint(2);
+    // Drop all live controllers before opening the on-disk recovery copies.
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    await startWorkspace();
+    await tester.pump();
+
+    Future<void> restore(String name, String content) async {
+      await command('restore-recovery-copy');
+      await waitFor(() => find.text(name).evaluate().isNotEmpty);
+      await tester.tap(find.text(name).last);
+      await waitFor(() => text() == content);
+    }
+
+    await restore('First.docx', 'First unsaved');
+    final restoredFirst = word();
+    await restore('Second.docx', 'Second unsaved recovery edit');
+    expect(word(), isNot(same(restoredFirst)));
+    expect(restoredFirst.document.paragraphs.first.text, 'First unsaved');
+    expect(first.readAsBytesSync(), firstBytes);
+    expect(
+      WordDeserializer()
+          .readBytes(second.readAsBytesSync())
+          .paragraphs
+          .first
+          .text,
+      'Second saved',
+    );
+
+    await keyboard(LogicalKeyboardKey.keyW);
+    await waitFor(() => find.text('Save changes?').evaluate().isNotEmpty);
+    expect(text(), 'Second unsaved recovery edit');
+    await tester.tap(find.text('Cancel'));
+    await tester.pump(const Duration(milliseconds: 350));
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets('dropping a file alias preserves edits in the open document', (

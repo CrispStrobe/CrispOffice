@@ -14,6 +14,7 @@ class StudioDocumentSession<T extends Object> {
   T? controller;
   String name;
   bool isClosed = false;
+  bool needsSave = false;
   String? _sourceIdentity;
   String? _writablePath;
   StudioRecentAccess? _access;
@@ -43,6 +44,7 @@ class StudioDocumentSession<T extends Object> {
     _access = access;
     _documentId = Object();
     isClosed = false;
+    needsSave = false;
   }
 
   void recordSave(String path, {required String name, String? sourceIdentity}) {

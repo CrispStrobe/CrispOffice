@@ -11,6 +11,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart' as print_pdf show PdfPageFormat;
 import 'package:printing/printing.dart' show Printing;
 import 'package:quds_office_editor/quds_office_editor.dart';
@@ -32,6 +33,7 @@ import 'studio_settings.dart';
 import 'studio_shortcuts.dart';
 import 'studio_desktop_menu.dart';
 import 'studio_diagnostics.dart';
+import 'studio_document_recovery.dart';
 import 'studio_document_session.dart';
 import 'studio_files.dart';
 import 'studio_fonts.dart';
@@ -118,6 +120,7 @@ class SuiteWorkspace extends StatefulWidget {
     this.ribbonPreferences,
     this.settingsStore,
     this.recentFiles,
+    this.documentRecovery,
     this.initialWord,
     this.initialWorkbook,
     this.initialPresentation,
@@ -135,6 +138,7 @@ class SuiteWorkspace extends StatefulWidget {
   /// (in memory under `flutter test`).
   final StudioSettingsStore? settingsStore;
   final StudioRecentFiles? recentFiles;
+  final StudioDocumentRecovery? documentRecovery;
 
   /// Documents (and their window titles) opened instead of the built-in
   /// samples, e.g. for demos and store screenshots.
@@ -218,6 +222,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   final FocusNode _slideFocus = FocusNode(debugLabel: 'studio-slide');
 
   final _otherWordSessions = <StudioDocumentSession<WordEditorController>>[];
+  final _wordRecoveryIds = Expando<String>();
   var _wordSession = StudioDocumentSession<WordEditorController>(
     'CrispOffice product brief.docx',
   );
@@ -1953,6 +1958,32 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           shortcut: bindings['file.saveAs']?.activator,
           onSelected: hasFile ? _saveFileAs : null,
         ),
+        if (_app == SuiteApp.word &&
+            StudioWindow.isDesktop &&
+            !_productivityActive)
+          StudioMenuAction(
+            id: 'create-recovery-copy',
+            label: _t(
+              'Create Recovery Copy',
+              'Wiederherstellungskopie erstellen',
+              'إنشاء نسخة استرداد',
+            ),
+            icon: Icons.backup_outlined,
+            onSelected: hasFile ? _createWordRecoveryCopy : null,
+          ),
+        if (_app == SuiteApp.word &&
+            StudioWindow.isDesktop &&
+            !_productivityActive)
+          StudioMenuAction(
+            id: 'restore-recovery-copy',
+            label: _t(
+              'Recovery Copies…',
+              'Wiederherstellungskopien…',
+              'نسخ الاسترداد…',
+            ),
+            icon: Icons.restore,
+            onSelected: enabled ? _showWordRecoveryCopies : null,
+          ),
         StudioMenuAction(
           id: 'share',
           label: _t('Share…', 'Teilen…', 'مشاركة…'),
@@ -2314,7 +2345,8 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         _app == requestedApp &&
         identical(_activeSession, requestedSession);
     bool isDirty() =>
-        requestedApp == SuiteApp.pdf ? _pdf.isDirty : _active.isDirty;
+        requestedSession.needsSave ||
+        (requestedApp == SuiteApp.pdf ? _pdf.isDirty : _active.isDirty);
     if (!isDirty()) return true;
     final bool? save = await showDialog<bool>(
       context: _themedContext,
@@ -2395,7 +2427,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     final SuiteApp previous = _app;
     final originalWord = _wordSession;
     for (final session in List.of(_otherWordSessions)) {
-      if (!session.controller!.isDirty) continue;
+      if (!session.needsSave && !session.controller!.isDirty) continue;
       _switchApp(SuiteApp.word);
       _activateWordSession(session);
       if (!await _confirmSaveActiveFile() || !mounted) return false;
@@ -2406,7 +2438,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     for (final SuiteApp app in SuiteApp.values) {
       if (_session(app).isClosed) continue;
       final bool dirty = switch (app) {
-        SuiteApp.word => _word.isDirty,
+        SuiteApp.word => _wordSession.needsSave || _word.isDirty,
         SuiteApp.excel => _sheet.isDirty,
         SuiteApp.powerpoint => _slides.isDirty,
         SuiteApp.pdf => _pdf.isDirty,
@@ -9783,6 +9815,184 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     });
   }
 
+  Future<StudioDocumentRecovery> _documentRecovery() async {
+    final injected = widget.documentRecovery;
+    if (injected != null) return injected;
+    final support = await getApplicationSupportDirectory();
+    return StudioDocumentRecovery(
+      Directory(
+        '${support.path}${Platform.pathSeparator}CrispOffice'
+        '${Platform.pathSeparator}DocumentRecovery',
+      ),
+    );
+  }
+
+  Future<void> _createWordRecoveryCopy() async {
+    if (!_fileActionsAvailable || !_hasActiveFile || _app != SuiteApp.word) {
+      return;
+    }
+    final session = _wordSession;
+    final id = session.documentId;
+    final word = _word;
+    setState(() {
+      _saveDisplayName = session.name;
+      _savePhase = _SavePhase.saving;
+    });
+    try {
+      final recovery = await _documentRecovery();
+      if (!mounted || !session.owns(id)) return;
+      final bytes = await word.saveBytesAsync();
+      if (!mounted || !session.owns(id)) return;
+      final copy = await recovery.write(
+        session.name,
+        bytes,
+        id: _wordRecoveryIds[id],
+      );
+      _wordRecoveryIds[id] = copy;
+      if (mounted) {
+        _toast(
+          _t(
+            'Recovery copy created.',
+            'Wiederherstellungskopie erstellt.',
+            'تم إنشاء نسخة الاسترداد.',
+          ),
+        );
+      }
+    } on Object {
+      if (mounted) _showRecoveryFailure();
+    } finally {
+      if (mounted) {
+        setState(() {
+          _savePhase = _SavePhase.idle;
+          _saveDisplayName = null;
+        });
+      }
+    }
+  }
+
+  Future<void> _showWordRecoveryCopies() async {
+    if (!_fileActionsAvailable || _app != SuiteApp.word) return;
+    try {
+      final recovery = await _documentRecovery();
+      final copies = await recovery.list();
+      if (!mounted || !_fileActionsAvailable || _app != SuiteApp.word) return;
+      final selected = await showDialog<({StudioRecoveryCopy copy, bool delete})>(
+        context: _themedContext,
+        builder: (context) => AlertDialog(
+          title: Text(
+            _t('Recovery Copies', 'Wiederherstellungskopien', 'نسخ الاسترداد'),
+          ),
+          content: SizedBox(
+            width: 420,
+            height: copies.isEmpty ? null : 280,
+            child: copies.isEmpty
+                ? Text(
+                    _t(
+                      'No recovery copies',
+                      'Keine Wiederherstellungskopien',
+                      'لا توجد نسخ استرداد',
+                    ),
+                  )
+                : ListView(
+                    children: [
+                      for (final copy in copies)
+                        ListTile(
+                          title: Text(copy.name),
+                          subtitle: Text(
+                            '${MaterialLocalizations.of(context).formatCompactDate(copy.modified.toLocal())} '
+                            '${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(copy.modified.toLocal()))}',
+                          ),
+                          onTap: () => Navigator.pop(context, (
+                            copy: copy,
+                            delete: false,
+                          )),
+                          trailing: IconButton(
+                            icon: const Icon(Icons.delete_outline),
+                            tooltip: _t(
+                              'Delete Recovery Copy',
+                              'Wiederherstellungskopie löschen',
+                              'حذف نسخة الاسترداد',
+                            ),
+                            onPressed: () => Navigator.pop(context, (
+                              copy: copy,
+                              delete: true,
+                            )),
+                          ),
+                        ),
+                    ],
+                  ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(_strings.close),
+            ),
+          ],
+        ),
+      );
+      if (selected == null ||
+          !mounted ||
+          !_fileActionsAvailable ||
+          _app != SuiteApp.word)
+        return;
+      if (selected.delete) {
+        final confirmed = await showDialog<bool>(
+          context: _themedContext,
+          builder: (context) => AlertDialog(
+            title: Text(
+              _t(
+                'Delete this recovery copy?',
+                'Diese Wiederherstellungskopie löschen?',
+                'حذف نسخة الاسترداد هذه؟',
+              ),
+            ),
+            content: Text(selected.copy.name),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: Text(_t('Cancel', 'Abbrechen', 'إلغاء')),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: Text(_t('Delete', 'Löschen', 'حذف')),
+              ),
+            ],
+          ),
+        );
+        if (confirmed == true) await recovery.delete(selected.copy);
+        return;
+      }
+      final bytes = await recovery.read(selected.copy);
+      if (!mounted || !_fileActionsAvailable || _app != SuiteApp.word) return;
+      final opened = await _openPickedFile(
+        PickedOfficeFile(
+          bytes: bytes,
+          name: selected.copy.name,
+          kind: OpcPackageKind.word,
+        ),
+        keepWordOpen: true,
+        reportFailure: false,
+      );
+      if (!mounted) return;
+      if (opened) {
+        _wordSession.needsSave = true;
+        setState(() {});
+      } else {
+        _showRecoveryFailure();
+      }
+    } on Object {
+      if (mounted) _showRecoveryFailure();
+    }
+  }
+
+  void _showRecoveryFailure() => _toast(
+    _t(
+      'Could not access the recovery copy.',
+      'Auf die Wiederherstellungskopie konnte nicht zugegriffen werden.',
+      'تعذر الوصول إلى نسخة الاسترداد.',
+    ),
+  );
+
   Future<bool> _openStudioPdf(
     PickedOfficeFile picked,
     StudioRecentAccess? recentAccess,
@@ -10100,6 +10310,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         final currentRevision =
             controller?.contentRevision ?? _pdf.contentRevision;
         if (currentRevision != revision) return false;
+        savedSession.needsSave = false;
         controller != null ? controller.markClean() : _pdf.markClean();
         return true;
       }
