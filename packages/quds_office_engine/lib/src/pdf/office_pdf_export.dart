@@ -4872,6 +4872,44 @@ abstract final class OfficePdfExport {
       return math.max(gridDefault, wrappedLines * 12.0);
     }
 
+    final double usableW = pageW - left - right - gutter;
+    final nativeOversizedFit =
+        authoredFit &&
+        fitWidth == 1 &&
+        usableW > 0 &&
+        !rtl &&
+        options.paperOverride == null &&
+        options.marginOverride == null &&
+        options.scalePercentOverride == null;
+    final oversizedColumnCount = nativeOversizedFit
+        ? colPts.where((width) => width > usableW).take(2).length
+        : 0;
+    final fitInferredOversizedColumns =
+        area == null && oversizedColumnCount == 2;
+    final fitExplicitOversizedColumn =
+        area != null &&
+        fitHeight == 1 &&
+        oversizedColumnCount == 1 &&
+        options.landscapeOverride == null;
+    final capOversizedFitColumns =
+        fitInferredOversizedColumns || fitExplicitOversizedColumn;
+    final fittedOversizedColumn = fitExplicitOversizedColumn
+        ? colPts.indexWhere((width) => width > usableW)
+        : null;
+    final fittedOversizedWidth = fittedOversizedColumn == null
+        ? 0.0
+        : colPts[fittedOversizedColumn] - usableW;
+    final projectFittedPortraitRows =
+        fitExplicitOversizedColumn &&
+        native15PointCalibriGrid &&
+        setup.paperSize == 9 &&
+        setup.orientation == SmlPageOrientation.portrait &&
+        !sheet.importedDefaultRowHeightIsCustom &&
+        styledRows != null &&
+        firstStyle != null &&
+        book.styles?.familyAt(firstStyle)?.toLowerCase() == 'arial' &&
+        book.styles?.sizeAt(firstStyle) == 12;
+
     double printRowHeight(int row) {
       final worksheetDefaultPixels = sheet.effectiveDefaultRowHeightPx;
       final defaultPixels =
@@ -4907,6 +4945,12 @@ abstract final class OfficePdfExport {
       // to a whole point, with half points rounding down.
       final automaticHeight = sheet.hasImportedAutomaticRowHeight(row);
       final sourceRow = sheet.rows[row];
+      if (projectFittedPortraitRows &&
+          (explicitHeight || pixels == defaultPixels)) {
+        // This portrait layout stores row heights on the screen grid. Use the
+        // inherited column's printer pitch before applying the fitted scale.
+        return projectScreenRowHeight(_sheetPxToPt(pixels));
+      }
       if (compactAptosCalibriRows &&
           automaticHeight &&
           sourceRow != null &&
@@ -5737,17 +5781,6 @@ abstract final class OfficePdfExport {
         fitHeight == 1 &&
         options.landscapeOverride == null &&
         !rtl;
-    final double usableW = pageW - left - right - gutter;
-    final fitInferredOversizedColumns =
-        authoredFit &&
-        fitWidth == 1 &&
-        area == null &&
-        usableW > 0 &&
-        !rtl &&
-        options.paperOverride == null &&
-        options.marginOverride == null &&
-        options.scalePercentOverride == null &&
-        colPts.where((width) => width > usableW).take(2).length == 2;
     // This fitted grid uses the same whole-point width for scale, page
     // packing and clipping. The paper itself retains its physical size.
     final double fittedPageWidth = switch (true) {
@@ -5783,8 +5816,7 @@ abstract final class OfficePdfExport {
         // its text stops inside the cell. A spill retains the original
         // width of its cell and the width of the following columns.
         needW +=
-            fitInferredOversizedColumns &&
-                !overflowSources.contains(minCol + local)
+            capOversizedFitColumns && !overflowSources.contains(minCol + local)
             ? math.min(usableW, width)
             : width;
       }
@@ -6011,9 +6043,28 @@ abstract final class OfficePdfExport {
               scale;
       final double right;
       final double bottom;
-      if (end == null) {
-        right = x + drawing.visual.width * scale;
-        bottom = y + drawing.visual.height * scale;
+      final fixedPicture = end == null
+          ? null
+          : drawing.importedFixedPictureExtent;
+      if (end == null || fixedPicture != null) {
+        final fixedRight =
+            x + (fixedPicture?.width ?? drawing.visual.width) * scale;
+        if (end != null &&
+            fittedOversizedColumn != null &&
+            drawing.col <= minCol + fittedOversizedColumn &&
+            end.col > minCol + fittedOversizedColumn) {
+          // A fixed picture crossing the oversized column ends at its
+          // trailing marker on the fitted grid. Its start stays anchored to
+          // the original worksheet, including the offset within the cell.
+          final cappedRight =
+              markerPosition(end.col, minCol, columnOffsets, sheet.columnLeft) +
+              DrawingmlVisualIo.emuToPoints(end.colEmu) * scale -
+              fittedOversizedWidth * scale;
+          right = math.min(fixedRight, cappedRight);
+        } else {
+          right = fixedRight;
+        }
+        bottom = y + (fixedPicture?.height ?? drawing.visual.height) * scale;
       } else {
         final endRowOffset = DrawingmlVisualIo.emuToPoints(end.rowEmu);
         right =
@@ -6089,9 +6140,9 @@ abstract final class OfficePdfExport {
           : const <int>{},
     );
     var colBands = packColumns();
-    if (fitInferredOversizedColumns && colBands.length > fitWidth) {
+    if (capOversizedFitColumns && colBands.length > fitWidth) {
       // Draw the fitted page using the original grid. Any later column band
-      // falls beyond the inferred one-page print range.
+      // falls outside the fitted horizontal page.
       colBands.removeRange(fitWidth, colBands.length);
     }
     final centeredContinuations = <int, Map<int, ({int first, int last})>>{};
@@ -8159,7 +8210,6 @@ abstract final class OfficePdfExport {
                     !rtl &&
                     !wrap &&
                     merge == null &&
-                    !splitLabel &&
                     vertical == SmlVAlign.top &&
                     (align == _TextAlign.auto || align == _TextAlign.left) &&
                     shown.number == null &&
