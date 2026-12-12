@@ -22,7 +22,6 @@ jobs:
     timeout-minutes: 45
     env:
       COCOAPODS_DISABLE_STATS: 'true'
-      QUDS_SHOTS_DIR: ${{ runner.temp }}/ipad-screenshots
     steps:
       - uses: actions/checkout@v5
       - uses: subosito/flutter-action@v2
@@ -44,6 +43,7 @@ jobs:
             | sort_by(.version | split(".") | map(tonumber)) | last.identifier')"
           app_simulator="$(xcrun simctl create 'CrispOffice App Store iPad' "$device_type" "$runtime")"
           echo "APP_SIMULATOR=$app_simulator" >> "$GITHUB_ENV"
+          echo "QUDS_SHOTS_DIR=$RUNNER_TEMP/ipad-screenshots" >> "$GITHUB_ENV"
           xcrun simctl boot "$app_simulator"
           xcrun simctl bootstatus "$app_simulator" -b
           xcrun simctl ui "$app_simulator" appearance light
