@@ -513,7 +513,7 @@ void main() {
           id: 'rIdSvg',
         );
     const svg = '''
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100">
   <defs>
     <linearGradient id="a" gradientUnits="userSpaceOnUse" x1="5" y1="10" x2="95" y2="90">
       <stop offset="0" stop-color="#FF0000"/>
@@ -522,7 +522,7 @@ void main() {
     </linearGradient>
   </defs>
   <rect x="0" y="0" width="100" height="100" fill="url(#a)"/>
-  <path d="M 0 0 C 0 0 10 5 10 10 L 0 10 Z" fill="#404040"/>
+  <path transform="matrix(1,0,0,1,-2.5,4)" d="M 0 0 C 0 0 10 5 10 10 L 0 10 Z" fill="#404040"/>
   <g opacity="0.15"><rect x="20" y="20" width="5" height="5" fill="#FFFFFF"/></g>
 </svg>''';
     final alternate = source.createPart(
@@ -535,6 +535,7 @@ void main() {
     final contents = _inflated(bytes).join();
     expect(contents, contains('/Sh1 sh'));
     expect(contents, contains('0 0 10 5 10 10 c'));
+    expect(contents, contains('1 0 0 1 -2.500 4 cm'));
     expect(contents, contains('/GS150 gs'));
     final marks = PdfFile.open(bytes).displayList(0).ops;
     expect(marks.whereType<PdfDrawImage>(), isEmpty);
@@ -548,6 +549,15 @@ void main() {
     alternate.writeText(svg.replaceFirst('</svg>', '<foreignObject/></svg>'));
     final fallback = OfficePrint.workbook(SheetDeserializer().read(source));
     expect(_inflated(fallback).join(), contains('/Im1 Do'));
+    for (final (valid, rejected) in [
+      ('width="100" height="100"', 'width="80" height="100"'),
+      ('matrix(1,0,0,1,-2.5,4)', 'matrix(2,0,0,1,-2.5,4)'),
+      ('matrix(1,0,0,1,-2.5,4)', 'matrix(1,,0,0,1,-2.5,4)'),
+    ]) {
+      alternate.writeText(svg.replaceFirst(valid, rejected));
+      final fallback = OfficePrint.workbook(SheetDeserializer().read(source));
+      expect(_inflated(fallback).join(), contains('/Im1 Do'));
+    }
     alternate.writeText(svg.replaceFirst('</svg>', '</bad>'));
     final malformed = OfficePrint.workbook(SheetDeserializer().read(source));
     expect(_inflated(malformed).join(), contains('/Im1 Do'));
