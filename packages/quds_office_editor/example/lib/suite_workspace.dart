@@ -2308,6 +2308,11 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   Future<bool> _confirmSaveActiveFile({bool fromPdfTools = false}) async {
     if (!_hasActiveFile) return true;
     final requestedApp = _app;
+    final requestedSession = _activeSession;
+    bool sameSession() =>
+        mounted &&
+        _app == requestedApp &&
+        identical(_activeSession, requestedSession);
     bool isDirty() =>
         requestedApp == SuiteApp.pdf ? _pdf.isDirty : _active.isDirty;
     if (!isDirty()) return true;
@@ -2340,11 +2345,10 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         ],
       ),
     );
-    if (!mounted || _app != requestedApp || save == null) return false;
+    if (!sameSession() || save == null) return false;
     if (!save) return true;
     return await _saveFile(fromPdfTools: fromPdfTools) &&
-        mounted &&
-        _app == requestedApp &&
+        sameSession() &&
         !isDirty();
   }
 
@@ -9652,7 +9656,9 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       if (reportFailure && mounted) _toast(_openFailureMessage(error));
       return false;
     } finally {
-      incomingWord?.dispose();
+      if (!identical(incomingWord, _wordSession.controller)) {
+        incomingWord?.dispose();
+      }
       if (started) _stopOpenTicker();
       if (started && mounted) {
         final preview = _wordOpenPreview;
