@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:desktop_drop/desktop_drop.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,6 +13,48 @@ import 'package:quds_office_studio/studio_ribbon_preferences.dart';
 import 'package:quds_office_studio/studio_settings.dart';
 import 'package:quds_office_studio/studio_window.dart';
 import 'package:quds_office_studio/suite_workspace.dart';
+
+final class _WordPicker extends FilePicker {
+  File? input;
+  String? destination;
+
+  @override
+  Future<FilePickerResult?> pickFiles({
+    String? dialogTitle,
+    String? initialDirectory,
+    FileType type = FileType.any,
+    List<String>? allowedExtensions,
+    Function(FilePickerStatus)? onFileLoading,
+    bool allowCompression = false,
+    int compressionQuality = 0,
+    bool allowMultiple = false,
+    bool withData = false,
+    bool withReadStream = false,
+    bool lockParentWindow = false,
+    bool readSequential = false,
+  }) async {
+    final file = input;
+    if (file == null) return null;
+    return FilePickerResult([
+      PlatformFile(
+        name: paths.basename(file.path),
+        path: file.path,
+        size: file.lengthSync(),
+      ),
+    ]);
+  }
+
+  @override
+  Future<String?> saveFile({
+    String? dialogTitle,
+    String? fileName,
+    String? initialDirectory,
+    FileType type = FileType.any,
+    List<String>? allowedExtensions,
+    Uint8List? bytes,
+    bool lockParentWindow = false,
+  }) async => destination;
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -85,6 +128,146 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     expect(released, ['scope']);
   });
+
+  testWidgets('same-editor documents save, close and reopen independently', (
+    tester,
+  ) async {
+    final directory = Directory.systemTemp.createTempSync(
+      'crisp-multi-session',
+    );
+    final serializer = WordSerializer();
+    File write(String name, String content) =>
+        File(paths.join(directory.path, name))..writeAsBytesSync(
+          serializer.writeBytes(WmlDocument.empty(text: content)),
+        );
+    final first = write('First.docx', 'First original');
+    final second = write('Second.docx', 'Second original');
+    final firstBytes = first.readAsBytesSync();
+    final picker = _WordPicker()..input = first;
+    FilePicker.platform = picker;
+    final supported = StudioWindow.supported;
+    StudioWindow.supported = false;
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.menu, (_) async => null);
+    final preferences = StudioRibbonPreferences(persist: false);
+    await tester.binding.setSurfaceSize(const Size(1440, 1000));
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      preferences.dispose();
+      FilePicker.platform = FilePickerIO();
+      StudioWindow.supported = supported;
+      messenger.setMockMethodCallHandler(SystemChannels.menu, null);
+      await tester.binding.setSurfaceSize(null);
+      directory.deleteSync(recursive: true);
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SuiteWorkspace(
+          ribbonPreferences: preferences,
+          settingsStore: StudioSettingsStore(
+            backend: MemoryStudioSettingsBackend(),
+          ),
+          recentFiles: StudioRecentFiles(MemoryStudioSettingsBackend()),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    WordEditorController word() =>
+        tester.widget<QudsWordEditor>(find.byType(QudsWordEditor)).controller;
+    String? text() => find.byType(QudsWordEditor).evaluate().length == 1
+        ? word().document.paragraphs.first.text
+        : null;
+    Future<void> waitFor(bool Function() ready) async {
+      final deadline = Stopwatch()..start();
+      while (deadline.elapsed < const Duration(seconds: 15)) {
+        await tester.pump(const Duration(milliseconds: 25));
+        if (ready()) return;
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+      }
+      fail('The workspace did not reach the expected document state.');
+    }
+
+    Future<void> command(String name) async {
+      final command = find.byKey(ValueKey('ribbon-file-$name'));
+      if (command.evaluate().isEmpty) {
+        await tester.tap(find.text('File').first);
+        await tester.pump(const Duration(milliseconds: 350));
+      }
+      await tester.ensureVisible(command);
+      await tester.tap(command);
+      await tester.pump(const Duration(milliseconds: 350));
+    }
+
+    Future<void> keyboard(LogicalKeyboardKey key) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyEvent(key);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pump();
+    }
+
+    void edit(String replacement) {
+      word()
+        ..selectAll()
+        ..insertText(replacement);
+    }
+
+    word().proofing.enabled = false;
+    await command('open');
+    await waitFor(() => text() == 'First original');
+    final firstController = word();
+    edit('First unsaved');
+
+    picker.input = second;
+    await command('open-another-document');
+    await waitFor(() => text() == 'Second original');
+    final secondController = word();
+    expect(secondController, isNot(same(firstController)));
+    edit('Second saved');
+
+    picker.destination = first.path;
+    await command('save-as');
+    await waitFor(
+      () => find
+          .text('That file is already open in another document.')
+          .evaluate()
+          .isNotEmpty,
+    );
+    expect(first.readAsBytesSync(), firstBytes);
+    expect(secondController.isDirty, isTrue);
+
+    await keyboard(LogicalKeyboardKey.keyS);
+    await waitFor(() => !secondController.isDirty);
+    await tester.pump(const Duration(milliseconds: 350));
+
+    await command('switch-document');
+    await tester.tap(find.text('First.docx').last);
+    await waitFor(() => text() != null && identical(word(), firstController));
+    expect(text(), 'First unsaved');
+    expect(firstController.isDirty, isTrue);
+
+    // Reopening an existing path selects its retained controller.
+    await command('open');
+    await waitFor(() => text() != null && identical(word(), secondController));
+    expect(text(), 'Second saved');
+
+    await keyboard(LogicalKeyboardKey.keyW);
+    await waitFor(() => text() != null && identical(word(), firstController));
+    expect(text(), 'First unsaved');
+    expect(firstController.isDirty, isTrue);
+    expect(find.byKey(const ValueKey('studio-closed-file')), findsNothing);
+
+    await command('open-another-document');
+    await waitFor(() => text() == 'Second saved');
+    expect(word(), isNot(same(secondController)));
+    expect(word().isDirty, isFalse);
+    expect(firstController.document.paragraphs.first.text, 'First unsaved');
+    expect(firstController.isDirty, isTrue);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets('dropping a file alias preserves edits in the open document', (
     tester,
