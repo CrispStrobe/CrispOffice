@@ -10,6 +10,9 @@ final class StudioSyncProgress extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final counts = this.counts;
+    final status = counts == null
+        ? label
+        : '$label · ${counts.done}/${counts.total}';
     return Padding(
       padding: const EdgeInsetsDirectional.fromSTEB(12, 4, 12, 2),
       child: Column(
@@ -17,19 +20,11 @@ final class StudioSyncProgress extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           ExcludeSemantics(
-            child: Text(
-              counts == null
-                  ? label
-                  : '$label · ${counts.done}/${counts.total}',
-              style: Theme.of(context).textTheme.labelSmall,
-            ),
+            child: Text(status, style: Theme.of(context).textTheme.labelSmall),
           ),
           const SizedBox(height: 3),
           LinearProgressIndicator(
-            semanticsLabel: label,
-            semanticsValue: counts == null
-                ? null
-                : '${counts.done}/${counts.total}',
+            semanticsLabel: status,
             value: counts == null ? null : counts.done / counts.total,
           ),
         ],
