@@ -1523,13 +1523,16 @@ void main() {
     expect(fontSize(oneOversizedColumn), closeTo(3.7, .01));
     expect(oneOversizedColumn.runs.map((run) => run.text), contains('Z'));
 
-    sheet.printArea = SmlRange.parse('A1:C1');
+    sheet
+      ..printArea = SmlRange.parse('A1:C1')
+      ..setColumnWidth(0, 600 * 4 / 3)
+      ..setColumnWidth(1, 420 * 4 / 3);
     final explicitOversizedColumn = printSheet();
     expect(fontSize(explicitOversizedColumn), closeTo(4.2, .01));
     final marks = explicitOversizedColumn.ops.whereType<PdfDrawText>();
-    final wideColumnX = marks.firstWhere((mark) => mark.text == 'Y').x;
+    final wideColumnX = marks.firstWhere((mark) => mark.text == 'X').x;
     expect(
-      marks.firstWhere((mark) => mark.text == 'Z').x - wideColumnX,
+      marks.firstWhere((mark) => mark.text == 'Y').x - wideColumnX,
       closeTo(600 * .42, .01),
     );
   });
