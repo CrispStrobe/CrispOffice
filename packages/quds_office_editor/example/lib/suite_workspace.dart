@@ -9286,12 +9286,17 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         );
         if (!opened && mounted) _showRecentOpenFailure();
       } finally {
-        if (!SuiteApp.values.any((app) => _session(app).hasAccess(access))) {
-          await access.close();
-        }
+        await _releaseUnclaimedFileAccess(access);
       }
     } on Object {
       if (mounted) _showRecentOpenFailure();
+    }
+  }
+
+  Future<void> _releaseUnclaimedFileAccess(StudioRecentAccess? access) async {
+    if (access != null &&
+        !SuiteApp.values.any((app) => _session(app).hasAccess(access))) {
+      await access.close();
     }
   }
 
@@ -13403,27 +13408,38 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       )) {
         continue;
       }
-      final Uint8List? bytes = await _readWordDropFile(item, (path) async {
-        try {
-          return await File(path).readAsBytes();
-        } on FileSystemException {
-          return null;
+      final access = await _beginDroppedFileAccess(item, name);
+      try {
+        if (!mounted || !_fileActionsAvailable) return;
+        Future<Uint8List?> read(String path) async {
+          try {
+            return await File(path).readAsBytes();
+          } on FileSystemException {
+            return null;
+          }
         }
-      });
-      if (!mounted) return;
-      if (bytes == null || bytes.isEmpty) {
-        _toast(_openFailureMessage(const FormatException('unreadable drop')));
+
+        final bytes = access == null
+            ? await _readWordDropFile(item, read)
+            : await read(access.path);
+        if (!mounted) return;
+        if (bytes == null || bytes.isEmpty) {
+          _toast(_openFailureMessage(const FormatException('unreadable drop')));
+          return;
+        }
+        await _openPickedFile(
+          PickedOfficeFile(
+            bytes: bytes,
+            name: name,
+            kind: StudioFiles.kindOf(name, bytes),
+            path: access?.path ?? item.path,
+          ),
+          recentAccess: access,
+        );
         return;
+      } finally {
+        await _releaseUnclaimedFileAccess(access);
       }
-      await _openPickedFile(
-        PickedOfficeFile(
-          bytes: bytes,
-          name: name,
-          kind: StudioFiles.kindOf(name, bytes),
-          path: item.path,
-        ),
-      );
-      return;
     }
     _toast(
       _t(
@@ -13432,6 +13448,24 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         'أفلت مستندًا مدعومًا (Writer أو Calc أو Impress أو PDF).',
       ),
     );
+  }
+
+  Future<StudioRecentAccess?> _beginDroppedFileAccess(
+    desktop.DropItemFile item,
+    String name,
+  ) async {
+    final bookmark = item.extraAppleBookmark;
+    if (!StudioWindow.isMacOS || bookmark == null || bookmark.isEmpty) {
+      return null;
+    }
+    try {
+      return await _recentFiles.begin(
+        StudioRecentFile(item.path, name, bookmark: base64Encode(bookmark)),
+      );
+    } on Object {
+      // Older hosts and stale bookmarks can still allow a direct read.
+      return null;
+    }
   }
 
   Widget _wordPrintPreviewBanner() {

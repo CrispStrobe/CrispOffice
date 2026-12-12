@@ -107,6 +107,20 @@ void main() {
     StudioWindow.supported = false;
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(SystemChannels.menu, (_) async => null);
+    var grants = 0;
+    final released = <String>[];
+    messenger.setMockMethodCallHandler(StudioRecentFiles.channel, (call) async {
+      switch (call.method) {
+        case 'begin':
+          grants++;
+          return {'path': file.path, 'token': 'drop-$grants'};
+        case 'end':
+          released.add(call.arguments as String);
+        case 'bookmark':
+          break;
+      }
+      return null;
+    });
     final preferences = StudioRibbonPreferences(persist: false);
     await tester.binding.setSurfaceSize(const Size(1440, 1000));
     addTearDown(() async {
@@ -115,6 +129,7 @@ void main() {
       preferences.dispose();
       StudioWindow.supported = supported;
       messenger.setMockMethodCallHandler(SystemChannels.menu, null);
+      messenger.setMockMethodCallHandler(StudioRecentFiles.channel, null);
       await tester.binding.setSurfaceSize(null);
     });
 
@@ -135,12 +150,20 @@ void main() {
         tester.widget<QudsWordEditor>(find.byType(QudsWordEditor)).controller;
     word().proofing.enabled = false;
 
-    Future<void> drop(String path) async {
+    Future<void> drop(String path, {bool withBookmark = false}) async {
       final target = tester.widget<DropTarget>(find.byType(DropTarget).first);
       await tester.runAsync(() async {
         target.onDragDone!(
           DropDoneDetails(
-            files: [DropItemFile(path, name: paths.basename(path))],
+            files: [
+              DropItemFile(
+                path,
+                name: paths.basename(path),
+                extraAppleBookmark: withBookmark
+                    ? Uint8List.fromList([1])
+                    : null,
+              ),
+            ],
             localPosition: Offset.zero,
             globalPosition: Offset.zero,
           ),
@@ -149,7 +172,7 @@ void main() {
       });
     }
 
-    await drop(file.path);
+    await drop(file.path, withBookmark: true);
     for (var attempt = 0; attempt < 150; attempt++) {
       await tester.pump(const Duration(milliseconds: 20));
       final editors = find.byType(QudsWordEditor).evaluate();
@@ -163,6 +186,8 @@ void main() {
     }
     await tester.pump();
     expect(word().document.paragraphs.first.text, 'Original document');
+    expect(grants, 1);
+    expect(released, isEmpty);
 
     final controller = word();
     controller.selectAll();
@@ -201,5 +226,10 @@ void main() {
     expect(controller.document.paragraphs.first.text, 'Edited document');
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
-  });
+    expect(released, isEmpty);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    expect(released, ['drop-1']);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 }
