@@ -1,4 +1,4 @@
-name: App Store iPad screenshots
+name: App Store iPhone and iPad screenshots
 
 on:
   workflow_dispatch:
@@ -13,13 +13,25 @@ permissions:
   contents: read
 
 concurrency:
-  group: app-store-ipad-screenshots-${{ github.ref }}
+  group: app-store-mobile-screenshots-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   screenshots:
     runs-on: macos-15
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - device: ipad
+            model: 'iPad Pro.*13-inch.*M4'
+            width: 2064
+            height: 2752
+          - device: iphone
+            model: 'iPhone 16 Pro Max'
+            width: 1320
+            height: 2868
     env:
       COCOAPODS_DISABLE_STATS: 'true'
     steps:
@@ -32,18 +44,20 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Boot the 13-inch iPad simulator
+      - name: Boot the screenshot simulator
+        env:
+          DEVICE_MODEL: ${{ matrix.model }}
         run: |
           set -euo pipefail
-          device_type="$(xcrun simctl list devicetypes -j | jq -er '
-            [.devicetypes[] | select(.name | test("iPad Pro.*13-inch.*M4"))]
+          device_type="$(xcrun simctl list devicetypes -j | jq -er --arg model "$DEVICE_MODEL" '
+            [.devicetypes[] | select(.name | test($model))]
             | first.identifier')"
           runtime="$(xcrun simctl list runtimes -j | jq -er '
             [.runtimes[] | select(.isAvailable and (.name | startswith("iOS "))) ]
             | sort_by(.version | split(".") | map(tonumber)) | last.identifier')"
-          app_simulator="$(xcrun simctl create 'CrispOffice App Store iPad' "$device_type" "$runtime")"
+          app_simulator="$(xcrun simctl create 'CrispOffice App Store Screenshot' "$device_type" "$runtime")"
           echo "APP_SIMULATOR=$app_simulator" >> "$GITHUB_ENV"
-          echo "QUDS_SHOTS_DIR=$RUNNER_TEMP/ipad-screenshots" >> "$GITHUB_ENV"
+          echo "QUDS_SHOTS_DIR=$RUNNER_TEMP/mobile-screenshots" >> "$GITHUB_ENV"
           xcrun simctl boot "$app_simulator"
           xcrun simctl bootstatus "$app_simulator" -b
           xcrun simctl ui "$app_simulator" appearance light
@@ -51,14 +65,19 @@ jobs:
             --dataNetwork wifi --wifiMode active --wifiBars 3 --batteryState unplugged --batteryLevel 100
       - name: Resolve workspace
         run: flutter pub get
-      - name: Capture the iPad workspaces
+      - name: Capture the workspaces
         working-directory: packages/quds_office_editor/example
         run: |
           set -o pipefail
           flutter drive -d "$APP_SIMULATOR" --no-pub \
+            --dart-define=SCREENSHOT_WIDTH=${{ matrix.width }} \
+            --dart-define=SCREENSHOT_HEIGHT=${{ matrix.height }} \
             --driver=test_driver/app_store_ipad_driver.dart \
-            --target=integration_test/app_store_ipad_gate.dart 2>&1 | tee "$RUNNER_TEMP/ipad-screenshots.log"
+            --target=integration_test/app_store_ipad_gate.dart 2>&1 | tee "$RUNNER_TEMP/mobile-screenshots.log"
       - name: Verify the three opaque Apple-size screenshots
+        env:
+          SCREENSHOT_WIDTH: ${{ matrix.width }}
+          SCREENSHOT_HEIGHT: ${{ matrix.height }}
         run: |
           set -euo pipefail
           python -m pip install Pillow==12.2.0
@@ -69,9 +88,10 @@ jobs:
 
           shots = sorted(Path(os.environ["QUDS_SHOTS_DIR"]).glob("*.png"))
           assert [p.stem for p in shots] == ["01-documents", "02-spreadsheets", "03-presentations"]
+          expected = sorted(int(os.environ[key]) for key in ["SCREENSHOT_WIDTH", "SCREENSHOT_HEIGHT"])
           for path in shots:
               with Image.open(path) as source:
-                  assert sorted(source.size) == [2064, 2752], (path, source.size)
+                  assert sorted(source.size) == expected, (path, source.size)
                   profile = source.info.get("icc_profile")
                   rgb = Image.alpha_composite(
                       Image.new("RGBA", source.size, "white"), source.convert("RGBA")
@@ -81,14 +101,14 @@ jobs:
           PYTHON
       - uses: actions/upload-artifact@v4
         with:
-          name: crisp-office-ipad-app-store-screenshots
+          name: crisp-office-${{ matrix.device }}-app-store-screenshots
           path: ${{ env.QUDS_SHOTS_DIR }}/*.png
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: crisp-office-ipad-screenshot-log
-          path: ${{ runner.temp }}/ipad-screenshots.log
+          name: crisp-office-${{ matrix.device }}-screenshot-log
+          path: ${{ runner.temp }}/mobile-screenshots.log
           if-no-files-found: ignore
       - name: Shut down the screenshot simulator
         if: always() && env.APP_SIMULATOR != ''

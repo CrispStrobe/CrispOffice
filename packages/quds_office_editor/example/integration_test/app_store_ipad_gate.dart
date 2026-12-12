@@ -23,14 +23,17 @@ void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   const strings = StudioStrings(StudioLanguage.en);
 
-  testWidgets('Capture CrispOffice workspaces on the 13-inch iPad', (
+  testWidgets('Capture CrispOffice workspaces on an Apple mobile device', (
     tester,
   ) async {
     expect(Platform.isIOS, isTrue);
     final physicalSize = tester.view.physicalSize;
     expect(
       Size(physicalSize.shortestSide, physicalSize.longestSide),
-      const Size(2064, 2752),
+      const Size(
+        int.fromEnvironment('SCREENSHOT_WIDTH', defaultValue: 2064) * 1.0,
+        int.fromEnvironment('SCREENSHOT_HEIGHT', defaultValue: 2752) * 1.0,
+      ),
     );
 
     final ribbon = StudioRibbonPreferences(persist: false);
