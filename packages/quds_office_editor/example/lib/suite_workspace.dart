@@ -9807,7 +9807,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     final String name = _saveDisplayName ?? '';
     final String action = name.isEmpty
         ? (_t('Saving', StudioStrings.de('Saving'), 'جاري الحفظ'))
-        : (_arabic ? 'جاري حفظ $name' : 'Saving $name');
+        : _t('Saving $name', '„$name“ wird gespeichert', 'جاري حفظ $name');
     final String heavy = _saveHeavy
         ? (_t(
             ' · large file',
