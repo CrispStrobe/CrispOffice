@@ -63,10 +63,12 @@ abstract final class StudioFiles {
     return bytes;
   }
 
-  static Future<PickedOfficeFile?> open() async {
+  static Future<PickedOfficeFile?> open({bool wordOnly = false}) async {
     final FilePickerResult? result = await FilePicker.platform.pickFiles(
       type: FileType.custom,
-      allowedExtensions: extensions,
+      allowedExtensions: wordOnly
+          ? const ['docx', 'doc', 'dot', 'odt', 'docm']
+          : extensions,
       withData: kIsWeb,
     );
     if (result == null || result.files.isEmpty) {
