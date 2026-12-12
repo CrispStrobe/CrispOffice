@@ -32,6 +32,7 @@ import 'studio_mail_local_accounts.dart';
 import 'studio_organizer_exchange.dart';
 import 'studio_productivity_accounts.dart';
 import 'studio_strings.dart';
+import 'studio_sync_progress.dart';
 
 const studioCalendarPeriodPreferenceKey = 'studio.calendar.range.v1';
 final _calendarPeriodPreferences = AsyncLock();
@@ -160,6 +161,8 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
   final _ewsSessions = <MailAccountSession>[];
   int _generation = 0;
   bool _busy = true;
+  String _progressLabel = 'Finding calendars';
+  ({int done, int total})? _syncProgress;
   String? _error;
   String? _notice;
   var _hasAccounts = false;
@@ -398,6 +401,10 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
         mounted && generation == _generation && revision == _storage.revision;
     setState(() {
       _busy = true;
+      _progressLabel = rediscover || !_discovered
+          ? 'Finding calendars'
+          : 'Updating calendars';
+      _syncProgress = null;
       _error = null;
       _notice = null;
       _issues = rediscover ? [] : _discoveryIssues;
@@ -557,12 +564,18 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
       if (visible.isEmpty) return;
       final start = _start.toUtc();
       final end = _end.toUtc();
-      final results = await _loadBatches(
-        visible,
-        (source) async =>
-            (source: source, result: await source.load(start, end)),
-        current,
-      );
+      var done = 0;
+      setState(() {
+        _progressLabel = 'Updating calendars';
+        _syncProgress = (done: 0, total: visible.length);
+      });
+      final results = await _loadBatches(visible, (source) async {
+        final result = await source.load(start, end);
+        if (current()) {
+          setState(() => _syncProgress = (done: ++done, total: visible.length));
+        }
+        return (source: source, result: result);
+      }, current);
       if (!current()) return;
       final issues = [..._discoveryIssues];
       for (final item in results) {
@@ -1194,6 +1207,8 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
   ) async {
     setState(() {
       _busy = true;
+      _progressLabel = 'Loading event';
+      _syncProgress = null;
       _notice = null;
     });
     try {
@@ -1386,6 +1401,8 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
     if (!_currentTarget(target) || _busy) return retired;
     setState(() {
       _busy = true;
+      _progressLabel = 'Saving calendar changes';
+      _syncProgress = null;
       _notice = null;
     });
     try {
@@ -1934,7 +1951,12 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
             thickness: 2,
             color: colors.primary.withValues(alpha: 0.35),
           ),
-          if (_busy) const LinearProgressIndicator(),
+          if (_busy)
+            StudioSyncProgress(
+              key: const ValueKey('calendar-sync-progress'),
+              label: _strings.productivity(_progressLabel),
+              counts: _syncProgress,
+            ),
           Padding(
             padding: const EdgeInsets.all(12),
             child: Wrap(
