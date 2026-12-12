@@ -5738,16 +5738,26 @@ abstract final class OfficePdfExport {
         options.landscapeOverride == null &&
         !rtl;
     final double usableW = pageW - left - right - gutter;
-    final fitInferredOversizedColumns =
+    final nativeOversizedFit =
         authoredFit &&
         fitWidth == 1 &&
-        area == null &&
         usableW > 0 &&
         !rtl &&
         options.paperOverride == null &&
         options.marginOverride == null &&
-        options.scalePercentOverride == null &&
-        colPts.where((width) => width > usableW).take(2).length == 2;
+        options.scalePercentOverride == null;
+    final oversizedColumnCount = nativeOversizedFit
+        ? colPts.where((width) => width > usableW).take(2).length
+        : 0;
+    final fitInferredOversizedColumns =
+        area == null && oversizedColumnCount == 2;
+    final fitExplicitOversizedColumn =
+        area != null &&
+        fitHeight == 1 &&
+        oversizedColumnCount == 1 &&
+        options.landscapeOverride == null;
+    final capOversizedFitColumns =
+        fitInferredOversizedColumns || fitExplicitOversizedColumn;
     // This fitted grid uses the same whole-point width for scale, page
     // packing and clipping. The paper itself retains its physical size.
     final double fittedPageWidth = switch (true) {
@@ -5783,8 +5793,7 @@ abstract final class OfficePdfExport {
         // its text stops inside the cell. A spill retains the original
         // width of its cell and the width of the following columns.
         needW +=
-            fitInferredOversizedColumns &&
-                !overflowSources.contains(minCol + local)
+            capOversizedFitColumns && !overflowSources.contains(minCol + local)
             ? math.min(usableW, width)
             : width;
       }
@@ -6089,9 +6098,9 @@ abstract final class OfficePdfExport {
           : const <int>{},
     );
     var colBands = packColumns();
-    if (fitInferredOversizedColumns && colBands.length > fitWidth) {
+    if (capOversizedFitColumns && colBands.length > fitWidth) {
       // Draw the fitted page using the original grid. Any later column band
-      // falls beyond the inferred one-page print range.
+      // falls outside the fitted horizontal page.
       colBands.removeRange(fitWidth, colBands.length);
     }
     final centeredContinuations = <int, Map<int, ({int first, int last})>>{};
@@ -8159,7 +8168,6 @@ abstract final class OfficePdfExport {
                     !rtl &&
                     !wrap &&
                     merge == null &&
-                    !splitLabel &&
                     vertical == SmlVAlign.top &&
                     (align == _TextAlign.auto || align == _TextAlign.left) &&
                     shown.number == null &&

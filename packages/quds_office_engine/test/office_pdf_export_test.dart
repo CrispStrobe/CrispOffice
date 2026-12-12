@@ -1522,6 +1522,16 @@ void main() {
     final oneOversizedColumn = printSheet();
     expect(fontSize(oneOversizedColumn), closeTo(3.7, .01));
     expect(oneOversizedColumn.runs.map((run) => run.text), contains('Z'));
+
+    sheet.printArea = SmlRange.parse('A1:C1');
+    final explicitOversizedColumn = printSheet();
+    expect(fontSize(explicitOversizedColumn), closeTo(4.2, .01));
+    final marks = explicitOversizedColumn.ops.whereType<PdfDrawText>();
+    final wideColumnX = marks.firstWhere((mark) => mark.text == 'Y').x;
+    expect(
+      marks.firstWhere((mark) => mark.text == 'Z').x - wideColumnX,
+      closeTo(600 * .42, .01),
+    );
   });
 
   test('a native two-cell drawing continues across both page breaks', () {
@@ -10574,6 +10584,30 @@ void main() {
               .map((glyph) => glyph.y)
               .toSet();
           expect(wrappedBaselines, [115, 128].map((y) => closeTo(y, .001)));
+
+          sheet
+            ..printArea = null
+            ..setColumnWidth(1, 300)
+            ..setColumnWidth(2, 400)
+            ..cellA1('B1').value = 'n' * 80;
+          final continued = PdfFile.open(
+            OfficePrint.workbook(book, font: printFont),
+          );
+          expect(continued.pageCount, 2);
+          for (var index = 0; index < continued.pageCount; index++) {
+            final bandGlyphs = continued
+                .displayList(index)
+                .ops
+                .whereType<PdfDrawText>()
+                .where((glyph) => glyph.text == 'n')
+                .toList();
+            expect(bandGlyphs, hasLength(greaterThan(2)));
+            expect(bandGlyphs.first.y, closeTo(57, .001));
+            expect(
+              bandGlyphs[1].x - bandGlyphs[0].x,
+              closeTo(advance.round(), .001),
+            );
+          }
         }
       });
     }
