@@ -1353,10 +1353,6 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         _rememberEwsPassword = false;
       });
       unawaited(_inboxChecks.attach(provider.account.value));
-      await _restoreDraftStore(provider, session, lease);
-      await _validateActiveAccount();
-      if (!_current(provider, lease)) return;
-      onConnected?.call();
       final response = await _fetchActivity.run(
         MailMessageFetchStage.openingFolder,
         () => provider.fetchHeaders(inbox.id, limit: _pageSize, lease: lease),
@@ -1372,8 +1368,10 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         _headers = page.messages;
         _next = page.next;
       });
-      await _saveCachedView(provider, lease);
+      await _restoreDraftStore(provider, session, lease);
       await _validateActiveAccount();
+      if (!_current(provider, lease)) return;
+      onConnected?.call();
       if (_current(provider, lease)) {
         // The selected sign-in intent is fulfilled. Remembering this successful
         // connection may advance its directory revision; later explicit
@@ -1948,7 +1946,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
                   ? identical(owner, _draftStore)
                   : identical(owner, candidate)),
         );
-        if (!_refreshingHeaders) await _saveCachedView(provider, lease);
+        await _saveCachedView(provider, lease);
         await _validateActiveAccount();
         if (!_current(provider, lease)) return false;
       }
@@ -2550,6 +2548,12 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
           byId.length) {
         throw const _EwsUiFailure(MailProblem(MailProblemCode.conflict));
       }
+      if (refreshing) {
+        // The current snapshot stays readable while fetching. Do not publish
+        // new headers until its repository observer has settled.
+        await _stopCachedView();
+        if (!_current(provider, lease)) return;
+      }
       if (checkingInbox) unawaited(_inboxChecks.succeeded());
       setState(() {
         replaceFolder();
@@ -2615,7 +2619,9 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         _busy = false;
         _refreshingHeaders = false;
         _openingFolder = null;
-        if (error is _EwsUiFailure &&
+        if (_mailboxViewReleaseFailed) {
+          _error = widget.strings.mailAccountNavigationReleaseFailed;
+        } else if (error is _EwsUiFailure &&
             error.problem.code == MailProblemCode.conflict) {
           _needsRefresh = true;
           if (_showingUnverifiedFolder) {

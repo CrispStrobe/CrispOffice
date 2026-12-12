@@ -635,6 +635,36 @@ void main() {
   );
 
   testWidgets(
+    'Exchange shows a background authentication failure until a poll succeeds',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      late _Provider provider;
+      await _show(
+        tester,
+        (configuration, credentials) =>
+            provider = _Provider(configuration, credentials),
+      );
+      await _connect(tester);
+      final firstPoll = provider.headerGate =
+          Completer<MailResult<MailHeaderPage>>();
+      await tester.pump(const Duration(minutes: 5));
+      firstPoll.complete(
+        const MailFailure(MailProblem(MailProblemCode.authenticationRequired)),
+      );
+      await _pump(tester);
+      expect(find.text(_strings.ewsAuthenticationFailed), findsOneWidget);
+      expect(find.text('First Exchange message'), findsOneWidget);
+
+      provider.headerGate = null;
+      await tester.pump(const Duration(minutes: 5));
+      await _pump(tester);
+      expect(find.text(_strings.ewsAuthenticationFailed), findsNothing);
+      expect(find.text('First Exchange message'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
     'Exchange password can be remembered, reused after reopening, and forgotten',
     (tester) async {
       SharedPreferences.setMockInitialValues({});
