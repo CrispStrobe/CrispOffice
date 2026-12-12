@@ -1810,6 +1810,13 @@ abstract final class OfficePdfExport {
 
     final aptosNarrow12Grid =
         normalFontFamily == 'aptos narrow' && normalFont?.sizePoints == 12;
+    final compactAptosCalibriRows =
+        useGridOrigin &&
+        aptosNarrow12Grid &&
+        storedGridDefault == 12.75 &&
+        !fit &&
+        fixedPrintPercent == 100 &&
+        !sheet.importedDefaultRowHeightIsCustom;
     final projectsAptosNarrowCache =
         authoredRows &&
         aptosNarrow12Grid &&
@@ -3594,7 +3601,7 @@ abstract final class OfficePdfExport {
       );
     }
 
-    final portraitArialColumnRows =
+    final compactPortraitColumnRows =
         useGridOrigin &&
         calibri11Grid &&
         gridDefault == 12.75 &&
@@ -3607,7 +3614,7 @@ abstract final class OfficePdfExport {
         options.scalePercentOverride == null;
 
     final compactInheritedArialRows =
-        (portraitArialColumnRows && fixedPrintPercent == 100) ||
+        (compactPortraitColumnRows && fixedPrintPercent == 100) ||
         scaledCompactCalibriRows;
 
     final compactSourceSansGrid =
@@ -3626,7 +3633,7 @@ abstract final class OfficePdfExport {
           styles?.italicAt(style) != true;
     }
 
-    ({double height, bool nativeArial})? columnDefaultRowMetrics() {
+    ({double height, _ColumnPrintRowPitch pitch})? columnDefaultRowMetrics() {
       final styles = book.styles;
       final columns = sheet.columnProperties;
       if (styles == null || columns.length != SmlWorksheet.excelColumnCount) {
@@ -3668,17 +3675,17 @@ abstract final class OfficePdfExport {
                   normalFont?.sizePoints == 10 &&
                   fixedPrintPercent == 100) ||
               compactInheritedArialRows)) {
-        return (height: 12, nativeArial: true);
+        return (height: 12, pitch: _ColumnPrintRowPitch.arial);
       }
       if (refitLegacyArialRows &&
           family == 'arial' &&
           size == 10 &&
           !bold &&
           !italic) {
-        return (height: 13, nativeArial: false);
+        return (height: 13, pitch: _ColumnPrintRowPitch.standard);
       }
       if (compactSourceSansGrid && usesCompactSourceSans(style)) {
-        return (height: 10, nativeArial: false);
+        return (height: 10, pitch: _ColumnPrintRowPitch.standard);
       }
       final stored = _sheetPxToPt(sheet.effectiveDefaultRowHeightPx);
       if (family == 'arial narrow') {
@@ -3697,7 +3704,7 @@ abstract final class OfficePdfExport {
         };
         return (
           height: heights[size] ?? stored.roundToDouble(),
-          nativeArial: false,
+          pitch: _ColumnPrintRowPitch.standard,
         );
       }
       final face = pack.set.resolve(
@@ -3707,19 +3714,33 @@ abstract final class OfficePdfExport {
         italic: italic,
       );
       if (face?.family.trim().toLowerCase() != family) {
-        return (height: stored.roundToDouble(), nativeArial: false);
+        if (compactPortraitColumnRows &&
+            !fit &&
+            fixedPrintPercent == 100 &&
+            size == 10 &&
+            !bold &&
+            !italic) {
+          // A substituted regular 10-point column font still uses the
+          // compact print grid. Manual heights use its printer pitch too.
+          return (height: 12, pitch: _ColumnPrintRowPitch.fallback);
+        }
+        return (
+          height: stored.roundToDouble(),
+          pitch: _ColumnPrintRowPitch.standard,
+        );
       }
       final height = rowMeasure
           .lineHeight(size, family: family, bold: bold, italic: italic)
           .roundToDouble();
-      return (height: height, nativeArial: false);
+      return (height: height, pitch: _ColumnPrintRowPitch.standard);
     }
 
     final styledRows = authoredRows && !legacyPictureGrid
         ? columnDefaultRowMetrics()
         : null;
     final styledDefaultRowHeight = styledRows?.height;
-    final nativeArialColumnGrid = styledRows?.nativeArial == true;
+    final nativeArialColumnGrid =
+        styledRows?.pitch == _ColumnPrintRowPitch.arial;
     final firstStyle = int.tryParse(sheet.columnProperties[0]?['style'] ?? '');
     final compactSourceSansColumns =
         compactSourceSansGrid &&
@@ -4885,6 +4906,25 @@ abstract final class OfficePdfExport {
       // fractional screen pixel, then rounds its 0.7-point print advance
       // to a whole point, with half points rounding down.
       final automaticHeight = sheet.hasImportedAutomaticRowHeight(row);
+      final sourceRow = sheet.rows[row];
+      if (compactAptosCalibriRows &&
+          automaticHeight &&
+          sourceRow != null &&
+          sourceRow.nativeBaselineDescentPx != null &&
+          sourceRow.nativeLayout?.thickTop != true &&
+          sourceRow.nativeLayout?.thickBottom != true &&
+          sourceRow.cells.values.any((cell) => cell.hasContent) &&
+          sourceRow.cells.values.every(
+            (cell) =>
+                !cell.hasContent ||
+                (cell.fontSize == 10 &&
+                    book.styles?.familyAt(cell.styleIndex)?.toLowerCase() ==
+                        'calibri'),
+          )) {
+        // This compact Aptos grid stores automatic Calibri row heights in
+        // screen points. Use the printer pitch without changing the saved grid.
+        return projectScreenRowHeight(_sheetPxToPt(pixels));
+      }
       if (scaledCalibriTableGrid) {
         final height = scaledCalibriTableHeight(
           row,
@@ -5386,13 +5426,20 @@ abstract final class OfficePdfExport {
       if (nativeStyledArialRows && usesSheetDefault && !explicitHeight) {
         return points.floorToDouble();
       }
+      if (styledRows?.pitch == _ColumnPrintRowPitch.fallback &&
+          explicitHeight) {
+        return projectScreenRowHeight(points);
+      }
       if (nativeArialColumnGrid) {
         if (explicitHeight) {
           // Map manual heights from the worksheet cache to whole points
           // on the inherited Arial print grid.
-          return (points * .925 + .19).floorToDouble();
+          return compactPortraitColumnRows && fixedPrintPercent == 100
+              ? projectScreenRowHeight(points)
+              : (points * .925 + .19).floorToDouble();
         }
         var printedLines = 0;
+        var hasTopAlignedWrap = false;
         for (final cell in sheet.rows[row]?.cells.values ?? <SmlCell>[]) {
           final col = cell.ref.col;
           if (!cell.hasContent ||
@@ -5431,9 +5478,18 @@ abstract final class OfficePdfExport {
             preserveFinalEmptyLine: true,
           );
           printedLines = math.max(printedLines, lines);
+          hasTopAlignedWrap |=
+              book.styles?.verticalAlignAt(cell.styleIndex) == SmlVAlign.top;
         }
-        if (compactInheritedArialRows && printedLines == 1) {
-          // A single wrapped line still uses the inherited Arial row pitch.
+        final usesTopLinePitch =
+            compactPortraitColumnRows &&
+            fixedPrintPercent == 100 &&
+            hasTopAlignedWrap;
+        if (compactInheritedArialRows &&
+            printedLines == 1 &&
+            !usesTopLinePitch) {
+          // A centered or bottom-aligned single line uses the column pitch.
+          // Top-aligned lines keep the full Arial line height in portrait.
           return styledDefaultRowHeight!;
         }
         if (printedLines > 0) {
@@ -6039,11 +6095,23 @@ abstract final class OfficePdfExport {
       colBands.removeRange(fitWidth, colBands.length);
     }
     final centeredContinuations = <int, Map<int, ({int first, int last})>>{};
+    // A centered label on this unscaled grid can create the next print
+    // band even when all stored cells fit on the first page.
+    final aptosNarrowPortraitContinuation =
+        aptosNarrow12Grid &&
+        scale == 1 &&
+        setup?.paperSize == 9 &&
+        setup?.orientation == SmlPageOrientation.portrait &&
+        options.paperOverride == null &&
+        options.landscapeOverride == null &&
+        options.marginOverride == null;
     if (useGridOrigin &&
         area == null &&
         !rtl &&
         !fit &&
-        (colBands.length > 1 || colPts.first > nativeColumnBudget)) {
+        (colBands.length > 1 ||
+            colPts.first > nativeColumnBudget ||
+            aptosNarrowPortraitContinuation)) {
       final originalMaxCol = maxCol;
       for (final cell in sheet.allCells) {
         final SmlCellRef ref = cell.ref;
@@ -6591,15 +6659,26 @@ abstract final class OfficePdfExport {
                       run.style.size == 12 &&
                       run.style.family?.toLowerCase() == 'helvetica neue',
                 );
+            final nativeCalibriRightFooter =
+                useGridOrigin &&
+                calibri11Grid &&
+                gridDefault == 12.75 &&
+                !fit &&
+                scale == 1 &&
+                slot == 2 &&
+                hf?.alignWithMargins == true;
             final nativeDefaultFooter =
-                nativeArialColumnGrid &&
                 footer &&
                 textScale == 1 &&
                 lines.length == 1 &&
                 lines.single.every(
                   (run) =>
-                      run.style.size == 10 &&
-                      run.style.family?.toLowerCase() == 'aptos narrow',
+                      (nativeArialColumnGrid &&
+                          run.style.size == 10 &&
+                          run.style.family?.toLowerCase() == 'aptos narrow') ||
+                      (nativeCalibriRightFooter &&
+                          run.style.size == 11 &&
+                          run.style.family?.toLowerCase() == 'calibri'),
                 );
             final nativeSerifBand =
                 legacySerifPageBands &&
@@ -6701,7 +6780,10 @@ abstract final class OfficePdfExport {
                   : nativeDefaultFooter
                   ? switch (slot) {
                       1 => ((pageW - totalWidth) / 2).floorToDouble(),
-                      2 => (pageW - headerRight).floor() - totalWidth,
+                      2 =>
+                        (pageW - headerRight).floor() -
+                            totalWidth -
+                            (nativeCalibriRightFooter ? 1 : 0),
                       _ => headerLeft.floorToDouble() + 1,
                     }
                   : fittedCalibriFooter
@@ -8070,9 +8152,24 @@ abstract final class OfficePdfExport {
                     family == 'calibri' &&
                     stored.fontSize == 11 &&
                     simpleInlineLabel(stored, shown.text);
+                final compactArialTopLabel =
+                    compactPortraitColumnRows &&
+                    nativeArialColumnGrid &&
+                    fixedPrintPercent == 100 &&
+                    !rtl &&
+                    !wrap &&
+                    merge == null &&
+                    !splitLabel &&
+                    vertical == SmlVAlign.top &&
+                    (align == _TextAlign.auto || align == _TextAlign.left) &&
+                    shown.number == null &&
+                    family == 'arial' &&
+                    stored.fontSize == 10 &&
+                    simpleInlineLabel(stored, shown.text);
                 final nativePlain =
                     rich.isEmpty &&
                     (bandCenteredCalibriLabel ||
+                        compactArialTopLabel ||
                         timesSpillCaption ||
                         scaledSourceSansLabel ||
                         inferredCalibriMergeHeading ||
@@ -8575,6 +8672,7 @@ abstract final class OfficePdfExport {
                       : largest * 0.28;
                   final baseline =
                       (arial11TopPrintLabel ||
+                              compactArialTopLabel ||
                               customArial11PortraitGrid &&
                                   fallbackTimesHeading &&
                                   vertical == SmlVAlign.top
@@ -8583,7 +8681,8 @@ abstract final class OfficePdfExport {
                       switch (vertical) {
                         SmlVAlign.top =>
                           nativePlain &&
-                                  usesArial10OnCalibriGrid(stored, family)
+                                  (compactArialTopLabel ||
+                                      usesArial10OnCalibriGrid(stored, family))
                               ? 11 * scale
                               : arial11TopPrintLabel
                               ? 12 * scale
@@ -9267,6 +9366,10 @@ abstract final class OfficePdfExport {
                       stored.fontSize == 10 &&
                       textVertical == SmlVAlign.top &&
                       rich.isEmpty;
+                  final compactPortraitArialTop =
+                      inheritedArialTop &&
+                      compactPortraitColumnRows &&
+                      fixedPrintPercent == 100;
                   final mixedArial =
                       nativeScaledArialRows &&
                       native &&
@@ -9834,6 +9937,7 @@ abstract final class OfficePdfExport {
                               legacyArialWrap ||
                               nativeArial11Wrap ||
                               inheritedArialCenter ||
+                              compactPortraitArialTop ||
                               borderedArialWrap ||
                               narrowArialHeading ||
                               wrappedTimesHeader ||
@@ -9908,6 +10012,8 @@ abstract final class OfficePdfExport {
                         ? (y + (spanH + size * 0.65) / 2).roundToDouble()
                         : proseAscent != null && native
                         ? y + proseAscent * scale
+                        : compactPortraitArialTop
+                        ? y.floorToDouble() + 11
                         : inheritedArialTop || topCalibriNote && native
                         ? y + 11 * scale
                         : inheritedLargeArialWrap
@@ -12589,6 +12695,8 @@ typedef _WorksheetPrintPlan = ({
   int? startPage,
   void Function(int startPage, int totalPages) draw,
 });
+
+enum _ColumnPrintRowPitch { standard, arial, fallback }
 
 enum _ArrowDirection { down, up, left, right }
 

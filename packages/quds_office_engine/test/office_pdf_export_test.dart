@@ -3594,6 +3594,63 @@ void main() {
     },
   );
 
+  test('centered Aptos text can create an inferred print continuation', () {
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final styles = SmlStyleSheet.parse("""
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="12"/><name val="Aptos Narrow"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf fontId="0"/>
+    <xf fontId="0" applyAlignment="1"><alignment horizontal="center"/></xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>""");
+    final sheet = SmlWorksheet(name: 'Spill', sheetId: 1)
+      ..pageSetup = SmlPageSetup(
+        paperSize: 9,
+        orientation: SmlPageOrientation.portrait,
+        marginLeftIn: .7,
+        marginRightIn: .7,
+      )
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(16);
+    for (var col = 0; col <= 6; col++) {
+      sheet.setColumnWidth(col, (col == 5 ? 105 : 65) * 4 / 3);
+    }
+    sheet.cellA1('A2').value = 'First';
+    sheet.cellA1('F2').value = 'Last';
+    final label = sheet.cellA1('D1')
+      ..styleIndex = 1
+      ..horizontalAlign = SmlHAlign.center
+      ..fontSize = 12;
+    final fonts = OfficeFontSet(
+      primary: face,
+      faces: [OfficeFontFace(font: face, family: 'Aptos Narrow')],
+    );
+    PdfFile render() => PdfFile.open(
+      OfficePrint.workbook(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+        fonts: fonts,
+      ),
+    );
+
+    label.value = 'Short title';
+    expect(render().pageCount, 1);
+
+    // All stored cells fit on the first A4 band. The last glyph extends
+    // beyond it into an otherwise empty column.
+    label.value = List.filled(37, 'W').join();
+    final continued = render();
+    expect(continued.pageCount, 2);
+
+    sheet.printArea = SmlRange.parse('A1:F2');
+    expect(render().pageCount, 1);
+  });
+
   test('native centered labels keep their center across print bands', () {
     final face = SfntFont.parse(
       File(
@@ -5287,6 +5344,48 @@ void main() {
     expect(nextTop('One\nTwo\nThree'), closeTo(nextTop('One'), .01));
     sheet.merges.clear();
     expect(nextTop('One\nTwo\nThree'), greaterThan(nextTop('One')));
+  });
+
+  test('compact Calibri right footer uses the native printer inset', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1"><xf fontId="0" xfId="0"/></cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Form', sheetId: 1)
+      ..pageSetup = SmlPageSetup(
+        marginRightIn: 18 / 25.4,
+        footerMarginIn: 8 / 25.4,
+      )
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(12.75)
+      ..headerFooter = SmlHeaderFooter(footerRight: 'S S');
+    sheet.cellA1('A1').value = 'Body';
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+        fonts: OfficeFontSet(
+          primary: face,
+          faces: [OfficeFontFace(font: face, family: 'Calibri')],
+        ),
+      ),
+    );
+    final marks = pdf
+        .displayList(0)
+        .ops
+        .whereType<PdfDrawText>()
+        .where((mark) => mark.text == 'S')
+        .toList();
+    expect(marks, hasLength(2));
+    expect(marks.first.x, closeTo(526, .001));
+    expect(marks.last.x - marks.first.x, closeTo(10, .001));
+    expect(marks.first.y + marks.first.size, closeTo(815, .001));
   });
 
   test('native scaled right footer uses rounded advances and baselines', () {
@@ -8969,6 +9068,51 @@ void main() {
     expect(printedPages(), 4);
   });
 
+  test('compact Aptos grid projects cached Calibri print rows', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="12"/><name val="Aptos Narrow"/></font>
+    <font><sz val="10"/><name val="Calibri"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2"><xf fontId="0" xfId="0"/><xf fontId="1" xfId="0"/></cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Rows', sheetId: 1)
+      ..pageSetup = SmlPageSetup()
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(12.75);
+
+    const heights = [16.0, 16.0, 30.0, 30.0];
+    const labels = ['Alpha', 'Bravo', 'Charlie', 'Delta'];
+    for (final (row, label) in labels.indexed) {
+      sheet.row(row).nativeBaselineDescentPx = .2;
+      sheet.importRowHeight(
+        row,
+        SmlWorksheet.rowHeightFromExcel(heights[row]),
+        automatic: row < 3,
+      );
+      sheet.cellA1('A${row + 1}')
+        ..styleIndex = 1
+        ..fontSize = 10
+        ..value = label;
+    }
+
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+        font: font,
+      ),
+    );
+    final glyphs = pdf.displayList(0).ops.whereType<PdfDrawText>();
+    double baseline(String label) =>
+        glyphs.firstWhere((mark) => mark.text.startsWith(label[0])).y;
+
+    expect(baseline('Bravo') - baseline('Alpha'), closeTo(15, .001));
+    expect(baseline('Charlie') - baseline('Bravo'), closeTo(28, .001));
+    expect(baseline('Delta') - baseline('Charlie'), closeTo(30, .001));
+  });
+
   group('unscaled Calibri worksheet note heights', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">
@@ -10305,6 +10449,134 @@ void main() {
       ], [26, 21, 27, 63].map((height) => closeTo(height, 0.01)));
       expect(sheet.rowHeightAt(1), SmlWorksheet.rowHeightFromExcel(22.5));
     });
+
+    for (final family in ['Arial', 'Unavailable Workbook Font']) {
+      test('compact portrait rows use printer heights with $family', () {
+        final styles = SmlStyleSheet.parse("""
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="11"/><name val="Calibri"/></font>
+    <font><sz val="10"/><name val="$family"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="4">
+    <xf xfId="0" fontId="0" applyAlignment="1">
+      <alignment vertical="top" horizontal="left"/>
+    </xf>
+    <xf xfId="0" fontId="1" applyFont="1"/>
+    <xf xfId="0" fontId="1" applyFont="1" applyAlignment="1">
+      <alignment vertical="top" horizontal="left"/>
+    </xf>
+    <xf xfId="0" fontId="1" applyFont="1" applyAlignment="1">
+      <alignment vertical="top" horizontal="left" wrapText="1"/>
+    </xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>""");
+        final sheet =
+            SmlWorksheet(
+                name: 'Rows',
+                sheetId: 1,
+                pageSetup: SmlPageSetup(
+                  paperSize: 9,
+                  orientation: SmlPageOrientation.portrait,
+                  marginTopIn: 20 / 25.4,
+                ),
+                columnProperties: {
+                  for (var col = 0; col < SmlWorksheet.excelColumnCount; col++)
+                    col: {'style': '1'},
+                },
+              )
+              ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(
+                12.75,
+              )
+              ..printArea = SmlRange.parse('A1:B10')
+              ..setColumnWidth(0, 130)
+              ..setColumnWidth(1, 42);
+        const screenHeights = <double?>[
+          24.95,
+          24.95,
+          12.75,
+          38.25,
+          82.9,
+          131.25,
+          139.15,
+          null,
+          null,
+          null,
+        ];
+        for (final (row, height) in screenHeights.indexed) {
+          if (height != null) {
+            sheet.setRowHeight(row, SmlWorksheet.rowHeightFromExcel(height));
+          }
+          sheet.cell(SmlCellRef(0, row))
+            ..value = 'X'
+            ..styleIndex = 0
+            ..fontSize = 11;
+        }
+        sheet.cellA1('B1')
+          ..value = 'nnZ'
+          ..styleIndex = 2
+          ..fontSize = 10;
+        sheet.cellA1('B4')
+          ..value = 'pp pp'
+          ..styleIndex = 3
+          ..fontSize = 10
+          ..wrapText = true;
+        sheet.cellA1('B8')
+          ..value = 't'
+          ..styleIndex = 3
+          ..fontSize = 10
+          ..wrapText = true;
+        sheet.cellA1('B9')
+          ..value = 'v'
+          ..styleIndex = 2
+          ..fontSize = 10;
+        final book = SmlWorkbook(sheets: [sheet], styles: styles);
+        final page = PdfFile.open(
+          OfficePrint.workbook(book, font: printFont),
+        ).displayList(0);
+        final rows = page.runs.where((run) => run.text == 'X').toList();
+        expect(rows, hasLength(10));
+        expect(
+          [
+            for (var row = 1; row < rows.length; row++)
+              rows[row].y - rows[row - 1].y,
+          ],
+          [
+            23,
+            23,
+            12,
+            35,
+            77,
+            122,
+            130,
+            if (family == 'Arial') 13 else 12,
+            12,
+          ].map((height) => closeTo(height, .01)),
+        );
+        expect(sheet.rowHeightAt(0), SmlWorksheet.rowHeightFromExcel(24.95));
+        if (family == 'Arial') {
+          final glyphs = page.ops
+              .whereType<PdfDrawText>()
+              .where((glyph) => glyph.text == 'n')
+              .toList();
+          expect(glyphs, hasLength(2));
+          expect(glyphs.first.y, closeTo(57, .001));
+          final advance =
+              printFont.advanceWidth(printFont.glyphIdFor(0x6e)) *
+              10 /
+              printFont.unitsPerEm;
+          expect(glyphs[1].x - glyphs[0].x, closeTo(advance.round(), .001));
+          final wrappedBaselines = page.ops
+              .whereType<PdfDrawText>()
+              .where((glyph) => glyph.text == 'p')
+              .map((glyph) => glyph.y)
+              .toSet();
+          expect(wrappedBaselines, [115, 128].map((y) => closeTo(y, .001)));
+        }
+      });
+    }
 
     test('inherited Arial rows paginate without a blank final band', () {
       final styles = SmlStyleSheet.parse("""
