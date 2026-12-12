@@ -11,6 +11,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart' as print_pdf show PdfPageFormat;
 import 'package:printing/printing.dart' show Printing;
 import 'package:quds_office_editor/quds_office_editor.dart';
@@ -9814,8 +9815,17 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     });
   }
 
-  Future<StudioDocumentRecovery> _documentRecovery() async =>
-      widget.documentRecovery ?? await StudioDocumentRecovery.local();
+  Future<StudioDocumentRecovery> _documentRecovery() async {
+    final injected = widget.documentRecovery;
+    if (injected != null) return injected;
+    final support = await getApplicationSupportDirectory();
+    return StudioDocumentRecovery(
+      Directory(
+        '${support.path}${Platform.pathSeparator}CrispOffice'
+        '${Platform.pathSeparator}DocumentRecovery',
+      ),
+    );
+  }
 
   Future<void> _createWordRecoveryCopy() async {
     if (!_fileActionsAvailable || !_hasActiveFile || _app != SuiteApp.word) {

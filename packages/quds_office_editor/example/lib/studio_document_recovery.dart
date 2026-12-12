@@ -4,7 +4,6 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:path/path.dart' as paths;
-import 'package:path_provider/path_provider.dart';
 
 class StudioRecoveryCopy {
   const StudioRecoveryCopy({
@@ -26,13 +25,6 @@ class StudioDocumentRecovery {
   final Directory directory;
   static const _maximumNameBytes = 16 * 1024;
   static final _idPattern = RegExp(r'^[a-f0-9]{32}$');
-
-  static Future<StudioDocumentRecovery> local() async {
-    final support = await getApplicationSupportDirectory();
-    return StudioDocumentRecovery(
-      Directory(paths.join(support.path, 'CrispOffice', 'DocumentRecovery')),
-    );
-  }
 
   File _file(String id) {
     if (!_idPattern.hasMatch(id))
