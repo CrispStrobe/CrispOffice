@@ -984,8 +984,17 @@ final class CustomKeychainStore {
     let requested = try Self.fileURL(for: path)
     let bookmarks = defaults.dictionary(forKey: Self.bookmarksPreference) ?? [:]
     guard let stored = bookmarks[requested.path] else {
-      // Manual paths work when access is already granted, including files in
-      // the app container. A string path alone grants no sandbox permission.
+      // A manually entered path may already be readable, including files in
+      // the app container. Test the actual file grant without reading data.
+      do {
+        let handle = try FileHandle(forReadingFrom: requested)
+        try handle.close()
+      } catch {
+        throw CustomKeychainStoreError(
+          code: "custom_keychain_access_required",
+          message: "Restore access to the selected keychain file.",
+          status: nil)
+      }
       return requested
     }
     guard let bookmark = stored as? Data else {
