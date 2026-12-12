@@ -1984,26 +1984,6 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       adopted = true;
       _retireReader(previous);
       unawaited(_inboxChecks.attach(identity.account.value));
-      await _restoreDraftStore(
-        client,
-        account,
-        generation,
-        expectedTarget: target,
-        validateNavigation: validateNavigation,
-        rememberNavigation: target == null || directory == null
-            ? null
-            : (identity) async {
-                await target.rememberConnection(
-                  directory,
-                  identity,
-                  isCurrent: sameDestination,
-                );
-                // The successful remember advanced the stored revision; keep
-                // later destination checks bound to the admitted record.
-                validationTarget = await target.refreshed(directory);
-              },
-      );
-      if (!_currentSession(client, generation)) return;
       final result = await _fetchActivity.run(
         MailMessageFetchStage.openingFolder,
         () async {
@@ -2050,6 +2030,26 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         _messages = page.messages;
         _nextHeaders = page.next;
       });
+      await _restoreDraftStore(
+        client,
+        account,
+        generation,
+        expectedTarget: target,
+        validateNavigation: validateNavigation,
+        rememberNavigation: target == null || directory == null
+            ? null
+            : (identity) async {
+                await target.rememberConnection(
+                  directory,
+                  identity,
+                  isCurrent: sameDestination,
+                );
+                // The successful remember advanced the stored revision; keep
+                // later destination checks bound to the admitted record.
+                validationTarget = await target.refreshed(directory);
+              },
+      );
+      if (!_currentSession(client, generation)) return;
       final mailboxStore = _mailboxCapture?.store;
       final owner = _draftStore;
       if (loader is NativeStudioMailMessageLoader &&
@@ -2091,7 +2091,6 @@ class _StudioMailDialogState extends State<StudioMailDialog>
           _startMailPolling(client, account, observedMailbox, generation),
         );
       }
-      await _saveCachedView(client, generation);
       if (!_currentSession(client, generation)) return;
       setState(() {
         _busy = false;
@@ -2285,13 +2284,11 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       if (!refresh) _outboxFolder = null;
       _busy = true;
     });
-    if (!refreshing) {
-      try {
-        await _stopCachedView(retainMetadata: more);
-      } on StudioMailMailboxStoreException {
-        // The failed drain quarantines the affected account for explicit release.
-        return;
-      }
+    try {
+      await _stopCachedView(retainMetadata: more || refreshing);
+    } on StudioMailMailboxStoreException {
+      // The failed drain quarantines the affected account for explicit release.
+      return;
     }
     if (!_currentSession(client, generation)) return;
     var replaced = false;
