@@ -32,6 +32,7 @@ import 'studio_settings.dart';
 import 'studio_shortcuts.dart';
 import 'studio_desktop_menu.dart';
 import 'studio_diagnostics.dart';
+import 'studio_document_session.dart';
 import 'studio_files.dart';
 import 'studio_fonts.dart';
 import 'studio_recent_files.dart';
@@ -170,9 +171,8 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     if (ModalRoute.isCurrentOf(context) ?? true) _newProductivityItem?.call();
   }
 
-  final Set<SuiteApp> _closedFiles = <SuiteApp>{};
   bool _closingFile = false;
-  bool get _hasActiveFile => !_closedFiles.contains(_app);
+  bool get _hasActiveFile => !_activeSession.isClosed;
   SuiteLook _look = SuiteLook.light;
   OfficeInteractionMode _mode = OfficeInteractionMode.editing;
   _RibbonTab _tab = _RibbonTab.home;
@@ -217,21 +217,48 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   final FocusNode _sheetFocus = FocusNode(debugLabel: 'studio-sheet');
   final FocusNode _slideFocus = FocusNode(debugLabel: 'studio-slide');
 
-  late final WordEditorController _word;
+  final _wordSession = StudioDocumentSession<WordEditorController>(
+    'CrispOffice product brief.docx',
+  );
+  final _sheetSession = StudioDocumentSession<SheetEditorController>(
+    'Budget.xlsx',
+  );
+  final _slideSession = StudioDocumentSession<SlideEditorController>(
+    'Studio deck.pptx',
+  );
+  final _pdfSession = StudioDocumentSession<PdfEditorController>('Studio.pdf');
+
+  StudioDocumentSession<Object> _session(SuiteApp app) => switch (app) {
+    SuiteApp.word => _wordSession,
+    SuiteApp.excel => _sheetSession,
+    SuiteApp.powerpoint => _slideSession,
+    SuiteApp.pdf => _pdfSession,
+  };
+
+  StudioDocumentSession<Object> get _activeSession => _session(_app);
+  WordEditorController get _word => _wordSession.controller!;
+  String get _wordName => _wordSession.name;
+  String get _sheetName => _sheetSession.name;
+  String get _slideName => _slideSession.name;
+  String get _pdfName => _pdfSession.name;
+  String? get _pdfPath => _pdfSession.writablePath;
+
   final ZoteroSession _zoteroSession = ZoteroSession();
   bool _zoteroOpen = false;
   int _zoteroHostGeneration = 0;
-  SheetEditorController? _sheetController;
-  SlideEditorController? _slidesController;
-  PdfEditorController? _pdfController;
+  SheetEditorController? get _sheetController => _sheetSession.controller;
+  SlideEditorController? get _slidesController => _slideSession.controller;
+  PdfEditorController? get _pdfController => _pdfSession.controller;
   Object? _lastPdfChromeKey;
   final _pdfViewportPage = ValueNotifier<int>(0);
   final _pdfStatusRevision = ValueNotifier<int>(0);
 
-  SheetEditorController get _sheet => _sheetController ??= _createSheet();
-  SlideEditorController get _slides => _slidesController ??= _createSlides();
-  PdfEditorController get _pdf =>
-      _pdfController ??= (PdfEditorController.fromBytes(studioSamplePdf())
+  SheetEditorController get _sheet =>
+      _sheetSession.controller ??= _createSheet();
+  SlideEditorController get _slides =>
+      _slideSession.controller ??= _createSlides();
+  PdfEditorController get _pdf => _pdfSession.controller ??=
+      (PdfEditorController.fromBytes(studioSamplePdf())
         ..onOpenUri = (raw) {
           unawaited(_openDocumentUri(raw));
         }
@@ -255,8 +282,10 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   var _savePhase = _SavePhase.idle;
   var _saveHeavy = false;
   var _saveProgress = 0.0;
+  String? _saveDisplayName;
   Timer? _saveTicker;
   var _opening = false;
+  var _handlingPickedFile = false;
   var _documentDropActive = false;
   WordEditorController? _wordOpenPreview;
   var _openHeavy = false;
@@ -265,14 +294,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   String? _openDetail;
   String _openName = '';
   Timer? _openTicker;
-  String? _wordPath;
-  String? _sheetPath;
-  String? _slidePath;
-  String _wordName = 'CrispOffice product brief.docx';
-  String _sheetName = 'Budget.xlsx';
-  String _slideName = 'Studio deck.pptx';
-  String? _pdfPath;
-  String _pdfName = 'Studio.pdf';
+
   late final StudioPdfViewerEvents _pdfEvents;
   var _pdfNightMode = false;
   var _pdfSwipeHorizontal = false;
@@ -325,13 +347,13 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         });
       },
     );
-    _word = WordEditorController(
+    _wordSession.controller = WordEditorController(
       document: widget.initialWord?.document ?? SampleLibrary.wordBriefing(),
     );
     _word.onFollowExternalLink = _openExternalLink;
-    _wordName = widget.initialWord?.name ?? _wordName;
-    _sheetName = widget.initialWorkbook?.name ?? _sheetName;
-    _slideName = widget.initialPresentation?.name ?? _slideName;
+    _wordSession.name = widget.initialWord?.name ?? _wordName;
+    _sheetSession.name = widget.initialWorkbook?.name ?? _sheetName;
+    _slideSession.name = widget.initialPresentation?.name ?? _slideName;
     _bindHostActions(_word);
     studioSpacyHost.addListener(_syncSpacyGrammar);
     unawaited(studioSpacyHost.restoreGrammarOptIn().catchError((Object _) {}));
@@ -745,7 +767,6 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
 
   StudioRecentFiles get _recentFiles =>
       widget.recentFiles ?? StudioRecentFiles.local;
-  final _recentAccess = <SuiteApp, StudioRecentAccess>{};
 
   @override
   void dispose() {
@@ -753,10 +774,9 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     _wordViewportPage.dispose();
     _pdfViewportPage.dispose();
     _pdfStatusRevision.dispose();
-    for (final access in _recentAccess.values) {
-      unawaited(access.close());
+    for (final app in SuiteApp.values) {
+      _session(app).releaseAccess();
     }
-    _recentAccess.clear();
     _wordFooterTimer?.cancel();
     _wordOpenPreview?.dispose();
     _ribbonPreferences.removeListener(_ribbonPreferencesChanged);
@@ -2114,7 +2134,6 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       _active.markClean();
     }
     setState(() {
-      _closedFiles.remove(requestedApp);
       _tab = _app == SuiteApp.pdf ? _RibbonTab.view : _RibbonTab.home;
     });
   }
@@ -2143,8 +2162,6 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         }
       }
       if (!await _confirmSaveActiveFile() || !mounted || _app != app) return;
-      final recentAccess = _recentAccess.remove(app);
-      if (recentAccess != null) unawaited(recentAccess.close());
       switch (app) {
         case SuiteApp.word:
           _newWord();
@@ -2154,10 +2171,10 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           _newSlides();
         case SuiteApp.pdf:
           final previous = _pdfController;
-          _pdfController = null;
+          _pdfSession.controller = null;
           _lastPdfChromeKey = null;
           _dismissPdfNavigationMenu();
-          _pdfPath = null;
+          _pdfSession.replace(_pdfName);
           _pdfFindDebounce?.cancel();
           _pdfFind.clear();
           if (previous != null) {
@@ -2174,7 +2191,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       _dismissCommentContext();
       _zoteroHostGeneration++;
       setState(() {
-        _closedFiles.add(app);
+        _session(app).isClosed = true;
         _findOpen = false;
         _clearPasteOptions();
       });
@@ -2323,7 +2340,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     }
     final SuiteApp previous = _app;
     for (final SuiteApp app in SuiteApp.values) {
-      if (_closedFiles.contains(app)) continue;
+      if (_session(app).isClosed) continue;
       final bool dirty = switch (app) {
         SuiteApp.word => _word.isDirty,
         SuiteApp.excel => _sheet.isDirty,
@@ -2651,12 +2668,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     SuiteApp.pdf => 'Document.pdf',
   };
 
-  String get _activeName => switch (_app) {
-    SuiteApp.word => _wordName,
-    SuiteApp.excel => _sheetName,
-    SuiteApp.powerpoint => _slideName,
-    SuiteApp.pdf => _pdfName,
-  };
+  String get _activeName => _activeSession.name;
 
   String _nameFromPicked(PickedOfficeFile picked) {
     if (picked.name.trim().isNotEmpty) {
@@ -4026,14 +4038,12 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
 
   void _resetPdf() {
     _pdf.loadBytesAsync(studioSamplePdf());
-    _pdfPath = null;
-    _pdfName = 'Studio.pdf';
+    _pdfSession.replace('Studio.pdf');
   }
 
   void _newPdf() {
     _pdf.loadBytesAsync(studioSamplePdf());
-    _pdfPath = null;
-    _pdfName = 'Document.pdf';
+    _pdfSession.replace('Document.pdf');
   }
 
   List<StudioRibbonGroup> _pdfFileGroups() {
@@ -4509,9 +4519,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       if (!mounted) return;
       _switchApp(SuiteApp.pdf);
       setState(() {
-        _pdfPath = null;
-        _pdfName = output.name;
-        _closedFiles.remove(SuiteApp.pdf);
+        _pdfSession.replace(output.name);
       });
     } on Object {
       if (mounted) _toast(_pdfCopyError);
@@ -4948,10 +4956,14 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       if (!mounted) {
         return;
       }
+      final sourceIdentity = await StudioDocumentSession.resolvePath(file.path);
+      if (!mounted) return;
       setState(() {
-        _pdfPath = file.path;
-        _pdfName = sample.fileName;
-        _closedFiles.remove(SuiteApp.pdf);
+        _pdfSession.replace(
+          sample.fileName,
+          sourceIdentity: sourceIdentity,
+          writablePath: file.path,
+        );
         _openProgress = 1;
         _galleryKind = sample.kind;
         if (sample.group.isNotEmpty) {
@@ -9274,10 +9286,17 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         );
         if (!opened && mounted) _showRecentOpenFailure();
       } finally {
-        if (!_recentAccess.containsValue(access)) await access.close();
+        await _releaseUnclaimedFileAccess(access);
       }
     } on Object {
       if (mounted) _showRecentOpenFailure();
+    }
+  }
+
+  Future<void> _releaseUnclaimedFileAccess(StudioRecentAccess? access) async {
+    if (access != null &&
+        !SuiteApp.values.any((app) => _session(app).hasAccess(access))) {
+      await access.close();
     }
   }
 
@@ -9292,11 +9311,23 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   void _didOpenFile(
     PickedOfficeFile picked,
     SuiteApp app,
-    StudioRecentAccess? access,
-  ) {
-    final previous = _recentAccess.remove(app);
-    if (access != null) _recentAccess[app] = access;
+    StudioRecentAccess? access, {
+    required String name,
+    required String? writablePath,
+    required String? sourceIdentity,
+  }) {
     final path = picked.path;
+    setState(() {
+      _session(app).replace(
+        name,
+        sourceIdentity: sourceIdentity,
+        writablePath: writablePath,
+        access: access,
+      );
+    });
+    if (_app == app && !_productivityActive) {
+      unawaited(StudioWindow.setTitle('$_chromeTitle — CrispOffice'));
+    }
     if (path != null && path.isNotEmpty && !kIsWeb) {
       unawaited(
         _recentFiles
@@ -9304,8 +9335,6 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
             .catchError((Object _) {}),
       );
     }
-    if (previous != null) unawaited(previous.close());
-    if (_closedFiles.contains(app)) setState(() => _closedFiles.remove(app));
   }
 
   Future<void> _openFile() async {
@@ -9325,6 +9354,25 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     StudioRecentAccess? recentAccess,
     bool reportFailure = true,
   }) async {
+    if (_handlingPickedFile || !_fileActionIdle) return false;
+    _handlingPickedFile = true;
+    try {
+      return await _readPickedFile(
+        picked,
+        recentAccess: recentAccess,
+        reportFailure: reportFailure,
+      );
+    } finally {
+      _handlingPickedFile = false;
+    }
+  }
+
+  Future<bool> _readPickedFile(
+    PickedOfficeFile picked, {
+    required StudioRecentAccess? recentAccess,
+    required bool reportFailure,
+  }) async {
+    var started = false;
     try {
       final String lowerName = picked.name.toLowerCase();
       if (lowerName.endsWith('.iso') || lowerName.endsWith('.cdr')) {
@@ -9362,15 +9410,25 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         );
         return true;
       }
-      if (lowerName.endsWith('.pdf')) {
-        return await _openStudioPdf(picked, recentAccess);
+      final bool isPdf = lowerName.endsWith('.pdf');
+      final SuiteApp? target = isPdf
+          ? SuiteApp.pdf
+          : switch (picked.kind) {
+              OpcPackageKind.word => SuiteApp.word,
+              OpcPackageKind.sheet => SuiteApp.excel,
+              OpcPackageKind.slide => SuiteApp.powerpoint,
+              _ => null,
+            };
+      final sourceIdentity = await StudioDocumentSession.resolvePath(
+        picked.path,
+      );
+      if (!mounted || !_fileActionIdle) return false;
+      if (target != null && _activateOpenDocument(target, sourceIdentity)) {
+        return true;
       }
-      final SuiteApp? target = switch (picked.kind) {
-        OpcPackageKind.word => SuiteApp.word,
-        OpcPackageKind.sheet => SuiteApp.excel,
-        OpcPackageKind.slide => SuiteApp.powerpoint,
-        _ => null,
-      };
+      if (isPdf) {
+        return await _openStudioPdf(picked, recentAccess, sourceIdentity);
+      }
       if (target != null) {
         final SuiteApp previous = _app;
         _switchApp(target);
@@ -9389,6 +9447,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         );
         return false;
       }
+      started = true;
       setState(() {
         _opening = true;
         _openHeavy = _pickedFileIsHeavy(picked);
@@ -9431,9 +9490,10 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         });
       }
 
+      String name = _nameFromPicked(picked);
+      String? writablePath = picked.path;
       switch (picked.kind) {
         case OpcPackageKind.word:
-          _switchApp(SuiteApp.word);
           final bool importedOdt = OdtDocumentReader.isOdt(bytes);
           await _word.loadBytesAsync(
             bytes,
@@ -9455,12 +9515,12 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           if (!mounted) return false;
           // The active representation is DOCX. Never write those bytes over
           // the source ODT path; the first save chooses a new DOCX location.
-          _wordPath = importedOdt || legacyWord ? null : picked.path;
-          _wordName = legacyWord
-              ? StudioFiles.legacyDocxName(_nameFromPicked(picked))
-              : importedOdt
-              ? StudioFiles.importedOdtSaveName(_nameFromPicked(picked))
-              : _nameFromPicked(picked);
+          if (importedOdt || legacyWord) {
+            writablePath = null;
+            name = legacyWord
+                ? StudioFiles.legacyDocxName(name)
+                : StudioFiles.importedOdtSaveName(name);
+          }
           // Large dissertations can contain thousands of paragraphs and notes.
           // Keep automatic background proofing from competing with layout and
           // initial painting; explicit Check Document remains available.
@@ -9478,33 +9538,35 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
             );
           }
         case OpcPackageKind.sheet:
-          _switchApp(SuiteApp.excel);
           await _sheet.loadBytesAsync(bytes, onProgress: onProgress);
           if (!mounted) return false;
-          _sheetPath = legacySheet ? null : picked.path;
-          final name = _nameFromPicked(picked);
-          _sheetName = legacySheet
-              ? '${name.substring(0, name.length - 4)}.xlsx'
-              : name;
+          if (legacySheet) {
+            writablePath = null;
+            name = '${name.substring(0, name.length - 4)}.xlsx';
+          }
         case OpcPackageKind.slide:
-          _switchApp(SuiteApp.powerpoint);
           await _slides.loadBytesAsync(bytes, onProgress: onProgress);
           if (!mounted) return false;
-          _slidePath = picked.path;
-          _slideName = _nameFromPicked(picked);
         case OpcPackageKind.unknown:
           break;
       }
       if (!mounted || target == null) return false;
       setState(() => _openProgress = 1);
-      _didOpenFile(picked, target, recentAccess);
+      _didOpenFile(
+        picked,
+        target,
+        recentAccess,
+        name: name,
+        writablePath: writablePath,
+        sourceIdentity: sourceIdentity,
+      );
       return true;
     } catch (error) {
       if (reportFailure && mounted) _toast(_openFailureMessage(error));
       return false;
     } finally {
-      _stopOpenTicker();
-      if (mounted) {
+      if (started) _stopOpenTicker();
+      if (started && mounted) {
         final preview = _wordOpenPreview;
         setState(() {
           _wordOpenPreview = null;
@@ -9520,12 +9582,19 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     }
   }
 
+  bool _activateOpenDocument(SuiteApp app, String? sourceIdentity) {
+    if (!_session(app).matchesPath(sourceIdentity)) return false;
+    if (_app != app) _switchApp(app);
+    return true;
+  }
+
   Future<bool> _openStudioPdf(
     PickedOfficeFile picked,
     StudioRecentAccess? recentAccess,
+    String? sourceIdentity,
   ) async {
     final previous = _app;
-    final confirm = !_closedFiles.contains(SuiteApp.pdf) && _pdf.isDirty;
+    final confirm = !_pdfSession.isClosed && _pdf.isDirty;
     if (confirm && previous != SuiteApp.pdf) _switchApp(SuiteApp.pdf);
     var started = false;
     var opened = false;
@@ -9566,11 +9635,14 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       }
       if (!mounted) return false;
       if (_app != SuiteApp.pdf) _switchApp(SuiteApp.pdf);
-      setState(() {
-        _pdfPath = picked.path;
-        _pdfName = name;
-      });
-      _didOpenFile(picked, SuiteApp.pdf, recentAccess);
+      _didOpenFile(
+        picked,
+        SuiteApp.pdf,
+        recentAccess,
+        name: name,
+        writablePath: picked.path,
+        sourceIdentity: sourceIdentity,
+      );
       opened = true;
       return true;
     } finally {
@@ -9702,12 +9774,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
 
   bool get _isSaving => _savePhase != _SavePhase.idle;
 
-  String? get _activePath => switch (_app) {
-    SuiteApp.word => _wordPath,
-    SuiteApp.excel => _sheetPath,
-    SuiteApp.powerpoint => _slidePath,
-    SuiteApp.pdf => _pdfPath,
-  };
+  String? get _activePath => _activeSession.writablePath;
 
   String get _defaultSaveName {
     final String name = _activeName.trim();
@@ -9724,7 +9791,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     SuiteApp.pdf => OpcPackageKind.unknown,
   };
 
-  bool get _activeSaveIsHeavy => switch (_app) {
+  bool _documentSaveIsHeavy(SuiteApp app) => switch (app) {
     SuiteApp.word => OfficeSaveCost.isHeavyWord(_word.document),
     SuiteApp.excel => OfficeSaveCost.isHeavyWorkbook(_sheet.workbook),
     SuiteApp.powerpoint => OfficeSaveCost.isHeavyPresentation(
@@ -9742,11 +9809,10 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       );
     }
     final int percent = (_saveProgress * 100).round();
-    final String? path = _activePath;
-    final String name = path == null ? '' : StudioFiles.nameOf(path);
+    final String name = _saveDisplayName ?? '';
     final String action = name.isEmpty
         ? (_t('Saving', StudioStrings.de('Saving'), 'جاري الحفظ'))
-        : (_arabic ? 'جاري حفظ $name' : 'Saving $name');
+        : _t('Saving $name', '„$name“ wird gespeichert', 'جاري حفظ $name');
     final String heavy = _saveHeavy
         ? (_t(
             ' · large file',
@@ -9778,24 +9844,6 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     _saveTicker = null;
   }
 
-  void _recordSavedPath(SuiteApp app, String path) {
-    final String name = StudioFiles.nameOf(path);
-    switch (app) {
-      case SuiteApp.word:
-        _wordPath = path;
-        _wordName = name;
-      case SuiteApp.excel:
-        _sheetPath = path;
-        _sheetName = name;
-      case SuiteApp.powerpoint:
-        _slidePath = path;
-        _slideName = name;
-      case SuiteApp.pdf:
-        _pdfPath = path;
-        _pdfName = name;
-    }
-  }
-
   Future<bool> _saveFile({
     bool saveAs = false,
     bool fromPdfTools = false,
@@ -9815,15 +9863,21 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       return false;
     }
     final SuiteApp savedApp = _app;
+    final savedSession = _activeSession;
+    final documentId = savedSession.documentId;
     final OfficeController? controller = savedApp == SuiteApp.pdf
         ? null
         : _active;
     final String name = _defaultSaveName;
     final String? existingPath = saveAs ? null : _activePath;
     final OpcPackageKind kind = _activeKind;
-    setState(() => _savePhase = _SavePhase.picking);
+    setState(() {
+      _saveDisplayName = name;
+      _savePhase = _SavePhase.picking;
+    });
     try {
       controller?.commitPendingEdits();
+      final saveIsHeavy = _documentSaveIsHeavy(savedApp);
       final int revision = controller?.contentRevision ?? _pdf.contentRevision;
       final WmlDocument? word = savedApp == SuiteApp.word
           ? _word.document
@@ -9835,6 +9889,26 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           ? _slides.presentation
           : null;
       final PdfFile? pdfFile = savedApp == SuiteApp.pdf ? _pdf.file : null;
+      bool sameDocument() =>
+          savedSession.owns(documentId) &&
+          switch (savedApp) {
+            SuiteApp.word => identical(word, _word.document),
+            SuiteApp.excel => identical(workbook, _sheet.workbook),
+            SuiteApp.powerpoint => identical(
+              presentation,
+              _slides.presentation,
+            ),
+            SuiteApp.pdf => identical(pdfFile, _pdf.file),
+          };
+      bool markCleanIfUnchanged() {
+        if (!sameDocument()) return false;
+        final currentRevision =
+            controller?.contentRevision ?? _pdf.contentRevision;
+        if (currentRevision != revision) return false;
+        controller != null ? controller.markClean() : _pdf.markClean();
+        return true;
+      }
+
       final editedPdf = pdfFile != null && _pdf.isDirty ? pdfFile : null;
       final Uint8List? pdfBytes = savedApp == SuiteApp.pdf
           ? await _pdf.saveBytesAsync()
@@ -9843,7 +9917,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
 
       if (kIsWeb) {
         setState(() {
-          _saveHeavy = _activeSaveIsHeavy;
+          _saveHeavy = saveIsHeavy;
           _savePhase = _SavePhase.saving;
           _saveProgress = 0.04;
         });
@@ -9852,15 +9926,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         final Uint8List bytes = pdfBytes ?? await controller!.saveBytesAsync();
         if (!mounted) return false;
         final bool saved = await StudioFiles.save(bytes: bytes, fileName: name);
-        if (saved && controller?.contentRevision == revision) {
-          controller?.markClean();
-        }
-        if (saved &&
-            savedApp == SuiteApp.pdf &&
-            identical(pdfFile, _pdf.file) &&
-            _pdf.contentRevision == revision) {
-          _pdf.markClean();
-        }
+        if (saved && mounted) markCleanIfUnchanged();
         if (saved && editedPdf != null) _reportPdfStandardsAfterSave(editedPdf);
         return saved;
       }
@@ -9873,7 +9939,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         path = StudioFiles.withExtension(path, name);
       }
       setState(() {
-        _saveHeavy = _activeSaveIsHeavy;
+        _saveHeavy = saveIsHeavy;
         _savePhase = _SavePhase.saving;
         _saveProgress = 0.04;
       });
@@ -9891,21 +9957,16 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         );
       }
       if (!mounted) return false;
-      final bool sameDocument = switch (savedApp) {
-        SuiteApp.word => identical(word, _word.document),
-        SuiteApp.excel => identical(workbook, _sheet.workbook),
-        SuiteApp.powerpoint => identical(presentation, _slides.presentation),
-        SuiteApp.pdf => identical(pdfFile, _pdf.file),
-      };
-      if (sameDocument) _recordSavedPath(savedApp, path);
-      final bool unchanged =
-          sameDocument &&
-          (controller != null
-              ? controller.contentRevision == revision
-              : _pdf.contentRevision == revision);
-      if (unchanged) {
-        controller != null ? controller.markClean() : _pdf.markClean();
+      final sourceIdentity = await StudioDocumentSession.resolvePath(path);
+      if (!mounted) return false;
+      if (sameDocument()) {
+        savedSession.recordSave(
+          path,
+          name: StudioFiles.nameOf(path),
+          sourceIdentity: sourceIdentity,
+        );
       }
+      final unchanged = markCleanIfUnchanged();
       if (editedPdf != null) _reportPdfStandardsAfterSave(editedPdf);
       setState(() => _saveProgress = 1);
       await Future<void>.delayed(const Duration(milliseconds: 120));
@@ -9928,6 +9989,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           _savePhase = _SavePhase.idle;
           _saveHeavy = false;
           _saveProgress = 0;
+          _saveDisplayName = null;
         });
       }
     }
@@ -12816,8 +12878,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   }
 
   void _newWord() {
-    _wordPath = null;
-    _wordName = 'Document1.docx';
+    _wordSession.replace('Document1.docx');
     _word.document = WmlDocument.empty(
       text: _t('New document', StudioStrings.de('New document'), 'مستند جديد'),
       rtl: _arabic,
@@ -12833,8 +12894,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   }
 
   void _newSheet() {
-    _sheetPath = null;
-    _sheetName = 'Book1.xlsx';
+    _sheetSession.replace('Book1.xlsx');
     _sheet.cancelCellEdit();
     _sheet.workbook = SmlWorkbook();
     _sheet.setActiveSheet(0);
@@ -12842,15 +12902,13 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   }
 
   void _newSlides() {
-    _slidePath = null;
-    _slideName = 'Presentation1.pptx';
+    _slideSession.replace('Presentation1.pptx');
     _slides.presentation = PmlPresentation();
     _slides.setActiveSlide(0);
   }
 
   void _resetWord() {
-    _wordPath = null;
-    _wordName = 'CrispOffice product brief.docx';
+    _wordSession.replace('CrispOffice product brief.docx');
     _word.document = SampleLibrary.wordBriefing();
     _word.documentCaret.paragraphIndex = 0;
     _word.documentCaret.logicalIndex = 0;
@@ -12860,8 +12918,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   }
 
   void _resetSheet() {
-    _sheetPath = null;
-    _sheetName = 'Budget.xlsx';
+    _sheetSession.replace('Budget.xlsx');
     _sheet.cancelCellEdit();
     _sheet.workbook = SampleLibrary.excelBudget();
     _sheet.setActiveSheet(0);
@@ -12878,8 +12935,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   }
 
   void _resetSlides() {
-    _slidePath = null;
-    _slideName = 'Studio deck.pptx';
+    _slideSession.replace('Studio deck.pptx');
     _slides.presentation = SampleLibrary.slideDeck();
     _slides.setActiveSlide(0);
   }
@@ -13352,23 +13408,38 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       )) {
         continue;
       }
-      final Uint8List? bytes = await _readWordDropFile(
-        item,
-        (String path) => File(path).readAsBytes(),
-      );
-      if (bytes == null || bytes.isEmpty) {
-        _toast(_openFailureMessage(const FormatException('unreadable drop')));
+      final access = await _beginDroppedFileAccess(item, name);
+      try {
+        if (!mounted || !_fileActionsAvailable) return;
+        Future<Uint8List?> read(String path) async {
+          try {
+            return await File(path).readAsBytes();
+          } on FileSystemException {
+            return null;
+          }
+        }
+
+        final bytes = access == null
+            ? await _readWordDropFile(item, read)
+            : await read(access.path);
+        if (!mounted) return;
+        if (bytes == null || bytes.isEmpty) {
+          _toast(_openFailureMessage(const FormatException('unreadable drop')));
+          return;
+        }
+        await _openPickedFile(
+          PickedOfficeFile(
+            bytes: bytes,
+            name: name,
+            kind: StudioFiles.kindOf(name, bytes),
+            path: access?.path ?? item.path,
+          ),
+          recentAccess: access,
+        );
         return;
+      } finally {
+        await _releaseUnclaimedFileAccess(access);
       }
-      await _openPickedFile(
-        PickedOfficeFile(
-          bytes: bytes,
-          name: name,
-          kind: StudioFiles.kindOf(name, bytes),
-          path: item.path,
-        ),
-      );
-      return;
     }
     _toast(
       _t(
@@ -13377,6 +13448,24 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         'أفلت مستندًا مدعومًا (Writer أو Calc أو Impress أو PDF).',
       ),
     );
+  }
+
+  Future<StudioRecentAccess?> _beginDroppedFileAccess(
+    desktop.DropItemFile item,
+    String name,
+  ) async {
+    final bookmark = item.extraAppleBookmark;
+    if (!StudioWindow.isMacOS || bookmark == null || bookmark.isEmpty) {
+      return null;
+    }
+    try {
+      return await _recentFiles.begin(
+        StudioRecentFile(item.path, name, bookmark: base64Encode(bookmark)),
+      );
+    } on Object {
+      // Older hosts and stale bookmarks can still allow a direct read.
+      return null;
+    }
   }
 
   Widget _wordPrintPreviewBanner() {

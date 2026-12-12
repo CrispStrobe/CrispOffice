@@ -59,7 +59,7 @@ jobs:
       - run: flutter test test/studio_mail*_test.dart test/studio_saved_mail_test.dart
 
   studio_settings:
-    name: Studio settings persistence
+    name: Studio workspace and settings
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -73,8 +73,8 @@ jobs:
       - name: Resolve workspace
         working-directory: .
         run: flutter pub get
-      - run: flutter analyze lib/studio_settings.dart lib/studio_settings_backend_io.dart lib/studio_settings_backend_web.dart lib/suite_workspace_settings.dart lib/suite_workspace.dart lib/studio_ribbon_preferences.dart test/studio_settings_test.dart
-      - run: flutter test test/studio_settings_test.dart test/studio_ribbon_preferences_test.dart
+      - run: flutter analyze lib/studio_settings.dart lib/studio_settings_backend_io.dart lib/studio_settings_backend_web.dart lib/suite_workspace_settings.dart lib/suite_workspace.dart lib/studio_ribbon_preferences.dart lib/studio_document_session.dart test/studio_settings_test.dart test/studio_document_session_test.dart
+      - run: flutter test test/studio_settings_test.dart test/studio_ribbon_preferences_test.dart test/studio_document_session_test.dart
 
   engine:
     name: quds_office_engine
