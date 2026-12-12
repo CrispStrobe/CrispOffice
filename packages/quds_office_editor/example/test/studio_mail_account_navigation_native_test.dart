@@ -664,12 +664,6 @@ void main() {
             capabilityGate: stage == 'capabilities' ? gate : null,
           );
           final drafts = MemoryStudioMailDrafts();
-          // The draft admission opens once the session is adopted, before the
-          // first page is selected; earlier stages abort before it exists.
-          final bool opensDraftStore =
-              stage == 'select' ||
-              stage == 'headers' ||
-              stage == 'capabilities';
           await _show(
             tester,
             directory: directory,
@@ -682,7 +676,7 @@ void main() {
           );
           await _connect(tester);
           expect(client.connections, 1);
-          expect(drafts.identities, opensDraftStore ? hasLength(1) : isEmpty);
+          expect(drafts.identities, isEmpty);
           if (remove) {
             directory.records.remove(identity.account.value);
           } else {
@@ -692,8 +686,8 @@ void main() {
           await _pump(tester);
           expect(client.disconnections, 1);
           expect(browser.disposals, 1);
-          // A rejected admission closes its store but keeps the open history.
-          expect(drafts.identities, opensDraftStore ? hasLength(1) : isEmpty);
+          // An account rejected during its first provider read never opens a store.
+          expect(drafts.identities, isEmpty);
           expect(directory.selectedRemembers, 0);
           expect(
             find.text(_strings.mailAccountNavigationChanged),
@@ -733,8 +727,7 @@ void main() {
     gate.complete();
     await _pump(tester);
     expect(client.disconnections, 1);
-    // The admission opens before the first page, then retires on the reject.
-    expect(drafts.identities, hasLength(1));
+    expect(drafts.identities, isEmpty);
     expect(find.text(_strings.mailAccountNavigationChanged), findsOneWidget);
   });
 
@@ -1607,9 +1600,7 @@ void main() {
       gate.complete();
       await _pump(tester);
       expect(clients.single.disconnections, 1);
-      // Headers are rejected after the admission opened; the earlier stages
-      // stop before any draft store exists.
-      expect(drafts.identities, stage == 'headers' ? hasLength(1) : isEmpty);
+      expect(drafts.identities, isEmpty);
       if (stage == 'connect') expect(clients.single.folderReads, 0);
       if (stage != 'headers') expect(clients.single.headerReads, 0);
       expect(find.text(_strings.mailAccountNavigationChanged), findsOneWidget);
