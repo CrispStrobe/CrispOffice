@@ -1068,8 +1068,13 @@ void main() {
         expect(tester.state(sidebar), same(sidebarState));
         expect(tester.element(list), same(listElement));
         expect(tester.widget<MailMessageList>(list).busy, isTrue);
-        expect(_readMessage(tester), same(original));
-        expect(find.text('Message two'), findsWidgets);
+        if (kind == MailProviderKind.imap) {
+          expect(find.byType(MailMessageView), findsNothing);
+          expect(find.text('Message two'), findsNothing);
+        } else {
+          expect(_readMessage(tester), same(original));
+          expect(find.text('Message two'), findsWidgets);
+        }
 
         gate.complete();
         await _until(tester, () => _listReady(tester));
