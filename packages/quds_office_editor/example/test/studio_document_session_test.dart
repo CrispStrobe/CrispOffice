@@ -97,7 +97,9 @@ void main() {
       WmlDocument.empty(text: 'Original document'),
     );
     file.writeAsBytesSync(bytes);
-    final alias = paths.join(directory.path, 'alias.docx');
+    final alias = Platform.isWindows
+        ? paths.join(directory.path, '.', 'original.docx')
+        : paths.join(directory.path, 'alias.docx');
     // A Windows symlink may require elevated privileges.
     if (!Platform.isWindows) {
       Link(alias).createSync(file.path);
@@ -113,7 +115,10 @@ void main() {
       switch (call.method) {
         case 'begin':
           grants++;
-          return {'path': file.path, 'token': 'drop-$grants'};
+          return {
+            'path': grants == 1 ? file.path : alias,
+            'token': 'drop-$grants',
+          };
         case 'end':
           released.add(call.arguments as String);
         case 'bookmark':
@@ -172,18 +177,22 @@ void main() {
       });
     }
 
-    await drop(file.path, withBookmark: true);
-    for (var attempt = 0; attempt < 150; attempt++) {
-      await tester.pump(const Duration(milliseconds: 20));
-      final editors = find.byType(QudsWordEditor).evaluate();
-      if (editors.length == 1 &&
-          word().document.paragraphs.first.text == 'Original document') {
-        break;
+    Future<void> waitFor(bool Function() ready) async {
+      for (var attempt = 0; attempt < 150; attempt++) {
+        await tester.pump(const Duration(milliseconds: 20));
+        if (ready()) return;
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
       }
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
     }
+
+    await drop(file.path, withBookmark: true);
+    await waitFor(
+      () =>
+          find.byType(QudsWordEditor).evaluate().length == 1 &&
+          word().document.paragraphs.first.text == 'Original document',
+    );
     await tester.pump();
     expect(word().document.paragraphs.first.text, 'Original document');
     expect(grants, 1);
@@ -195,14 +204,9 @@ void main() {
     expect(controller.isDirty, isTrue);
     await tester.pump();
 
-    final duplicate = Platform.isWindows
-        ? paths.join(directory.path, '.', 'original.docx')
-        : alias;
-    await drop(duplicate);
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 100)),
-    );
-    await tester.pumpAndSettle();
+    await drop(alias, withBookmark: true);
+    await waitFor(() => released.contains('drop-2'));
+    expect(released, ['drop-2']);
 
     expect(find.byType(AlertDialog), findsNothing);
     expect(word(), same(controller));
@@ -214,22 +218,17 @@ void main() {
     final other = File(paths.join(otherDirectory.path, 'original.docx'))
       ..writeAsBytesSync(bytes);
     await drop(other.path);
-    for (var attempt = 0; attempt < 150; attempt++) {
-      await tester.pump(const Duration(milliseconds: 20));
-      if (find.byType(AlertDialog).evaluate().isNotEmpty) break;
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-    }
-    await tester.pumpAndSettle();
+    await waitFor(() => find.byType(AlertDialog).evaluate().isNotEmpty);
+    await tester.pump(const Duration(milliseconds: 350));
     expect(find.byType(AlertDialog), findsOneWidget);
     expect(controller.document.paragraphs.first.text, 'Edited document');
     await tester.tap(find.text('Cancel'));
-    await tester.pumpAndSettle();
-    expect(released, isEmpty);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(released, ['drop-2']);
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
-    expect(released, ['drop-1']);
+    expect(released, ['drop-2', 'drop-1']);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 }
