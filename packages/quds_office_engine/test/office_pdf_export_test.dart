@@ -206,6 +206,52 @@ void main() {
     expect(content, contains('30 0 0 -24 0 24 cm\n/Im1 Do'));
   });
 
+  test(
+    'two-cell pictures that move without resizing keep their print extent',
+    () {
+      final sheet = SmlWorksheet(name: 'Pictures', sheetId: 1)
+        ..pageSetup = SmlPageSetup(scale: 50)
+        ..printArea = SmlRange.parse('A1:D6')
+        ..drawings.add(
+          SmlDrawing(
+            col: 0,
+            row: 0,
+            importedEndMarker: (col: 2, row: 2, colEmu: 0, rowEmu: 0),
+            twoCellEditAs: 'oneCell',
+            visual: OfficeVisual(
+              kind: OfficeVisualKind.picture,
+              width: 30,
+              height: 24,
+              imageBytes: PngBytes.studioCard(width: 8, height: 8),
+            ),
+          ),
+        );
+      final source = SheetSerializer().write(SmlWorkbook(sheets: [sheet]));
+      final part = source.getPart('/xl/drawings/sheet1_drawing.xml')!;
+      expect(part.readText(), contains('<a:ext cx="381000" cy="304800"'));
+      final book = SheetDeserializer().read(source);
+      final drawing = book.firstSheet.drawings.single;
+      expect(drawing.twoCellEnd, (col: 2, row: 2, colEmu: 0, rowEmu: 0));
+      expect(drawing.importedFixedPictureExtent, (width: 30, height: 24));
+      final content = _inflated(OfficePrint.workbook(book)).join();
+      expect(content, contains('30 0 0 -24 0 24 cm\n/Im1 Do'));
+
+      // Add a new picture so saving rewrites the drawing part.
+      book.firstSheet.drawings.add(
+        SmlDrawing(col: 0, row: 4, visual: drawing.visual),
+      );
+      final reloaded = SheetDeserializer().readBytes(
+        SheetSerializer().writeBytes(book),
+      );
+      final saved = reloaded.firstSheet.drawings.first;
+      expect(saved.twoCellEnd, drawing.twoCellEnd);
+      expect(
+        saved.importedFixedPictureExtent,
+        drawing.importedFixedPictureExtent,
+      );
+    },
+  );
+
   test('native print projects picture offsets past a shortened row', () {
     final sheet = SmlWorksheet(name: 'Pictures', sheetId: 1)
       ..pageSetup = SmlPageSetup(
@@ -1534,6 +1580,68 @@ void main() {
     expect(
       marks.firstWhere((mark) => mark.text == 'Y').x - wideColumnX,
       closeTo(600 * .42, .01),
+    );
+  });
+
+  test('fitted portrait rows use the inherited print pitch', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="11"/><name val="Calibri"/></font>
+    <font><sz val="12"/><name val="Arial"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2"><xf fontId="0" xfId="0"/><xf fontId="1" xfId="0" applyFont="1"/></cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet =
+        SmlWorksheet(
+            name: 'Fitted rows',
+            sheetId: 1,
+            pageSetup: SmlPageSetup(paperSize: 9, fitToPage: true),
+            columnProperties: {
+              for (var col = 0; col < SmlWorksheet.excelColumnCount; col++)
+                col: {'style': '1'},
+            },
+          )
+          ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15)
+          ..printArea = SmlRange.parse('A1:C4')
+          ..setColumnWidth(0, 100)
+          ..setColumnWidth(1, 880)
+          ..setColumnWidth(2, 100);
+    const authoredHeights = [50.1, 52.5, 51.0];
+    for (final (row, height) in authoredHeights.indexed) {
+      // A bottom-aligned mark tracks the bottom of its row.
+      sheet.importRowHeight(
+        row + 1,
+        SmlWorksheet.rowHeightFromExcel(height),
+        automatic: false,
+      );
+    }
+    for (var row = 0; row < 4; row++) {
+      sheet.cell(SmlCellRef(0, row))
+        ..value = 'X'
+        ..styleIndex = 0
+        ..fontSize = 11;
+    }
+    final book = SmlWorkbook(sheets: [sheet], styles: styles);
+    final pdf = PdfFile.open(OfficePrint.workbook(book, font: font));
+    expect(pdf.pageCount, 1);
+    final marks = pdf
+        .displayList(0)
+        .ops
+        .whereType<PdfDrawText>()
+        .where((mark) => mark.text == 'X')
+        .toList();
+    expect(marks, hasLength(4));
+    final scale = marks.first.size / 11;
+    expect([
+      for (var row = 1; row < marks.length; row++)
+        marks[row].y - marks[row - 1].y,
+    ], [46, 49, 47].map((points) => closeTo(points * scale, .01)));
+    expect(
+      sheet.rowHeights.values,
+      authoredHeights.map(SmlWorksheet.rowHeightFromExcel),
     );
   });
 
