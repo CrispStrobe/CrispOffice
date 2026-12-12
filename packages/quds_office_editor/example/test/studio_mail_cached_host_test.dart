@@ -658,9 +658,15 @@ Finder _field(String label) => find.byWidgetPredicate(
 );
 
 Future<void> _until(WidgetTester tester, bool Function() ready) async {
-  for (var turn = 0; turn < 1000 && !ready(); turn++) {
+  // The cache opens and closes real SQLite files while the widget clock
+  // advances independently. Give those operations a real-time deadline.
+  const timeout = Duration(seconds: 15);
+  final elapsed = Stopwatch()..start();
+  while (!ready() && elapsed.elapsed < timeout) {
     await tester.pump(const Duration(milliseconds: 5));
-    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 1)),
+    );
   }
   expect(
     ready(),
