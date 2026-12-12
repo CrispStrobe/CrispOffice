@@ -14,10 +14,10 @@ final _hexColor = RegExp(r'^#[a-fA-F0-9]{6}$');
 final _localPaint = RegExp(r'^url\(#([A-Za-z_][\w.-]*)\)$');
 const _matrixSeparator = r'(?:\s*,\s*|\s+)';
 final _translationMatrix = RegExp(
-  r'^matrix\(\s*1' +
-      '${_matrixSeparator}0${_matrixSeparator}0${_matrixSeparator}1'
-          '$_matrixSeparator($_numberPattern)$_matrixSeparator($_numberPattern)' +
-      r'\s*\)$',
+  r'^matrix\(\s*1'
+  '${_matrixSeparator}0${_matrixSeparator}0${_matrixSeparator}1'
+  '$_matrixSeparator($_numberPattern)$_matrixSeparator($_numberPattern)'
+  r'\s*\)$',
 );
 
 typedef _Bounds = ({double x, double y, double w, double h});
