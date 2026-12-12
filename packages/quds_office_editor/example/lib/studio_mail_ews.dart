@@ -2445,18 +2445,13 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       if (!keepOutbox) _outboxFolder = null;
       _busy = true;
     });
-    try {
-      await _stopCachedView();
-    } on _AccountOwnerReleaseFailure {
-      if (_current(provider, lease)) {
-        setState(() {
-          _busy = false;
-          _refreshingHeaders = false;
-          _foregroundHeaderRefresh = null;
-        });
+    if (!refreshing) {
+      try {
+        await _stopCachedView();
+      } on _AccountOwnerReleaseFailure {
+        if (_current(provider, lease)) setState(() => _busy = false);
+        return;
       }
-      foregroundRefresh?.complete();
-      return;
     }
     if (!_current(provider, lease)) return;
     var replaced = false;
@@ -2553,6 +2548,12 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
           byId.length) {
         throw const _EwsUiFailure(MailProblem(MailProblemCode.conflict));
       }
+      if (refreshing) {
+        // The current snapshot stays readable while fetching. Do not publish
+        // new headers until its repository observer has settled.
+        await _stopCachedView();
+        if (!_current(provider, lease)) return;
+      }
       if (checkingInbox) unawaited(_inboxChecks.succeeded());
       setState(() {
         replaceFolder();
@@ -2618,7 +2619,9 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         _busy = false;
         _refreshingHeaders = false;
         _openingFolder = null;
-        if (error is _EwsUiFailure &&
+        if (_mailboxViewReleaseFailed) {
+          _error = widget.strings.mailAccountNavigationReleaseFailed;
+        } else if (error is _EwsUiFailure &&
             error.problem.code == MailProblemCode.conflict) {
           _needsRefresh = true;
           if (_showingUnverifiedFolder) {

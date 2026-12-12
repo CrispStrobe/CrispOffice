@@ -2284,11 +2284,13 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       if (!refresh) _outboxFolder = null;
       _busy = true;
     });
-    try {
-      await _stopCachedView(retainMetadata: more || refreshing);
-    } on StudioMailMailboxStoreException {
-      // The failed drain quarantines the affected account for explicit release.
-      return;
+    if (!refreshing) {
+      try {
+        await _stopCachedView(retainMetadata: more);
+      } on StudioMailMailboxStoreException {
+        // A failed drain quarantines the account for explicit release.
+        return;
+      }
     }
     if (!_currentSession(client, generation)) return;
     var replaced = false;
@@ -2404,6 +2406,12 @@ class _StudioMailDialogState extends State<StudioMailDialog>
           ? _membershipCapabilities
           : await _readMembershipCapabilities(loader);
       if (!_currentSession(client, generation)) return;
+      if (refreshing) {
+        // Keep the verified rows and their reader available during the fetch.
+        // Retire their observer before publishing the replacement.
+        await _stopCachedView(retainMetadata: true);
+        if (!_currentSession(client, generation)) return;
+      }
       // Commit the new scope and its verified page in the same frame.
       replaceFolder();
       _adoptHeaderPage(
