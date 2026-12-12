@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as paths;
 import 'package:quds_office_editor/quds_office_editor.dart';
+import 'package:quds_office_studio/studio_document_recovery.dart';
 import 'package:quds_office_studio/studio_document_session.dart';
 import 'package:quds_office_studio/studio_recent_files.dart';
 import 'package:quds_office_studio/studio_ribbon_preferences.dart';
@@ -128,6 +129,52 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     expect(released, ['scope']);
   });
+
+  test(
+    'two recovery copies survive a restart and resolve independently',
+    () async {
+      final directory = await Directory.systemTemp.createTemp('word-recovery');
+      addTearDown(() => directory.delete(recursive: true));
+      final writer = StudioDocumentRecovery(directory);
+      final serializer = WordSerializer();
+      Uint8List snapshot(String content) =>
+          serializer.writeBytes(WmlDocument.empty(text: content));
+
+      final first = await writer.write(
+        'Notes.docx',
+        snapshot('First unsaved edit'),
+      );
+      final second = await writer.write(
+        'Notes.docx',
+        snapshot('Second unsaved edit'),
+      );
+      expect(first, isNot(second));
+      await writer.write(
+        'Notes.docx',
+        snapshot('Updated first edit'),
+        id: first,
+      );
+      final partial = await directory.createTemp('writing-');
+      await File(paths.join(partial.path, 'copy')).writeAsString('interrupted');
+
+      final nextLaunch = StudioDocumentRecovery(directory);
+      final copies = {
+        for (final copy in await nextLaunch.list()) copy.id: copy,
+      };
+      expect(copies.keys, unorderedEquals([first, second]));
+      Future<String> recover(String id) async => WordDeserializer()
+          .readBytes(await nextLaunch.read(copies[id]!))
+          .paragraphs
+          .single
+          .text;
+      expect(await recover(first), 'Updated first edit');
+      expect(await recover(second), 'Second unsaved edit');
+
+      await nextLaunch.delete(copies[first]!);
+      expect((await nextLaunch.list()).single.id, second);
+      expect(await recover(second), 'Second unsaved edit');
+    },
+  );
 
   testWidgets('same-editor documents save, close and reopen independently', (
     tester,
