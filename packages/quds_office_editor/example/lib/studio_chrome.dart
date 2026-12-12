@@ -706,6 +706,7 @@ class _StudioRibbonStripState extends State<StudioRibbonStrip> {
             ),
           ),
         Expanded(
+          key: const ValueKey('studio-ribbon-scroll'),
           child: NotificationListener<ScrollMetricsNotification>(
             onNotification: (_) {
               _scheduleUpdate();
