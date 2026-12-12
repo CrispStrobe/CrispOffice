@@ -1755,21 +1755,13 @@ class _MailMessageListState extends State<MailMessageList> {
     return Column(
       children: [
         if (fetch != null) _fetchFooter(context, fetch),
-        Offstage(
+        Row(
           key: const ValueKey('mail-list-idle-footer'),
-          offstage: fetch != null,
-          child: ExcludeFocus(
-            excluding: fetch != null,
-            child: Row(
-              children: [
-                Expanded(
-                  child: TickerMode(enabled: fetch == null, child: idle),
-                ),
-                if (widget.hasMore)
-                  Flexible(child: _fetchFooter(context, null)),
-              ],
-            ),
-          ),
+          children: [
+            Expanded(child: idle),
+            if (fetch == null && widget.hasMore)
+              Flexible(child: _fetchFooter(context, null)),
+          ],
         ),
       ],
     );
@@ -1827,10 +1819,14 @@ class _MailMessageListState extends State<MailMessageList> {
           child: Row(
             key: const ValueKey('mail-list-fetch-status'),
             children: [
-              const SizedBox(
-                width: 11,
-                height: 11,
-                child: CircularProgressIndicator(strokeWidth: 1.5),
+              SizedBox.square(
+                dimension: 11,
+                child: CircularProgressIndicator(
+                  strokeWidth: 1.5,
+                  value: loaded != null && total != null && total > 0
+                      ? (loaded / total).clamp(0.0, 1.0)
+                      : null,
+                ),
               ),
               const SizedBox(width: 6),
               Expanded(
