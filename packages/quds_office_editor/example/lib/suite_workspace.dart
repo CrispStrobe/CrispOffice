@@ -9933,8 +9933,9 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       if (selected == null ||
           !mounted ||
           !_fileActionsAvailable ||
-          _app != SuiteApp.word)
+          _app != SuiteApp.word) {
         return;
+      }
       if (selected.delete) {
         final confirmed = await showDialog<bool>(
           context: _themedContext,

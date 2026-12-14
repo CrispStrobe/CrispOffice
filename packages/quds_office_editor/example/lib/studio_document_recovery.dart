@@ -27,8 +27,9 @@ class StudioDocumentRecovery {
   static final _idPattern = RegExp(r'^[a-f0-9]{32}$');
 
   File _file(String id) {
-    if (!_idPattern.hasMatch(id))
+    if (!_idPattern.hasMatch(id)) {
       throw const FormatException('Invalid copy ID');
+    }
     return File(paths.join(directory.path, '$id.recovery'));
   }
 
@@ -90,8 +91,9 @@ class StudioDocumentRecovery {
     if (!await directory.exists()) return [];
     final copies = <StudioRecoveryCopy>[];
     await for (final entity in directory.list(followLinks: false)) {
-      if (entity is! File || paths.extension(entity.path) != '.recovery')
+      if (entity is! File || paths.extension(entity.path) != '.recovery') {
         continue;
+      }
       final id = paths.basenameWithoutExtension(entity.path);
       if (!_idPattern.hasMatch(id)) continue;
       try {
