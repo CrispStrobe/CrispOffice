@@ -227,6 +227,10 @@ class _MailMessageViewState extends State<MailMessageView> {
 
   void _showFind() {
     widget.onFindRequested?.call(widget.controller);
+    // Matches can only be marked in the text view.
+    if (_isRich(widget.controller.presentation)) {
+      widget.controller.setContentMode(MailReaderContentMode.plain);
+    }
     _findInput.text = widget.controller.searchQuery;
     setState(() => _findVisible = true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -928,13 +932,12 @@ class _MailMessageViewState extends State<MailMessageView> {
                     ? null
                     : () => unawaited(_copy()),
               ),
-              if (!rich)
-                MailReaderAction(
-                  key: const ValueKey('mail-find'),
-                  icon: const Icon(Icons.search, size: 20),
-                  label: labels.findInMessage,
-                  onPressed: _showFind,
-                ),
+              MailReaderAction(
+                key: const ValueKey('mail-find'),
+                icon: const Icon(Icons.search, size: 20),
+                label: labels.findInMessage,
+                onPressed: _showFind,
+              ),
               if (result.original != null && widget.onOpenSource != null)
                 for (final view in MailSourceView.values)
                   MailReaderAction(

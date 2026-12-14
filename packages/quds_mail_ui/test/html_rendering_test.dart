@@ -329,4 +329,93 @@ void main() {
     expect(loaded, 1);
     expect(find.byKey(const ValueKey('mail-copy')), findsOneWidget);
   });
+
+  /// The style of the text that contains [text].
+  TextStyle styleOf(WidgetTester tester, String text) {
+    TextStyle? found;
+    void walk(InlineSpan span, TextStyle? inherited) {
+      final style = inherited?.merge(span.style) ?? span.style;
+      if (span is! TextSpan) return;
+      if (span.text?.contains(text) ?? false) found = style;
+      for (final child in span.children ?? const <InlineSpan>[]) {
+        walk(child, style);
+      }
+    }
+
+    for (final rich in tester.widgetList<RichText>(
+      find.descendant(
+        of: find.byKey(const ValueKey('mail-rich-body')),
+        matching: find.byType(RichText),
+      ),
+    )) {
+      walk(rich.text, null);
+    }
+    return found!;
+  }
+
+  Future<MailReaderController> show(
+    WidgetTester tester,
+    String html, {
+    Brightness brightness = Brightness.light,
+  }) async {
+    final controller = MailReaderController(result: _htmlResult(html));
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(brightness: brightness),
+        home: Scaffold(
+          body: MailMessageView(controller: controller, richHtml: true),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    return controller;
+  }
+
+  testWidgets('highlights from inline styles and style sheets are shown', (
+    tester,
+  ) async {
+    await show(tester, '''
+<style><!--
+@import url(https://tracker.test/a.css);
+@media print { span.mark { background: lime } }
+/* Outlook */ p.MsoNormal, span.mark
+  { mso-style-name: x; color: #112233; background: yellow !important }
+.mark { color: red; font-weight: bold }
+.image { background: url(https://tracker.test/bg) }
+--></style>
+<p><span style="background:yellow;mso-highlight:yellow">Inline</span>
+<span class="mark">Sheet</span>
+<span class="mark" style="background-color:lime">Own</span>
+<span class="image">Image</span></p>''');
+    const yellow = Color(0xffffff00);
+    expect(styleOf(tester, 'Inline').background?.color, yellow);
+    final sheet = styleOf(tester, 'Sheet');
+    expect(sheet.background?.color, yellow);
+    expect(sheet.color, const Color(0xff112233));
+    expect(sheet.fontWeight, FontWeight.bold);
+    expect(styleOf(tester, 'Own').background?.color, const Color(0xff00ff00));
+    expect(styleOf(tester, 'Image').background?.color, isNull);
+  });
+
+  testWidgets('formatted mail stays readable in a dark theme', (tester) async {
+    await show(
+      tester,
+      '<p>Normal <span style="background:yellow">Marked</span></p>',
+      brightness: Brightness.dark,
+    );
+    expect(styleOf(tester, 'Normal').color!.computeLuminance(), lessThan(.1));
+    expect(styleOf(tester, 'Marked').color!.computeLuminance(), lessThan(.1));
+  });
+
+  testWidgets('finding text in a formatted mail uses the text view', (
+    tester,
+  ) async {
+    final controller = await show(tester, '<p>Formatted</p>');
+    expect(controller.contentMode, MailReaderContentMode.html);
+    await tester.tap(find.byKey(const ValueKey('mail-find')));
+    await tester.pumpAndSettle();
+    expect(controller.contentMode, MailReaderContentMode.plain);
+    expect(find.byType(MailSelectionSurface), findsOneWidget);
+  });
 }

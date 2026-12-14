@@ -577,6 +577,11 @@ void _expectCounts(WidgetTester tester, int shown, int loaded) {
   );
 }
 
+/// Opening an unread message marks it read and changes nothing else.
+final _openedRead = [
+  isA<MailSetRead>().having((command) => command.read, 'read', true),
+];
+
 void main() {
   testWidgets(
     'Exchange checks at the configured interval and preserves the reader',
@@ -975,7 +980,7 @@ void main() {
       await tester.tap(_field('studio-mail-server-result-search-only'));
       await _pump(tester);
       expect(provider.reads, 1);
-      expect(provider.commands, isEmpty);
+      expect(provider.commands, _openedRead);
       expect(find.byType(MailMessageView), findsOneWidget);
       await tester.tap(find.byTooltip('Live MCP access'));
       await _pump(tester);
@@ -1406,7 +1411,7 @@ void main() {
       expect(_field('mail-list-fetch-status'), findsNothing);
       expect(cache.mailboxStore.view?.headers, hasLength(3));
       expect(provider.reads, 1);
-      expect(provider.commands, isEmpty);
+      expect(provider.commands, _openedRead);
       expect(tester.takeException(), isNull);
     },
   );
@@ -1462,7 +1467,7 @@ void main() {
         contains('A message from Exchange.'),
       );
       expect(provider.reads, cacheHit ? 0 : 1);
-      expect(provider.commands, isEmpty);
+      expect(provider.commands, _openedRead);
     });
   }
 
@@ -1653,7 +1658,7 @@ void main() {
     await tester.tap(find.text('Archive'));
     await _pump(tester);
     expect(reader, findsNothing);
-    expect(provider.commands, isEmpty);
+    expect(provider.commands, _openedRead);
     expect(tester.takeException(), isNull);
   });
 
@@ -2231,7 +2236,7 @@ void main() {
         'first',
       );
       expect(provider.reads, 1);
-      expect(provider.commands, isEmpty);
+      expect(provider.commands, _openedRead);
       expect(tester.takeException(), isNull);
     },
   );
@@ -2250,9 +2255,9 @@ void main() {
     await _pump(tester);
     await tester.tap(_field('ews-message-one'));
     await _pump(tester);
-    await tester.tap(find.byTooltip(_strings.markRead));
-    await _pump(tester);
-    expect(_field('ews-message-one'), findsNothing);
+    expect(provider.commands, _openedRead);
+    // The open message keeps its row until another one is opened.
+    expect(_field('ews-message-one'), findsOneWidget);
     expect(find.byType(MailMessageView), findsOneWidget);
     await tester.tap(find.byTooltip(_strings.ewsMarkUnread));
     await _pump(tester);
@@ -2317,7 +2322,7 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await _pump(tester);
     expect(provider.reads, 1);
-    expect(provider.commands, isEmpty);
+    expect(provider.commands, _openedRead);
     expect(find.byType(MailMessageView), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -2962,11 +2967,11 @@ void main() {
         'example.txt',
       );
       expect(find.textContaining('example.txt'), findsOneWidget);
-      expect(
-        provider.commands,
-        isEmpty,
-        reason: 'Opening a message must not mark it read implicitly.',
-      );
+      expect(provider.commands, _openedRead);
+      final rows = tester
+          .widget<MailMessageList>(find.byType(MailMessageList))
+          .items;
+      expect(rows.map((row) => row.isRead), [true, false]);
       expect(tester.takeException(), isNull);
     },
   );
@@ -2983,6 +2988,13 @@ void main() {
     await _connect(tester);
     await tester.tap(find.text('First Exchange message'));
     await _pump(tester);
+    await tester.tap(find.byTooltip(_strings.ewsMarkUnread));
+    await _pump(tester);
+    expect(
+      provider.commands.last,
+      isA<MailSetRead>().having((c) => c.read, 'read', false),
+    );
+    provider.commands.clear();
     await tester.tap(find.byTooltip(_strings.markRead));
     await _pump(tester);
     expect(
@@ -3099,7 +3111,7 @@ void main() {
         isNull,
       );
       expect(provider.submissions, isEmpty);
-      expect(provider.commands, isEmpty);
+      expect(provider.commands, _openedRead);
     },
   );
 
@@ -3117,19 +3129,43 @@ void main() {
       await _pump(tester);
       await tester.tap(find.byTooltip(_strings.ewsDelete));
       await _pump(tester);
-      expect(provider.commands, isEmpty);
+      expect(provider.commands, _openedRead);
       await tester.tap(find.widgetWithText(TextButton, _strings.cancel));
       await _pump(tester);
-      expect(provider.commands, isEmpty);
+      expect(provider.commands, _openedRead);
       await tester.tap(find.byTooltip(_strings.ewsDelete));
       await _pump(tester);
       await tester.tap(find.widgetWithText(FilledButton, _strings.ewsDelete));
       await _pump(tester);
-      expect(provider.commands.single, isA<MailDelete>());
+      expect(provider.commands.last, isA<MailDelete>());
+      expect(provider.commands, hasLength(2));
       expect(find.byType(MailMessageView), findsNothing);
       expect(find.text('First Exchange message'), findsNothing);
     },
   );
+
+  testWidgets('a message that cannot be marked read still opens quietly', (
+    tester,
+  ) async {
+    late _Provider provider;
+    await _show(
+      tester,
+      (configuration, credentials) =>
+          provider = _Provider(configuration, credentials),
+    );
+    await _connect(tester);
+    provider.mutationProblem = const MailProblem(MailProblemCode.conflict);
+    await tester.tap(find.text('First Exchange message'));
+    await _pump(tester);
+    expect(provider.commands, _openedRead);
+    expect(find.byType(MailMessageView), findsOneWidget);
+    expect(find.text(_strings.ewsMutationFailed), findsNothing);
+    expect(find.byTooltip(_strings.markRead), findsOneWidget);
+    expect(
+      tester.widget<IconButton>(_iconButton(_strings.ewsFlag)).onPressed,
+      isNotNull,
+    );
+  });
 
   testWidgets(
     'failed write confirmation requires refresh before another change',
@@ -3144,7 +3180,7 @@ void main() {
       await tester.tap(find.text('First Exchange message'));
       await _pump(tester);
       provider.mutationProblem = const MailProblem(MailProblemCode.conflict);
-      await tester.tap(find.byTooltip(_strings.markRead));
+      await tester.tap(find.byTooltip(_strings.ewsMarkUnread));
       await _pump(tester);
       expect(find.text(_strings.ewsMutationFailed), findsOneWidget);
       final flag = tester.widget<IconButton>(_iconButton(_strings.ewsFlag));
@@ -4062,7 +4098,7 @@ void main() {
       expect(provenance!.folder, 'Inbox');
       expect(provenance!.sourceMessageId, 'one');
       expect(provider.reads, 1);
-      expect(provider.commands, isEmpty);
+      expect(provider.commands, _openedRead);
       expect(provider.submissions, isEmpty);
       expect(archiveCalls, 1);
       expect(find.text(_strings.archiveMessageStored), findsWidgets);
@@ -4104,7 +4140,7 @@ void main() {
       expect(profile!.includeSubfolders, isFalse);
       expect(profile!.id, startsWith('studio-mailbox:'));
       expect(provider.reads, 1);
-      expect(provider.commands, isEmpty);
+      expect(provider.commands, _openedRead);
       expect(provider.submissions, isEmpty);
       expect(
         find.text(_strings.archiveFolderCounts(3, 1, 0, 2, 300)),

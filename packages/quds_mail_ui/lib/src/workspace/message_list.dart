@@ -452,6 +452,9 @@ class _MailMessageListState extends State<MailMessageList> {
   bool _autoLoadSent = false;
   bool _autoLoadScheduled = false;
   bool _unread = false;
+
+  /// The open message keeps its row in the unread filter after it was read.
+  String? _openUnreadId;
   bool _flagged = false;
   bool _conversations = false;
   bool _filtersOpen = false;
@@ -521,7 +524,7 @@ class _MailMessageListState extends State<MailMessageList> {
     final rows = <({int index, MailMessageListItem item})>[];
     for (var index = 0; index < widget.items.length; index++) {
       final item = widget.items[index];
-      if ((!_unread || item.isRead == false) &&
+      if ((!_unread || item.isRead == false || item.id == _openUnreadId) &&
           (!_flagged || item.isFlagged == true) &&
           (query.isEmpty ||
               query.matches(
@@ -743,7 +746,18 @@ class _MailMessageListState extends State<MailMessageList> {
     } else if (scopeChanged && oldWidget.rememberFolderScroll) {
       _rememberScroll(oldWidget.scopeId);
     }
-    final rowsChanged = scopeChanged || !_sameRows(oldWidget.items);
+    final selected = widget.selectedId;
+    final openUnreadId =
+        _unread &&
+            !scopeChanged &&
+            (_cachedProjection?.indices.containsKey(selected) ?? false)
+        ? selected
+        : null;
+    final rowsChanged =
+        scopeChanged ||
+        openUnreadId != _openUnreadId ||
+        !_sameRows(oldWidget.items);
+    _openUnreadId = openUnreadId;
     final refreshAnchor =
         widget.rememberFolderScroll &&
             !scopeChanged &&
@@ -1496,8 +1510,10 @@ class _MailMessageListState extends State<MailMessageList> {
                     labelPadding: EdgeInsets.zero,
                     padding: const EdgeInsets.all(6),
                     selected: _unread,
-                    onSelected: (value) =>
-                        _filterChanged(() => _unread = value),
+                    onSelected: (value) => _filterChanged(() {
+                      _unread = value;
+                      _openUnreadId = null;
+                    }),
                   ),
                 ),
                 Tooltip(

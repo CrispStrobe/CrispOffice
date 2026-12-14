@@ -312,6 +312,33 @@ void main() {
     },
   );
 
+  testWidgets('the unread filter keeps the open message after it was read', (
+    tester,
+  ) async {
+    final read = [
+      const MailMessageListItem(
+        id: 'one',
+        subject: 'Alpha planning',
+        sender: 'alice@example.test',
+        isRead: true,
+      ),
+      ..._items.skip(1),
+    ];
+    await tester.pumpWidget(_app(_list()));
+    await _showFilters(tester);
+    await tester.tap(find.byKey(const ValueKey('mail-list-unread')));
+    await tester.pump();
+    await tester.pumpWidget(_app(_list(selectedId: 'one')));
+    await tester.pumpWidget(_app(_list(items: read, selectedId: 'one')));
+    expect(_row('one'), findsOneWidget);
+    await tester.pumpWidget(_app(_list(items: read, selectedId: 'three')));
+    expect(_row('one'), findsNothing);
+    expect(_row('three'), findsOneWidget);
+    // A read message that was not in the filtered list does not appear.
+    await tester.pumpWidget(_app(_list(items: read, selectedId: 'two')));
+    expect(_row('two'), findsNothing);
+  });
+
   testWidgets('structured header terms are conjunctive and use recipients', (
     tester,
   ) async {
