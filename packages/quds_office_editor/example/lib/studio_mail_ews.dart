@@ -458,12 +458,25 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
   void _scheduleSavedSignIn() {
     final selected = _expectedAccount;
     if (_cloud || !widget.autoConnectSaved || selected == null) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted &&
-          identical(_expectedAccount, selected) &&
-          _password.text.isEmpty) {
-        unawaited(_connect(quietIfMissing: true));
+    bool current() =>
+        mounted &&
+        identical(_expectedAccount, selected) &&
+        _password.text.isEmpty &&
+        !_blocked &&
+        !_connected;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!current()) return;
+      if (selected.sharedExchangeId == null) {
+        // Mail's own record has no password when the account was added in
+        // Connections. Sign in through that account instead.
+        final saved = await _savedExchangeAccounts;
+        if (!current()) return;
+        final shared = saved
+            ?.where((target) => target.record.id == selected.record.id)
+            .firstOrNull;
+        if (shared != null) _expectedAccount = shared;
       }
+      unawaited(_connect(quietIfMissing: true));
     });
   }
 

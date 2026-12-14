@@ -6277,17 +6277,13 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     StudioMailInboxLayoutStore store,
     StudioMailLocalAccountStore directory,
   ) async {
+    var openedOnly = false;
     try {
       final layout = await store.load();
       final preferred = await studioOrganizerDefault(
         StudioProductivityService.mail,
       );
       if (!mounted) return;
-      if (preferred == null &&
-          (layout == null ||
-              (layout.primary.isEmpty && layout.additional.isEmpty))) {
-        return;
-      }
       final rows = await directory.load();
       if (!mounted) return;
       final local = StudioMailAccountNavigationTarget.targetsFromRecords(rows);
@@ -6302,9 +6298,25 @@ class _StudioMailDialogState extends State<StudioMailDialog>
           if (target.record.id == preferred) targets[preferred] = target;
         }
       }
-      final primary = layout?.primary ?? const <String>[];
+      var primary = layout?.primary ?? const <String>[];
       final additional = layout?.additional ?? const <String>[];
       final desired = targets[preferred];
+      if (desired == null &&
+          ![...primary, ...additional].any(targets.containsKey)) {
+        // Do not ask which account to open when there is only one. A single
+        // IMAP account already connects through the first pane.
+        for (final target in await _sharedExchangeWithin(
+          const Duration(seconds: 3),
+        )) {
+          targets.putIfAbsent(target.record.id, () => target);
+        }
+        if (!mounted) return;
+        final only = targets.length == 1 ? targets.values.single : null;
+        if (only != null && only.provider != MailProviderKind.imap) {
+          primary = [only.record.id];
+          openedOnly = true;
+        }
+      }
       if (desired == null && primary.isEmpty && additional.isEmpty) return;
       _explicitInboxSignIn = true;
       final primaryProviders = <MailProviderKind>{};
@@ -6365,10 +6377,22 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     } finally {
       if (mounted) {
         setState(() => _inboxLayoutLoading = false);
+        // Keep this tab when a second account is added later.
+        if (openedOnly) _saveInboxLayout();
         _loadInitialCredentials();
       }
     }
   }
+
+  /// A locked or slow credential store must not keep Mail from opening.
+  Future<List<StudioMailAccountNavigationTarget>> _sharedExchangeWithin(
+    Duration limit,
+  ) async =>
+      await _sharedExchangeAccounts?.timeout(
+        limit,
+        onTimeout: () => const [],
+      ) ??
+      const [];
 
   void _saveInboxLayout() {
     final store = _inboxLayoutStore;

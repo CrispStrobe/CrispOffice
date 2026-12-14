@@ -737,6 +737,69 @@ void main() {
     },
   );
 
+  for (final restart in [false, true]) {
+    testWidgets(
+      restart
+          ? 'a restored Exchange inbox signs in with its Connections password'
+          : 'the only Exchange account opens without being selected',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final layout = StudioMailInboxLayoutStore();
+        final storage = await _sharedExchange(InMemorySecureStorage());
+        final account = (await StudioMailAccountNavigationTarget.savedExchange(
+          storage,
+        )).single.identity;
+        final directory = MemoryMailLocalAccounts();
+        if (restart) {
+          // Mail remembered the account after an earlier sign-in. Another
+          // account exists, so only the saved tabs can decide.
+          directory
+            ..seed(account)
+            ..seed(_identity('gmail'));
+          await layout.save(
+            StudioMailInboxLayout(
+              primary: [account.account.value],
+              additional: [],
+              active: account.account.value,
+            ),
+          );
+        }
+        await tester.binding.setSurfaceSize(const Size(1280, 1000));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        final providers = <_EwsProvider>[];
+        await tester.pumpWidget(
+          MaterialApp(
+            home: StudioMailDialog(
+              strings: _strings,
+              enableInboxTabs: true,
+              inboxLayoutStore: layout,
+              credentialStore: memoryStudioMailCredentialStore(),
+              sharedCredentialStorage: storage,
+              localAccountStore: directory,
+              draftStoreFactory: MemoryStudioMailDrafts().open,
+              ewsProviderFactory: (configuration, _) {
+                final provider = _EwsProvider(
+                  configuration.account,
+                  localizedInbox: true,
+                );
+                providers.add(provider);
+                return provider;
+              },
+            ),
+          ),
+        );
+        await _pump(tester);
+        await _pump(tester);
+        expect(providers, hasLength(1));
+        expect(find.text('Message in the Exchange Inbox'), findsOneWidget);
+        expect(_key('ews-password'), findsNothing);
+        expect((await layout.load())?.active, account.account.value);
+        await tester.pumpWidget(const SizedBox());
+        await _pump(tester);
+      },
+    );
+  }
+
   test('inbox layout rejects duplicate, malformed and unknown selections', () {
     final id = _identity('imap').account.value;
     for (final layout in [
