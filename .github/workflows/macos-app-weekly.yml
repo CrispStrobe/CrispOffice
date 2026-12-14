@@ -83,6 +83,14 @@ jobs:
           set -o pipefail
           packages/quds_office_editor/example/tool/build_macos_app.sh 2>&1 \
             | tee "$LOGS/build-macos-app.log"
+      - name: Right-to-left OCR text
+        working-directory: packages/quds_office_editor/example
+        run: |
+          frameworks="$PWD/build/macos/Build/Products/Release/CrispOffice.app/Contents/Frameworks"
+          xcrun clang++ -std=c++17 -target arm64-apple-macos13.0 \
+            tool/test_macos_rtl_text.cpp tool/MailRtlText.cpp -L "$frameworks" \
+            -lcrispembed -Xlinker -rpath -Xlinker "$frameworks" -o "$RUNNER_TEMP/rtl-text"
+          "$RUNNER_TEMP/rtl-text"
       - name: spaCy bundle gate
         working-directory: packages/quds_office_editor/example
         run: |

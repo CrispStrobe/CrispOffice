@@ -190,10 +190,34 @@ To try proofing: open the Downloads manager (toolbar), install "English (US)" sp
 
 Mail requires the reviewer's own IMAP/SMTP account; the app works fully without one.
 
-Entitlements: network.client for mail and pack downloads; network.server only for the OAuth sign-in redirect listener bound to 127.0.0.1 on a random port (Microsoft 365 and Gmail accounts); user-selected read-write and app-scoped bookmarks to reopen documents the user picked.
+Entitlements: network.client for mail and pack downloads; network.server only for two temporary listeners on the loopback address 127.0.0.1: the OAuth sign-in redirect (Microsoft 365 and Gmail accounts) and the optional "Live MCP access" that a user grants to a local client for at most 10 minutes; user-selected read-write and app-scoped bookmarks to reopen documents the user picked.
 ```
-(`network.server`: the only listener in the code is the OAuth loopback in
-`quds_mail_transport` `cloud/native/authorization.dart`.)
+(`network.server`: the listeners are the OAuth loopback in
+`quds_mail_transport` `cloud/native/authorization.dart` and the productivity
+grant in `quds_office_engine` `automation/productivity_grant.dart`.)
+
+### Rejection of 12 December 2026 (automated check)
+
+1. *Non-public API* (`ubiditransform_*`): the OCR helper linked the ICU library
+   of macOS. It now uses SheenBidi from the bundled CrispEmbed runtime, and
+   `build_macos_app.sh` fails if a binary in the app imports ICU functions.
+   This needs a new build with a higher build number.
+2. *`network.server`*: the app needs the entitlement. Without it, Microsoft 365
+   and Gmail sign-in cannot receive the browser redirect. **Owner**: send this
+   reply in App Store Connect before the old submission is cancelled, and put
+   the same text in the App Review notes:
+
+```
+CrispOffice needs com.apple.security.network.server. It listens for incoming connections in two cases, both only on the loopback address 127.0.0.1, on a random port, and only for a short time. It never accepts connections from the network.
+
+1. Sign-in to Gmail and Microsoft 365 mailboxes (OAuth 2.0 for native apps, RFC 8252, section 7.3). After the user clicks "Sign in with browser", the app opens a local listener and the default browser. Google or Microsoft then redirects the browser to http://127.0.0.1:<port> (Google) or http://localhost:<port> (Microsoft) with the sign-in result. The listener closes as soon as the result arrives, or when the user cancels. Without the entitlement the sandbox blocks this listener and users cannot add these accounts.
+
+2. "Live MCP access" in Mail, Calendar and Tasks. The user can grant a program on the same Mac temporary read access to the items that are currently shown. The app then answers that program's requests on 127.0.0.1. The grant requires a random secret, expires after 10 minutes and can be revoked at any time.
+
+To see the first case: open Mail, add a Gmail or Microsoft 365 account, enter a mailbox address and an application client ID, and click "Sign in with browser". While the app waits for the browser, "lsof -nP -iTCP -sTCP:LISTEN" lists CrispOffice on 127.0.0.1.
+
+The non-public ICU functions (ubiditransform_open, ubiditransform_transform, ubiditransform_close) have been removed in the new build.
+```
 
 ## 10. Screenshots
 
