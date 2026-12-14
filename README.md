@@ -101,6 +101,8 @@ disable` restores the complete tree.
 - [quds_reports](packages/quds_reports) and
   [Report Studio](apps/quds_report_studio) provide report templates, editing,
   and export.
+- [crispoffice_cli](packages/crispoffice_cli) manages accounts and calendars,
+  including holidays in Baden-Württemberg, from a terminal.
 - The [Mail](docs/roadmaps/mail/README.md) and
   [Tasks](docs/roadmaps/tasks/README.md) roadmaps track provider capabilities
   and sync coverage.

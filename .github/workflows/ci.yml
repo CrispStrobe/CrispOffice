@@ -22,6 +22,7 @@ jobs:
           - quds_mail_mime
           - quds_mail_store
           - quds_mail_transport
+          - crispoffice_cli
     defaults:
       run:
         working-directory: packages/${{ matrix.package }}

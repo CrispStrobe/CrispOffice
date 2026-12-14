@@ -144,10 +144,15 @@ extension EwsCalendarSoap on EwsSoap {
           builder.element(
             't:CalendarItem',
             nest: () {
-              for (final entry in _appointmentProperties(
-                fields,
-                categories,
-              ).entries) {
+              for (final entry in {
+                ..._appointmentProperties(_onCivilDates(fields), categories),
+                // Exchange would otherwise block the whole day and remind
+                // 15 minutes before midnight.
+                if (fields.allDay) ...{
+                  'calendar:LegacyFreeBusyStatus': 'Free',
+                  'item:ReminderIsSet': 'false',
+                },
+              }.entries) {
                 if (entry.value != null) {
                   _writeCalendarProperty(builder, entry.key, entry.value!);
                 }
@@ -161,7 +166,28 @@ extension EwsCalendarSoap on EwsSoap {
       'MessageDisposition': 'SaveOnly',
       'SendMeetingInvitations': 'SendToNone',
     },
+    timeZone: timeZone,
   );
+
+  /// Exchange rounds all-day bounds out to midnight in the request's zone,
+  /// which is UTC unless the request names one. Without a known zone, send the
+  /// civil dates themselves so that the event keeps its length.
+  EwsAppointmentFields _onCivilDates(EwsAppointmentFields fields) {
+    if (!fields.allDay || timeZone != null) return fields;
+    DateTime date(DateTime instant) {
+      final local = instant.toLocal();
+      return DateTime.utc(local.year, local.month, local.day);
+    }
+
+    return (
+      title: fields.title,
+      start: date(fields.start),
+      end: date(fields.end),
+      location: fields.location,
+      description: fields.description,
+      allDay: true,
+    );
+  }
 
   String updateCalendarAppointment(
     String id,
@@ -214,6 +240,7 @@ extension EwsCalendarSoap on EwsSoap {
       'ConflictResolution': 'NeverOverwrite',
       'SendMeetingInvitationsOrCancellations': 'SendToNone',
     },
+    timeZone: timeZone,
   );
 
   String deleteCalendarAppointment(String id, String revision) => _request(
