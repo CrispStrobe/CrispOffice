@@ -60,6 +60,22 @@ final class StudioMailRecipients {
     return StudioMailRecipients._(toAddresses, ccAddresses, bccAddresses);
   }
 
+  /// The addresses of an unfinished message that are already complete. Text
+  /// that is not an address yet stays in the local draft only.
+  factory StudioMailRecipients.complete({
+    required String to,
+    String cc = '',
+    String bcc = '',
+  }) {
+    final seen = <String>{};
+    List<String> addresses(String field) => [
+      for (final entry in field.split(RegExp('[,;]')))
+        if (seen.length < maxRecipients && isSupportedAddress(entry.trim()))
+          if (seen.add(identityKey(entry.trim()))) entry.trim(),
+    ];
+    return StudioMailRecipients._(addresses(to), addresses(cc), addresses(bcc));
+  }
+
   /// One complete ASCII dot-atom mailbox with a DNS host, without whitespace.
   static bool isSupportedAddress(String address) {
     if (address.length > 254 ||

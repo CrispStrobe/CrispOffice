@@ -229,7 +229,9 @@ session.
   command journal and updates the aggregate on confirmation. Messages outside
   the verified source window use **Open in account** for a foreground check.
   Continue with older-window handoff and source-scoped move, archive and delete.
-- Follow with provider Drafts/Sent reconciliation, provider tags and rules,
+- Exchange drafts can be
+  [continued in other programs](multiple-drafts.md#drafts-in-the-mailbox-exchange).
+  Follow with drafts for the other providers, Sent reconciliation, provider tags and rules,
   shared and delegated mailboxes, aliases, and scalable offline retention.
   Preserve local conflict and uncertain-send recovery and qualify capabilities
   separately per provider. The wider desktop roadmap tracks calendar,

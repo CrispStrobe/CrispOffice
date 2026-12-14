@@ -73,6 +73,7 @@ class StudioMailComposeDialog extends StatefulWidget {
     this.originalMessage,
     this.previousSubmissionUncertain = false,
     this.onSaveDraft,
+    this.onReady,
     this.onDiscardDraft,
     this.onQueueDraft,
     this.onClearMailCache,
@@ -115,6 +116,10 @@ class StudioMailComposeDialog extends StatefulWidget {
   /// Persists an immutable editor snapshot, including unfinished recipients.
   /// A failed save keeps the composer open and prevents submission.
   final Future<void> Function(StudioMailDraft draft)? onSaveDraft;
+
+  /// Reports the content as the editor shows it before the first user edit.
+  /// Saved snapshots can be compared with it to see whether anything changed.
+  final ValueChanged<StudioMailDraft>? onReady;
 
   /// Clears only the draft owned by this composer, including autosaved edits.
   final Future<void> Function()? onDiscardDraft;
@@ -265,6 +270,7 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
     _toolsOwner = widget.composeToolsStore;
     _toolsAccount = _toolsOwner?.account;
     _initialToolsPending = _toolsOwner != null && widget.initialDraft == null;
+    if (!_initialToolsPending) _reportReady();
     if (_toolsOwner != null) unawaited(_loadComposeTools());
     // A new reply/forward is already meaningful work before the first edit.
     if (widget.onSaveDraft != null && widget.initialDraft != null) {
@@ -312,6 +318,15 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
       thread: _thread,
       attachments: _attachments,
     );
+  }
+
+  void _reportReady() {
+    if (widget.onReady == null || _bodyUnsupported) return;
+    try {
+      widget.onReady!(_snapshot());
+    } on Object {
+      // Without a starting point, the content counts as changed.
+    }
   }
 
   StudioMailDraft? _snapshotOrReport({bool validateTransport = false}) {
@@ -887,6 +902,7 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
           _body.jumpToParagraph(0);
         }
         _edited();
+        _reportReady();
       }
     } on Object {
       if (_toolsCurrent && epoch == _toolsEpoch) {

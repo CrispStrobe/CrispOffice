@@ -186,7 +186,8 @@ reader flag; scripts, external CSS resources and network image loading remain
 disabled. The compose body autofocuses, retains a visible caret across Enter,
 and normalizes CRLF for display while preserving original bytes. Local tags/categories, ordered local tag rules and persistent cross-folder
 conversations are now implemented. IMAP one-folder provider search is now available; EWS/Gmail/Graph provider
-search, richer provider search grammar, provider Drafts/Sent reconciliation and
+search, richer provider search grammar, Sent reconciliation, mailbox drafts beyond
+[Exchange](multiple-drafts.md#drafts-in-the-mailbox-exchange) and
 fuller background multi-account work are next.
 The [account-navigation guide](connected-account-navigation.md) defines these
 boundaries and maps them to official Outlook, Thunderbird and eM Client workflows.

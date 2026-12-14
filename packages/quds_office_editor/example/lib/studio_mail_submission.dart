@@ -4,6 +4,7 @@ import 'package:enough_mail/enough_mail.dart' as mail;
 import 'package:quds_mail_core/quds_mail_core.dart';
 
 import 'studio_mail_draft.dart';
+import 'studio_mail_recipients.dart';
 import 'studio_mail_rtf.dart';
 
 /// Leaves room for private Bcc headers and the providers' outer base64 request
@@ -13,11 +14,27 @@ const studioMailMaxWireBytes = 150 * 1024 * 1024;
 /// Constructs ASCII-safe MIME with visible To/Cc and no Bcc header.
 /// The caller must use the envelope in [StudioMailDraft.recipients], including
 /// hidden recipients, and must not combine SMTP with concurrent Sent filing.
-mail.MimeMessage buildStudioMailMessage(StudioMailDraft draft, String sender) {
-  if (draft.problem != null || !StudioMailDraft.isSupportedAddress(sender)) {
+///
+/// An [unfinished] message may lack recipients. It is only for a Drafts folder
+/// and must never be submitted.
+mail.MimeMessage buildStudioMailMessage(
+  StudioMailDraft draft,
+  String sender, {
+  bool unfinished = false,
+}) {
+  final problem = draft.problem;
+  if (problem != null &&
+          !(unfinished && problem == StudioMailDraftProblem.recipient) ||
+      !StudioMailDraft.isSupportedAddress(sender)) {
     throw const FormatException('Invalid Studio Mail submission.');
   }
-  final recipients = draft.recipients;
+  final recipients = unfinished
+      ? StudioMailRecipients.complete(
+          to: draft.to,
+          cc: draft.cc,
+          bcc: draft.bcc,
+        )
+      : draft.recipients;
   final authored = draft.sender;
   // enough_mail inserts a CR into a rune list for each bare newline.
   // Canonicalize first so newline-heavy text is encoded in linear time.
