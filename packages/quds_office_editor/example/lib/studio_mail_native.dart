@@ -751,7 +751,11 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       if (!result.isSuccess) {
         recordStudioDiagnostic(StudioDiagnosticEvent.mailCredentialLoadFailed);
         if (current) {
-          _credentialError = widget.strings.mailAccountsLoadFailed;
+          _credentialError =
+              result.problem ==
+                  StudioMailAccountCatalogProblem.keychainAccessRequired
+              ? widget.strings.mailAccountKeychainAccessRequired
+              : widget.strings.mailAccountsLoadFailed;
           // An encrypted vault is intentionally locked on process start.
           // Offer its master password instead of presenting a permanently
           // unavailable catalog; the user can still cancel and set up a new
