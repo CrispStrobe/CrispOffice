@@ -705,6 +705,7 @@ void main() {
       expect(exchangeEntry, findsOneWidget);
       expect(vault.isCompleted, isFalse);
       await _press(tester, exchangeEntry);
+      await tester.pump(const Duration(seconds: 3));
       expect(
         tester.widget<TextField>(_key('ews-mailbox')).controller!.text,
         exchange.sender,
@@ -788,10 +789,16 @@ void main() {
             ),
           ),
         );
-        await _pump(tester);
+        // The sign-in form must not flash up on the way to the Inbox.
+        final inbox = find.text('Message in the Exchange Inbox');
+        for (var frame = 0; frame < 200 && inbox.evaluate().isEmpty; frame++) {
+          expect(_key('ews-mailbox'), findsNothing, reason: 'Frame $frame');
+          await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+          await tester.pump(const Duration(milliseconds: 5));
+        }
         await _pump(tester);
         expect(providers, hasLength(1));
-        expect(find.text('Message in the Exchange Inbox'), findsOneWidget);
+        expect(inbox, findsOneWidget);
         expect(_key('ews-password'), findsNothing);
         expect((await layout.load())?.active, account.account.value);
         await tester.pumpWidget(const SizedBox());
@@ -799,6 +806,35 @@ void main() {
       },
     );
   }
+
+  testWidgets('a failed automatic sign-in shows the sign-in form', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final storage = await _sharedExchange(InMemorySecureStorage());
+    await tester.binding.setSurfaceSize(const Size(1280, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: StudioMailDialog(
+          strings: _strings,
+          enableInboxTabs: true,
+          inboxLayoutStore: StudioMailInboxLayoutStore(),
+          credentialStore: memoryStudioMailCredentialStore(),
+          sharedCredentialStorage: storage,
+          localAccountStore: MemoryMailLocalAccounts(),
+          draftStoreFactory: MemoryStudioMailDrafts().open,
+          ewsProviderFactory: (_, _) => throw StateError('No connection.'),
+        ),
+      ),
+    );
+    await _pump(tester);
+    await _pump(tester);
+    expect(_key('ews-opening-saved-account'), findsNothing);
+    expect(_key('ews-mailbox'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await _pump(tester);
+  });
 
   test('inbox layout rejects duplicate, malformed and unknown selections', () {
     final id = _identity('imap').account.value;
