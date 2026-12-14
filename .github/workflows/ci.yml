@@ -1,49 +1,91 @@
 name: CI
 
+# Lean checks: "plan" selects the jobs that a change can affect. Skipped jobs
+# count as passed for branch protection. If planning fails, every job runs.
+# full-ci.yml calls this workflow with full: true to run everything.
 on:
   push:
     branches: [main]
   pull_request:
-  # Manual runs add the full Studio example suite (studio_example below),
-  # which is too slow for every push.
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      full:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # The pub workspace contains Flutter packages, so every job resolves it with
 # the Flutter SDK (which bundles Dart). The engine itself stays pure Dart.
 jobs:
-  mail:
-    name: ${{ matrix.package }}
+  plan:
+    name: Plan
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        package:
-          - quds_mail_core
-          - quds_mail_mime
-          - quds_mail_store
-          - quds_mail_transport
-          - crispoffice_cli
-    defaults:
-      run:
-        working-directory: packages/${{ matrix.package }}
+    timeout-minutes: 5
+    outputs:
+      packages: ${{ steps.plan.outputs.packages }}
+      engine: ${{ steps.plan.outputs.engine }}
+      editor: ${{ steps.plan.outputs.editor }}
+      studio: ${{ steps.plan.outputs.studio }}
+      report_studio: ${{ steps.plan.outputs.report_studio }}
+      pdf: ${{ steps.plan.outputs.pdf }}
+      credentials: ${{ steps.plan.outputs.credentials }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          filter: blob:none
+          sparse-checkout: |
+            /tool/ci/
+            pubspec.yaml
+          sparse-checkout-cone-mode: false
+      - run: python3 tool/ci/test_plan.py
+      - id: plan
+        env:
+          FULL: ${{ inputs.full || github.event_name == 'workflow_dispatch' }}
+          BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
+        run: |
+          if [[ $FULL == true ]]; then
+            python3 tool/ci/plan.py --full
+          elif [[ -n $BEFORE ]]; then
+            git fetch --quiet --depth=1 --filter=blob:none origin "$BEFORE"
+            python3 tool/ci/plan.py --base "$BEFORE"
+          else
+            # HEAD is the merge of the pull request into its base branch.
+            python3 tool/ci/plan.py --base HEAD^1
+          fi
+
+  packages:
+    name: Dart packages
+    needs: plan
+    if: ${{ !cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.packages != '') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
           flutter-version: 3.47.8
-      - name: Resolve workspace
-        working-directory: .
-        run: flutter pub get
-      - run: dart analyze --fatal-infos
-      - run: dart test
-      - name: Verify browser EWS and IMAP boundary
-        if: matrix.package == 'quds_mail_transport'
-        run: dart test --platform node test/ews_unsupported_test.dart test/ews_configuration_test.dart test/unsupported_test.dart test/cloud_unsupported_test.dart
+          cache: true
+      - run: flutter pub get
+      - name: Check the affected packages
+        env:
+          PACKAGES: ${{ needs.plan.outputs.packages }}
+        run: bash tool/ci/test_packages.sh $PACKAGES
 
-  studio_ews:
-    name: Studio mail providers
+  studio:
+    name: Studio
+    needs: plan
+    if: ${{ !cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.studio == 'true') }}
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     defaults:
       run:
         working-directory: packages/quds_office_editor/example
@@ -53,32 +95,54 @@ jobs:
         with:
           channel: stable
           flutter-version: 3.47.8
+          cache: true
       - name: Resolve workspace
         working-directory: .
         run: flutter pub get
-      - run: flutter analyze lib/studio_mail_ews.dart lib/studio_mail_cloud.dart lib/studio_mail_credentials.dart lib/studio_mail_presets.dart lib/studio_mail_native.dart lib/studio_mail_strings.dart test/studio_mail_ews_test.dart test/studio_mail_cloud_test.dart test/studio_mail_presets_test.dart test/studio_mail_credentials_test.dart
-      - run: flutter test test/studio_mail*_test.dart test/studio_saved_mail_test.dart
-
-  studio_settings:
-    name: Studio workspace and settings
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: packages/quds_office_editor/example
-    steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          flutter-version: 3.47.8
-      - name: Resolve workspace
-        working-directory: .
-        run: flutter pub get
-      - run: flutter analyze lib/studio_settings.dart lib/studio_settings_backend_io.dart lib/studio_settings_backend_web.dart lib/suite_workspace_settings.dart lib/suite_workspace.dart lib/studio_ribbon_preferences.dart lib/studio_document_session.dart test/studio_settings_test.dart test/studio_document_session_test.dart
-      - run: flutter test test/studio_settings_test.dart test/studio_ribbon_preferences_test.dart test/studio_document_session_test.dart
+      - name: Analyze
+        run: >-
+          flutter analyze
+          lib/studio_document_session.dart
+          lib/studio_mail_cloud.dart
+          lib/studio_mail_credentials.dart
+          lib/studio_mail_ews.dart
+          lib/studio_mail_native.dart
+          lib/studio_mail_presets.dart
+          lib/studio_mail_strings.dart
+          lib/studio_ribbon_preferences.dart
+          lib/studio_settings.dart
+          lib/studio_settings_backend_io.dart
+          lib/studio_settings_backend_web.dart
+          lib/suite_workspace.dart
+          lib/suite_workspace_settings.dart
+          test/studio_document_session_test.dart
+          test/studio_mail_cloud_test.dart
+          test/studio_mail_credentials_test.dart
+          test/studio_mail_ews_test.dart
+          test/studio_mail_presets_test.dart
+          test/studio_settings_test.dart
+      - name: Test mail, settings and tasks
+        run: >-
+          flutter test --no-pub
+          test/studio_mail*_test.dart
+          test/studio_saved_mail_test.dart
+          test/studio_settings_test.dart
+          test/studio_ribbon_preferences_test.dart
+          test/studio_document_session_test.dart
+          test/studio_tasks_test.dart
+      - name: Test calendar in a daylight-saving timezone
+        if: success() || failure()
+        env:
+          TZ: Europe/Berlin
+        run: >-
+          flutter test --no-pub test/studio_calendar_test.dart
+          test/studio_calendar_grid_test.dart test/studio_calendar_combined_test.dart
+          test/studio_live_productivity_test.dart
 
   engine:
     name: quds_office_engine
+    needs: plan
+    if: ${{ !cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.engine == 'true') }}
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -89,6 +153,7 @@ jobs:
         with:
           channel: stable
           flutter-version: 3.47.8
+          cache: true
       - name: Resolve workspace
         working-directory: .
         run: flutter pub get
@@ -112,6 +177,8 @@ jobs:
 
   pdf_codecs:
     name: PDF codec qualification (VM and dart2js)
+    needs: plan
+    if: ${{ !cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.engine == 'true') }}
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -122,6 +189,7 @@ jobs:
         with:
           channel: stable
           flutter-version: 3.47.8
+          cache: true
       - name: Resolve workspace
         working-directory: .
         run: flutter pub get
@@ -183,8 +251,74 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  pdf:
+    name: pdf
+    needs: plan
+    if: ${{ !cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.pdf == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.47.8
+          cache: true
+
+      - name: Resolve workspace
+        run: flutter pub get
+
+      - name: Analyze PDF engine
+        working-directory: packages/quds_office_engine
+        run: >
+          dart analyze
+          lib/src/pdf
+          test/pdf_ccitt_test.dart
+          test/pdf_filter_expansion_test.dart
+          test/pdf_image_interlace_test.dart
+          test/pdf_security_test.dart
+          test/pdf_tounicode_multirange_test.dart
+          test/pdf_xref_and_indexed_image_test.dart
+          test/bounded_cfb_reader_test.dart
+
+      - name: Test PDF engine
+        working-directory: packages/quds_office_engine
+        run: >
+          dart test
+          test/pdf_ccitt_test.dart
+          test/pdf_file_test.dart
+          test/pdf_filter_expansion_test.dart
+          test/pdf_image_interlace_test.dart
+          test/pdf_security_test.dart
+          test/pdf_tounicode_multirange_test.dart
+          test/pdf_xref_and_indexed_image_test.dart
+          test/bounded_cfb_reader_test.dart
+
+      - name: Analyze PDF editor
+        working-directory: packages/quds_office_editor
+        run: >
+          flutter analyze --no-fatal-infos
+          lib/src/editor_pdf
+          lib/src/core/input_bridge.dart
+          lib/src/embed/office_controller.dart
+          lib/src/embed/office_editors.dart
+          test/pdf_raster_test.dart
+          test/pdf_low_resolution_print_raster_test.dart
+          test/pdf_surface_test.dart
+
+      - name: Test PDF editor
+        working-directory: packages/quds_office_editor
+        run: >
+          flutter test
+          test/pdf_raster_test.dart
+          test/pdf_low_resolution_print_raster_test.dart
+          test/pdf_pixel_compare_render_test.dart
+          test/pdf_surface_test.dart
+
   editor:
     name: quds_office_editor
+    needs: plan
+    if: ${{ !cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.editor == 'true') }}
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -195,6 +329,7 @@ jobs:
         with:
           channel: stable
           flutter-version: 3.47.8
+          cache: true
       - name: Resolve workspace
         working-directory: .
         run: flutter pub get
@@ -211,6 +346,8 @@ jobs:
 
   report_studio:
     name: quds_report_studio
+    needs: plan
+    if: ${{ !cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.report_studio == 'true') }}
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -221,6 +358,7 @@ jobs:
         with:
           channel: stable
           flutter-version: 3.47.8
+          cache: true
       - name: Resolve workspace
         working-directory: .
         run: flutter pub get
@@ -229,7 +367,7 @@ jobs:
 
   studio_example:
     name: Studio example (full suite)
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && !inputs.full
     runs-on: macos-15
     timeout-minutes: 180
     defaults:
@@ -241,6 +379,7 @@ jobs:
         with:
           channel: stable
           flutter-version: 3.47.8
+          cache: true
       - name: Install pdftoppm (gallery rendering test)
         run: brew install poppler
       - name: Resolve workspace
