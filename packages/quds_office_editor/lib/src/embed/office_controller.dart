@@ -2957,6 +2957,7 @@ class WordEditorController extends OfficeController {
     }
     caret.resetBlink();
     selectedVisual = null;
+    _keepBodyCaretInView();
     _syncImeSelection(paragraph: paragraph);
     notifyListeners();
   }
@@ -2999,8 +3000,122 @@ class WordEditorController extends OfficeController {
     }
     caret.resetBlink();
     selectedVisual = null;
+    _keepBodyCaretInView();
     _syncImeSelection(paragraph: _bodyParagraphOf(next));
     notifyListeners();
+  }
+
+  /// Moves the caret up or down by one screen, as Page Up and Page Down do.
+  void moveCaretScreen({required bool down, bool extend = false}) {
+    if (!config.allowsSelection) return;
+    final layout = laidOut;
+    final current = isEditingHeaderFooter || isEditingComment
+        ? null
+        : _contentLineOfCaret(layout);
+    if (current == null) {
+      moveCaretToBoundary(end: down, document: true, extend: extend);
+      return;
+    }
+    final scale = viewport.scale * (96 / 72);
+    double topOf(int page, LaidOutLine line) =>
+        layout.pageStackTop(page, scale) + line.y * scale;
+    final start = topOf(current.position.page, current.line);
+    final height = viewport.extent.height > 0 ? viewport.extent.height : 640.0;
+    // Keep one line of the old screen visible for orientation.
+    final step = math.max(
+      current.line.height * scale,
+      height - current.line.height * scale,
+    );
+    final target = down ? start + step : start - step;
+    final x = _stickyCaretX ?? _caretXOnLine(current.line);
+
+    LaidOutLine? next;
+    var nextTop = 0.0;
+    var best = (double.infinity, double.infinity);
+    for (
+      var page = current.position.page;
+      page >= 0 && page < layout.pages.length;
+      page += down ? 1 : -1
+    ) {
+      // Pages beyond the best match cannot hold a closer line.
+      final gap = down
+          ? layout.pageStackTop(page, scale) - target
+          : target - layout.pageStackTop(page + 1, scale);
+      if (next != null && gap > best.$1) break;
+      for (final line in layout.pages[page].lines) {
+        if (line.isRepeatedTableHeader || line.paragraphIndex < 0) continue;
+        final top = topOf(page, line);
+        if (down ? top <= start : top >= start) continue;
+        final left = line.glyphs.isEmpty ? x : line.glyphs.first.x;
+        final right = line.glyphs.isEmpty ? x : line.glyphs.last.x;
+        final aside = x < left
+            ? left - x
+            : x > right
+            ? x - right
+            : 0.0;
+        final rank = ((top - target).abs(), aside);
+        if (rank.$1 < best.$1 || rank.$1 == best.$1 && rank.$2 < best.$2) {
+          best = rank;
+          next = line;
+          nextTop = top;
+        }
+      }
+    }
+    if (next == null) {
+      moveCaretToBoundary(end: down, document: true, extend: extend);
+      return;
+    }
+    _stickyCaretX = x;
+    caret
+      ..paragraphIndex = next.paragraphIndex
+      ..logicalIndex = _logicalAtX(next, x)
+      ..resetBlink();
+    if (!extend) caret.collapseSelection();
+    selectedVisual = null;
+    // Scroll with the caret, so it keeps its place on the screen.
+    viewport.origin = Offset(
+      viewport.origin.dx,
+      math.max(0.0, viewport.origin.dy + nextTop - start),
+    );
+    _keepBodyCaretInView();
+    _syncImeSelection(paragraph: _bodyParagraphOf(next));
+    notifyListeners();
+  }
+
+  /// Moves the caret to the top of the previous or next page.
+  void moveCaretToAdjacentPage({required bool next, bool extend = false}) {
+    if (!config.allowsSelection) return;
+    final layout = laidOut;
+    final current = isEditingHeaderFooter || isEditingComment
+        ? null
+        : _contentLineOfCaret(layout);
+    if (current != null) {
+      for (
+        var page = current.position.page + (next ? 1 : -1);
+        page >= 0 && page < layout.pages.length;
+        page += next ? 1 : -1
+      ) {
+        for (final line in layout.pages[page].lines) {
+          if (line.isRepeatedTableHeader || line.paragraphIndex < 0) continue;
+          final paragraphs = _paragraphs;
+          if (line.paragraphIndex >= paragraphs.length) continue;
+          _moveTextCaret(
+            paragraphs,
+            line.paragraphIndex,
+            CaretEngine.visualStops(line).firstOrNull?.index ?? 0,
+            extend,
+          );
+          viewport.origin = Offset(
+            viewport.origin.dx,
+            layout.pageStackTop(page, viewport.scale * (96 / 72)),
+          );
+          _keepBodyCaretInView();
+          notifyListeners();
+          return;
+        }
+      }
+    }
+    moveCaretToBoundary(end: next, document: true, extend: extend);
   }
 
   /// moveParagraph API.
@@ -10178,6 +10293,7 @@ class WordEditorController extends OfficeController {
     }
     caret.resetBlink();
     selectedVisual = null;
+    _keepBodyCaretInView();
     _syncImeSelection(paragraph: _bodyParagraphOf(next));
     notifyListeners();
   }

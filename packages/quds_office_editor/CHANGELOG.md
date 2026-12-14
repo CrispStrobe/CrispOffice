@@ -4,6 +4,9 @@ All notable changes to `quds_office_editor` are documented here.
 
 ## Unreleased
 
+- The Word editor handles Page Up and Page Down (with Ctrl: previous and next
+  page; with Shift: select), Shift+Delete, Ctrl+Insert and Shift+Insert. Arrow
+  keys keep the caret in view.
 - Ctrl+Backspace and Ctrl+Delete (Option on macOS) delete a whole word in the
   Word editor. When the platform closes the text input connection, Flutter now
   releases the editor's client as well.

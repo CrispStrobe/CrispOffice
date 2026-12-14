@@ -1816,7 +1816,11 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     'format.singleSpacing': () => _setLineSpacing(1.0),
     'format.doubleSpacing': () => _setLineSpacing(2.0),
     'format.oneAndHalfSpacing': () => _setLineSpacing(1.5),
+    for (var level = 1; level <= 3; level++)
+      'format.heading$level': () => _word.applyHeading(level),
     'insert.pageBreak': _insertPageBreak,
+    'insert.columnBreak': _word.insertColumnBreak,
+    'insert.link': () => unawaited(_insertWordLink(kind: _WordLinkKind.web)),
     'insert.comment': _newWordComment,
     'review.trackChanges': () =>
         _word.setTrackRevisions(!_word.document.trackRevisions),
@@ -6417,7 +6421,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
               _cmd(
                 Icons.note_add_outlined,
                 _t('Blank page', StudioStrings.de('Blank page'), 'صفحة فارغة'),
-                _canMutate ? _insertPageBreak : null,
+                _canMutate ? _insertBlankPage : null,
               ),
               _cmd(
                 Icons.view_week,
@@ -13000,12 +13004,13 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   }
 
   void _insertPageBreak() {
-    _word.insertParagraphBreak();
-    _activeParagraph.properties.pageBreakBefore = true;
-    _word.insertText(
-      _t('New page', StudioStrings.de('New page'), 'صفحة جديدة'),
-    );
-    _word.relayout();
+    _word.insertPageBreak();
+    _word.refresh();
+  }
+
+  void _insertBlankPage() {
+    _word.insertPageBreak();
+    _word.insertPageBreak();
     _word.refresh();
   }
 
