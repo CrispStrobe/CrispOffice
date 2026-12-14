@@ -114,12 +114,15 @@ abstract interface class CalendarClient {
   void close();
 }
 
-CalendarClient openCalendarClient(Account account) =>
-    switch (account.provider) {
-      'ews' => _EwsClient(account),
-      'caldav' => _CalDavClient(account),
-      final other => throw CliException('$other accounts have no calendar.'),
-    };
+/// [allowLoopbackHttp] permits an unencrypted server on this computer.
+CalendarClient openCalendarClient(
+  Account account, {
+  bool allowLoopbackHttp = false,
+}) => switch (account.provider) {
+  'ews' => _EwsClient(account),
+  'caldav' => _CalDavClient(account, allowLoopbackHttp: allowLoopbackHttp),
+  final other => throw CliException('$other accounts have no calendar.'),
+};
 
 T _value<T>(TaskResult<T> result, {bool write = false}) {
   switch (result) {
@@ -440,7 +443,7 @@ const davProfiles = [
 ];
 
 final class _CalDavClient implements CalendarClient {
-  _CalDavClient(Account account) {
+  _CalDavClient(Account account, {required bool allowLoopbackHttp}) {
     _provider = CalDavCalendarProvider(
       account: TaskAccountId(account.id, provider: 'caldav'),
       settings: CalDavConnectionSettings(
@@ -450,6 +453,7 @@ final class _CalDavClient implements CalendarClient {
         ),
         username: account.login,
         discoveryUrl: Uri.parse(account.url),
+        allowLoopbackHttp: allowLoopbackHttp,
       ),
       client: _http,
       appPassword: () async => account.secret,

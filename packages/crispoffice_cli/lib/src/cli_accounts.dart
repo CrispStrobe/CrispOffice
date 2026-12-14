@@ -75,8 +75,8 @@ final class _AccountsList extends _Command {
   @override
   Future<void> run() async {
     final rows = [
-      for (final account in (await context.catalog.load()).accounts)
-        (account, await context.catalog.services(account)),
+      for (final account in (await (await context.catalog).load()).accounts)
+        (account, await (await context.catalog).services(account)),
     ];
     if (asJson) {
       return context.json([
@@ -96,7 +96,16 @@ final class _AccountsList extends _Command {
 final class _AccountsAdd extends _Command {
   _AccountsAdd(super.context) {
     argParser
-      ..addOption('provider', allowed: ['ews', 'caldav'])
+      ..addOption(
+        'provider',
+        allowed: ['ews', 'caldav', 'google', 'microsoft'],
+        allowedHelp: {
+          'ews': 'Exchange Server: mail, calendar and tasks',
+          'caldav': 'CalDAV server: calendar and tasks',
+          'google': 'Google Tasks, with a browser sign-in',
+          'microsoft': 'Microsoft To Do, with a browser sign-in',
+        },
+      )
       ..addOption('env-file', help: _environmentHelp)
       ..addOption('url', help: 'CalDAV address, or Exchange host or EWS URL.')
       ..addOption('login')
@@ -106,6 +115,19 @@ final class _AccountsAdd extends _Command {
         'dav-profile',
         defaultsTo: CalDavServerProfile.generic.id,
         allowed: [for (final profile in davProfiles) profile.id],
+      )
+      ..addOption(
+        'client-id',
+        help: 'OAuth client ID of a desktop app (Google, Microsoft).',
+      )
+      ..addOption(
+        'client-secret-file',
+        help: 'File with the client secret that Google issued for it.',
+      )
+      ..addFlag(
+        'write-tasks',
+        negatable: false,
+        help: 'Let CrispOffice change Google or Microsoft tasks.',
       )
       ..addOption('label', help: 'Name shown in CrispOffice.')
       ..addFlag(
@@ -122,8 +144,7 @@ final class _AccountsAdd extends _Command {
   @override
   final name = 'add';
   @override
-  final description =
-      'Add an Exchange or CalDAV account, or update its password.';
+  final description = 'Add an account, or update its password or sign-in.';
 
   String _password() {
     if (argResults!.flag('password-stdin')) {
@@ -132,15 +153,7 @@ final class _AccountsAdd extends _Command {
     if (!stdin.hasTerminal) {
       usageException('Use --password-stdin or --env-file without a terminal.');
     }
-    stderr.write('Password: ');
-    final echo = stdin.echoMode;
-    try {
-      stdin.echoMode = false;
-      return stdin.readLineSync(encoding: utf8) ?? '';
-    } finally {
-      stdin.echoMode = echo;
-      stderr.writeln();
-    }
+    return _readHidden('Password: ');
   }
 
   Future<Account> _account() async {
@@ -176,6 +189,10 @@ final class _AccountsAdd extends _Command {
 
   @override
   Future<void> run() async {
+    final provider = option('provider');
+    if (provider == 'google' || provider == 'microsoft') {
+      return _addCloud(provider == 'google' ? 'google' : 'graph');
+    }
     final account = await _account();
     if (argResults!.flag('check')) {
       final client = context.connect(account);
@@ -185,11 +202,47 @@ final class _AccountsAdd extends _Command {
         client.close();
       }
     }
-    final added = await context.catalog.save(account);
+    await _save(account);
+  }
+
+  Future<void> _addCloud(String provider) async {
+    final secretFile = option('client-secret-file');
+    final account = await (await context.catalog).cloudAccount(
+      provider: provider,
+      clientId: option('client-id') ?? _defaultClientId(provider),
+      clientSecret: secretFile == null
+          ? null
+          : (await File(secretFile).readAsString()).trim(),
+      writes: argResults!.flag('write-tasks'),
+      label: option('label'),
+    );
+    final grant = await context.signIn(
+      account,
+      show: (uri) => context.errors.writeln(
+        'Sign in with your browser. If it does not open, visit:\n$uri',
+      ),
+    );
+    await _save(account, refreshToken: grant.refreshToken);
+  }
+
+  // Builds can contain the same registrations as the app.
+  String _defaultClientId(String provider) {
+    final id = provider == 'google'
+        ? const String.fromEnvironment('CRISPOFFICE_GOOGLE_CLIENT_ID')
+        : const String.fromEnvironment('CRISPOFFICE_MICROSOFT_CLIENT_ID');
+    return id.isEmpty ? usageException('--client-id is required.') : id;
+  }
+
+  Future<void> _save(Account account, {String? refreshToken}) async {
+    final catalog = await context.catalog;
+    final added = await catalog.save(account, refreshToken: refreshToken);
     if (asJson) {
       return context.json({
         'added': added,
-        ..._accountJson(account, await context.catalog.services(account)),
+        ..._accountJson(
+          account,
+          await (await context.catalog).services(account),
+        ),
       });
     }
     context.out.writeln(
@@ -205,7 +258,8 @@ final class _AccountsTest extends _Command {
   @override
   final name = 'test';
   @override
-  final description = 'Sign in and count calendars without changing anything.';
+  final description =
+      'Sign in and count calendars or task lists without changing anything.';
   @override
   String get invocation => 'crispoffice accounts test [account]';
 
@@ -214,7 +268,8 @@ final class _AccountsTest extends _Command {
     final path = option('env-file');
     final account = path != null
         ? await _accountFromFile(path)
-        : await context.catalog.find(argResults!.rest.firstOrNull);
+        : await (await context.catalog).find(argResults!.rest.firstOrNull);
+    if (!account.hasCalendar) return _testCloud(account);
     final client = context.connect(account);
     try {
       final count = (await client.calendars()).length;
@@ -223,6 +278,29 @@ final class _AccountsTest extends _Command {
     } finally {
       client.close();
     }
+  }
+}
+
+extension on _AccountsTest {
+  Future<void> _testCloud(Account account) async {
+    final catalog = await context.catalog;
+    final token = await catalog.refreshToken(account);
+    if (token == null) {
+      throw const CliException(
+        'The sign-in is missing. Add the account again.',
+      );
+    }
+    final grant = await context.signIn(
+      account,
+      refreshToken: token,
+      show: (_) {},
+    );
+    // A service may replace the token whenever it is used.
+    if (grant.refreshToken != token) {
+      await catalog.setRefreshToken(account, grant.refreshToken);
+    }
+    if (asJson) return context.json({'ok': true, 'taskLists': grant.lists});
+    context.out.writeln('Signed in. ${grant.lists} task lists found.');
   }
 }
 
@@ -240,12 +318,74 @@ final class _AccountsServices extends _Command {
 
   @override
   Future<void> run() async {
-    final account = await context.catalog.find(onlyArgument);
+    final account = await (await context.catalog).find(onlyArgument);
     final wanted = argResults!.multiOption('use').toSet();
-    if (wanted.isNotEmpty) await context.catalog.setServices(account, wanted);
-    final services = await context.catalog.services(account);
+    if (wanted.isNotEmpty) {
+      await (await context.catalog).setServices(account, wanted);
+    }
+    final services = await (await context.catalog).services(account);
     if (asJson) return context.json(services.toList());
     context.out.writeln(services.join(', '));
+  }
+}
+
+final class _AccountsTags extends _Command {
+  _AccountsTags(super.context) {
+    argParser
+      ..addMultiOption(
+        'add',
+        valueHelp: 'TAG=EXTRA',
+        help: 'Give new events that have TAG the tag EXTRA as well.',
+      )
+      ..addMultiOption(
+        'remove',
+        valueHelp: 'TAG',
+        help: 'Delete the rules for TAG.',
+      );
+  }
+  @override
+  final name = 'tags';
+  @override
+  final description =
+      'Show or change which tags this account adds to new events. '
+      'The rules stay on this computer.';
+  @override
+  String get invocation =>
+      'crispoffice accounts tags <account> [--add TAG=EXTRA] [--remove TAG]';
+
+  @override
+  Future<void> run() async {
+    final catalog = await context.catalog;
+    final account = await catalog.find(onlyArgument);
+    if (!account.hasCalendar) {
+      throw const CliException('This account has no calendar.');
+    }
+    final rules = await catalog.tagRules(account);
+    final added = argResults!.multiOption('add');
+    final removed = argResults!.multiOption('remove');
+    for (final tag in removed) {
+      if (rules.remove(tag) == null) {
+        throw CliException('There is no rule for "$tag".');
+      }
+    }
+    for (final rule in added) {
+      final parts = [for (final part in rule.split('=')) part.trim()];
+      if (parts.length != 2 || parts.contains('')) {
+        usageException('"$rule" is not a rule of the form TAG=EXTRA.');
+      }
+      (rules[parts.first] ??= {}).add(parts.last);
+    }
+    if (added.isNotEmpty || removed.isNotEmpty) {
+      await catalog.setTagRules(account, rules);
+    }
+    if (asJson) {
+      return context.json({
+        for (final MapEntry(:key, :value) in rules.entries) key: value.toList(),
+      });
+    }
+    for (final MapEntry(:key, :value) in rules.entries) {
+      context.out.writeln('$key: ${value.join(', ')}');
+    }
   }
 }
 
@@ -262,11 +402,11 @@ final class _AccountsRemove extends _Command {
 
   @override
   Future<void> run() async {
-    final account = await context.catalog.find(onlyArgument);
+    final account = await (await context.catalog).find(onlyArgument);
     if (!argResults!.flag('yes')) {
       throw CliException('Add --yes to remove ${account.label}.');
     }
-    await context.catalog.remove(account);
+    await (await context.catalog).remove(account);
     if (asJson) return context.json({'removed': account.id});
     context.out.writeln('Removed ${account.label}.');
   }

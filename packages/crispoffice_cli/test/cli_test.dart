@@ -175,31 +175,6 @@ void main() {
       );
       expect(await file.readAsString(), 'damaged');
     }, testOn: 'windows');
-
-    test('refuses a store the desktop app does not use', () async {
-      await File(
-        p.join(directory.path, 'shared_preferences.json'),
-      ).writeAsString(
-        jsonEncode({
-          'flutter.crispoffice.credentials.selection.v1': jsonEncode({
-            'mode': 'encryptedVault',
-            'path': null,
-          }),
-        }),
-      );
-      await expectLater(
-        WindowsSecretStore(
-          File(p.join(directory.path, 'store.dat')),
-        ).update({'key': 'value'}),
-        throwsA(
-          isA<CliException>().having(
-            (error) => error.message,
-            'message',
-            contains('encryptedVault'),
-          ),
-        ),
-      );
-    });
   });
 
   group('calendar', () {
@@ -225,6 +200,34 @@ void main() {
       expect(event.tags, ['Lehre', 'Prüfung']);
       expect((await run(arguments)).out, '0 added, 1 already present.\n');
       expect(calendar.entries, hasLength(1));
+    });
+
+    test('an account adds its own tags to new events', () async {
+      final rule = ['accounts', 'tags', 'ada', '--add', 'Feiertag=Frei'];
+      expect((await run(rule)).out, 'Feiertag: Frei\n');
+      // Updating the password keeps the rules.
+      await addAccount();
+      await run([
+        'calendar', 'holidays', '--set', 'public', //
+        '--from', '2027-03-26', '--to', '2027-03-26',
+      ]);
+      await run([
+        'calendar', 'add', '--title', 'X', //
+        '--date', '2027-02-08', '--tag', 'Lehre',
+      ]);
+      expect(
+        [for (final entry in calendar.entries) entry.event.tags],
+        [
+          ['Feiertag', 'Frei'],
+          ['Lehre'],
+        ],
+      );
+      expect(
+        (await run(['accounts', 'tags', 'ada', '--add', 'Feiertag'])).code,
+        64,
+      );
+      final removed = ['accounts', 'tags', 'ada', '--remove', 'Feiertag'];
+      expect((await run(removed)).out, isEmpty);
     });
 
     test('rejects impossible dates and mixed event kinds', () async {

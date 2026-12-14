@@ -12,6 +12,7 @@ executables:
 
 dependencies:
   args: ^2.7.0
+  crispoffice_credentials: ^0.1.0
   crypto: ^3.0.7
   ffi: ^2.2.0
   path: ^1.9.1
@@ -20,6 +21,7 @@ dependencies:
   quds_mail_transport:
     path: ../quds_mail_transport
   quds_tasks_caldav: ^0.1.0
+  quds_tasks_graph: ^0.1.0
   quds_tasks_core: ^0.1.0
 
 dev_dependencies:

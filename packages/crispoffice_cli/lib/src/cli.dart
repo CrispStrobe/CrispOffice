@@ -1,30 +1,43 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:args/args.dart';
 import 'package:args/command_runner.dart';
+import 'package:path/path.dart' as p;
 import 'package:quds_tasks_caldav/quds_tasks_caldav.dart';
 
 import 'accounts.dart';
 import 'calendar_client.dart';
+import 'cloud_accounts.dart';
+import 'credential_stores.dart';
 import 'holidays.dart';
+import 'ics.dart';
 import 'secret_store.dart';
 
 part 'cli_accounts.dart';
 part 'cli_calendar.dart';
+part 'cli_credentials.dart';
 
 /// Runs one command. Returns 0 on success, 1 on failure, 64 on wrong usage.
 Future<int> runCrispOffice(
   List<String> arguments, {
   StringSink? output,
   StringSink? errors,
+  CredentialStores Function() stores = CredentialStores.forCurrentUser,
   SecretStore Function()? openStore,
+  AskPassword? askPassword,
   CalendarClient Function(Account) connect = openCalendarClient,
+  CloudSignIn signIn = signInToCloud,
   DateTime Function() now = DateTime.now,
 }) async {
   final context = _Context(
     output ?? stdout,
-    openStore ?? _defaultStore,
+    errors ?? stderr,
+    stores,
+    openStore,
+    askPassword,
     connect,
+    signIn,
     now,
   );
   final runner =
@@ -38,6 +51,7 @@ Future<int> runCrispOffice(
             _AccountsAdd(context),
             _AccountsTest(context),
             _AccountsServices(context),
+            _AccountsTags(context),
             _AccountsRemove(context),
           ]),
         )
@@ -52,15 +66,30 @@ Future<int> runCrispOffice(
             _EventsExport(context),
             _Holidays(context),
           ]),
+        )
+        ..addCommand(
+          _Group('credentials', 'Choose where passwords are kept.', [
+            _CredentialsShow(context),
+            _CredentialsUse(context),
+          ]),
         );
-  runner.argParser.addFlag(
-    'json',
-    negatable: false,
-    help: 'Print machine-readable JSON.',
-  );
+  runner.argParser
+    ..addFlag('json', negatable: false, help: 'Print machine-readable JSON.')
+    ..addOption(
+      'store',
+      allowed: [for (final store in CredentialStore.values) store.name],
+      help:
+          'Credential store for this command. '
+          'Defaults to the one selected in CrispOffice.',
+    )
+    ..addOption('keychain', help: 'Keychain file for the keychain store.')
+    ..addOption(
+      'vault-password-file',
+      help: 'Read the master password from the first line of this file.',
+    );
   final sink = errors ?? stderr;
   try {
-    await runner.run(arguments);
+    await runner.runCommand(context.options = runner.parse(arguments));
     return 0;
   } on UsageException catch (error) {
     sink.writeln(error);
@@ -74,25 +103,81 @@ Future<int> runCrispOffice(
   }
 }
 
-SecretStore _defaultStore() {
-  if (Platform.isWindows) return WindowsSecretStore.forCurrentUser();
-  throw const CliException(
-    'Saved accounts are available on Windows only. '
-    'Use --env-file to pass an account for one command.',
-  );
-}
-
 final class _Context {
-  _Context(this.out, this.openStore, this.connect, this.now);
+  _Context(
+    this.out,
+    this.errors,
+    this._stores,
+    this._openStore,
+    this._askPassword,
+    this.connect,
+    this.signIn,
+    this.now,
+  );
   final StringSink out;
-  final SecretStore Function() openStore;
+  final StringSink errors;
+  final CredentialStores Function() _stores;
+  final SecretStore Function()? _openStore;
+  final AskPassword? _askPassword;
   final CalendarClient Function(Account) connect;
+  final CloudSignIn signIn;
   final DateTime Function() now;
+  late final ArgResults options;
 
-  late final catalog = AccountCatalog(openStore());
+  late final stores = _stores();
+  late final Future<AccountCatalog> catalog = AccountCatalog.open(currentStore);
+
+  Future<SecretStore> currentStore() async =>
+      _openStore?.call() ?? await stores.open(await choice(), askPassword);
+
+  /// The store given for this command, or the one selected in the app.
+  Future<StoreChoice> choice() async {
+    final name = options.option('store');
+    final keychain = options.option('keychain');
+    final StoreChoice selected = await stores.selected();
+    // "credentials use" takes the keychain of the store it changes to.
+    if (name == null) return selected;
+    return (
+      store: CredentialStore.values.byName(name),
+      keychain: keychain ?? selected.keychain,
+    );
+  }
+
+  Future<String> askPassword({required bool create}) async {
+    if (options.option('vault-password-file') case final path?) {
+      return (await File(path).readAsLines()).firstOrNull ?? '';
+    }
+    if (_askPassword case final ask?) return ask(create: create);
+    if (!stdin.hasTerminal) {
+      throw const CliException(
+        'The vault needs its master password. Use --vault-password-file '
+        'without a terminal.',
+      );
+    }
+    final password = _readHidden(
+      create ? 'New master password: ' : 'Master password: ',
+    );
+    if (create && _readHidden('Repeat the password: ') != password) {
+      throw const CliException('The passwords do not match.');
+    }
+    return password;
+  }
 
   void json(Object? value) =>
       out.writeln(const JsonEncoder.withIndent('  ').convert(value));
+}
+
+/// Asks on the terminal without showing the input.
+String _readHidden(String prompt) {
+  stderr.write(prompt);
+  final echo = stdin.echoMode;
+  try {
+    stdin.echoMode = false;
+    return stdin.readLineSync(encoding: utf8) ?? '';
+  } finally {
+    stdin.echoMode = echo;
+    stderr.writeln();
+  }
 }
 
 final class _Group extends Command<void> {

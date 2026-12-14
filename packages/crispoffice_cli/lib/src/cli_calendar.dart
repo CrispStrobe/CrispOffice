@@ -62,13 +62,31 @@ abstract class _CalendarCommand extends _Command {
     }
   }
 
-  Future<T> connected<T>(Future<T> Function(CalendarClient) action) async {
+  late final Future<Account> _account = () async {
     final path = option('env-file');
-    final client = context.connect(
-      path != null
-          ? await _accountFromFile(path)
-          : await context.catalog.find(option('account')),
-    );
+    return path != null
+        ? _accountFromFile(path)
+        : (await context.catalog).find(option('account'));
+  }();
+
+  /// Adds the accompanying tags that the account asks for. An account from a
+  /// file has no settings.
+  Future<List<CalendarDraft>> _withTagRules(List<CalendarDraft> drafts) async {
+    if (option('env-file') != null) return drafts;
+    final rules = await (await context.catalog).tagRules(await _account);
+    return [
+      for (final draft in drafts)
+        draft.copyWith(
+          tags: {
+            ...draft.tags,
+            for (final tag in draft.tags) ...?rules[tag],
+          }.toList(),
+        ),
+    ];
+  }
+
+  Future<T> connected<T>(Future<T> Function(CalendarClient) action) async {
+    final client = context.connect(await _account);
     try {
       return await action(client);
     } finally {
@@ -148,8 +166,9 @@ abstract class _CalendarCommand extends _Command {
   );
 
   /// Creates the drafts that are not in the calendar yet.
-  Future<void> addAll(List<CalendarDraft> drafts) async {
-    if (drafts.isEmpty) throw const CliException('There is nothing to add.');
+  Future<void> addAll(List<CalendarDraft> wanted) async {
+    if (wanted.isEmpty) throw const CliException('There is nothing to add.');
+    final drafts = await _withTagRules(wanted);
     final dryRun = argResults!.flag('dry-run');
     final added = <CalendarDraft>[];
     final present = <CalendarDraft>[];
@@ -456,34 +475,55 @@ final class _EventsDelete extends _CalendarCommand with _Filters {
 
 final class _EventsImport extends _CalendarCommand {
   _EventsImport(super.context) {
-    argParser.addMultiOption('tag', help: 'Category added to every event.');
+    argParser
+      ..addMultiOption('tag', help: 'Category added to every event.')
+      ..addOption(
+        'from',
+        help: 'Add repeating events from this day. Defaults to today.',
+      )
+      ..addOption(
+        'until',
+        help: 'Add repeating events through this day. Defaults to 2 years.',
+      );
     addDryRun();
   }
   @override
   final name = 'import';
   @override
-  final description = 'Add the events of an iCalendar (.ics) file.';
+  final description =
+      'Add the events of an iCalendar (.ics) file. '
+      'Repeating events are added as single entries.';
   @override
   String get invocation => 'crispoffice calendar import <file.ics>';
 
   @override
   Future<void> run() async {
-    final List<CalDavEvent> events;
-    try {
-      events = readCalDavAgenda(await File(onlyArgument).readAsString()).events;
-    } on FormatException {
-      throw const CliException('This is not a supported iCalendar file.');
-    }
-    if (events.any((event) => event.isRecurring)) {
-      throw const CliException(
-        'The file contains repeating events, which cannot be imported yet.',
+    final from = day('from', today);
+    final until = day(
+      'until',
+      DateTime.utc(from.year + 2, from.month, from.day),
+    );
+    if (until.isBefore(from)) usageException('--until is before --from.');
+    final (:events, :cut) = readIcs(
+      await File(onlyArgument).readAsString(),
+      from: from,
+      until: until,
+    );
+    if (events.length > 2000) {
+      throw CliException(
+        'The file has ${events.length} entries. Choose a shorter range with '
+        '--from and --until.',
       );
     }
     final extra = argResults!.multiOption('tag');
     await addAll([
-      for (final event in events.map(draftFromCalDav))
+      for (final event in events)
         event.copyWith(tags: {...event.tags, ...extra}.toList()),
     ]);
+    if (asJson || cut.isEmpty) return;
+    context.out.writeln(
+      'These events repeat beyond ${_day(until)}: ${cut.join(', ')}.',
+    );
   }
 }
 

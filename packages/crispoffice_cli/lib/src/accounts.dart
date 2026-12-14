@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 
@@ -73,7 +74,13 @@ final class Account {
   String? get mailbox => record['mailbox'] as String?;
   String? get secret => record['secret'] as String?;
   String get label =>
-      record['label'] as String? ?? mailbox ?? (login.isEmpty ? id : login);
+      record['label'] as String? ??
+      mailbox ??
+      switch (provider) {
+        'google' => 'Google Tasks',
+        'graph' => 'Microsoft To Do',
+        _ => login.isEmpty ? id : login,
+      };
   bool get hasCalendar => provider == 'ews' || provider == 'caldav';
 
   Set<String> get availableServices => {
@@ -91,15 +98,26 @@ final class Account {
         mailbox?.toLowerCase() == wanted;
   }
 
-  String get _servicesKey =>
-      'crispoffice.account.services.${base64Url.encode(utf8.encode(jsonEncode([provider, id])))}';
+  String get _keyPart =>
+      base64Url.encode(utf8.encode(jsonEncode([provider, id])));
+  String get _servicesKey => 'crispoffice.account.services.$_keyPart';
+  String get _tagRulesKey => 'crispoffice.account.tagRules.$_keyPart';
 }
+
+/// Maps a tag to the tags that accompany it.
+typedef TagRules = Map<String, Set<String>>;
 
 /// Reads and edits the catalog shared with the desktop app.
 final class AccountCatalog {
   AccountCatalog(this.store);
 
+  static Future<AccountCatalog> open(
+    Future<SecretStore> Function() store,
+  ) async => AccountCatalog(await store());
+
   static const key = 'crispoffice.tasks.accounts.v2';
+  static String _refreshKey(Account account) =>
+      'crispoffice.tasks.refresh.${account.id}';
   static const _legacyKey = 'crispoffice.tasks.account.v1';
   final SecretStore store;
 
@@ -150,7 +168,7 @@ final class AccountCatalog {
   }
 
   /// Adds the account, or updates a saved one with the same route.
-  Future<bool> save(Account account) async {
+  Future<bool> save(Account account, {String? refreshToken}) async {
     final (:accounts, :active) = await load();
     final index = accounts.indexWhere(
       (row) => row.id == account.id && row.provider == account.provider,
@@ -162,8 +180,83 @@ final class AccountCatalog {
     }
     await _write(accounts, active ?? [account.provider, account.id], {
       account._servicesKey: null,
+      _refreshKey(account): ?refreshToken,
     });
     return index < 0;
+  }
+
+  Future<String?> refreshToken(Account account) =>
+      store.read(_refreshKey(account));
+
+  Future<void> setRefreshToken(Account account, String token) =>
+      store.update({_refreshKey(account): token});
+
+  /// Tags that new events get in addition to a tag they have.
+  Future<TagRules> tagRules(Account account) async {
+    final raw = await store.read(account._tagRulesKey);
+    if (raw == null) return {};
+    try {
+      return {
+        for (final MapEntry(:key, :value)
+            in (jsonDecode(raw) as Map<String, Object?>).entries)
+          key: (value! as List<Object?>).cast<String>().toSet(),
+      };
+    } on Object {
+      throw const CliException('The tag rules of this account are damaged.');
+    }
+  }
+
+  Future<void> setTagRules(Account account, TagRules rules) => store.update({
+    account._tagRulesKey: rules.isEmpty
+        ? null
+        : jsonEncode({
+            for (final MapEntry(:key, :value) in rules.entries)
+              key: value.toList(),
+          }),
+  });
+
+  /// A Google or Microsoft account. Signing in again with the same client and
+  /// label renews the saved account.
+  Future<Account> cloudAccount({
+    required String provider,
+    required String clientId,
+    String? clientSecret,
+    bool writes = false,
+    String? label,
+  }) async {
+    final known = (await load()).accounts
+        .where(
+          (row) =>
+              row.provider == provider &&
+              row.record['client'] == clientId &&
+              row.record['label'] == label,
+        )
+        .firstOrNull;
+    final random = Random.secure();
+    String byte(int _) => random.nextInt(256).toRadixString(16).padLeft(2, '0');
+    return Account({
+      'provider': provider,
+      'label': ?label,
+      'client': clientId,
+      'writes': writes,
+      'googleDesktopSecret': ?clientSecret,
+      'id': known?.id ?? List.generate(16, byte).join(),
+    });
+  }
+
+  /// Everything that belongs to the saved accounts, for another store.
+  Future<Map<String, String>> export() async {
+    final accounts = (await load()).accounts;
+    if (accounts.isEmpty) return {};
+    final keys = {
+      key,
+      for (final account in accounts) ...[
+        account._servicesKey,
+        account._tagRulesKey,
+        _refreshKey(account),
+      ],
+    };
+    return {for (final key in keys) key: ?await store.read(key)};
   }
 
   Future<void> remove(Account account) async {
@@ -181,8 +274,8 @@ final class AccountCatalog {
           : active,
       {
         account._servicesKey: null,
-        if (!account.hasCalendar)
-          'crispoffice.tasks.refresh.${account.id}': null,
+        account._tagRulesKey: null,
+        if (!account.hasCalendar) _refreshKey(account): null,
       },
     );
   }
