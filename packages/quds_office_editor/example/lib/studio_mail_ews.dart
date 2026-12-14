@@ -287,6 +287,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
   _SessionCredentials? _credentials;
   VoidCallback? _releaseOrganizerExchange;
   MailEwsConfiguration? _bodyPrefetchConfiguration;
+  MailEwsConfiguration? _readerConfiguration;
   MailCapabilities _capabilities = const MailCapabilities.none();
   List<MailMailbox> _mailboxes = const [];
   final _folderActivity = StudioMailFolderActivity();
@@ -1240,6 +1241,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       _submission = provider;
       _session = session;
       _credentials = credentials;
+      _readerConfiguration = configuration;
       _bodyPrefetchConfiguration = widget.providerFactory == null
           ? configuration
           : null;
@@ -1561,7 +1563,6 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         _openCloudOfflineProvider = () => createMailCloudProvider(
           configuration: configuration,
           tokenSource: accountTokens,
-          limits: const MailCloudLimits(maxResponseBytes: 2 * 1024 * 1024),
           log: log,
         );
         _openCloudDownloadProvider = () => createMailCloudProvider(
@@ -1670,6 +1671,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       _submission = null;
       _credentials = null;
       _bodyPrefetchConfiguration = null;
+      _readerConfiguration = null;
       _capabilities = const MailCapabilities.none();
       _connected = false;
       _busy = false;
@@ -2268,7 +2270,6 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
           ? createMailEwsProvider(
               configuration: configuration,
               credentialStore: credentials,
-              limits: const MailEwsLimits(maxResponseBytes: 2 * 1024 * 1024),
             )
           : _offlineCloudConnection(lease);
       background = connection;
@@ -3023,9 +3024,70 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       }
       return;
     }
+    // The mailbox connection serves the refresh. Read over a second one.
+    final fetched = await _fetchDuringRefresh(header, session);
+    if (fetched != null) {
+      final current = currentHeader();
+      if (current == null) return;
+      _displayMessage(current, fetched);
+      try {
+        await capture.cacheMessage(current, fetched);
+        _offlineHistory.cacheChanged();
+      } on Object {
+        // The message is on screen; the next pass can save it.
+      }
+      await refresh.future;
+      if (currentHeader() != null && _selected?.remote == header.remote) {
+        await _markOpenedRead();
+      }
+      return;
+    }
     await refresh.future;
     final current = currentHeader();
     if (current != null) await _openMessage(current, reload: true);
+  }
+
+  /// Returns null when no second connection is available or the read fails.
+  Future<MailMessage?> _fetchDuringRefresh(
+    MailHeaderRecord header,
+    MailAccountSession? session,
+  ) async {
+    if (session == null) return null;
+    MailProvider? reader;
+    try {
+      reader = _openSeparateReader();
+      if (reader == null || identical(reader, _provider)) return null;
+      final result = await reader.fetchMessage(
+        header.remote,
+        budget: const MailReadBudget(),
+        lease: session.begin(),
+      );
+      return switch (result) {
+        MailSuccess(:final value)
+            when value.remoteIdentity == header.remote &&
+                (value.localId == null || value.localId == header.id) =>
+          value,
+        _ => null,
+      };
+    } on Object {
+      return null;
+    } finally {
+      if (reader is MailCloudProvider && !identical(reader, _provider)) {
+        reader.dispose();
+      }
+    }
+  }
+
+  MailProvider? _openSeparateReader() {
+    if (_openCloudDownloadProvider case final open?) return open();
+    final configuration = _readerConfiguration;
+    final credentials = _credentials;
+    if (configuration == null || credentials == null) return null;
+    return widget.providerFactory?.call(configuration, credentials) ??
+        createMailEwsProvider(
+          configuration: configuration,
+          credentialStore: credentials,
+        );
   }
 
   void _displayMessage(MailHeaderRecord header, MailMessage message) {

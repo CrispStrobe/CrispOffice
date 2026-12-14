@@ -2710,9 +2710,62 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       }
       return;
     }
+    // The mailbox connection serves the refresh. Read over a second one.
+    final fetched = await _fetchDuringRefresh(loader, mailbox, message);
+    if (fetched != null) {
+      final current = currentMessage();
+      if (current == null) return;
+      _displayMessage(
+        current,
+        MailParseResult(status: MailParseStatus.complete, message: fetched),
+      );
+      try {
+        await capture.cacheMessage(
+          (loader as StudioMailMailboxRecords).observedHeader(mailbox, message),
+          fetched,
+        );
+        _offlineHistory.cacheChanged();
+      } on Object {
+        // The message is on screen; the next pass can save it.
+      }
+      await refresh.future;
+      if (currentMessage() != null && _selected?.uid == uid) {
+        await _markOpenedRead();
+      }
+      return;
+    }
     await refresh.future;
     final current = currentMessage();
     if (current != null) await _openMessage(current, reload: true);
+  }
+
+  /// Returns null when the loader has no second connection or the read fails.
+  Future<MailMessage?> _fetchDuringRefresh(
+    StudioMailMessageLoader? loader,
+    mail.Mailbox mailbox,
+    mail.MimeMessage message,
+  ) async {
+    if (loader is! NativeStudioMailMessageLoader) return null;
+    final session = MailAccountSession(loader.account);
+    try {
+      final header = loader.observedHeader(mailbox, message);
+      final result = await loader.fetchForBodyCache(
+        header.remote,
+        const MailReadBudget(),
+        session.begin(),
+      );
+      return switch (result) {
+        MailSuccess(:final value)
+            when value.remoteIdentity == header.remote &&
+                (value.localId == null || value.localId == header.id) =>
+          value,
+        _ => null,
+      };
+    } on Object {
+      return null;
+    } finally {
+      session.dispose();
+    }
   }
 
   void _displayMessage(mail.MimeMessage message, MailParseResult result) {
