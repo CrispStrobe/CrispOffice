@@ -458,9 +458,32 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     _scheduleSavedSignIn();
   }
 
+  /// Runs while a saved account signs in by itself. The sign-in form stays
+  /// hidden until that fails or takes unusually long.
+  Object? _savedSignIn;
+  Timer? _savedSignInLimit;
+
+  void _endSavedSignIn(Object ticket) {
+    if (!identical(_savedSignIn, ticket)) return;
+    _savedSignInLimit?.cancel();
+    _savedSignIn = null;
+    if (mounted) setState(() {});
+  }
+
+  void _limitSavedSignIn(Object ticket, Duration limit) {
+    if (!identical(_savedSignIn, ticket)) return;
+    _savedSignInLimit?.cancel();
+    _savedSignInLimit = Timer(limit, () => _endSavedSignIn(ticket));
+  }
+
   void _scheduleSavedSignIn() {
+    _savedSignInLimit?.cancel();
+    _savedSignIn = null;
     final selected = _expectedAccount;
     if (_cloud || !widget.autoConnectSaved || selected == null) return;
+    final ticket = _savedSignIn = Object();
+    // A locked credential store must not keep anyone from typing a password.
+    _limitSavedSignIn(ticket, const Duration(seconds: 3));
     bool current() =>
         mounted &&
         identical(_expectedAccount, selected) &&
@@ -468,18 +491,23 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         !_blocked &&
         !_connected;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (!current()) return;
-      if (selected.sharedExchangeId == null) {
-        // Mail's own record has no password when the account was added in
-        // Connections. Sign in through that account instead.
-        final saved = await _savedExchangeAccounts;
+      try {
         if (!current()) return;
-        final shared = saved
-            ?.where((target) => target.record.id == selected.record.id)
-            .firstOrNull;
-        if (shared != null) _expectedAccount = shared;
+        if (selected.sharedExchangeId == null) {
+          // Mail's own record has no password when the account was added in
+          // Connections. Sign in through that account instead.
+          final saved = await _savedExchangeAccounts;
+          if (!current()) return;
+          final shared = saved
+              ?.where((target) => target.record.id == selected.record.id)
+              .firstOrNull;
+          if (shared != null) _expectedAccount = shared;
+        }
+        _limitSavedSignIn(ticket, const Duration(seconds: 15));
+        await _connect(quietIfMissing: true);
+      } finally {
+        _endSavedSignIn(ticket);
       }
-      unawaited(_connect(quietIfMissing: true));
     });
   }
 
@@ -798,6 +826,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
   @override
   void dispose() {
     _offlineDownloads.dispose();
+    _savedSignInLimit?.cancel();
     _offlineHistory.dispose();
     _cancelMailPolling();
     _pollLog.dispose();
@@ -5472,6 +5501,8 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         ? _inbox()
         : _cloud
         ? _cloudSetup()
+        : _savedSignIn != null
+        ? _openingSavedAccount()
         : _setup();
     if (widget.onClose != null) {
       return Column(
@@ -5535,6 +5566,21 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       ),
     );
   }
+
+  Widget _openingSavedAccount() => Center(
+    key: const ValueKey('ews-opening-saved-account'),
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const CircularProgressIndicator(),
+        const SizedBox(height: 16),
+        Text(
+          _expectedAccount?.identity.sender ?? '',
+          textAlign: TextAlign.center,
+        ),
+      ],
+    ),
+  );
 
   Widget _field(
     TextEditingController controller,
