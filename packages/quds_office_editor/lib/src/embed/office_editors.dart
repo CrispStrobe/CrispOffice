@@ -1444,12 +1444,15 @@ class _QudsWordEditorState extends State<QudsWordEditor>
       }
       return KeyEventResult.handled;
     }
-    if (event.logicalKey == LogicalKeyboardKey.backspace) {
-      _c.deleteSelectionOr(backward: true);
-      return KeyEventResult.handled;
-    }
-    if (event.logicalKey == LogicalKeyboardKey.delete) {
-      _c.deleteSelectionOr(backward: false);
+    if (event.logicalKey == LogicalKeyboardKey.backspace ||
+        event.logicalKey == LogicalKeyboardKey.delete) {
+      final keyboard = HardwareKeyboard.instance;
+      _c.deleteSelectionOr(
+        backward: event.logicalKey == LogicalKeyboardKey.backspace,
+        byWord: defaultTargetPlatform == TargetPlatform.macOS
+            ? keyboard.isAltPressed && !keyboard.isMetaPressed
+            : keyboard.isControlPressed && !keyboard.isAltPressed,
+      );
       return KeyEventResult.handled;
     }
     if (event.logicalKey == LogicalKeyboardKey.enter ||

@@ -2799,16 +2799,30 @@ class WordEditorController extends OfficeController {
       }
       return;
     }
+    _moveTextCaret(
+      paras,
+      index,
+      _wordBoundary(text, position, forward: forward, rtl: rtl),
+      extend,
+    );
+  }
+
+  /// The next word boundary in logical text order.
+  static int _wordBoundary(
+    String text,
+    int position, {
+    required bool forward,
+    bool rtl = false,
+  }) {
     final painter = TextPainter(
       text: TextSpan(text: text),
       textDirection: rtl ? TextDirection.rtl : TextDirection.ltr,
     )..layout();
     try {
       final boundary = painter.wordBoundaries.moveByWordBoundary;
-      final target = forward
+      return forward
           ? boundary.getTrailingTextBoundaryAt(position) ?? text.length
           : boundary.getLeadingTextBoundaryAt(position - 1) ?? 0;
-      _moveTextCaret(paras, index, target, extend);
     } finally {
       painter.dispose();
     }
@@ -6592,11 +6606,14 @@ class WordEditorController extends OfficeController {
     notifyListeners();
   }
 
-  /// deleteSelectionOr API.
-  void deleteSelectionOr({required bool backward}) =>
-      _coalescingNotifications(() => _deleteSelectionOr(backward: backward));
+  /// Deletes the selection, or the character next to the caret. With [byWord]
+  /// it deletes up to the next word boundary instead of one character.
+  void deleteSelectionOr({required bool backward, bool byWord = false}) =>
+      _coalescingNotifications(
+        () => _deleteSelectionOr(backward: backward, byWord: byWord),
+      );
 
-  void _deleteSelectionOr({required bool backward}) {
+  void _deleteSelectionOr({required bool backward, bool byWord = false}) {
     if (!config.allowsMutation) {
       return;
     }
@@ -6646,7 +6663,9 @@ class WordEditorController extends OfficeController {
         }
         return;
       }
-      start = _clusterStartBefore(text, index);
+      start = byWord
+          ? _wordBoundary(text, index, forward: false)
+          : _clusterStartBefore(text, index);
       end = index;
     } else {
       if (index >= text.length) {
@@ -6658,7 +6677,9 @@ class WordEditorController extends OfficeController {
         return;
       }
       start = index;
-      end = _clusterEndAfter(text, index);
+      end = byWord
+          ? _wordBoundary(text, index, forward: true)
+          : _clusterEndAfter(text, index);
     }
     if (end <= start) {
       return;
@@ -7243,6 +7264,9 @@ class WordEditorController extends OfficeController {
         deleteSelectionOr(backward: true);
       case 'deleteForward':
         deleteSelectionOr(backward: false);
+      case 'deleteWordBackward':
+      case 'deleteWordForward':
+        deleteSelectionOr(backward: name.endsWith('Backward'), byWord: true);
       case 'insertNewline':
         if (extend) {
           insertLineBreak();

@@ -4,6 +4,10 @@ All notable changes to `quds_office_editor` are documented here.
 
 ## Unreleased
 
+- Ctrl+Backspace and Ctrl+Delete (Option on macOS) delete a whole word in the
+  Word editor. When the platform closes the text input connection, Flutter now
+  releases the editor's client as well.
+
 - Preserve supported formatting when saving, reopening, editing and applying
   Mail templates. Keep the custom Word body editor and explicit whole-message
   replacement; preserve the live draft when saving a reusable snapshot. Refuse
