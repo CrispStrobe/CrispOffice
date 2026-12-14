@@ -34,7 +34,7 @@ List<MailAddress> studioComposeRecentAddresses(
       if (recent[key]!.displayName == null && name.isNotEmpty) {
         recent[key] = MailAddress(address, displayName: name);
       }
-    } else if (recent.length < 384) {
+    } else if (recent.length < 1000) {
       recent[key] = MailAddress(
         address,
         displayName: name.isEmpty ? null : name,
@@ -106,11 +106,83 @@ final class StudioMailRecipientToken {
             (mailbox.displayName?.toLowerCase().contains(query) ?? false));
   }
 
-  TextEditingValue replace(TextEditingValue value, String mailbox) =>
-      TextEditingValue(
-        text: value.text.replaceRange(start, end, mailbox),
-        selection: TextSelection.collapsed(offset: start + mailbox.length),
+  /// Whether the name or address has a word starting with the typed text.
+  bool leads(MailAddress mailbox) =>
+      RegExp('(?:^|[\\s.@_-])${RegExp.escape(query)}').hasMatch(
+        '${mailbox.displayName?.toLowerCase() ?? ''} '
+        '${mailbox.address.toLowerCase()}',
       );
+
+  /// Enters [mailbox] here. The last one also gets a separator, so the next
+  /// recipient can be typed right away.
+  TextEditingValue replace(TextEditingValue value, String mailbox) {
+    final last = value.text.substring(end).trim().isEmpty;
+    final entered = last ? '$mailbox; ' : mailbox;
+    return TextEditingValue(
+      text: value.text.replaceRange(
+        start,
+        last ? value.text.length : end,
+        entered,
+      ),
+      selection: TextSelection.collapsed(offset: start + entered.length),
+    );
+  }
+}
+
+/// Marks entered recipients. The address still being typed stays plain, and an
+/// entered address that cannot be used is shown as an error.
+class StudioMailRecipientController extends TextEditingController {
+  StudioMailRecipientController({super.text});
+
+  bool _typing = false;
+  set typing(bool value) {
+    if (_typing == value) return;
+    _typing = value;
+    notifyListeners();
+  }
+
+  @override
+  TextSpan buildTextSpan({
+    required BuildContext context,
+    TextStyle? style,
+    required bool withComposing,
+  }) {
+    if (withComposing && value.isComposingRangeValid ||
+        text.length > StudioMailRecipients.maxInputLength) {
+      return super.buildTextSpan(
+        context: context,
+        style: style,
+        withComposing: withComposing,
+      );
+    }
+    final colors = Theme.of(context).colorScheme;
+    final spans = <InlineSpan>[];
+    for (final part in RegExp(r'[,;\s]+|[^,;\s]+').allMatches(text)) {
+      final word = part[0]!;
+      final separator = RegExp(r'^[,;\s]').hasMatch(word);
+      if (separator || _typing && part.end == text.length) {
+        spans.add(TextSpan(text: word));
+        continue;
+      }
+      final valid = StudioMailRecipients.isSupportedAddress(word);
+      spans.add(
+        TextSpan(
+          text: word,
+          style: valid
+              ? TextStyle(
+                  color: colors.onSecondaryContainer,
+                  backgroundColor: colors.secondaryContainer,
+                )
+              : TextStyle(
+                  color: colors.error,
+                  decoration: TextDecoration.underline,
+                  decorationColor: colors.error,
+                ),
+        ),
+      );
+    }
+    return TextSpan(style: style, children: spans);
+  }
 }
 
 /// Focus-local popup for one To, Cc, or Bcc field. The compose host shares a
@@ -156,18 +228,20 @@ class _StudioMailRecipientFieldState extends State<StudioMailRecipientField> {
   }
 
   void _refresh() {
+    if (widget.controller case final StudioMailRecipientController recipients) {
+      if (recipients._typing != _focus.hasFocus) {
+        // Notifies this listener again with the current state.
+        recipients.typing = _focus.hasFocus;
+        return;
+      }
+    }
     final token = _focus.hasFocus
         ? StudioMailRecipientToken.fromValue(widget.controller.value)
         : null;
     if (_focus.hasFocus && _recent == null && !_loading) {
       unawaited(_load());
     }
-    final matches = token == null
-        ? const <MailAddress>[]
-        : (_recent ?? const <MailAddress>[])
-              .where(token.matches)
-              .take(5)
-              .toList();
+    final matches = token == null ? const <MailAddress>[] : _matches(token);
     _options = matches;
     _highlight = 0;
     if (matches.isEmpty) {
@@ -176,6 +250,17 @@ class _StudioMailRecipientFieldState extends State<StudioMailRecipientField> {
       _overlay.show();
     }
     if (mounted) setState(() {});
+  }
+
+  /// Newest correspondents first, with word starts before other matches.
+  List<MailAddress> _matches(StudioMailRecipientToken token) {
+    final found = (_recent ?? const <MailAddress>[])
+        .where(token.matches)
+        .toList();
+    return [
+      ...found.where(token.leads),
+      ...found.where((option) => !token.leads(option)),
+    ].take(8).toList();
   }
 
   Future<void> _load() async {
@@ -201,12 +286,38 @@ class _StudioMailRecipientFieldState extends State<StudioMailRecipientField> {
     _overlay.hide();
   }
 
+  /// Closes a complete address at the end of the field with a separator.
+  bool _enterTyped() {
+    final value = widget.controller.value;
+    final token = StudioMailRecipientToken.fromValue(value);
+    if (token == null || value.text.substring(token.end).trim().isNotEmpty) {
+      return false;
+    }
+    final address = value.text.substring(token.start, token.end);
+    if (!StudioMailRecipients.isSupportedAddress(address)) return false;
+    widget.controller.value = token.replace(value, address);
+    return true;
+  }
+
   KeyEventResult _key(FocusNode _, KeyEvent event) {
-    if (!_overlay.isShowing ||
-        (event is! KeyDownEvent && event is! KeyRepeatEvent)) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
       return KeyEventResult.ignored;
     }
     final key = event.logicalKey;
+    final enter =
+        key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter;
+    final tab =
+        key == LogicalKeyboardKey.tab &&
+        !HardwareKeyboard.instance.isShiftPressed &&
+        !HardwareKeyboard.instance.isControlPressed &&
+        !HardwareKeyboard.instance.isAltPressed;
+    if (!_overlay.isShowing) {
+      // Without a finished address, Tab moves on to the next field.
+      return (enter || tab) && _enterTyped()
+          ? KeyEventResult.handled
+          : KeyEventResult.ignored;
+    }
     if (key == LogicalKeyboardKey.escape) {
       _overlay.hide();
     } else if (key == LogicalKeyboardKey.arrowDown ||
@@ -218,8 +329,7 @@ class _StudioMailRecipientFieldState extends State<StudioMailRecipientField> {
               _options.length - 1,
             ),
       );
-    } else if (key == LogicalKeyboardKey.enter ||
-        key == LogicalKeyboardKey.numpadEnter) {
+    } else if (enter || tab) {
       _choose(_options[_highlight]);
     } else {
       return KeyEventResult.ignored;

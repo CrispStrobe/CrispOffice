@@ -1,6 +1,7 @@
 /// Validated recipient groups for a foreground Studio composition.
 ///
-/// Fields accept bare ASCII mailboxes separated by commas or semicolons. This
+/// Fields accept bare ASCII mailboxes separated by commas or semicolons. One
+/// separator may also follow the last mailbox, where Tab completes it. This
 /// deliberately does not parse display names, groups, comments or SMTPUTF8.
 /// The first occurrence wins across To, Cc and Bcc, in that order. Mailbox local
 /// parts remain case-sensitive; DNS domains compare case-insensitively.
@@ -36,7 +37,9 @@ final class StudioMailRecipients {
     var count = 0;
     List<String>? parseField(String value) {
       if (value.trim().isEmpty) return const [];
-      final entries = value.split(RegExp('[,;]'));
+      final entries = value
+          .replaceFirst(RegExp(r'[,;]\s*$'), '')
+          .split(RegExp('[,;]'));
       count += entries.length;
       if (count > maxRecipients) return null;
       final result = <String>[];

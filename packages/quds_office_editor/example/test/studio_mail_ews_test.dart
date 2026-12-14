@@ -1420,17 +1420,21 @@ void main() {
     testWidgets('opening during refresh uses a cached body first ($cacheHit)', (
       tester,
     ) async {
-      late _Provider provider;
+      final providers = <_Provider>[];
       late _RefreshCache cache;
       await _show(
         tester,
-        (configuration, credentials) =>
-            provider = _Provider(configuration, credentials),
+        (configuration, credentials) {
+          final provider = _Provider(configuration, credentials);
+          providers.add(provider);
+          return provider;
+        },
         draftStoreFactory: (account) async =>
             cache = _RefreshCache(account.account),
       );
       await _connect(tester);
       await _waitForMailIdle(tester);
+      final provider = providers.single;
       final message = provider.message();
       cache.mailboxStore.loadOverride = () async => cacheHit ? message : null;
 
@@ -1445,10 +1449,11 @@ void main() {
       expect(provider.commands, isEmpty);
       expect(refresh.isCompleted, isFalse);
       expect(_field('mail-list-fetch-status'), findsOneWidget);
-      expect(
-        find.byType(MailMessageView),
-        cacheHit ? findsOneWidget : findsNothing,
-      );
+      // Without a saved copy, a second connection reads it at once.
+      expect(find.byType(MailMessageView), findsOneWidget);
+      expect(providers.skip(1).map((reader) => reader.reads), [
+        if (!cacheHit) 1,
+      ]);
 
       refresh.complete(
         MailSuccess(
@@ -1466,7 +1471,7 @@ void main() {
         reader.controller.presentation.bodyText,
         contains('A message from Exchange.'),
       );
-      expect(provider.reads, cacheHit ? 0 : 1);
+      expect(provider.reads, 0);
       expect(provider.commands, _openedRead);
     });
   }

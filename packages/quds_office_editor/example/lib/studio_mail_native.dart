@@ -73,6 +73,7 @@ import 'studio_mail_ews.dart';
 import 'studio_mail_local_drafts.dart';
 import 'studio_mail_message_loader.dart';
 import 'studio_mail_mutation_strings.dart';
+import 'studio_mail_correspondents.dart';
 import 'studio_mail_mailbox_store.dart';
 import 'studio_mail_indexed_search_dialog.dart';
 import 'studio_mail_cached_search_strings.dart';
@@ -439,6 +440,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
   StudioMailOutboxDialog? _outboxFolder;
   StudioMailMailboxCapture? _mailboxCapture;
   final _offlineHistory = StudioMailOfflineHistory();
+  (MailAccountId, Future<List<MailRecentCorrespondent>>)? _correspondents;
   final _offlineDownloads = StudioMailOfflineDownloads();
   Future<void>? _offlineBodiesPass;
   StudioMailMailboxSession? _mailboxViewSession;
@@ -1604,6 +1606,31 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     }
   }
 
+  Future<List<MailRecentCorrespondent>> _readCorrespondents(
+    NativeStudioMailMessageLoader loader,
+  ) async {
+    MailMailboxId? folder(mail.Mailbox? box) =>
+        box == null ? null : MailMailboxId(box.path, account: loader.account);
+    final session = MailAccountSession(loader.account);
+    var people = const <MailRecentCorrespondent>[];
+    try {
+      return people = await loadStudioMailCorrespondents(
+        provider: loader.openOfflineProvider(),
+        session: session,
+        sent: folder(studioMailSentMailbox(_mailboxes)),
+        inbox: folder(_mailboxes.where((box) => box.isInbox).firstOrNull),
+      );
+    } on Object {
+      return people;
+    } finally {
+      session.dispose();
+      // Try again at the next check if nothing could be read.
+      if (people.isEmpty && _correspondents?.$1 == loader.account) {
+        _correspondents = null;
+      }
+    }
+  }
+
   Future<void> _advanceOfflineBodies(
     StudioMailMailboxCapture capture,
     NativeStudioMailMessageLoader loader,
@@ -1625,6 +1652,10 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         _messageMailbox?.path == mailbox.id.value &&
         _mailbox?.path == mailbox.id.value;
     if (!current()) return;
+    if (loader.opensNativeConnections &&
+        _correspondents?.$1 != loader.account) {
+      _correspondents = (loader.account, _readCorrespondents(loader));
+    }
     final pending = _offlineBodiesPass;
     // Refresh and folder changes revoke the previous pass. Let it release its
     // connection before starting the new one. An overlapping poll can wait
@@ -2710,9 +2741,67 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       }
       return;
     }
+    // The mailbox connection serves the refresh. Read over a second one.
+    final fetched = await _fetchDuringRefresh(loader, mailbox, message);
+    if (fetched != null) {
+      final current = currentMessage();
+      if (current == null) return;
+      _displayMessage(
+        current,
+        MailParseResult(status: MailParseStatus.complete, message: fetched),
+      );
+      try {
+        await capture.cacheMessage(
+          (loader as StudioMailMailboxRecords).observedHeader(mailbox, message),
+          fetched,
+        );
+        _offlineHistory.cacheChanged();
+      } on Object {
+        // The message is on screen; the next pass can save it.
+      }
+      await refresh.future;
+      if (currentMessage() != null && _selected?.uid == uid) {
+        await _markOpenedRead();
+      }
+      return;
+    }
     await refresh.future;
     final current = currentMessage();
     if (current != null) await _openMessage(current, reload: true);
+  }
+
+  MailAccountId? get _messageLoaderAccount => switch (_messageLoader) {
+    final NativeStudioMailMessageLoader loader => loader.account,
+    _ => null,
+  };
+
+  /// Returns null when the loader has no second connection or the read fails.
+  Future<MailMessage?> _fetchDuringRefresh(
+    StudioMailMessageLoader? loader,
+    mail.Mailbox mailbox,
+    mail.MimeMessage message,
+  ) async {
+    if (loader is! NativeStudioMailMessageLoader) return null;
+    final session = MailAccountSession(loader.account);
+    try {
+      final header = loader.observedHeader(mailbox, message);
+      final result = await loader.fetchForBodyCache(
+        header.remote,
+        const MailReadBudget(),
+        session.begin(),
+      );
+      return switch (result) {
+        MailSuccess(:final value)
+            when value.remoteIdentity == header.remote &&
+                (value.localId == null || value.localId == header.id) =>
+          value,
+        _ => null,
+      };
+    } on Object {
+      return null;
+    } finally {
+      session.dispose();
+    }
   }
 
   void _displayMessage(mail.MimeMessage message, MailParseResult result) {
@@ -3259,6 +3348,9 @@ class _StudioMailDialogState extends State<StudioMailDialog>
           loadRecentRecipients: studioMailRecentRecipientLoader(
             mailbox,
             isCurrent: currentDraft,
+            history: _correspondents?.$1 == _messageLoaderAccount
+                ? _correspondents?.$2
+                : null,
             sentPath: studioMailSentMailbox(_mailboxes)?.path,
             inboxPath: _mailboxes
                 .where((folder) => folder.isInbox)
