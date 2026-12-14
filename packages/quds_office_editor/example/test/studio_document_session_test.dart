@@ -326,6 +326,10 @@ void main() {
         await tester.pump(const Duration(milliseconds: 25));
         final copies = await tester.runAsync(recovery.list);
         if (copies?.length == count) {
+          // The copy is on disk before the app has finished saving.
+          await waitFor(
+            () => find.textContaining('Saving ').evaluate().isEmpty,
+          );
           await tester.pump(const Duration(milliseconds: 350));
           return;
         }
