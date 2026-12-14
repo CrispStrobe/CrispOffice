@@ -79,6 +79,7 @@ CLI as the same user as the app.
 
 ```bash
 crispoffice calendar calendars
+crispoffice calendar tags
 crispoffice calendar list --from 2027-01-01 --to 2027-03-31 --tag Lehre
 crispoffice calendar add --title Klausur --date 2027-02-08 --tag Lehre,Prüfung
 crispoffice calendar add --title Beratung \

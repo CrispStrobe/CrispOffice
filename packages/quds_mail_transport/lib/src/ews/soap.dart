@@ -1009,7 +1009,7 @@ final class EwsSoap {
         if (responseClass == 'Error' &&
             code == 'ErrorItemNotFound' &&
             allowMissing &&
-            action == 'GetItem') {
+            const {'GetItem', 'GetUserConfiguration'}.contains(action)) {
           result.add(null);
         } else {
           throw EwsException(

@@ -58,6 +58,7 @@ Future<int> runCrispOffice(
         ..addCommand(
           _Group('calendar', 'Read and change calendar events.', [
             _Calendars(context),
+            _Tags(context),
             _EventsList(context),
             _EventsAdd(context),
             _EventsEdit(context),

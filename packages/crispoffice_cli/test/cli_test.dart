@@ -48,6 +48,9 @@ final class _Calendar implements CalendarClient {
       entries.remove(entry);
 
   @override
+  Future<List<String>> tags() async => ['Lehre'];
+
+  @override
   void close() {}
 }
 
@@ -260,6 +263,14 @@ void main() {
       expect(after.title, 'Neu');
       expect(after.start, before.event.start);
       expect(after.tags, ['Lehre']);
+    });
+
+    test('lists offered and used tags', () async {
+      await run([
+        'calendar', 'add', '--title', 'X', //
+        '--date', '2027-02-08', '--tag', 'Neu,Lehre',
+      ]);
+      expect((await run(['calendar', 'tags'])).out, 'Lehre\nNeu\n');
     });
 
     test('previews deletion until it is confirmed', () async {

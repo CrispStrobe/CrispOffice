@@ -550,7 +550,7 @@ void _testWriteWorkflow(StudioLanguage language) {
     );
     await tester.enterText(
       find.widgetWithText(TextField, label('Categories', 'Kategorien')),
-      'Personal\nMedical',
+      'Personal, Medical',
     );
     await tester.tap(find.text(label('Save event', 'Termin speichern')));
     await tester.pumpAndSettle();

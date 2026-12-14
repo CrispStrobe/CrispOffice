@@ -68,6 +68,56 @@ extension EwsCalendarSoap on EwsSoap {
         return (complete: complete, events: events);
       });
 
+  /// Exchange keeps the list in a hidden item of the primary calendar.
+  String getCategoryList() => _request('GetUserConfiguration', (builder) {
+    builder.element(
+      'm:UserConfigurationName',
+      attributes: const {'Name': 'CategoryList'},
+      nest: () => _folderId(builder, 'calendar', distinguished: true),
+    );
+    builder.element('m:UserConfigurationProperties', nest: 'XmlData');
+  });
+
+  /// The list in its own order. A new mailbox has none.
+  List<EwsCategory> categoryList(String xml) => EwsSoap._guard(() {
+    final response = _responses(
+      xml,
+      'GetUserConfiguration',
+      allowMissing: true,
+    ).single;
+    if (response == null) return const [];
+    final data = EwsSoap._optional(
+      EwsSoap._one(response, 'UserConfiguration', _messages),
+      'XmlData',
+      _types,
+    );
+    if (data == null) return const [];
+    final text = utf8.decode(
+      base64.decode(data.innerText.replaceAll(RegExp(r'\s'), '')),
+    );
+    if (text.contains('<!DOCTYPE')) EwsSoap._invalid();
+    const namespace = 'CategoryList.xsd';
+    final root = XmlDocument.parse(text.replaceFirst('\ufeff', '')).rootElement;
+    if (root.name.local != 'categories' || root.namespaceUri != namespace) {
+      EwsSoap._invalid();
+    }
+    final result = <String, EwsCategory>{};
+    for (final element in root.childElements) {
+      final name = element.getAttribute('name')?.trim() ?? '';
+      if (element.name.local != 'category' || name.isEmpty) continue;
+      final color = int.tryParse(element.getAttribute('color') ?? '');
+      result.putIfAbsent(
+        name.toLowerCase(),
+        () => (
+          name: name,
+          color: color == null || color < 0 || color > 24 ? null : color,
+        ),
+      );
+      if (result.length > limits.maxPageSize) EwsSoap._quota();
+    }
+    return List.unmodifiable(result.values);
+  });
+
   String getCalendarAppointment(String id) => _request('GetItem', (builder) {
     builder.element(
       'm:ItemShape',

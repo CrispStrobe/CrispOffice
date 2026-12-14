@@ -696,4 +696,67 @@ void main() {
       }
     });
   });
+
+  group('EWS category list', () {
+    const action = 'GetUserConfiguration';
+    String list(String xml) => _response(
+      action,
+      _success(
+        action,
+        '<m:UserConfiguration><t:XmlData>'
+        '${base64.encode(utf8.encode(xml))}'
+        '</t:XmlData></m:UserConfiguration>',
+      ),
+    );
+
+    test('reads names and colors that Outlook stores', () {
+      expect(
+        _codec().categoryList(
+          list(
+            '\ufeff<?xml version="1.0"?>'
+            '<categories default="A" xmlns="CategoryList.xsd">'
+            '<category name="Prüfung &amp; Lehre" color="7" guid="{1}"/>'
+            '<category name="Ohne" color="-1"/>'
+            '<category name="ohne" color="3"/>'
+            '<category name="Neu" color="99"/>'
+            '</categories>',
+          ),
+        ),
+        [
+          (name: 'Prüfung & Lehre', color: 7),
+          (name: 'Ohne', color: null),
+          (name: 'Neu', color: null),
+        ],
+      );
+    });
+
+    test('a mailbox without a list has no categories', () {
+      final codec = _codec();
+      expect(
+        codec.categoryList(
+          _response(action, _error(action, 'ErrorItemNotFound')),
+        ),
+        isEmpty,
+      );
+      expect(
+        () => codec.categoryList(
+          _response(action, _error(action, 'ErrorAccessDenied')),
+        ),
+        throwsA(isA<EwsException>()),
+      );
+    });
+
+    test('rejects damaged lists', () {
+      for (final xml in [
+        '<other xmlns="CategoryList.xsd"/>',
+        '<!DOCTYPE x><categories xmlns="CategoryList.xsd"/>',
+        '<categories',
+      ]) {
+        expect(
+          () => _codec().categoryList(list(xml)),
+          _failure(MailProblemCode.providerFailure),
+        );
+      }
+    });
+  });
 }

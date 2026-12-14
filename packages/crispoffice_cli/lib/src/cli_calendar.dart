@@ -242,6 +242,32 @@ final class _Calendars extends _CalendarCommand {
   }
 }
 
+final class _Tags extends _CalendarCommand {
+  _Tags(super.context) {
+    addRange(to: 'one year after --from');
+  }
+  @override
+  final name = 'tags';
+  @override
+  final description =
+      'List the tags of an account and those used by events in the range.';
+
+  @override
+  Future<void> run() async {
+    final (:from, :to) = range(
+      (from) => DateTime.utc(from.year + 1, from.month, from.day),
+    );
+    final tags = await open(
+      (target) async => {
+        ...await target.client.tags(),
+        for (final entry in await read(target, from, to)) ...entry.event.tags,
+      },
+    );
+    if (asJson) return context.json(tags.toList());
+    tags.forEach(context.out.writeln);
+  }
+}
+
 mixin _Filters on _CalendarCommand {
   void addFilters() {
     argParser

@@ -98,6 +98,9 @@ typedef CalendarInfo = ({String id, String name, bool canWrite});
 abstract interface class CalendarClient {
   Future<List<CalendarInfo>> calendars();
 
+  /// Tags that the account offers. Events can have others.
+  Future<List<String>> tags();
+
   /// Events overlapping the range. Any length is allowed.
   Future<List<CalendarEntry>> events(
     CalendarInfo calendar,
@@ -251,6 +254,14 @@ final class _EwsClient implements CalendarClient {
         ),
     ];
   });
+
+  @override
+  Future<List<String>> tags() async => [
+    for (final category in _value(
+      await (_reader as EwsCategoryListReader).categoryList(_session.begin()),
+    ))
+      category.name,
+  ];
 
   EwsAppointmentFields _fields(CalendarDraft draft) {
     // Exchange stores instants. An all-day event starts at local midnight.
@@ -463,6 +474,10 @@ final class _CalDavClient implements CalendarClient {
   final _http = createNativeCalDavClient();
   late final CalDavCalendarProvider _provider;
   final _calendars = <String, CalDavCalendar>{};
+
+  // CalDAV has no list of categories.
+  @override
+  Future<List<String>> tags() async => const [];
 
   @override
   Future<List<CalendarInfo>> calendars() async => [
