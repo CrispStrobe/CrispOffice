@@ -662,10 +662,12 @@ void main() {
     expect(event, findsNothing);
     expect(find.text('No more events this month.'), findsOneWidget);
     await tester.ensureVisible(find.byTooltip('Show past events'));
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Show past events'));
     await tester.pumpAndSettle();
     expect(event, findsOneWidget);
     await tester.ensureVisible(find.byTooltip('Hide past events'));
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Hide past events'));
     await tester.pumpAndSettle();
     expect(event, findsNothing);

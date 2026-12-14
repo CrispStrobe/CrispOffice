@@ -12,7 +12,7 @@ dependencies:
   crisp_link_safety_flutter:
     path: ../../crisp_link_safety_flutter
   shared_preferences: ^2.5.3
-  pointycastle: ^4.0.0
+  crispoffice_credentials: ^0.1.0
   ffi: ^2.1.4
   meta: ^1.17.0
   crypto: ^3.0.7

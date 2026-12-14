@@ -41,6 +41,8 @@ def read_packages(root: Path):
     found = {}
     for folder in ('packages', 'apps'):
         for path in (root / folder).rglob('pubspec.yaml'):
+            if {'build', 'ephemeral'} & set(path.parts):
+                continue  # generated copies of plugins
             text = path.read_text(encoding='utf-8')
             name = re.search(r'^name:\s*(\S+)', text, re.M)
             sections = re.findall(
