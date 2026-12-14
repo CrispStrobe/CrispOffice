@@ -27,6 +27,7 @@ import 'studio_credential_storage.dart';
 import 'studio_chrome.dart';
 import 'studio_task_editor.dart';
 import 'studio_strings.dart';
+import 'studio_sync_progress.dart';
 import 'studio_device_tasks.dart';
 import 'studio_ews_credentials.dart';
 import 'studio_mail_local_accounts.dart';
@@ -152,6 +153,7 @@ final class _StudioTasksPageState extends State<StudioTasksPage>
   List<LocalTaskEdit> _edits = [];
   Timer? _timer;
   Future<void>? _running;
+  ({int done, int total})? _syncProgress;
   VoidCallback? _closeConnection;
   String? _notice;
   int? _vaultRevision;
@@ -213,7 +215,14 @@ final class _StudioTasksPageState extends State<StudioTasksPage>
         if (mounted) _notice = 'Tasks could not complete the operation.';
       } finally {
         _running = null;
-        if (mounted) _reload();
+        _syncProgress = null;
+        if (mounted) {
+          if (_store == null) {
+            setState(() {});
+          } else {
+            _reload();
+          }
+        }
       }
     });
     setState(() {
@@ -710,11 +719,14 @@ final class _StudioTasksPageState extends State<StudioTasksPage>
   Future<void> _syncLists(List<_Selection> lists) async {
     String? error;
     var hasMore = false;
-    for (final entry in lists) {
-      final sync = entry.sync;
-      if (sync == null) continue;
-      final result = await sync();
+    final remote = lists.where((entry) => entry.sync != null).toList();
+    if (remote.isNotEmpty) {
+      setState(() => _syncProgress = (done: 0, total: remote.length));
+    }
+    for (final (index, entry) in remote.indexed) {
+      final result = await entry.sync!();
       if (!mounted || _syncLease?.account != entry.list.id.account) return;
+      setState(() => _syncProgress = (done: index + 1, total: remote.length));
       switch (result) {
         case TaskFailure(:final problem):
           error ??= '${entry.list.name}: ${_problemText(problem.code)}';
@@ -1308,7 +1320,16 @@ final class _StudioTasksPageState extends State<StudioTasksPage>
               live: live,
             ),
           ],
-          if (busy) const LinearProgressIndicator(),
+          if (busy)
+            StudioSyncProgress(
+              key: const ValueKey('tasks-sync-progress'),
+              label: _label(
+                _syncProgress == null
+                    ? 'Working on tasks'
+                    : 'Syncing task lists',
+              ),
+              counts: _syncProgress,
+            ),
           if (_notice case final notice?)
             Padding(
               padding: const EdgeInsets.all(12),
