@@ -12,7 +12,9 @@ import 'package:quds_mail_transport/quds_mail_transport.dart';
 import 'package:quds_mail_ui/quds_mail_ui.dart';
 import 'package:quds_mail_store/quds_mail_store.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
+import 'package:quds_office_studio/studio_contact_suggestions.dart';
 import 'package:quds_office_studio/studio_mail_compose.dart';
+import 'package:quds_office_studio/studio_mail_compose_request.dart';
 import 'package:quds_office_studio/studio_mail_bulk_status.dart';
 import 'package:quds_office_studio/studio_mail_draft_store.dart';
 import 'package:quds_office_studio/studio_mail_ews.dart';
@@ -36,6 +38,28 @@ import 'support/mail_draft_store.dart';
 import 'support/mail_local_accounts.dart';
 
 const _strings = StudioStrings(StudioLanguage.en);
+
+final class _Contacts extends Fake implements EwsContactProvider {
+  _Contacts(this.account);
+
+  @override
+  final MailAccountId account;
+
+  static EwsContact _person(String name, String email) => EwsContact(
+    fields: {EwsContactField.displayName: name, EwsContactField.email1: email},
+  );
+
+  @override
+  Future<MailResult<List<EwsContact>>> contacts(
+    MailOperationLease lease,
+  ) async => MailSuccess([_person('Bea Sample', 'bea@example.test')]);
+
+  @override
+  Future<MailResult<List<EwsContact>>> searchDirectory(
+    String query,
+    MailOperationLease lease,
+  ) async => MailSuccess([_person('Beatrice', 'beatrice@example.test')]);
+}
 
 final class _RefreshCache extends Fake
     implements StudioMailDraftStore, StudioMailMailboxStoreOwner {
@@ -393,6 +417,8 @@ Future<void> _show(
   StudioCredentialStorage? credentialStorage,
   StudioMailLocalAccountStore? directory,
   StudioMailAccountNavigationTarget? initialAccount,
+  StudioContactProviderFactory? contacts,
+  ValueChanged<VoidCallback?>? registerNewItem,
 }) async {
   final draftStorage = drafts ?? MemoryStudioMailDrafts();
   tester.view
@@ -411,6 +437,8 @@ Future<void> _show(
                 draftStoreFactory: draftStoreFactory ?? draftStorage.open,
                 strings: _strings,
                 providerFactory: factory,
+                contactProviderFactory: contacts,
+                registerNewItem: registerNewItem,
                 sharedCredentialStorage: credentialStorage,
                 localAccountStore: directory,
                 initialAccount: initialAccount,
@@ -3286,6 +3314,35 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('Contacts address a message and complete recipients', (
+    tester,
+  ) async {
+    VoidCallback? compose;
+    await _show(
+      tester,
+      _Provider.new,
+      contacts: (configuration, _) => _Contacts(configuration.account),
+      registerNewItem: (action) => compose = action,
+    );
+    expect(compose, isNull);
+    await _connect(tester);
+    requestStudioMailTo('alex@example.test');
+    compose!();
+    await _pump(tester);
+    final to = _composerField(_strings.to);
+    expect(
+      tester.widget<TextField>(to).controller!.text,
+      'alex@example.test; ',
+    );
+    await tester.enterText(to, 'alex@example.test; bea');
+    await _pump(tester);
+    expect(find.text('Bea Sample · bea@example.test'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 500));
+    await _pump(tester);
+    expect(find.text('Beatrice · beatrice@example.test'), findsOneWidget);
+    expect(takeStudioMailRequest(), isNull);
+  });
 
   testWidgets(
     'composer supplies every To Cc and Bcc recipient to EWS without leaking Bcc',

@@ -30,7 +30,8 @@ and detailed acceptance notes are preserved in
 
 ## Later
 
-- Calendar and People as shared modules beside Mail.
+- [Contacts](roadmaps/mail/contacts.md) beyond Exchange (CardDAV, Google,
+  Microsoft 365), and meeting invitations in Calendar.
 - Deeper ODF authoring profiles and explicitly bounded round-tripping.
 - More offline language packs, with separate data licences and verification.
 - Report/export parity across PDF, XLSX and DOCX for charts and shapes.

@@ -7,6 +7,7 @@ import 'package:quds_tasks_core/quds_tasks_core.dart';
 
 import '../calendar.dart';
 import '../configuration.dart';
+import '../contacts.dart';
 import '../cursor.dart';
 import '../errors.dart';
 import '../soap.dart';
@@ -16,6 +17,7 @@ import 'http_client.dart';
 import 'time_zone.dart';
 
 part 'calendar_reader.dart';
+part 'contact_provider.dart';
 part 'task_reader.dart';
 part 'provider_search.dart';
 

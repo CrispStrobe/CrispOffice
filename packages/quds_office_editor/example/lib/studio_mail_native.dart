@@ -49,6 +49,7 @@ import 'studio_mail_archive_folder_action.dart';
 import 'studio_mail_cloud.dart';
 import 'studio_mail_cached_strings.dart';
 import 'studio_mail_compose.dart';
+import 'studio_mail_compose_request.dart';
 import 'studio_mail_compose_tools.dart';
 import 'studio_mail_credentials.dart';
 import 'credentials/secure_storage_macos_keychain.dart';
@@ -2970,7 +2971,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     }
   }
 
-  Future<void> _compose() => _openComposer(null);
+  Future<void> _compose() => _openComposer(takeStudioMailRequest());
 
   Future<void> _openDrafts() => runStudioMailOperation(() async {
     final client = _client;
@@ -3276,7 +3277,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         final prepared = await prepareStudioMailComposeDraft(
           store,
           initial,
-          replyOrForward: true,
+          replyOrForward: originalMessage != null,
           isCurrent: () =>
               _currentSession(client, generation) &&
               identical(store, _draftStore),

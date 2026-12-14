@@ -53,6 +53,8 @@ import 'studio_mail_ews_credentials.dart';
 import 'studio_organizer_exchange.dart';
 import 'studio_mail_cached_strings.dart';
 import 'studio_mail_cache_first.dart';
+import 'studio_contact_suggestions.dart';
+import 'studio_mail_compose_request.dart';
 import 'studio_mail_correspondents.dart';
 import 'studio_mail_server_drafts.dart';
 import 'studio_mail_mailbox_store.dart';
@@ -160,6 +162,7 @@ class StudioMailEwsDialog extends StatefulWidget {
     required this.strings,
     this.registerNewItem,
     this.providerFactory,
+    this.contactProviderFactory,
     this.archiveWriter,
     this.archiveFolderWriter,
     this.draftStoreFactory,
@@ -212,7 +215,8 @@ class StudioMailEwsDialog extends StatefulWidget {
     this.workspaceAccountHeader,
   }) : autoConnectSaved = false,
        cloudService = service,
-       providerFactory = null;
+       providerFactory = null,
+       contactProviderFactory = null;
 
   final bool inboxTab;
   final bool closeInboxTab;
@@ -228,6 +232,9 @@ class StudioMailEwsDialog extends StatefulWidget {
 
   /// Tests inject the provider boundary, not sockets or authenticated clients.
   final StudioEwsProviderFactory? providerFactory;
+
+  /// Without it, an injected [providerFactory] has no contacts.
+  final StudioContactProviderFactory? contactProviderFactory;
   final MailCloudService? cloudService;
   final StudioCloudAuthorizer? cloudAuthorizer;
   final StudioCloudProviderFactory? cloudProviderFactory;
@@ -291,6 +298,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
   MailEwsConfiguration? _bodyPrefetchConfiguration;
   MailEwsConfiguration? _readerConfiguration;
   Future<List<MailRecentCorrespondent>>? _correspondents;
+  StudioContactSuggestions? _contactSuggestions;
   MailCapabilities _capabilities = const MailCapabilities.none();
   List<MailMailbox> _mailboxes = const [];
   final _folderActivity = StudioMailFolderActivity();
@@ -1277,6 +1285,15 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       _session = session;
       _credentials = credentials;
       _readerConfiguration = configuration;
+      final contacts =
+          widget.contactProviderFactory ??
+          (widget.providerFactory == null ? createStudioContactProvider : null);
+      _contactSuggestions = contacts == null
+          ? null
+          : StudioContactSuggestions(
+              contacts(configuration, credentials),
+              session,
+            );
       _bodyPrefetchConfiguration = widget.providerFactory == null
           ? configuration
           : null;
@@ -1708,6 +1725,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       _bodyPrefetchConfiguration = null;
       _readerConfiguration = null;
       _correspondents = null;
+      _contactSuggestions = null;
       _capabilities = const MailCapabilities.none();
       _connected = false;
       _busy = false;
@@ -2490,6 +2508,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       return;
     }
     _correspondents ??= _readCorrespondents(session);
+    unawaited(_contactSuggestions?.contacts());
     final lease = session.begin();
     final generation = _mailboxGeneration;
     final viewGeneration = _mailboxViewGeneration;
@@ -3339,6 +3358,20 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         reader.dispose();
       }
     }
+  }
+
+  /// People from recent mail, then the contacts of this mailbox.
+  Future<List<MailRecentCorrespondent>>? _knownPeople() {
+    final recent = _correspondents;
+    final contacts = _contactSuggestions?.contacts().timeout(
+      const Duration(seconds: 4),
+      onTimeout: () => const [],
+    );
+    if (recent == null || contacts == null) return recent ?? contacts;
+    return Future.wait([
+      recent.timeout(const Duration(seconds: 4), onTimeout: () => const []),
+      contacts,
+    ]).then((people) => [...people.first, ...people.last]);
   }
 
   Future<List<MailRecentCorrespondent>> _readCorrespondents(
@@ -4454,7 +4487,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         final prepared = await prepareStudioMailComposeDraft(
           store,
           initial,
-          replyOrForward: true,
+          replyOrForward: originalMessage != null,
           isCurrent: () =>
               _current(provider, lease) && identical(store, _draftStore),
         );
@@ -4534,7 +4567,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         loadRecentRecipients: studioMailRecentRecipientLoader(
           mailbox,
           isCurrent: currentDraft,
-          history: _correspondents,
+          history: _knownPeople(),
           sentPath: _sentFolder?.id.value,
           inboxPath: _mailboxes
               .where((folder) => folder.isInbox)
@@ -4547,6 +4580,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
                 folder.id.value,
           ],
         ),
+        searchDirectory: _contactSuggestions?.searchDirectory,
         onClearMailCache: mailbox == null
             ? null
             : () async {
@@ -5660,7 +5694,9 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
   Widget build(BuildContext context) {
     widget.registerNewItem?.call(
       _provider != null && !_blocked
-          ? _forCurrentConnection(() => _compose())
+          ? _forCurrentConnection(
+              () => _compose(initial: takeStudioMailRequest()),
+            )
           : null,
     );
     final theme = Theme.of(context);

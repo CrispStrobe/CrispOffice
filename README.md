@@ -23,7 +23,7 @@ connections remain desktop-only.
 | **Spreadsheets** | Edit XLSX, calculate formulas, make charts, and use conditional formatting and validation. Import legacy XLS and exchange ODS files. |
 | **Presentations** | Edit PPTX slides, shapes, and text, with animations, transitions, and a presenter view. |
 | **PDF** | Read, annotate, fill forms, and organise pages. |
-| **Mail, Tasks, and Calendar** | Connect accounts and work in dedicated views. Read, write, and sync capabilities depend on the provider. |
+| **Mail, Tasks, Calendar, and Contacts** | Connect accounts and work in dedicated views. Contacts needs an Exchange account. Read, write, and sync capabilities depend on the provider. |
 | **Reports and automation** | Design band reports for PDF, XLSX, or DOCX export. Use the documented MCP bridge and supported macro subsets. |
 
 Web links in mail, Word documents, and PDFs are checked on the device before

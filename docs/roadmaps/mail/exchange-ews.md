@@ -2,7 +2,7 @@
 
 The 19 November 2026 scope adds EWS to the existing Quds mail boundary. Exchange
 Server is the primary target. CrispOffice now uses the transport for native
-Mail, Tasks, and read-only Calendar access. Microsoft cloud work uses Graph.
+Mail, Tasks, Calendar, and [Contacts](contacts.md). Microsoft cloud work uses Graph.
 
 ## Connect
 

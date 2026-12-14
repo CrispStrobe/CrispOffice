@@ -34,7 +34,7 @@ List<MailAddress> studioComposeRecentAddresses(
       if (recent[key]!.displayName == null && name.isNotEmpty) {
         recent[key] = MailAddress(address, displayName: name);
       }
-    } else if (recent.length < 1000) {
+    } else if (recent.length < 6000) {
       recent[key] = MailAddress(
         address,
         displayName: name.isEmpty ? null : name,
@@ -193,11 +193,15 @@ class StudioMailRecipientField extends StatefulWidget {
     required this.controller,
     required this.decoration,
     required this.loadRecent,
+    this.searchDirectory,
   });
 
   final TextEditingController controller;
   final InputDecoration decoration;
   final Future<List<MailAddress>> Function() loadRecent;
+
+  /// Finds people in the organization's directory after a pause in typing.
+  final Future<List<MailAddress>> Function(String query)? searchDirectory;
 
   @override
   State<StudioMailRecipientField> createState() =>
@@ -212,6 +216,8 @@ class _StudioMailRecipientFieldState extends State<StudioMailRecipientField> {
   List<MailAddress> _options = const [];
   var _highlight = 0;
   bool _loading = false;
+  Timer? _directoryDelay;
+  (String, List<MailAddress>)? _directory;
 
   @override
   void initState() {
@@ -222,6 +228,7 @@ class _StudioMailRecipientFieldState extends State<StudioMailRecipientField> {
 
   @override
   void dispose() {
+    _directoryDelay?.cancel();
     widget.controller.removeListener(_refresh);
     _focus.dispose();
     super.dispose();
@@ -242,8 +249,13 @@ class _StudioMailRecipientFieldState extends State<StudioMailRecipientField> {
       unawaited(_load());
     }
     final matches = token == null ? const <MailAddress>[] : _matches(token);
+    // People found later are added below; the chosen row stays chosen.
+    final selected = _highlight < _options.length ? _options[_highlight] : null;
+    final kept = matches.indexWhere((option) => identical(option, selected));
+    _highlight = token != null && token.query == _query && kept > 0 ? kept : 0;
+    _query = token?.query;
     _options = matches;
-    _highlight = 0;
+    _scheduleDirectory(token, matches.length);
     if (matches.isEmpty) {
       if (_overlay.isShowing) _overlay.hide();
     } else if (!_overlay.isShowing) {
@@ -252,14 +264,57 @@ class _StudioMailRecipientFieldState extends State<StudioMailRecipientField> {
     if (mounted) setState(() {});
   }
 
+  String? _query;
+
+  void _scheduleDirectory(StudioMailRecipientToken? token, int matches) {
+    final search = widget.searchDirectory;
+    final query = token?.query;
+    if (search == null ||
+        query == null ||
+        query.length < 3 ||
+        matches >= 8 ||
+        _directory?.$1 == query) {
+      _directoryDelay?.cancel();
+      _directoryDelay = null;
+      _pendingQuery = null;
+      return;
+    }
+    if (_pendingQuery == query) return;
+    _pendingQuery = query;
+    _directoryDelay?.cancel();
+    _directoryDelay = Timer(const Duration(milliseconds: 400), () async {
+      var people = const <MailAddress>[];
+      try {
+        people = await search(query);
+      } on Object {
+        // Local suggestions remain.
+      }
+      if (!mounted || _pendingQuery != query) return;
+      _directory = (query, people);
+      _refresh();
+    });
+  }
+
+  String? _pendingQuery;
+
   /// Newest correspondents first, with word starts before other matches.
   List<MailAddress> _matches(StudioMailRecipientToken token) {
     final found = (_recent ?? const <MailAddress>[])
         .where(token.matches)
         .toList();
+    final known = {for (final option in found) option.address.toLowerCase()};
     return [
       ...found.where(token.leads),
       ...found.where((option) => !token.leads(option)),
+      // The server also matches parts that are not shown here.
+      if (_directory case (final query, final people) when query == token.query)
+        for (final person in people)
+          if (StudioMailRecipients.isSupportedAddress(person.address) &&
+              !token.used.contains(
+                StudioMailRecipients.identityKey(person.address),
+              ) &&
+              known.add(person.address.toLowerCase()))
+            person,
     ].take(8).toList();
   }
 
@@ -281,7 +336,7 @@ class _StudioMailRecipientFieldState extends State<StudioMailRecipientField> {
   void _choose(MailAddress option) {
     final value = widget.controller.value;
     final token = StudioMailRecipientToken.fromValue(value);
-    if (token == null || !token.matches(option)) return;
+    if (token == null || !_matches(token).contains(option)) return;
     widget.controller.value = token.replace(value, option.address);
     _overlay.hide();
   }

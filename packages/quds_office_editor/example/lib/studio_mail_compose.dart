@@ -80,6 +80,7 @@ class StudioMailComposeDialog extends StatefulWidget {
     this.canSend = true,
     this.allowSenderAliases = false,
     this.loadRecentRecipients,
+    this.searchDirectory,
     this.composeToolsStore,
     this.isComposeToolsCurrent,
     this.maxAttachmentBytes = StudioMailAttachments.defaultMaxTotalBytes,
@@ -104,6 +105,9 @@ class StudioMailComposeDialog extends StatefulWidget {
   final bool allowSenderAliases;
 
   final StudioMailRecentRecipientLoader? loadRecentRecipients;
+
+  /// Finds people in the organization's directory by name or address.
+  final Future<List<MailAddress>> Function(String query)? searchDirectory;
 
   /// Account-owned writing tools, independent of the draft's immutable text.
   final StudioMailComposeToolsStore? composeToolsStore;
@@ -2082,6 +2086,7 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
                 controller: controller,
                 decoration: decoration,
                 loadRecent: _loadRecentRecipients,
+                searchDirectory: widget.searchDirectory,
               )
             : TextField(
                 controller: controller,

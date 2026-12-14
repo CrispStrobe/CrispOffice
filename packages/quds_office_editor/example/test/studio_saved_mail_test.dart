@@ -516,7 +516,7 @@ void main() {
       );
     }
 
-    // Mail, Calendar and Tasks share one organizer menu beside the document
+    // Mail, Calendar, Tasks and Contacts share one organizer menu beside the document
     // modules. Open it, read every item, then dismiss it again.
     Future<void> expectOrganizer(List<String> labels) async {
       await tester.tap(find.byKey(const ValueKey('studio-organizer-menu')));
@@ -524,10 +524,7 @@ void main() {
       final items = tester.widgetList<CheckedPopupMenuItem<int>>(
         find.byType(CheckedPopupMenuItem<int>),
       );
-      expect(
-        items.map((item) => (item.child! as Text).data),
-        labels,
-      );
+      expect(items.map((item) => (item.child! as Text).data), labels);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await _pump(tester);
     }
@@ -538,13 +535,18 @@ void main() {
       'Presentations',
       'PDF',
     ]);
-    await expectOrganizer(<String>['Mail', 'Calendar', 'Tasks']);
+    await expectOrganizer(<String>['Mail', 'Calendar', 'Tasks', 'Contacts']);
     await tester.tap(find.byKey(const ValueKey('studio-language-dropdown')));
     await _pump(tester);
     await tester.tap(find.text('Deutsch'));
     await _pump(tester);
     expectModules(<String>['Dokumente', 'Tabellen', 'Präsentationen', 'PDF']);
-    await expectOrganizer(<String>['E-Mail', 'Kalender', 'Aufgaben']);
+    await expectOrganizer(<String>[
+      'E-Mail',
+      'Kalender',
+      'Aufgaben',
+      'Kontakte',
+    ]);
     await tester.tap(find.byTooltip('Tabellen'));
     await _pump(tester);
     final sheet = tester.widget<QudsSheetEditor>(find.byType(QudsSheetEditor));
@@ -579,7 +581,12 @@ void main() {
       'العروض التقديمية',
       'PDF',
     ]);
-    await expectOrganizer(<String>['البريد', 'التقويم', 'المهام']);
+    await expectOrganizer(<String>[
+      'البريد',
+      'التقويم',
+      'المهام',
+      'جهات الاتصال',
+    ]);
     await tester.tap(find.byKey(const ValueKey('studio-language-dropdown')));
     await _pump(tester);
     await tester.tap(find.text('English'));
@@ -590,7 +597,7 @@ void main() {
       'Presentations',
       'PDF',
     ]);
-    await expectOrganizer(<String>['Mail', 'Calendar', 'Tasks']);
+    await expectOrganizer(<String>['Mail', 'Calendar', 'Tasks', 'Contacts']);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
