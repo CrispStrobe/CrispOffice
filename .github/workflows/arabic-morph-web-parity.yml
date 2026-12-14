@@ -13,7 +13,6 @@ on:
       - 'packages/quds_arabic_morph/**'
       - 'packages/quds_office_editor/example/lib/studio_arabic_morph_host*.dart'
       - '.github/workflows/arabic-morph-web-parity.yml'
-      - '.github/workflows/crispoffice-binaries.yml'
   push:
     branches: [main]
     paths:
@@ -26,6 +25,10 @@ permissions:
 env:
   FLUTTER_VERSION: 3.47.8
   EMSDK_VERSION: 6.0.2
+
+concurrency:
+  group: arabic-morph-web-parity-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   parity:

@@ -104,6 +104,16 @@ abstract interface class EwsCalendarWriter implements EwsCalendarReader {
   });
 }
 
+/// A category of the mailbox. [color] is the index of Outlook's color, or null
+/// if the category has none.
+typedef EwsCategory = ({String name, int? color});
+
+/// Reads the category list that Outlook and its add-ins manage. Items store
+/// only category names, so they can have categories that are not in the list.
+abstract interface class EwsCategoryListReader {
+  Future<TaskResult<List<EwsCategory>>> categoryList(MailOperationLease lease);
+}
+
 /// Write capability for providers that can persist appointment categories.
 abstract interface class EwsCalendarCategoryWriter
     implements EwsCalendarWriter {

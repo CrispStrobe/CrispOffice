@@ -74,6 +74,31 @@ flutter run -d macos
 
 On Windows or Linux, select the corresponding desktop device.
 
+On Windows, this script also builds from a long path and limits the load on the
+computer:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tool\build_windows.ps1 -Jobs 2 -Hunspell
+```
+
+A full clone downloads about 700 MB, and checking it out adds another 1.1 GB.
+Most of that is archived validation evidence, which building and running the
+app do not need. This clone leaves it out and takes about 270 MB in total. On
+Windows, run it in Git Bash:
+
+```bash
+git clone --filter=blob:none --no-checkout https://github.com/CrispStrobe/CrispOffice.git
+cd CrispOffice
+git config core.longpaths true   # Windows only
+printf '%s\n' '/*' '!/docs/validation/' '!/docs/evidence/' \
+  '!/packages/legacy_doc_parser/doc/evidence/' |
+  git sparse-checkout set --no-cone --stdin
+git checkout main
+```
+
+Git fetches an omitted file when a command needs it. `git sparse-checkout
+disable` restores the complete tree.
+
 ## Engine and packages
 
 - [quds_office_engine](packages/quds_office_engine) provides document models,
@@ -83,6 +108,8 @@ On Windows or Linux, select the corresponding desktop device.
 - [quds_reports](packages/quds_reports) and
   [Report Studio](apps/quds_report_studio) provide report templates, editing,
   and export.
+- [crispoffice_cli](packages/crispoffice_cli) manages accounts and calendars,
+  including holidays in Baden-Württemberg, from a terminal.
 - The [Mail](docs/roadmaps/mail/README.md) and
   [Tasks](docs/roadmaps/tasks/README.md) roadmaps track provider capabilities
   and sync coverage.

@@ -115,15 +115,23 @@ final class EwsSyncChanges {
 /// with GetItem: FindItem may truncate streamable properties. MIME retrieval
 /// preserves the bytes returned by Exchange, not an alleged original SMTP wire.
 final class EwsSoap {
-  const EwsSoap({required this.configuration, required this.limits});
+  const EwsSoap({
+    required this.configuration,
+    required this.limits,
+    this.timeZone,
+  });
 
   final MailEwsConfiguration configuration;
   final MailEwsLimits limits;
+
+  /// Windows time zone ID sent with calendar writes.
+  final String? timeZone;
 
   String _request(
     String action,
     void Function(XmlBuilder) body, {
     Map<String, String> attributes = const {},
+    String? timeZone,
   }) {
     final builder = XmlBuilder();
     builder.processing('xml', 'version="1.0" encoding="utf-8"');
@@ -142,6 +150,15 @@ final class EwsSoap {
               't:RequestServerVersion',
               attributes: {'Version': configuration.serverVersion.wireValue},
             );
+            if (timeZone != null) {
+              builder.element(
+                't:TimeZoneContext',
+                nest: () => builder.element(
+                  't:TimeZoneDefinition',
+                  attributes: {'Id': timeZone},
+                ),
+              );
+            }
           },
         );
         builder.element(
@@ -992,7 +1009,7 @@ final class EwsSoap {
         if (responseClass == 'Error' &&
             code == 'ErrorItemNotFound' &&
             allowMissing &&
-            action == 'GetItem') {
+            const {'GetItem', 'GetUserConfiguration'}.contains(action)) {
           result.add(null);
         } else {
           throw EwsException(

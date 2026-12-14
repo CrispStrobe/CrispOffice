@@ -21,6 +21,7 @@ import 'credentials/keychain_interaction.dart';
 import 'credentials/utils/async_lock.dart';
 import 'studio_live_productivity.dart';
 import 'studio_productivity_export.dart';
+import 'studio_calendar_categories.dart';
 import 'studio_calendar_editor.dart';
 import 'studio_calendar_grid.dart';
 import 'studio_calendar_strings.dart';
@@ -77,6 +78,7 @@ final class StudioCalendarPage extends StatefulWidget {
     this.openDavClient,
     this.openEwsReader,
     this.initialDate,
+    this.now = DateTime.now,
   });
 
   final ValueChanged<VoidCallback?>? registerNewItem;
@@ -92,6 +94,7 @@ final class StudioCalendarPage extends StatefulWidget {
   final StudioMailLocalAccountStore? mailAccountStore;
   final http.Client Function()? openDavClient;
   final DateTime? initialDate;
+  final DateTime Function() now;
   final EwsCalendarReader Function(
     TaskAccountId,
     MailEwsConfiguration,
@@ -174,19 +177,46 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
   List<String> _discoveryIssues = [];
   List<String> _issues = [];
   Map<CalDavEvent, _CalendarSource> _eventSources = {};
+  /// Categories that each account offers, by lowercase name.
+  final _categories = <TaskAccountId, Map<String, StudioCalendarCategory>>{};
   final _agendaCache = <_CachedCalendarRange, CalDavAgenda>{};
   final _freshSources = <_CalendarKey>{};
   int? _cacheRevision;
   final _colorSlots = <_CalendarKey, int>{};
   CalDavAgenda? _agenda;
   final _search = TextEditingController();
-  late DateTime _anchor = _day(widget.initialDate ?? DateTime.now());
+  late DateTime _anchor = _day(widget.initialDate ?? widget.now());
   StudioCalendarPeriod _period = StudioCalendarPeriod.month;
   bool _periodLoaded = false;
   bool _grid = false;
+  bool _showPast = false;
 
   DateTime get _start => _period.start(_anchor);
   DateTime get _end => _period.advance(_start, 1);
+
+  /// The list starts today. Other periods and the grid stay complete.
+  bool get _listStartsToday {
+    final today = _day(widget.now());
+    return !_grid && _start.isBefore(today) && today.isBefore(_end);
+  }
+
+  bool _isPast(CalDavEvent event, DateTime today) {
+    DateTime wall(CalDavDateValue value) {
+      final shown = studioCalendarDisplayTime(value);
+      return DateTime.utc(
+        shown.year,
+        shown.month,
+        shown.day,
+        shown.hour,
+        shown.minute,
+      );
+    }
+
+    final midnight = DateTime.utc(today.year, today.month, today.day);
+    // An end at midnight belongs to the day before.
+    return wall(event.start).isBefore(midnight) &&
+        (event.end == null || !wall(event.end!).isAfter(midnight));
+  }
 
   Iterable<_CalendarSource> get _visibleSources => _sources.entries
       .where((entry) => _selection?.contains(entry.key) == true)
@@ -208,6 +238,23 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
         identical(_sources[key]?.load, target.source.load);
   }
 
+  /// The account's own list, then the names used by its loaded events.
+  List<StudioCalendarCategory> _categoryChoices(TaskAccountId account) {
+    final offered = _categories[account] ?? const {};
+    final used = <String, StudioCalendarCategory>{
+      for (final MapEntry(:key, :value) in _agendaCache.entries)
+        if (key.source.account == account)
+          for (final event in value.events)
+            for (final name in event.categories)
+              if (!offered.containsKey(name.toLowerCase()))
+                name.toLowerCase(): (name: name, color: null),
+    };
+    return [
+      ...offered.values,
+      for (final key in used.keys.toList()..sort()) used[key]!,
+    ];
+  }
+
   Color _sourceColor(_CalendarSource source, ColorScheme colors) {
     const accents = [
       Color(0xff15896c),
@@ -226,17 +273,16 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
     CalDavEvent event,
     ColorScheme colors,
   ) {
+    final source = _eventSources[event];
     final categories = event.categories;
     if (categories.isNotEmpty) {
-      final category = categories.first;
-      final hue = category.toLowerCase().codeUnits.fold(
-        0,
-        (hash, value) => (hash * 31 + value) % 360,
+      final offered = _categories[source?.key.account];
+      final color = studioCategoryColor(
+        offered?[categories.first.toLowerCase()] ??
+            (name: categories.first, color: null),
       );
-      final color = HSLColor.fromAHSL(1, hue.toDouble(), 0.64, 0.46).toColor();
       return (label: categories.join(', '), color: color);
     }
-    final source = _eventSources[event];
     return source == null || _visibleSources.length <= 1
         ? null
         : (label: _sourceName(source), color: _sourceColor(source, colors));
@@ -730,6 +776,19 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
     }
     if (calendars case TaskFailure(:final problem)) return TaskFailure(problem);
     final entries = (calendars as TaskSuccess<List<EwsCalendar>>).value;
+    if (reader case final EwsCategoryListReader lists) {
+      // Colors and choices are optional, so a failure keeps the last list.
+      final result = await lists.categoryList(session.begin());
+      if (result case TaskSuccess(:final value) when !session.isDisposed) {
+        _categories[account] = {
+          for (final (:name, :color) in value)
+            name.toLowerCase(): (
+              name: name,
+              color: color == null ? null : studioOutlookCategoryColors[color],
+            ),
+        };
+      }
+    }
     // The native EWS connection runs one operation at a time per account.
     final queue = AsyncLock();
     final observations = Expando<EwsCalendarEvent>();
@@ -1269,6 +1328,7 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
         },
         language: widget.language,
         canEditCategories: target.writes.canEditCategories,
+        categories: _categoryChoices(target.source.key.account),
         event: editable?.event ?? draft,
         save: (fields) async {
           if (canSave?.call() == false) {
@@ -1621,7 +1681,9 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
     if (shownCalendars == 0) return 'Choose calendars to display.';
     if (_agenda == null) return 'Calendar data is unavailable.';
     if (filtering) return 'No events match your search in this range.';
-    return 'No events this $period.';
+    return _listStartsToday && !_showPast
+        ? 'No more events this $period.'
+        : 'No events this $period.';
   }
 
   Future<void> _exportEvents(List<CalDavEvent> events) {
@@ -1802,13 +1864,26 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
   }
 
   Object? _liveScope() => widget.active && _selection?.isNotEmpty == true
-      ? (_selection, _start, _end, _search.text, _storage.revision)
+      ? (
+          _selection,
+          _start,
+          _end,
+          _search.text,
+          _storage.revision,
+          _listStartsToday && !_showPast,
+        )
       : null;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final allEvents = _agenda?.events ?? const <CalDavEvent>[];
+    final loaded = _agenda?.events ?? const <CalDavEvent>[];
+    final today = _day(widget.now());
+    final allEvents = _listStartsToday && !_showPast
+        ? loaded
+              .where((event) => !_isPast(event, today))
+              .toList(growable: false)
+        : loaded;
     final query = _search.text.trim().toLowerCase();
     final events = query.isEmpty
         ? allEvents
@@ -1933,6 +2008,15 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
                         _grid ? 'Show agenda' : 'Show grid',
                         _busy ? null : () => setState(() => _grid = !_grid),
                       ),
+                      if (_listStartsToday)
+                        command(
+                          Icons.history,
+                          _showPast ? 'Hide past events' : 'Show past events',
+                          _busy
+                              ? null
+                              : () => setState(() => _showPast = !_showPast),
+                          selected: _showPast,
+                        ),
                     ],
                   ),
                   StudioRibbonGroup(

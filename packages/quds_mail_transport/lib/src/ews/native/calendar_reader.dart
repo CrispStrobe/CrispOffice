@@ -1,6 +1,7 @@
 part of 'provider.dart';
 
-final class NativeEwsCalendarReader implements EwsCalendarCategoryWriter {
+final class NativeEwsCalendarReader
+    implements EwsCalendarCategoryWriter, EwsCategoryListReader {
   NativeEwsCalendarReader({
     required this.account,
     required this.connection,
@@ -60,6 +61,22 @@ final class NativeEwsCalendarReader implements EwsCalendarCategoryWriter {
     }
     return _taskResult(result);
   }
+
+  @override
+  Future<TaskResult<List<EwsCategory>>> categoryList(
+    MailOperationLease lease,
+  ) async => _taskResult(
+    await connection._run(lease, (client, operation) async {
+      final soap = connection._soap;
+      return soap.categoryList(
+        await operation.post(
+          client,
+          'GetUserConfiguration',
+          soap.getCategoryList(),
+        ),
+      );
+    }),
+  );
 
   @override
   Future<TaskResult<List<EwsCalendarEvent>>> agenda(

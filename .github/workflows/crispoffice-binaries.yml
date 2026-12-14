@@ -79,9 +79,7 @@ jobs:
         with:
           ref: ${{ inputs.windows_source_ref || github.sha }}
       - name: Archive the Windows workspace
-        # Git for Windows rejects an unrelated proofing fixture named "nul"
-        # before it applies the sparse checkout. Materialize only the source
-        # used by the Windows build.
+        # Materialize only the source used by the Windows build.
         run: |
           archive="$RUNNER_TEMP/crispoffice-windows-source.tar.gz"
           git archive --format=tar.gz --output="$archive" HEAD \

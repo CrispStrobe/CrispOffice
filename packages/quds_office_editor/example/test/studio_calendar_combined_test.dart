@@ -111,7 +111,7 @@ final class _ExchangeReader implements EwsCalendarReader {
 }
 
 final class _ExchangeWriter extends _ExchangeReader
-    implements EwsCalendarCategoryWriter {
+    implements EwsCalendarCategoryWriter, EwsCategoryListReader {
   _ExchangeWriter(super.account, super.configuration, super.credentials);
 
   @override
@@ -124,6 +124,14 @@ final class _ExchangeWriter extends _ExchangeReader
   @override
   List<String> get appointmentCategories =>
       savedCategories ?? const ['Original category'];
+
+  @override
+  Future<TaskResult<List<EwsCategory>>> categoryList(
+    MailOperationLease lease,
+  ) async => const TaskSuccess([
+    (name: 'Teaching', color: 7),
+    (name: 'Travel', color: null),
+  ]);
 
   @override
   bool get canDeleteAppointments => false;
@@ -601,17 +609,103 @@ void main() {
       find.widgetWithText(TextField, 'Title'),
       'Changed appointment',
     );
-    await tester.enterText(
-      find.widgetWithText(TextField, 'Categories'),
-      'New category',
-    );
+    final field = find.widgetWithText(TextField, 'Categories');
+    Finder chip(String name) => find.widgetWithText(FilterChip, name);
+    expect(tester.widget<FilterChip>(chip('Original category')).selected, true);
+    expect(tester.widget<FilterChip>(chip('Teaching')).selected, false);
+
+    // Typing filters the list, but keeps what is selected.
+    await tester.enterText(field, 'teach');
+    await tester.pumpAndSettle();
+    expect(chip('Travel'), findsNothing);
+    expect(chip('Original category'), findsOneWidget);
+    await tester.ensureVisible(chip('Teaching'));
+    await tester.pumpAndSettle();
+    await tester.tap(chip('Teaching'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+    await tester.ensureVisible(chip('Original category'));
+    await tester.pumpAndSettle();
+    await tester.tap(chip('Original category'));
+    await tester.pumpAndSettle();
+
+    // A known name keeps its spelling. An unconfirmed one is saved as well.
+    await tester.enterText(field, 'TRAVEL');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    await tester.enterText(field, 'New category');
     await tester.tap(find.text('Save event'));
     await tester.pumpAndSettle();
     expect(find.text('Changed appointment'), findsOneWidget);
     await tester.tap(find.text('Changed appointment'));
     await tester.pumpAndSettle();
-    expect(find.text('New category'), findsOneWidget);
+    expect(find.text('Teaching, Travel, New category'), findsOneWidget);
   });
+  testWidgets('the list starts today and can show past events', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final vault = InMemorySecureStorage();
+    await vault.write(
+      studioTasksAccountsKey,
+      jsonEncode({
+        'active': ['ews', 'work'],
+        'accounts': [
+          {
+            'id': 'work',
+            'provider': 'ews',
+            'url': 'https://exchange.example.test/EWS/Exchange.asmx',
+            'login': 'work-login',
+            'domain': 'WORK',
+            'secret': 'exchange-secret',
+          },
+        ],
+      }),
+    );
+    final storage = StudioCredentialStorage(
+      systemStorageFactory: () async => vault,
+    );
+    addTearDown(storage.dispose);
+    Future<void> show(DateTime now) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: StudioCalendarPage(
+            key: ValueKey(now),
+            title: 'Calendar',
+            chromeBuilder: (_) => const SizedBox.shrink(),
+            openConnections: () {},
+            initialDate: DateTime(2026, 11, 25),
+            now: () => now,
+            credentialStorage: storage,
+            openEwsReader: _ExchangeReader.new,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    final event = find.text('Exchange appointment');
+    await show(DateTime(2026, 11, 1, 12));
+    expect(event, findsOneWidget);
+    expect(find.byTooltip('Show past events'), findsNothing);
+
+    await show(DateTime(2026, 11, 30, 12));
+    expect(event, findsNothing);
+    expect(find.text('No more events this month.'), findsOneWidget);
+    await tester.ensureVisible(find.byTooltip('Show past events'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Show past events'));
+    await tester.pumpAndSettle();
+    expect(event, findsOneWidget);
+    await tester.ensureVisible(find.byTooltip('Hide past events'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Hide past events'));
+    await tester.pumpAndSettle();
+    expect(event, findsNothing);
+
+    // A past month that the user opens is complete.
+    await show(DateTime(2026, 12, 14));
+    expect(event, findsOneWidget);
+  });
+
   testWidgets('New event starts on the day selected in the month grid', (
     tester,
   ) async {

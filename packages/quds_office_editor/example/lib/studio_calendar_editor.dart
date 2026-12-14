@@ -1,9 +1,11 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:quds_tasks_caldav/quds_tasks_caldav.dart';
 import 'package:quds_tasks_core/quds_tasks_core.dart';
 
+import 'studio_calendar_categories.dart';
 import 'studio_calendar_grid.dart';
 import 'studio_calendar_strings.dart';
 import 'studio_strings.dart';
@@ -21,6 +23,7 @@ final class StudioCalendarEditor extends StatefulWidget {
     this.requiresEnd = false,
     this.editHint,
     this.canEditCategories = true,
+    this.categories = const [],
   });
 
   final DateTime initial;
@@ -31,6 +34,7 @@ final class StudioCalendarEditor extends StatefulWidget {
   final bool requiresEnd;
   final String? editHint;
   final bool canEditCategories;
+  final List<StudioCalendarCategory> categories;
 
   @override
   State<StudioCalendarEditor> createState() => _StudioCalendarEditorState();
@@ -43,8 +47,9 @@ final class _StudioCalendarEditorState extends State<StudioCalendarEditor> {
     text: widget.event?.description,
   );
 
-  late final _initialCategories = widget.event?.categories.join('\n') ?? '';
-  late final _categories = TextEditingController(text: _initialCategories);
+  late final _initialCategories = widget.event?.categories ?? const <String>[];
+  late var _selectedCategories = [..._initialCategories];
+  final _categories = TextEditingController();
 
   late bool _allDay = widget.event?.start.kind == CalDavDateKind.date;
   late bool _hasEnd =
@@ -234,14 +239,13 @@ final class _StudioCalendarEditorState extends State<StudioCalendarEditor> {
       }
       String? optionalText(String draft, String? original) =>
           draft.isEmpty && original != '' ? null : draft;
-      final categories = _categories.text == _initialCategories
-          ? null
-          : _categories.text
-                .split(RegExp(r'\r?\n'))
-                .map((category) => category.trim())
-                .where((category) => category.isNotEmpty)
-                .toSet()
-                .toList(growable: false);
+      // Text that was typed but not confirmed counts as well.
+      final chosen = StudioCalendarCategoryPicker.withTyped(
+        _selectedCategories,
+        _categories.text,
+        widget.categories,
+      );
+      final categories = listEquals(chosen, _initialCategories) ? null : chosen;
       if (categories != null &&
           (categories.length > 32 ||
               categories.any(
@@ -421,15 +425,16 @@ final class _StudioCalendarEditorState extends State<StudioCalendarEditor> {
             ),
             if (widget.canEditCategories) ...[
               const SizedBox(height: 8),
-              TextField(
+              StudioCalendarCategoryPicker(
                 controller: _categories,
-                readOnly: _saving,
-                minLines: 1,
-                maxLines: 3,
-                decoration: InputDecoration(
-                  labelText: _strings.calendarCategories,
-                  hintText: _strings.calendarCategoryHint,
-                ),
+                choices: widget.categories,
+                selected: _selectedCategories,
+                onChanged: (value) => setState(() {
+                  _selectedCategories = value;
+                  if (!_saveBlocked) _error = null;
+                }),
+                language: widget.language,
+                enabled: !_saving,
               ),
             ],
             if (_error case final error?)

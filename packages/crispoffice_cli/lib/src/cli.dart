@@ -1,0 +1,215 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:args/args.dart';
+import 'package:args/command_runner.dart';
+import 'package:path/path.dart' as p;
+import 'package:quds_tasks_caldav/quds_tasks_caldav.dart';
+
+import 'accounts.dart';
+import 'calendar_client.dart';
+import 'cloud_accounts.dart';
+import 'credential_stores.dart';
+import 'holidays.dart';
+import 'ics.dart';
+import 'secret_store.dart';
+
+part 'cli_accounts.dart';
+part 'cli_calendar.dart';
+part 'cli_credentials.dart';
+
+/// Runs one command. Returns 0 on success, 1 on failure, 64 on wrong usage.
+Future<int> runCrispOffice(
+  List<String> arguments, {
+  StringSink? output,
+  StringSink? errors,
+  CredentialStores Function() stores = CredentialStores.forCurrentUser,
+  SecretStore Function()? openStore,
+  AskPassword? askPassword,
+  CalendarClient Function(Account) connect = openCalendarClient,
+  CloudSignIn signIn = signInToCloud,
+  DateTime Function() now = DateTime.now,
+}) async {
+  final context = _Context(
+    output ?? stdout,
+    errors ?? stderr,
+    stores,
+    openStore,
+    askPassword,
+    connect,
+    signIn,
+    now,
+  );
+  final runner =
+      CommandRunner<void>(
+          'crispoffice',
+          'Manage CrispOffice accounts and calendars.',
+        )
+        ..addCommand(
+          _Group('accounts', 'List, add, check, and remove accounts.', [
+            _AccountsList(context),
+            _AccountsAdd(context),
+            _AccountsTest(context),
+            _AccountsServices(context),
+            _AccountsTags(context),
+            _AccountsRemove(context),
+          ]),
+        )
+        ..addCommand(
+          _Group('calendar', 'Read and change calendar events.', [
+            _Calendars(context),
+            _Tags(context),
+            _EventsList(context),
+            _EventsAdd(context),
+            _EventsEdit(context),
+            _EventsDelete(context),
+            _EventsImport(context),
+            _EventsExport(context),
+            _Holidays(context),
+          ]),
+        )
+        ..addCommand(
+          _Group('credentials', 'Choose where passwords are kept.', [
+            _CredentialsShow(context),
+            _CredentialsUse(context),
+          ]),
+        );
+  runner.argParser
+    ..addFlag('json', negatable: false, help: 'Print machine-readable JSON.')
+    ..addOption(
+      'store',
+      allowed: [for (final store in CredentialStore.values) store.name],
+      help:
+          'Credential store for this command. '
+          'Defaults to the one selected in CrispOffice.',
+    )
+    ..addOption('keychain', help: 'Keychain file for the keychain store.')
+    ..addOption(
+      'vault-password-file',
+      help: 'Read the master password from the first line of this file.',
+    );
+  final sink = errors ?? stderr;
+  try {
+    await runner.runCommand(context.options = runner.parse(arguments));
+    return 0;
+  } on UsageException catch (error) {
+    sink.writeln(error);
+    return 64;
+  } on CliException catch (error) {
+    sink.writeln('crispoffice: $error');
+    return 1;
+  } on FileSystemException catch (error) {
+    sink.writeln('crispoffice: ${error.message}: ${error.path}');
+    return 1;
+  }
+}
+
+final class _Context {
+  _Context(
+    this.out,
+    this.errors,
+    this._stores,
+    this._openStore,
+    this._askPassword,
+    this.connect,
+    this.signIn,
+    this.now,
+  );
+  final StringSink out;
+  final StringSink errors;
+  final CredentialStores Function() _stores;
+  final SecretStore Function()? _openStore;
+  final AskPassword? _askPassword;
+  final CalendarClient Function(Account) connect;
+  final CloudSignIn signIn;
+  final DateTime Function() now;
+  late final ArgResults options;
+
+  late final stores = _stores();
+  late final Future<AccountCatalog> catalog = AccountCatalog.open(currentStore);
+
+  Future<SecretStore> currentStore() async =>
+      _openStore?.call() ?? await stores.open(await choice(), askPassword);
+
+  /// The store given for this command, or the one selected in the app.
+  Future<StoreChoice> choice() async {
+    final name = options.option('store');
+    final keychain = options.option('keychain');
+    final StoreChoice selected = await stores.selected();
+    // "credentials use" takes the keychain of the store it changes to.
+    if (name == null) return selected;
+    return (
+      store: CredentialStore.values.byName(name),
+      keychain: keychain ?? selected.keychain,
+    );
+  }
+
+  Future<String> askPassword({required bool create}) async {
+    if (options.option('vault-password-file') case final path?) {
+      return (await File(path).readAsLines()).firstOrNull ?? '';
+    }
+    if (_askPassword case final ask?) return ask(create: create);
+    if (!stdin.hasTerminal) {
+      throw const CliException(
+        'The vault needs its master password. Use --vault-password-file '
+        'without a terminal.',
+      );
+    }
+    final password = _readHidden(
+      create ? 'New master password: ' : 'Master password: ',
+    );
+    if (create && _readHidden('Repeat the password: ') != password) {
+      throw const CliException('The passwords do not match.');
+    }
+    return password;
+  }
+
+  void json(Object? value) =>
+      out.writeln(const JsonEncoder.withIndent('  ').convert(value));
+}
+
+/// Asks on the terminal without showing the input.
+String _readHidden(String prompt) {
+  stderr.write(prompt);
+  final echo = stdin.echoMode;
+  try {
+    stdin.echoMode = false;
+    return stdin.readLineSync(encoding: utf8) ?? '';
+  } finally {
+    stdin.echoMode = echo;
+    stderr.writeln();
+  }
+}
+
+final class _Group extends Command<void> {
+  _Group(this.name, this.description, List<Command<void>> commands) {
+    commands.forEach(addSubcommand);
+  }
+  @override
+  final String name;
+  @override
+  final String description;
+}
+
+abstract class _Command extends Command<void> {
+  _Command(this.context);
+  final _Context context;
+
+  bool get asJson => globalResults!.flag('json');
+
+  String? option(String name) => argResults!.option(name);
+
+  String required(String name) {
+    final value = option(name);
+    if (value == null || value.trim().isEmpty) {
+      usageException('--$name is required.');
+    }
+    return value;
+  }
+
+  String get onlyArgument {
+    final rest = argResults!.rest;
+    if (rest.length != 1) usageException('Expected exactly one argument.');
+    return rest.single;
+  }
+}

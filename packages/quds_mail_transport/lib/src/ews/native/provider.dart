@@ -13,6 +13,7 @@ import '../soap.dart';
 import '../tasks.dart';
 
 import 'http_client.dart';
+import 'time_zone.dart';
 
 part 'calendar_reader.dart';
 part 'task_reader.dart';
@@ -75,7 +76,11 @@ final class NativeMailEwsProvider
     this.limits = const MailEwsLimits(),
     EwsHttpClientFactory? clientFactory,
   }) : _clientFactory = clientFactory ?? _client,
-       _soap = EwsSoap(configuration: configuration, limits: limits) {
+       _soap = EwsSoap(
+         configuration: configuration,
+         limits: limits,
+         timeZone: deviceEwsTimeZone(),
+       ) {
     limits.validate();
   }
 

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Keep all-day EWS appointments on their civil dates. Calendar writes now name
+  the device time zone; before, Exchange rounded the bounds out to UTC midnight,
+  so an event created in Germany started a day early and covered an extra day.
+  New all-day appointments are shown as free and have no reminder.
+
 - Add bounded server-side folder search for Gmail, Microsoft Graph and EWS
   through the optional core search port. Gmail exposes Subject/From/To and
   estimated counts; Graph exposes Body/Subject/From/To with UTC day ranges and
