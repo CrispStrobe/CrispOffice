@@ -352,32 +352,31 @@ void main() {
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
   testWidgets(
-    'New confirms dirty work and clears the previous history only after discard',
+    'New keeps dirty work in its tab and starts without its history',
     (tester) async {
       final word = await _studio(tester);
       word.insertText('Unsaved ');
       await _frames(tester);
       final previous = word.document;
       await _fileAction(tester, 'new');
-      expect(find.text('Save changes?'), findsOneWidget);
-      await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
-      await _frames(tester);
+      expect(find.text('Save changes?'), findsNothing);
+      final created = tester
+          .widget<QudsWordEditor>(find.byType(QudsWordEditor))
+          .controller;
+      expect(created, isNot(same(word)));
+      expect(created.isDirty, isFalse);
+      expect(created.canUndo, isFalse);
+      expect(find.text('Document1.docx'), findsWidgets);
       expect(identical(word.document, previous), isTrue);
       expect(word.isDirty, isTrue);
-      await _fileAction(tester, 'new');
-      await tester.tap(find.widgetWithText(TextButton, 'Don’t Save'));
-      await _frames(tester);
-      expect(identical(word.document, previous), isFalse);
-      expect(word.isDirty, isFalse);
-      expect(word.canUndo, isFalse);
-      expect(find.text('Document1.docx'), findsOneWidget);
+      expect(word.canUndo, isTrue);
       expect(tester.takeException(), isNull);
     },
     variant: TargetPlatformVariant.only(TargetPlatform.windows),
   );
 
   testWidgets(
-    'Open confirms the destination spreadsheet and cancellation keeps its draft',
+    'A spreadsheet that cannot be read leaves the open draft and editor alone',
     (tester) async {
       final picker = _Picker()
         ..picked = FilePickerResult(<PlatformFile>[
@@ -401,13 +400,19 @@ void main() {
       await tester.tap(find.byTooltip('Documents'));
       await _frames(tester);
       await _fileAction(tester, 'open');
-      expect(picker.opens, 1);
-      expect(
-        find.text('Save changes to "Budget.xlsx" before closing it?'),
-        findsOneWidget,
-      );
-      await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+      for (
+        var attempt = 0;
+        attempt < 200 && find.byType(QudsWordEditor).evaluate().isEmpty;
+        attempt++
+      ) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump(const Duration(milliseconds: 25));
+      }
       await _frames(tester);
+      expect(picker.opens, 1);
+      expect(find.text('Save changes?'), findsNothing);
       expect(identical(word.document, document), isTrue);
       expect(sheet.isDirty, isTrue);
       expect(sheet.cellEditor.formulaBar, 'Unsaved cell');

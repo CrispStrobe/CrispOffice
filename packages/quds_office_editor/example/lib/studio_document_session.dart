@@ -6,6 +6,10 @@ import 'package:path/path.dart' as paths;
 
 import 'studio_recent_files.dart';
 
+/// Where a session's content came from. Starter content the user has not
+/// changed gives way to the next document instead of keeping a tab of its own.
+enum StudioDocumentOrigin { sample, blank, file }
+
 /// Owns the editor and file state for one document slot. A replacement gets
 /// a fresh identity even when the editor controller can be reused.
 class StudioDocumentSession<T extends Object> {
@@ -15,6 +19,7 @@ class StudioDocumentSession<T extends Object> {
   String name;
   bool isClosed = false;
   bool needsSave = false;
+  StudioDocumentOrigin origin = StudioDocumentOrigin.sample;
   String? _sourceIdentity;
   String? _writablePath;
   StudioRecentAccess? _access;
@@ -36,9 +41,11 @@ class StudioDocumentSession<T extends Object> {
     String? sourceIdentity,
     String? writablePath,
     StudioRecentAccess? access,
+    StudioDocumentOrigin origin = StudioDocumentOrigin.file,
   }) {
     if (!identical(_access, access)) releaseAccess();
     this.name = name;
+    this.origin = origin;
     _sourceIdentity = sourceIdentity;
     _writablePath = writablePath;
     _access = access;
@@ -54,6 +61,7 @@ class StudioDocumentSession<T extends Object> {
       releaseAccess();
     }
     this.name = name;
+    origin = StudioDocumentOrigin.file;
     _sourceIdentity = sourceIdentity;
     _writablePath = path;
   }
