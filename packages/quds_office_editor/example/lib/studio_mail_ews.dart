@@ -53,6 +53,7 @@ import 'studio_mail_ews_credentials.dart';
 import 'studio_organizer_exchange.dart';
 import 'studio_mail_cached_strings.dart';
 import 'studio_mail_cache_first.dart';
+import 'studio_mail_correspondents.dart';
 import 'studio_mail_mailbox_store.dart';
 import 'studio_mail_indexed_search_dialog.dart';
 import 'studio_mail_cached_search_strings.dart';
@@ -288,6 +289,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
   VoidCallback? _releaseOrganizerExchange;
   MailEwsConfiguration? _bodyPrefetchConfiguration;
   MailEwsConfiguration? _readerConfiguration;
+  Future<List<MailRecentCorrespondent>>? _correspondents;
   MailCapabilities _capabilities = const MailCapabilities.none();
   List<MailMailbox> _mailboxes = const [];
   final _folderActivity = StudioMailFolderActivity();
@@ -1672,6 +1674,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       _credentials = null;
       _bodyPrefetchConfiguration = null;
       _readerConfiguration = null;
+      _correspondents = null;
       _capabilities = const MailCapabilities.none();
       _connected = false;
       _busy = false;
@@ -2227,6 +2230,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         (configuration == null || credentials == null)) {
       return;
     }
+    _correspondents ??= _readCorrespondents(session);
     final lease = session.begin();
     final generation = _mailboxGeneration;
     final viewGeneration = _mailboxViewGeneration;
@@ -3074,6 +3078,33 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     } finally {
       if (reader is MailCloudProvider && !identical(reader, _provider)) {
         reader.dispose();
+      }
+    }
+  }
+
+  Future<List<MailRecentCorrespondent>> _readCorrespondents(
+    MailAccountSession session,
+  ) async {
+    MailProvider? reader;
+    var people = const <MailRecentCorrespondent>[];
+    try {
+      reader = _openSeparateReader();
+      if (reader == null || identical(reader, _provider)) return people;
+      return people = await loadStudioMailCorrespondents(
+        provider: reader,
+        session: session,
+        sent: _sentFolder?.id,
+        inbox: _knownInbox(_mailboxes)?.id,
+      );
+    } on Object {
+      return people;
+    } finally {
+      if (reader is MailCloudProvider && !identical(reader, _provider)) {
+        reader.dispose();
+      }
+      // Try again at the next check if nothing could be read.
+      if (people.isEmpty && identical(session, _session)) {
+        _correspondents = null;
       }
     }
   }
@@ -4209,6 +4240,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         loadRecentRecipients: studioMailRecentRecipientLoader(
           mailbox,
           isCurrent: currentDraft,
+          history: _correspondents,
           sentPath: _sentFolder?.id.value,
           inboxPath: _mailboxes
               .where((folder) => folder.isInbox)

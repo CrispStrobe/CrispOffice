@@ -140,7 +140,7 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
 
   Future<List<MailAddress>> _readRecentRecipients() async =>
       studioComposeRecentAddresses(
-        await widget.loadRecentRecipients!(),
+        await widget.loadRecentRecipients?.call() ?? const [],
         widget.from,
       );
 
@@ -199,9 +199,9 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
   @override
   void initState() {
     super.initState();
-    _to = TextEditingController(text: widget.initialDraft?.to ?? '');
-    _cc = TextEditingController(text: widget.initialDraft?.cc ?? '');
-    _bcc = TextEditingController(text: widget.initialDraft?.bcc ?? '');
+    _to = StudioMailRecipientController(text: widget.initialDraft?.to ?? '');
+    _cc = StudioMailRecipientController(text: widget.initialDraft?.cc ?? '');
+    _bcc = StudioMailRecipientController(text: widget.initialDraft?.bcc ?? '');
     _showCopies = _cc.text.isNotEmpty || _bcc.text.isNotEmpty;
     _attachments =
         widget.initialDraft?.attachments ?? const StudioMailAttachments.empty();
@@ -2061,8 +2061,7 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
       );
       return row(
         label,
-        keyboardType == TextInputType.emailAddress &&
-                widget.loadRecentRecipients != null
+        keyboardType == TextInputType.emailAddress
             ? StudioMailRecipientField(
                 controller: controller,
                 decoration: decoration,

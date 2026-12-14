@@ -151,8 +151,16 @@ StudioMailRecentRecipientLoader? studioMailRecentRecipientLoader(
   String? sentPath,
   String? inboxPath,
   List<String> excludedPaths = const [],
+  Future<List<MailRecentCorrespondent>>? history,
 }) {
-  if (store is! StudioMailRecentRecipientsStore) return null;
+  if (store is! StudioMailRecentRecipientsStore) {
+    return history == null
+        ? null
+        : () async {
+            final people = await history;
+            return isCurrent() ? people : const [];
+          };
+  }
   final mailbox = store!;
   final source = store as StudioMailRecentRecipientsStore;
   final account = mailbox.account;
@@ -211,7 +219,16 @@ StudioMailRecentRecipientLoader? studioMailRecentRecipientLoader(
         if (inboxPath != null) MailMailboxId(inboxPath, account: account),
       ],
     );
-    return isCurrent() ? matches : const [];
+    // Stored mail stays usable when the server history is slow or offline.
+    final people = await history?.timeout(
+      const Duration(seconds: 5),
+      onTimeout: () => const [],
+    );
+    if (!isCurrent()) return const [];
+    if (people == null || people.isEmpty) return matches;
+    int age(MailRecentCorrespondent entry) =>
+        entry.observedAt?.microsecondsSinceEpoch ?? 0;
+    return [...matches, ...people]..sort((a, b) => age(b).compareTo(age(a)));
   };
 }
 
