@@ -1623,7 +1623,7 @@ void main() {
   });
 
   testWidgets(
-    'footer shows only active fetches and keeps exact counts in its tooltip',
+    'footer shows header and offline work together and reports known progress',
     (tester) async {
       final activity = ValueNotifier<MailMessageFetchStatus?>(null);
       addTearDown(activity.dispose);
@@ -1655,8 +1655,13 @@ void main() {
       );
       await tester.pump();
       expect(find.text('Fetching older mail: 6123/12800'), findsOneWidget);
-      expect(find.text('Offline 4/50'), findsNothing);
-      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.text('Offline 4/50'), findsOneWidget);
+      expect(loadMore, findsNothing);
+      final progress = find.byType(CircularProgressIndicator);
+      expect(
+        tester.widget<CircularProgressIndicator>(progress).value,
+        6123 / 12800,
+      );
       await tester.pumpWidget(surface(150));
       expect(find.text('6.1k/12.8k'), findsOneWidget);
       expect(find.byTooltip('Fetching older mail: 6123/12800'), findsOneWidget);
@@ -1675,6 +1680,7 @@ void main() {
       );
       await tester.pump();
       expect(find.text(_strings.checkingInbox), findsOneWidget);
+      expect(tester.widget<CircularProgressIndicator>(progress).value, isNull);
       activity.value = null;
       await tester.pumpAndSettle();
       expect(find.byType(CircularProgressIndicator), findsNothing);

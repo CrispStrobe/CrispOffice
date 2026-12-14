@@ -69,6 +69,11 @@ extension StudioMailFeedback on StudioStrings {
     'Gespeicherte Konten konnten nicht geöffnet werden. Kontoeinstellungen können manuell eingegeben werden; vorhandene gespeicherte Konten wurden nicht ersetzt.',
     'تعذر فتح الحسابات المحفوظة. يمكنك إدخال إعدادات الحساب يدويًا؛ لم تُستبدل الحسابات المحفوظة الحالية.',
   );
+  String get mailAccountKeychainAccessRequired => _mailText(
+    'Saved accounts are in your selected keychain. Use Credential storage → Browse to grant access to that same file again.',
+    'Die gespeicherten Konten befinden sich im ausgewählten Schlüsselbund. Wählen Sie unter Zugangsdaten speichern → Durchsuchen dieselbe Datei erneut aus, um den Zugriff wiederherzustellen.',
+    'الحسابات المحفوظة في سلسلة المفاتيح المحددة. اختر ملف سلسلة المفاتيح نفسه مجددًا من تخزين بيانات الدخول لاستعادة الوصول.',
+  );
   String get mailAccountSelectFailed => _mailText(
     'Could not select this saved account. Your current settings are unchanged. Try again.',
     'Das gespeicherte Konto konnte nicht ausgewählt werden. Die aktuellen Einstellungen bleiben erhalten. Erneut versuchen.',
