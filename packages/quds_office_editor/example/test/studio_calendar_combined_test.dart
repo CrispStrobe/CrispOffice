@@ -612,6 +612,69 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('New category'), findsOneWidget);
   });
+  testWidgets('the list starts today and can show past events', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final vault = InMemorySecureStorage();
+    await vault.write(
+      studioTasksAccountsKey,
+      jsonEncode({
+        'active': ['ews', 'work'],
+        'accounts': [
+          {
+            'id': 'work',
+            'provider': 'ews',
+            'url': 'https://exchange.example.test/EWS/Exchange.asmx',
+            'login': 'work-login',
+            'domain': 'WORK',
+            'secret': 'exchange-secret',
+          },
+        ],
+      }),
+    );
+    final storage = StudioCredentialStorage(
+      systemStorageFactory: () async => vault,
+    );
+    addTearDown(storage.dispose);
+    Future<void> show(DateTime now) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: StudioCalendarPage(
+            key: ValueKey(now),
+            title: 'Calendar',
+            chromeBuilder: (_) => const SizedBox.shrink(),
+            openConnections: () {},
+            initialDate: DateTime(2026, 11, 25),
+            now: () => now,
+            credentialStorage: storage,
+            openEwsReader: _ExchangeReader.new,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    final event = find.text('Exchange appointment');
+    await show(DateTime(2026, 11, 1, 12));
+    expect(event, findsOneWidget);
+    expect(find.byTooltip('Show past events'), findsNothing);
+
+    await show(DateTime(2026, 11, 30, 12));
+    expect(event, findsNothing);
+    expect(find.text('No more events this month.'), findsOneWidget);
+    await tester.ensureVisible(find.byTooltip('Show past events'));
+    await tester.tap(find.byTooltip('Show past events'));
+    await tester.pumpAndSettle();
+    expect(event, findsOneWidget);
+    await tester.ensureVisible(find.byTooltip('Hide past events'));
+    await tester.tap(find.byTooltip('Hide past events'));
+    await tester.pumpAndSettle();
+    expect(event, findsNothing);
+
+    // A past month that the user opens is complete.
+    await show(DateTime(2026, 12, 14));
+    expect(event, findsOneWidget);
+  });
+
   testWidgets('New event starts on the day selected in the month grid', (
     tester,
   ) async {
