@@ -25,13 +25,55 @@ crispoffice accounts remove ada --yes
 argument. `add` signs in before it saves. Adding the same account again updates
 its password.
 
-On Windows, accounts are shared with the desktop app. They are encrypted for the
-current Windows user, so run both as the same user. If CrispOffice is set to its
-encrypted vault, the CLI stops instead of writing to a store the app ignores.
+Google and Microsoft accounts give access to tasks. They sign in with the
+browser and need the OAuth client ID of a desktop app:
 
-On macOS and Linux the CLI cannot save accounts. Pass `--env-file` to calendar
-commands there. Google and Microsoft accounts still need the app's browser
-sign-in.
+```bash
+crispoffice accounts add --provider microsoft --client-id ID --write-tasks
+crispoffice accounts add --provider google --client-id ID \
+  --client-secret-file secret.txt
+```
+
+### Tags for one account
+
+An account can add its own tags to new events. With this rule, every event that
+gets the tag `Feiertag` is also tagged `Frei`:
+
+```bash
+crispoffice accounts tags ada --add Feiertag=Frei
+crispoffice accounts tags ada --remove Feiertag
+```
+
+The rules apply to `add`, `import`, and `holidays`. They are stored with the
+account on this computer. The desktop app does not use them, and neither do
+commands with `--env-file`.
+
+## Where passwords are kept
+
+The CLI uses the store that is selected in CrispOffice, and can change it:
+
+```bash
+crispoffice credentials show
+crispoffice credentials use vault --copy
+crispoffice --keychain ~/work.keychain-db credentials use keychain
+```
+
+| Store | Contents | Shared with the app |
+| --- | --- | --- |
+| `system` | Windows user encryption, Linux Secret Service, or macOS login keychain | Windows and Linux |
+| `keychain` | An existing macOS keychain file | Yes |
+| `vault` | A file encrypted with a master password | Yes |
+| `session` | Nothing is saved | – |
+
+`--copy` copies the saved accounts and leaves the old store unchanged. Restart
+the app after changing the store. `--store` uses another store for one command.
+The vault asks for its master password, or reads it with
+`--vault-password-file`.
+
+On macOS, the app's system store is private to the app. Choose the vault or a
+keychain file to share accounts with it. macOS can ask whether the program may
+use an item that the app created, or read the app's data. On Windows, run the
+CLI as the same user as the app.
 
 ## Calendar
 
@@ -51,8 +93,11 @@ crispoffice calendar import termine.ics --tag Import --dry-run
 Commands use the primary calendar unless `--calendar` names another one. Adding
 or importing skips events with the same title and dates. `delete` only lists its
 matches until `--yes` is given; Exchange moves them to Deleted Items. Repeating
-events and meetings can be listed but not deleted, and files with repeating
-events cannot be imported.
+events and meetings can be listed but not deleted.
+
+`import` adds repeating events as single entries, from today for two years
+unless `--from` and `--until` say otherwise. It keeps exceptions and the time
+zones that the file defines. Hourly rules and rules by week number are refused.
 
 ## Holidays in Baden-Württemberg
 

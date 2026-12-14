@@ -74,6 +74,13 @@ flutter run -d macos
 
 On Windows or Linux, select the corresponding desktop device.
 
+On Windows, this script also builds from a long path and limits the load on the
+computer:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tool\build_windows.ps1 -Jobs 2 -Hunspell
+```
+
 A full clone downloads about 700 MB, and checking it out adds another 1.1 GB.
 Most of that is archived validation evidence, which building and running the
 app do not need. This clone leaves it out and takes about 270 MB in total. On

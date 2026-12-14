@@ -194,4 +194,34 @@ void main() {
     await store.update({'test.first': null, 'test.absent': null});
     expect(await store.read('test.first'), isNull);
   }, skip: native == null || Platform.isWindows);
+
+  final plugin = Platform.environment['CRISPOFFICE_TEST_KEYRING_PLUGIN'];
+  test('the Linux app and the CLI share one keyring item', () async {
+    Future<String> app(List<String> arguments) async {
+      final result = await Process.run(plugin!, arguments);
+      expect(result.stderr, isEmpty);
+      expect(result.exitCode, 0);
+      return result.stdout as String;
+    }
+
+    final store = LinuxSecretStore();
+    await store.update({'from.cli': 'grün'});
+    expect(await app(['read', 'from.cli']), 'grün');
+    await app(['write', 'from.app', 'größer']);
+    expect(await store.read('from.app'), 'größer');
+    await store.update({'from.cli': null});
+    expect(await app(['read', 'from.app']), 'größer');
+  }, skip: plugin == null);
+
+  test('the choice is saved in the settings of the Mac app', () async {
+    final mac = CredentialStores(
+      directory,
+      macPreferences: p.join(directory.path, 'settings.plist'),
+    );
+    expect((await mac.selected()).store, CredentialStore.system);
+    await mac.select((store: CredentialStore.keychain, keychain: '/a b.db'));
+    final selected = await mac.selected();
+    expect(selected.store, CredentialStore.keychain);
+    expect(selected.keychain, '/a b.db');
+  }, testOn: 'mac-os');
 }
