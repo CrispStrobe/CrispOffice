@@ -220,6 +220,35 @@ void main() {
     expect(find.byType(Image), findsOneWidget);
   });
 
+  testWidgets('blocked images fit into very narrow table cells', (
+    tester,
+  ) async {
+    final presentation = buildMailPresentation(
+      _htmlResult(
+        '<table><tr>'
+        '${'<td><img src="https://images.example/a.png"></td>' * 4}'
+        '</tr></table>',
+      ),
+      preferHtml: true,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: 120,
+              child: MailHtmlMessageBody(presentation: presentation),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.image_outlined), findsNWidgets(4));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('image follows text order and authored size in a table cell', (
     tester,
   ) async {

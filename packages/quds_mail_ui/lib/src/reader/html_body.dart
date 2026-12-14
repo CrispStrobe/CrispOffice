@@ -276,8 +276,10 @@ class _MailHtmlImage extends StatelessWidget {
           ),
           borderRadius: BorderRadius.circular(4),
         ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
+        // Narrow table cells have no room for the icon and text side by side.
+        child: Wrap(
+          spacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             Icon(
               isRemote
@@ -286,16 +288,13 @@ class _MailHtmlImage extends StatelessWidget {
               size: 18,
               color: Theme.of(context).colorScheme.onSurfaceVariant,
             ),
-            const SizedBox(width: 6),
-            Flexible(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (reason != null && !loading) Text(reason, style: style),
-                  Text(label, style: style),
-                ],
-              ),
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (reason != null && !loading) Text(reason, style: style),
+                Text(label, style: style),
+              ],
             ),
           ],
         ),
