@@ -458,6 +458,11 @@ class _StudioMailDialogState extends State<StudioMailDialog>
   bool _refreshingHeaders = false;
   Completer<void>? _verifiedHeaderRefresh;
   Object? _cacheOpenTicket;
+
+  /// The running write of [_markOpenedRead], and the latest message that waits
+  /// for it.
+  Future<void>? _markingRead;
+  Object? _openAfterMarking;
   mail.Mailbox? _openingFolder;
   bool _dialogOpen = false;
   bool _manual = false;
@@ -2694,11 +2699,14 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     }
     if (cached != null) {
       final current = currentMessage();
-      if (current != null) {
-        _displayMessage(
-          current,
-          MailParseResult(status: MailParseStatus.complete, message: cached),
-        );
+      if (current == null) return;
+      _displayMessage(
+        current,
+        MailParseResult(status: MailParseStatus.complete, message: cached),
+      );
+      await refresh.future;
+      if (currentMessage() != null && _selected?.uid == uid) {
+        await _markOpenedRead();
       }
       return;
     }
@@ -2710,7 +2718,6 @@ class _StudioMailDialogState extends State<StudioMailDialog>
   void _displayMessage(mail.MimeMessage message, MailParseResult result) {
     final reader = MailReaderController(
       result: result,
-      preferHtml: false,
       includeHeaders: false,
       labels: StudioMailReaderLabels(widget.strings.language),
     );
@@ -2728,6 +2735,11 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     bool reload = false,
     bool Function()? handoffIsCurrent,
   }) => runStudioMailOperation(() async {
+    if (_markingRead case final marking?) {
+      final ticket = _openAfterMarking = Object();
+      await marking;
+      if (!mounted || !identical(_openAfterMarking, ticket)) return;
+    }
     final client = _client;
     final loader = _messageLoader;
     final mailbox = _messageMailbox;
@@ -2808,9 +2820,9 @@ class _StudioMailDialogState extends State<StudioMailDialog>
           }
         }
       }
-      if (_currentSession(client, generation)) {
-        setState(() => _busy = false);
-      }
+      if (!_currentSession(client, generation)) return;
+      setState(() => _busy = false);
+      await _markOpenedRead();
     } on Object {
       if (_currentSession(client, generation)) {
         setState(() {
@@ -2820,6 +2832,54 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       }
     }
   });
+
+  /// Marks the displayed message as read on the server. A failure needs no
+  /// report, because the message just stays unread.
+  Future<void> _markOpenedRead() async {
+    final client = _client;
+    final loader = _messageLoader;
+    final mailbox = _messageMailbox;
+    final opened = _selected;
+    if (client == null ||
+        loader == null ||
+        mailbox == null ||
+        opened == null ||
+        _busy ||
+        _dialogOpen ||
+        _needsRefresh ||
+        opened.hasFlag(mail.MessageFlags.draft) ||
+        _observedRead(opened) != false) {
+      return;
+    }
+    final generation = _sessionGeneration;
+    final done = Completer<void>();
+    setState(() {
+      _markingRead = done.future;
+      _busy = true;
+    });
+    var marked = false;
+    try {
+      await loader.markRead(mailbox, opened);
+      marked = true;
+    } on Object {
+      // The next refresh shows what the server has.
+    } finally {
+      if (identical(_markingRead, done.future)) _markingRead = null;
+      if (_currentSession(client, generation)) {
+        setState(() {
+          _busy = false;
+          if (marked) {
+            _confirmedFlags[opened] = (
+              read: true,
+              flagged: _observedFlagged(opened),
+            );
+            opened.setFlag(mail.MessageFlags.seen, true);
+          }
+        });
+      }
+      done.complete();
+    }
+  }
 
   Future<void> _compose() => _openComposer(null);
 
@@ -4572,7 +4632,6 @@ class _StudioMailDialogState extends State<StudioMailDialog>
           final reader = MailReaderController.fromBytes(
             raw,
             codec: const QudsMimeCodec(),
-            preferHtml: false,
             includeHeaders: false,
             labels: StudioMailReaderLabels(widget.strings.language),
           );
@@ -6218,17 +6277,13 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     StudioMailInboxLayoutStore store,
     StudioMailLocalAccountStore directory,
   ) async {
+    var openedOnly = false;
     try {
       final layout = await store.load();
       final preferred = await studioOrganizerDefault(
         StudioProductivityService.mail,
       );
       if (!mounted) return;
-      if (preferred == null &&
-          (layout == null ||
-              (layout.primary.isEmpty && layout.additional.isEmpty))) {
-        return;
-      }
       final rows = await directory.load();
       if (!mounted) return;
       final local = StudioMailAccountNavigationTarget.targetsFromRecords(rows);
@@ -6243,9 +6298,25 @@ class _StudioMailDialogState extends State<StudioMailDialog>
           if (target.record.id == preferred) targets[preferred] = target;
         }
       }
-      final primary = layout?.primary ?? const <String>[];
+      var primary = layout?.primary ?? const <String>[];
       final additional = layout?.additional ?? const <String>[];
       final desired = targets[preferred];
+      if (desired == null &&
+          ![...primary, ...additional].any(targets.containsKey)) {
+        // Do not ask which account to open when there is only one. A single
+        // IMAP account already connects through the first pane.
+        for (final target in await _sharedExchangeWithin(
+          const Duration(seconds: 3),
+        )) {
+          targets.putIfAbsent(target.record.id, () => target);
+        }
+        if (!mounted) return;
+        final only = targets.length == 1 ? targets.values.single : null;
+        if (only != null && only.provider != MailProviderKind.imap) {
+          primary = [only.record.id];
+          openedOnly = true;
+        }
+      }
       if (desired == null && primary.isEmpty && additional.isEmpty) return;
       _explicitInboxSignIn = true;
       final primaryProviders = <MailProviderKind>{};
@@ -6306,10 +6377,22 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     } finally {
       if (mounted) {
         setState(() => _inboxLayoutLoading = false);
+        // Keep this tab when a second account is added later.
+        if (openedOnly) _saveInboxLayout();
         _loadInitialCredentials();
       }
     }
   }
+
+  /// A locked or slow credential store must not keep Mail from opening.
+  Future<List<StudioMailAccountNavigationTarget>> _sharedExchangeWithin(
+    Duration limit,
+  ) async =>
+      await _sharedExchangeAccounts?.timeout(
+        limit,
+        onTimeout: () => const [],
+      ) ??
+      const [];
 
   void _saveInboxLayout() {
     final store = _inboxLayoutStore;
@@ -9137,7 +9220,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       items: items,
       selectedId: _selected == null ? null : _messageKey(_selected!),
       busy: _busy || _dialogOpen || preview != null,
-      allowOpenWhileBusy: _canOpenCachedDuringRefresh,
+      allowOpenWhileBusy: _canOpenCachedDuringRefresh || _markingRead != null,
       supportedBulkActions: {
         if (_messageLoader is StudioMailMessageActions) ...[
           MailBulkFlagAction.markRead,

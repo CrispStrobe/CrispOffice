@@ -673,6 +673,28 @@ class _StudioMailUnifiedInboxState extends State<StudioMailUnifiedInbox> {
         );
       }
     });
+    if (message != null) await _markOpenedRead(row);
+  }
+
+  /// A failure needs no report, because the message just stays unread.
+  Future<void> _markOpenedRead(StudioMailUnifiedInboxRow row) async {
+    final confirmed = row.source._confirmedFlags[row.header.remote];
+    if ((confirmed?.read ?? row.header.flags?.isRead) != false ||
+        row.header.flags?.isDraft == true ||
+        !widget.active ||
+        _applyingFlag ||
+        _refreshing ||
+        _loadingSaved) {
+      return;
+    }
+    setState(() => _applyingFlag = true);
+    try {
+      await row.source._applyFlag(row, MailBulkFlagAction.markRead);
+    } on Object {
+      // The next refresh shows what the server has.
+    } finally {
+      if (mounted) setState(() => _applyingFlag = false);
+    }
   }
 
   Future<void> _refresh() async {

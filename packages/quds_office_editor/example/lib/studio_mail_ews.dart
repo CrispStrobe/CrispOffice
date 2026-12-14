@@ -385,6 +385,11 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
   bool _refreshingHeaders = false;
   Completer<void>? _foregroundHeaderRefresh;
   Object? _cacheOpenTicket;
+
+  /// The running write of [_markOpenedRead], and the latest message that waits
+  /// for it.
+  Future<void>? _markingRead;
+  Object? _openAfterMarking;
   MailMailbox? _openingFolder;
   bool _dialogOpen = false;
   bool _navigating = false;
@@ -453,12 +458,25 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
   void _scheduleSavedSignIn() {
     final selected = _expectedAccount;
     if (_cloud || !widget.autoConnectSaved || selected == null) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted &&
-          identical(_expectedAccount, selected) &&
-          _password.text.isEmpty) {
-        unawaited(_connect(quietIfMissing: true));
+    bool current() =>
+        mounted &&
+        identical(_expectedAccount, selected) &&
+        _password.text.isEmpty &&
+        !_blocked &&
+        !_connected;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!current()) return;
+      if (selected.sharedExchangeId == null) {
+        // Mail's own record has no password when the account was added in
+        // Connections. Sign in through that account instead.
+        final saved = await _savedExchangeAccounts;
+        if (!current()) return;
+        final shared = saved
+            ?.where((target) => target.record.id == selected.record.id)
+            .firstOrNull;
+        if (shared != null) _expectedAccount = shared;
       }
+      unawaited(_connect(quietIfMissing: true));
     });
   }
 
@@ -2997,7 +3015,12 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     }
     if (cached != null) {
       final current = currentHeader();
-      if (current != null) _displayMessage(current, cached);
+      if (current == null) return;
+      _displayMessage(current, cached);
+      await refresh.future;
+      if (currentHeader() != null && _selected?.remote == header.remote) {
+        await _markOpenedRead();
+      }
       return;
     }
     await refresh.future;
@@ -3011,7 +3034,6 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         status: MailParseStatus.complete,
         message: message,
       ),
-      preferHtml: false,
       includeHeaders: false,
       labels: StudioMailReaderLabels(widget.strings.language),
     );
@@ -3029,6 +3051,11 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     bool reload = false,
     bool Function()? handoffIsCurrent,
   }) async {
+    if (_markingRead case final marking?) {
+      final ticket = _openAfterMarking = Object();
+      await marking;
+      if (!mounted || !identical(_openAfterMarking, ticket)) return;
+    }
     final provider = _provider;
     final session = _session;
     if (provider == null ||
@@ -3102,7 +3129,9 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
           }
         }
       }
-      if (_current(provider, lease)) setState(() => _busy = false);
+      if (!_current(provider, lease)) return;
+      setState(() => _busy = false);
+      await _markOpenedRead();
     } on Object catch (error) {
       if (!_current(provider, lease)) return;
       setState(() {
@@ -3111,6 +3140,54 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
             ? _problem(error.problem, widget.strings.mailMessageFailed)
             : widget.strings.mailMessageFailed;
       });
+    }
+  }
+
+  /// Marks the displayed message as read on the server. A failure needs no
+  /// report, because the message just stays unread.
+  Future<void> _markOpenedRead() async {
+    final provider = _provider;
+    final session = _session;
+    final opened = _selected;
+    if (provider == null ||
+        session == null ||
+        opened == null ||
+        _blocked ||
+        _needsRefresh ||
+        _showingUnverifiedFolder ||
+        opened.flags?.isDraft == true ||
+        _isRead(opened) != false) {
+      return;
+    }
+    final lease = session.begin();
+    final done = Completer<void>();
+    setState(() {
+      _markingRead = done.future;
+      _busy = true;
+    });
+    var marked = false;
+    try {
+      marked =
+          await provider.apply(
+                MailSetRead(
+                  id: newStudioMailFlagOperationId(),
+                  message: opened.remote,
+                  read: true,
+                ),
+                lease,
+              )
+              is MailSuccess<MailUnit>;
+    } on Object {
+      // The next refresh shows what the server has.
+    } finally {
+      if (identical(_markingRead, done.future)) _markingRead = null;
+      if (_current(provider, lease)) {
+        setState(() {
+          _busy = false;
+          if (marked) _confirmedRead[opened.remote] = true;
+        });
+      }
+      done.complete();
     }
   }
 
@@ -6116,7 +6193,8 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
                 ? null
                 : 'ews-message-${_selected!.id.value}',
             busy: _blocked || _showingUnverifiedFolder,
-            allowOpenWhileBusy: _canOpenCachedDuringRefresh,
+            allowOpenWhileBusy:
+                _canOpenCachedDuringRefresh || _markingRead != null,
             onBulkAction: (action, ids) => unawaited(
               _applyBulkAction(
                 action,
