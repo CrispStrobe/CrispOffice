@@ -4,6 +4,7 @@
 /// execute through the same document operations. Embedded VBA remains inert.
 library;
 
+export 'src/automation/mcp_tool_session.dart';
 export 'src/automation/office_macro_language.dart';
 export 'src/automation/office_macro_mcp.dart';
 export 'src/automation/office_macro_model.dart'

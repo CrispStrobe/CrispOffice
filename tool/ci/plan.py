@@ -19,7 +19,7 @@ import subprocess
 LIGHT = [
     'quds_mail_core', 'quds_mail_mime', 'quds_mail_store', 'quds_mail_transport',
     'quds_tasks_core', 'quds_tasks_graph', 'quds_tasks_caldav', 'quds_tasks_store',
-    'crispoffice_credentials', 'crispoffice_cli',
+    'crispoffice_credentials', 'crispoffice_doc', 'crispoffice_cli',
 ]
 JOBS = {
     'engine': {'quds_office_engine', 'legacy_doc_parser'},

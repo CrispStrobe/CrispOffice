@@ -1,0 +1,667 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:path/path.dart' as p;
+import 'package:quds_office_engine/quds_office_automation.dart';
+
+import 'commands.dart';
+import 'contract.dart';
+import 'convert.dart';
+import 'create.dart';
+import 'edit.dart';
+import 'operations.dart';
+import 'limits.dart';
+import 'read.dart';
+import 'word_render.dart';
+
+/// A tool that only reads.
+typedef _Handler = Future<DocOutcome> Function(Map<String, Object?> arguments);
+
+final class _Tool {
+  const _Tool(
+    this.name,
+    this.description,
+    this.schema,
+    this.handler, {
+    this.writes = false,
+  });
+  final String name;
+  final String description;
+  final Map<String, Object?> schema;
+  final _Handler handler;
+  final bool writes;
+}
+
+/// Extra tools registered by later phases (creation, VBA).
+typedef DocMcpToolFactory = List<DocMcpTool> Function(DocMcpServer server);
+
+/// A tool contributed from outside this file.
+final class DocMcpTool {
+  const DocMcpTool(
+    this.name,
+    this.description,
+    this.schema,
+    this.handler, {
+    this.writes = false,
+  });
+  final String name;
+  final String description;
+  final Map<String, Object?> schema;
+  final Future<DocOutcome> Function(Map<String, Object?> arguments) handler;
+  final bool writes;
+}
+
+/// The `crispoffice mcp` server: the `doc` commands as MCP tools, on files
+/// below one workspace root.
+final class DocMcpServer {
+  DocMcpServer({
+    required String root,
+    this.write = false,
+    DocLimits? limits,
+    this.fontFiles = const [],
+    List<DocMcpTool> extraTools = const [],
+  }) : limits = limits ?? DocLimits.defaults(),
+       root = _canonicalRoot(root) {
+    _tools = [
+      ..._builtIn(),
+      for (final tool in extraTools)
+        _Tool(
+          tool.name,
+          tool.description,
+          tool.schema,
+          tool.handler,
+          writes: tool.writes,
+        ),
+    ];
+  }
+
+  /// The canonical workspace root. No path may lead outside it.
+  final String root;
+
+  /// Whether the tools that write are offered.
+  final bool write;
+
+  final DocLimits limits;
+  final List<String> fontFiles;
+  late final List<_Tool> _tools;
+
+  late final _session = McpToolSession(
+    serverName: 'crispoffice-doc',
+    instructions:
+        'Read, inspect, edit, convert and create office documents below the '
+        'workspace root. Paths are relative to that root. Edits are written to '
+        'new files; inputs are never changed. Call office_inspect before '
+        'office_apply and pass its revision as expectRevision. Macros stored '
+        'in documents are never run.',
+    listTools: listTools,
+    callTool: callTool,
+  );
+
+  /// Handles one JSON-RPC message, or returns null for notifications.
+  Future<Map<String, Object?>?> handleMessage(Object? message) =>
+      _session.handleMessage(message);
+
+  static String _canonicalRoot(String root) {
+    final directory = Directory(root);
+    if (!directory.existsSync()) {
+      throw DocException(
+        DocErrorCode.usage,
+        'The root $root is not a directory.',
+      );
+    }
+    return p.normalize(directory.resolveSymbolicLinksSync());
+  }
+
+  /// `tools/list`.
+  Map<String, Object?> listTools() => {
+    'tools': [
+      for (final tool in _tools)
+        if (write || !tool.writes)
+          {
+            'name': tool.name,
+            'description': tool.description,
+            'inputSchema': tool.schema,
+            'annotations': {
+              'readOnlyHint': !tool.writes,
+              'destructiveHint': false,
+              'idempotentHint': !tool.writes,
+              'openWorldHint': false,
+            },
+          },
+    ],
+  };
+
+  /// `tools/call`.
+  Future<Map<String, Object?>> callTool(
+    String name,
+    Map<String, Object?> arguments,
+  ) async {
+    final tool = _tools.where((t) => t.name == name).firstOrNull;
+    if (tool == null || (tool.writes && !write)) {
+      if (tool != null) {
+        return _error(
+          const DocException(
+            DocErrorCode.permissionDenied,
+            'This tool writes files. Start the server with --write.',
+          ),
+        );
+      }
+      throw McpProtocolException(-32602, 'Unknown tool: $name');
+    }
+    try {
+      final outcome = await tool.handler(arguments);
+      return _success(outcome);
+    } on DocException catch (error) {
+      return _error(error);
+    } on Object catch (error) {
+      return _error(classifyDocError(error));
+    }
+  }
+
+  static Map<String, Object?> _success(DocOutcome outcome) {
+    final result = outcome.result;
+    final summary = switch (result['text']) {
+      final String text when text.isNotEmpty => text,
+      _ => jsonEncode(result),
+    };
+    return {
+      'content': [
+        {'type': 'text', 'text': summary},
+        for (final warning in outcome.warnings)
+          {'type': 'text', 'text': 'Warning: ${warning.message}'},
+      ],
+      'structuredContent': result,
+      'isError': false,
+    };
+  }
+
+  static Map<String, Object?> _error(DocException error) => {
+    'content': [
+      {'type': 'text', 'text': '${error.code.code}: ${error.message}'},
+    ],
+    'structuredContent': {'error': error.toJson()},
+    'isError': true,
+  };
+
+  /// The absolute path for [value], an argument relative to [root].
+  ///
+  /// Absolute paths, `..` and symbolic links that lead outside the root are
+  /// refused with `path_outside_root`. With [output], the file need not exist
+  /// but its folder must, inside the root.
+  String resolve(Object? value, {String name = 'path', bool output = false}) {
+    if (value is! String || value.trim().isEmpty) {
+      throw DocException(DocErrorCode.usage, '$name must be a relative path.');
+    }
+    final outside = DocException(
+      DocErrorCode.pathOutsideRoot,
+      '$name must stay inside the workspace root.',
+      detail: {name: value},
+    );
+    if (value.contains('\u0000') ||
+        p.isAbsolute(value) ||
+        p.windows.isAbsolute(value) ||
+        value.startsWith('/') ||
+        value.startsWith(r'\') ||
+        RegExp(r'^[A-Za-z]:').hasMatch(value)) {
+      throw outside;
+    }
+    final segments = value.split(RegExp(r'[/\\]'));
+    if (segments.contains('..')) throw outside;
+    final joined = p.normalize(p.join(root, value));
+    if (!_inside(joined)) throw outside;
+    final type = FileSystemEntity.typeSync(joined, followLinks: false);
+    if (type == FileSystemEntityType.link ||
+        type != FileSystemEntityType.notFound) {
+      // Existing paths, links included, must resolve inside the root.
+      try {
+        final real = p.normalize(File(joined).resolveSymbolicLinksSync());
+        if (!_inside(real)) throw outside;
+      } on FileSystemException {
+        // A dangling link names nothing readable; refuse it for writing.
+        if (type == FileSystemEntityType.link) throw outside;
+      }
+    }
+    final parent = Directory(p.dirname(joined));
+    if (parent.existsSync()) {
+      final real = p.normalize(parent.resolveSymbolicLinksSync());
+      if (!_inside(real) && real != root) throw outside;
+    } else if (output) {
+      throw DocException(
+        DocErrorCode.outputFailed,
+        'The folder of $name does not exist.',
+        detail: {name: value},
+      );
+    }
+    return joined;
+  }
+
+  bool _inside(String path) {
+    final a = Platform.isWindows ? path.toLowerCase() : path;
+    final b = Platform.isWindows ? root.toLowerCase() : root;
+    return a == b || p.isWithin(b, a);
+  }
+
+  /// [outcome] with `output` given relative to the root, as it was asked for.
+  static DocOutcome relative(DocOutcome outcome, String asked) => DocOutcome({
+    ...outcome.result,
+    if (outcome.result.containsKey('output')) 'output': asked,
+  }, outcome.warnings);
+
+  List<_Tool> _builtIn() => [
+    _Tool(
+      'office_info',
+      'Tell what a document is (detected by content), whether it is encrypted '
+          'or stores macros, and how many paragraphs, tables, sheets, slides '
+          'or pages it has.',
+      _object({'path': _pathSchema}, required: ['path']),
+      (a) => docInfo(resolve(a['path']), limits: limits),
+    ),
+    _Tool(
+      'office_extract',
+      'Return the text of a DOCX, DOC, RTF, ODT, XLSX, XLS, ODS, PPTX, ODP or '
+          'PDF file as markdown (headings, lists, tables, links, footnotes), '
+          'plain text, or JSON blocks.',
+      _object(
+        {
+          'path': _pathSchema,
+          'as': {
+            'type': 'string',
+            'enum': ['markdown', 'text', 'json'],
+            'default': 'markdown',
+          },
+          'maxChars': {'type': 'integer', 'minimum': 1},
+          'sheets': {
+            'type': 'array',
+            'items': {'type': 'string'},
+            'description': 'Sheet names to keep.',
+          },
+          'range': {
+            'type': 'string',
+            'description': 'A1 range applied to each sheet, such as A1:F50.',
+          },
+          'slides': {
+            'type': 'array',
+            'items': {'type': 'integer', 'minimum': 1},
+            'description': 'One-based slide numbers to keep.',
+          },
+          'include': {
+            'type': 'array',
+            'items': {
+              'type': 'string',
+              'enum': ['notes', 'comments', 'headers', 'footnotes'],
+            },
+            'description': 'Extra content. Default: notes and footnotes.',
+          },
+        },
+        required: ['path'],
+      ),
+      (a) => docExtract(
+        resolve(a['path']),
+        limits: limits,
+        options: ExtractOptions(
+          format: _string(a, 'as') ?? 'markdown',
+          maxChars: _int(a, 'maxChars'),
+          sheets: _strings(a, 'sheets'),
+          range: _string(a, 'range'),
+          slides: _ints(a, 'slides')?.toSet(),
+          includes: switch (_strings(a, 'include')) {
+            null => DocIncludes.standard,
+            final names => DocIncludes.parse(
+              names,
+              (bad) => throw DocException(
+                DocErrorCode.usage,
+                'Unknown include value "$bad".',
+              ),
+            ),
+          },
+        ),
+      ),
+    ),
+    _Tool(
+      'office_inspect',
+      'Show the addressable structure of a DOCX, XLSX or PPTX file '
+          '(paragraphs, tables, sheets, shapes) with the indexes that '
+          'operations use, and its revision for office_apply.',
+      _object(
+        {
+          'path': _pathSchema,
+          'maxItems': {
+            'type': 'integer',
+            'minimum': 1,
+            'default': docInspectItems,
+          },
+        },
+        required: ['path'],
+      ),
+      (a) => docInspect(
+        resolve(a['path']),
+        maxItems: _int(a, 'maxItems') ?? docInspectItems,
+        limits: limits,
+      ),
+    ),
+    _Tool(
+      'office_operations',
+      'List the edit operations for docx, xlsx or pptx with a JSON Schema for '
+          'each one. Use them as plan steps: {"tool": "docx.<op>", '
+          '"arguments": {...}}.',
+      _object({
+        'format': {
+          'type': 'string',
+          'enum': ['docx', 'xlsx', 'pptx'],
+        },
+        'namesOnly': {'type': 'boolean', 'default': false},
+      }),
+      (a) async => docOperations(
+        format: _string(a, 'format'),
+        namesOnly: a['namesOnly'] == true,
+      ),
+    ),
+    _Tool(
+      'office_validate',
+      'Run a plan on a copy of a DOCX, XLSX or PPTX file and report whether '
+          'every step works. Nothing is written.',
+      _object(
+        {'path': _pathSchema, 'plan': _planSchema},
+        required: ['path', 'plan'],
+      ),
+      (a) => docValidate(
+        resolve(a['path']),
+        plan: _plan(a['plan']),
+        limits: limits,
+      ),
+    ),
+    _Tool(
+      'office_apply',
+      'Run a plan on a DOCX, XLSX or PPTX file and write the result to a new '
+          'file. If any step fails, nothing is written. The input never '
+          'changes.',
+      _object(
+        {
+          'path': _pathSchema,
+          'output': _outputSchema,
+          'plan': _planSchema,
+          'expectRevision': {
+            'type': 'string',
+            'description': 'The revision from office_inspect.',
+          },
+          'force': _forceSchema,
+        },
+        required: ['path', 'output', 'plan'],
+      ),
+      (a) async => relative(
+        await docApply(
+          resolve(a['path']),
+          output: resolve(a['output'], name: 'output', output: true),
+          plan: _plan(a['plan']),
+          expectRevision: _string(a, 'expectRevision'),
+          force: a['force'] == true,
+          limits: limits,
+        ),
+        a['output']! as String,
+      ),
+      writes: true,
+    ),
+    _Tool(
+      'office_convert',
+      'Write a document in another format, chosen by the output extension: '
+          'doc/dot/rtf to docx, docx/doc/rtf/odt to pdf, odt and docx to each '
+          'other, xlsx/xls/ods to csv, xls/ods to xlsx, pptx to odp.',
+      _object(
+        {'path': _pathSchema, 'output': _outputSchema, 'force': _forceSchema},
+        required: ['path', 'output'],
+      ),
+      (a) async => relative(
+        await docConvert(
+          resolve(a['path']),
+          output: resolve(a['output'], name: 'output', output: true),
+          force: a['force'] == true,
+          fontFiles: fontFiles,
+          limits: limits,
+        ),
+        a['output']! as String,
+      ),
+      writes: true,
+    ),
+    _Tool(
+      'office_create',
+      'Create a new document: DOCX from markdown (headings, paragraphs, '
+          'bold, italic, links, nested lists, tables, footnotes [^1]), XLSX '
+          'from CSV or [{sheet, rows}], or PPTX from [{title, bullets, notes}]. '
+          'Give exactly one of markdown, rows or outline.',
+      _object(
+        {
+          'output': _outputSchema,
+          'markdown': {'type': 'string', 'description': 'Markdown for a DOCX.'},
+          'rows': {
+            'description':
+                'CSV text, or [{"sheet": "Name", "rows": [[...]]}] for an XLSX.',
+            'type': ['string', 'array'],
+          },
+          'outline': {
+            'type': 'array',
+            'description': 'Slides for a PPTX.',
+            'items': {
+              'type': 'object',
+              'properties': {
+                'title': {'type': 'string'},
+                'bullets': {
+                  'type': 'array',
+                  'items': {'type': 'string'},
+                },
+                'notes': {'type': 'string'},
+              },
+              'required': ['title'],
+            },
+          },
+          'template': {
+            'type': 'string',
+            'description':
+                'A DOCX or DOTX below the root whose styles the new DOCX uses.',
+          },
+          'force': _forceSchema,
+        },
+        required: ['output'],
+      ),
+      (a) async {
+        final given = [
+          for (final key in ['markdown', 'rows', 'outline'])
+            if (a[key] != null) key,
+        ];
+        if (given.length != 1) {
+          throw const DocException(
+            DocErrorCode.usage,
+            'Give exactly one of markdown, rows or outline.',
+          );
+        }
+        final kind = DocCreateSource.values.byName(given.single);
+        final value = a[given.single];
+        return relative(
+          await docCreate(
+            output: resolve(a['output'], name: 'output', output: true),
+            kind: kind,
+            source: value is String ? value : jsonEncode(value),
+            template: a['template'] == null
+                ? null
+                : resolve(a['template'], name: 'template'),
+            force: a['force'] == true,
+            limits: limits,
+          ),
+          a['output']! as String,
+        );
+      },
+      writes: true,
+    ),
+    _Tool(
+      'office_vba',
+      'Compile VBA source (a bounded subset of Excel, Word or PowerPoint VBA) '
+          'and run it on a copy of a DOCX, XLSX or PPTX file, written to a new '
+          'file. Macros stored in documents are never run.',
+      _object(
+        {
+          'path': _pathSchema,
+          'output': _outputSchema,
+          'source': {'type': 'string', 'description': 'The VBA module source.'},
+          'dialect': {
+            'type': 'string',
+            'enum': ['excel', 'word', 'powerpoint'],
+            'description': 'Defaults to the one that fits the document.',
+          },
+          'entry': {'type': 'string', 'default': 'Main'},
+          'force': _forceSchema,
+        },
+        required: ['path', 'output', 'source'],
+      ),
+      (a) async => relative(
+        await docVba(
+          resolve(a['path']),
+          output: resolve(a['output'], name: 'output', output: true),
+          source: _string(a, 'source') ?? '',
+          dialect: _string(a, 'dialect'),
+          entry: _string(a, 'entry') ?? 'Main',
+          force: a['force'] == true,
+          limits: limits,
+        ),
+        a['output']! as String,
+      ),
+      writes: true,
+    ),
+  ];
+}
+
+const _pathSchema = {
+  'type': 'string',
+  'description': 'A file path relative to the workspace root.',
+};
+
+const _outputSchema = {
+  'type': 'string',
+  'description':
+      'The new file, relative to the workspace root. It must not exist '
+      'unless force is true, and must not be the input.',
+};
+
+const _forceSchema = {
+  'type': 'boolean',
+  'default': false,
+  'description': 'Replace the output if it exists.',
+};
+
+const _planSchema = {
+  'type': 'object',
+  'description':
+      'A plan: {"version": 1, "name": "...", "format": "docx"|"xlsx"|"pptx", '
+      '"steps": [{"tool": "docx.replaceText", "arguments": {...}}]}. See '
+      'office_operations for the tools and their arguments.',
+  'required': ['version', 'name', 'format', 'steps'],
+};
+
+Map<String, Object?> _object(
+  Map<String, Object?> properties, {
+  List<String> required = const [],
+}) => {
+  'type': 'object',
+  'properties': properties,
+  'required': required,
+  'additionalProperties': false,
+};
+
+String? _string(Map<String, Object?> a, String key) => switch (a[key]) {
+  null => null,
+  final String value => value,
+  _ => throw DocException(DocErrorCode.usage, '$key must be a string.'),
+};
+
+int? _int(Map<String, Object?> a, String key) => switch (a[key]) {
+  null => null,
+  final int value => value,
+  final double value when value == value.roundToDouble() => value.toInt(),
+  _ => throw DocException(DocErrorCode.usage, '$key must be an integer.'),
+};
+
+List<String>? _strings(Map<String, Object?> a, String key) => switch (a[key]) {
+  null => null,
+  final List<Object?> list when list.every((e) => e is String) =>
+    list.cast<String>(),
+  _ => throw DocException(
+    DocErrorCode.usage,
+    '$key must be a list of strings.',
+  ),
+};
+
+List<int>? _ints(Map<String, Object?> a, String key) => switch (a[key]) {
+  null => null,
+  final List<Object?> list when list.every((e) => e is int) => list.cast<int>(),
+  _ => throw DocException(
+    DocErrorCode.usage,
+    '$key must be a list of integers.',
+  ),
+};
+
+String _plan(Object? value) => switch (value) {
+  final Map<String, Object?> plan => jsonEncode(plan),
+  final String plan => plan,
+  _ => throw const DocException(DocErrorCode.usage, 'plan must be an object.'),
+};
+
+/// Runs [server] over newline-delimited JSON-RPC on [input] and [output], one
+/// request at a time, until [input] ends.
+Future<void> serveDocMcp(
+  DocMcpServer server, {
+  Stream<List<int>>? input,
+  IOSink? output,
+}) async {
+  final sink = output ?? stdout;
+  const maxMessage = 4 * 1024 * 1024;
+  await for (final line in _lines(input ?? stdin, maxMessage)) {
+    Map<String, Object?>? response;
+    if (line == null) {
+      response = McpToolSession.protocolError(-32600, 'Request is too large');
+    } else {
+      Object? request;
+      try {
+        request = jsonDecode(utf8.decode(line));
+      } on FormatException {
+        response = McpToolSession.protocolError(-32700, 'Invalid JSON');
+      }
+      response ??= await server.handleMessage(request);
+    }
+    if (response != null) sink.writeln(jsonEncode(response));
+    await sink.flush();
+  }
+}
+
+Stream<Uint8List?> _lines(Stream<List<int>> input, int limit) async* {
+  final line = BytesBuilder(copy: false);
+  var oversized = false;
+  await for (final chunk in input) {
+    var start = 0;
+    while (start < chunk.length) {
+      final newline = chunk.indexOf(10, start);
+      final end = newline < 0 ? chunk.length : newline;
+      if (!oversized) {
+        if (line.length + end - start > limit) {
+          line.clear();
+          oversized = true;
+        } else {
+          line.add(chunk.sublist(start, end));
+        }
+      }
+      if (newline >= 0) {
+        final bytes = line.takeBytes();
+        if (oversized) {
+          yield null;
+        } else if (bytes.any((b) => b != 13 && b != 32)) {
+          yield bytes;
+        }
+        oversized = false;
+      }
+      start = newline < 0 ? chunk.length : newline + 1;
+    }
+  }
+  if (oversized) {
+    yield null;
+  } else if (line.length > 0) {
+    yield line.takeBytes();
+  }
+}

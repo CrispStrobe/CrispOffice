@@ -1,7 +1,8 @@
 # CrispOffice CLI
 
-Manages CrispOffice accounts and calendars from a terminal. It is pure Dart and
-uses the same Exchange (EWS) and CalDAV code as the desktop app.
+Manages CrispOffice accounts, calendars and documents from a terminal. It is
+pure Dart and uses the same Exchange (EWS), CalDAV and document code as the
+desktop app.
 
 ```bash
 dart compile exe bin/crispoffice.dart -o crispoffice.exe
@@ -116,3 +117,134 @@ crispoffice calendar delete --tag Schulferien --to 2031-01-01 --yes
 
 The published dates are part of the program, so later ones need an update of
 `lib/src/holidays.dart`. Days that each school chooses itself are not included.
+
+## Documents
+
+`crispoffice doc` reads office documents and PDFs without the app. Programs call
+it with `--json` and get exactly one JSON object on stdout:
+
+```bash
+crispoffice --json doc version
+crispoffice --json doc info report.docx
+crispoffice doc extract report.docx                 # markdown
+crispoffice --json doc extract slides.pptx --as json --slides 1-5
+crispoffice --json doc extract book.xlsx --sheets Sales --range A1:F50
+crispoffice doc extract old.doc --as text --max-chars 20000
+```
+
+| Command | Result |
+| --- | --- |
+| `version` | Contract, version, commit and engine version |
+| `info IN` | Kind, size, whether it is encrypted or stores macros, and counts |
+| `extract IN` | The text as `markdown` (default), `text` or `json` |
+| `inspect IN` | Paragraphs, tables, sheets or shapes with the indexes that operations use, and a `revision` |
+| `operations` | Every edit operation for docx, xlsx and pptx, with a JSON Schema for its arguments |
+| `validate IN --plan P` | Whether a plan works, without writing anything |
+| `apply IN -o OUT --plan P` | The plan's result as a new file |
+| `convert IN -o OUT` | The document in the format named by `OUT` |
+| `create -o OUT --from-…` | A new DOCX, XLSX or PPTX |
+| `vba IN -o OUT --source S` | The result of VBA source, as a new file |
+
+### Editing
+
+A plan is the engine's macro JSON. `inspect` gives the indexes and a revision;
+`apply --expect-revision` refuses to work on a file that changed since:
+
+```bash
+crispoffice --json doc inspect report.docx            # → "revision": "sha256:…"
+cat >plan.json <<'JSON'
+{"version": 1, "name": "retitle", "format": "docx",
+ "steps": [{"tool": "docx.replaceText", "arguments": {"paragraph": 0, "text": "Annual report 2027"}}]}
+JSON
+crispoffice --json doc validate report.docx --plan plan.json
+crispoffice --json doc apply report.docx -o report-2027.docx --plan plan.json \
+  --expect-revision sha256:…
+crispoffice --json doc operations --format docx       # what steps exist
+```
+
+Outputs are written to a temporary file beside the target and renamed only
+when every step succeeded. An output must not exist (`--force` replaces it) and
+is never the input; the input is never changed. `--plan -`, `--source -` and
+`--from-markdown -` read stdin.
+
+### Converting and creating
+
+```bash
+crispoffice doc convert old.doc -o old.docx
+crispoffice doc convert report.docx -o report.pdf --font /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+crispoffice doc convert book.xlsx -o book.csv
+crispoffice doc create -o notes.docx --from-markdown notes.md --template letterhead.dotx
+crispoffice doc create -o data.xlsx --from-rows data.csv
+crispoffice doc create -o talk.pptx --from-outline outline.json   # [{"title", "bullets", "notes"}]
+crispoffice doc vba book.xlsx -o book2.xlsx --source fill.bas
+```
+
+Supported conversions: `doc`, `dot` and `rtf` to `docx`, `odt` or `pdf`;
+`docx`, `docm`, `dotx` and `odt` to `pdf` or `odt`/`docx`; `xlsx`, `xlsm`,
+`xls` and `ods` to `csv`, `xlsx` or `ods`; `pptx` and `pptm` to `odp`. The
+result lists what was not kept (`limitations`). PDF output uses `--font`, or
+common TrueType fonts from the system font folders; these are the only other
+files a `doc` command reads.
+
+Markdown for `create` may use headings, paragraphs, bold, italic, code, links,
+nested lists, tables, block quotes and footnotes (`[^1]`).
+
+## MCP server
+
+`crispoffice mcp --root DIR` serves the same commands over MCP (stdio) to
+desktop agents. Every path is relative to `DIR`; absolute paths, `..` and
+symbolic links that lead outside it are refused (`path_outside_root`). Tools
+that write (`office_apply`, `office_convert`, `office_create`, `office_vba`)
+are offered only with `--write`, and always write new files.
+
+```json
+{"mcpServers": {"office": {
+  "command": "crispoffice",
+  "args": ["mcp", "--root", "/home/ada/Documents", "--write"]}}}
+```
+
+The tools are `office_info`, `office_extract`, `office_inspect`,
+`office_operations`, `office_validate`, `office_apply`, `office_convert`,
+`office_create` and `office_vba`. Their `structuredContent` is exactly the
+`result` of the matching `doc` command; errors set `isError` and return the
+same `error` object.
+
+## Binaries
+
+The workflow `crispoffice-cli-release.yml` builds `crispoffice-linux-x64`,
+`-linux-arm64`, `-windows-x64.exe` and `-macos-arm64` with `dart compile exe`
+and smoke-tests each one without a Dart SDK. A tag `crispoffice-cli-vX.Y.Z`
+publishes them with `SHA256SUMS`. The Linux binaries run on Ubuntu 22.04 and
+later.
+
+`extract` keeps headings, lists, tables, links and footnotes in markdown. It
+reads DOCX, DOCM, DOTX, DOC, DOT, RTF, ODT, XLSX, XLSM, ODS, XLS, PPTX, PPTM,
+ODP and PDF. The kind comes from the content, not the extension, so a `.doc`
+that is really a DOCX is read as one. A `.doc` from Word for DOS, Write or
+WordPerfect gets a lenient text reading, with a warning. `--include` chooses
+the extra content (`notes,comments,headers,footnotes`, default
+`notes,footnotes`).
+
+Success and failure look like this:
+
+```json
+{"ok":true,"contract":"crispoffice-doc/1","command":"info","result":{},"warnings":[]}
+{"ok":false,"contract":"crispoffice-doc/1","command":"info","error":{"code":"not_found","message":"…"}}
+```
+
+| Exit | Meaning | `error.code` |
+| --- | --- | --- |
+| 0 | Success | |
+| 64 | Usage error | `usage`, `invalid_argument` |
+| 65 | Not a readable document | `unsupported_format`, `corrupt`, `encrypted` |
+| 66 | Input missing | `not_found` |
+| 67 | Plan invalid | `operation_invalid`, `revision_mismatch` |
+| 73 | Output refused | `output_exists`, `output_is_input`, `output_extension`, `output_failed` |
+| 75 | Limit exceeded | `too_large`, `timeout`, `too_many_steps` |
+| 70 | Internal error | `internal` |
+
+Each command runs in its own isolate. The limits are 64 MiB of input and 30
+seconds, and can only be lowered with `--max-bytes` and `--timeout-ms`. `doc`
+commands never touch credential stores or the network, and never run macros
+stored in a document. The contract is described in
+[`docs/roadmaps/document-cli-and-mcp.md`](../../docs/roadmaps/document-cli-and-mcp.md).
