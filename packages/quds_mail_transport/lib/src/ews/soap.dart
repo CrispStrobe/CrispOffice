@@ -579,11 +579,12 @@ final class EwsSoap {
     required List<MailAddress> to,
     required List<MailAddress> cc,
     required List<String> bcc,
+    bool draft = false,
   }) => _request('CreateItem', (builder) {
     builder.element(
       'm:SavedItemFolderId',
       nest: () {
-        _folderId(builder, 'sentitems', distinguished: true);
+        _folderId(builder, draft ? 'drafts' : 'sentitems', distinguished: true);
       },
     );
     builder.element(
@@ -625,7 +626,7 @@ final class EwsSoap {
         );
       },
     );
-  }, attributes: const {'MessageDisposition': 'SendAndSaveCopy'});
+  }, attributes: {'MessageDisposition': draft ? 'SaveOnly' : 'SendAndSaveCopy'});
 
   EwsFolderPage folders(String xml, String action) => _guard(() {
     if (action != 'FindFolder' && action != 'GetFolder') _invalid();
@@ -929,6 +930,20 @@ final class EwsSoap {
     return List.unmodifiable(result);
   });
 
+  /// The identity of a message saved without sending it.
+  EwsItemId savedDraft(String xml) => _guard(() {
+    final responses = _responses(xml, 'CreateItem');
+    if (responses.length != 1) _invalid();
+    final items = _one(
+      responses.single!,
+      'Items',
+      _messages,
+    ).childElements.toList();
+    if (items.length != 1) _invalid();
+    _mailItem(items.single);
+    return _id(_one(items.single, 'ItemId', _types));
+  });
+
   List<XmlElement?> _responses(
     String xml,
     String action, {
@@ -1114,6 +1129,12 @@ final class EwsSoap {
     return (last, next);
   }
 
+  static const _recipientFields = {
+    'ToRecipients',
+    'CcRecipients',
+    'BccRecipients',
+  };
+
   static List<MailAddress> _addresses(
     XmlElement item,
     String name,
@@ -1126,11 +1147,14 @@ final class EwsSoap {
       if (address.name.local != 'Mailbox' || address.namespaceUri != _types) {
         _invalid();
       }
-      final value = _optionalText(address, 'EmailAddress', budget);
+      final display = _optionalText(address, 'Name', budget);
+      var value = _optionalText(address, 'EmailAddress', budget);
+      if ((value == null || value.isEmpty) && _recipientFields.contains(name)) {
+        // Outlook keeps a name it has not resolved yet in an unfinished draft.
+        value = display;
+      }
       if (value == null || value.isEmpty) _invalid();
-      result.add(
-        MailAddress(value, displayName: _optionalText(address, 'Name', budget)),
-      );
+      result.add(MailAddress(value, displayName: display));
     }
     return result;
   }

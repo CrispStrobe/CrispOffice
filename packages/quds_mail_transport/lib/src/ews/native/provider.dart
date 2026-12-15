@@ -68,6 +68,7 @@ final class NativeMailEwsProvider
         MailFlagObserver,
         MailMembershipObserver,
         MailMutationReceiptProvider,
+        MailServerDraftProvider,
         MailProviderSearch {
   NativeMailEwsProvider({
     required this.configuration,
@@ -625,27 +626,47 @@ final class NativeMailEwsProvider
       return _failure(MailProblemCode.invalidInput);
     }
     final remote = identity as MailOpaqueIdentity;
-    return _run(lease, (client, operation) async {
-      final item = (await _items(
+    return _run(
+      lease,
+      (client, operation) async => (await _message(
         client,
         operation,
-        [remote.value],
-        mime: true,
-        maxMimeBytes: budget.maxRawBytes,
-      )).single!;
-      final mime = item.mimeBytes;
-      if (mime == null) {
-        throw const EwsException(MailProblemCode.providerFailure);
-      }
-      operation.check();
-      final parsed = codec.parse(
-        mime,
+        remote,
         budget: budget,
-        cancellation: lease.cancellation,
-      );
-      operation.check();
-      final message = _completeMessage(parsed);
-      return MailMessage(
+        lease: lease,
+      )).$2,
+    );
+  }
+
+  Future<(EwsItem, MailMessage)> _message(
+    EwsHttpClient client,
+    _Operation operation,
+    MailOpaqueIdentity remote, {
+    required MailReadBudget budget,
+    required MailOperationLease lease,
+  }) async {
+    final item = (await _items(
+      client,
+      operation,
+      [remote.value],
+      mime: true,
+      maxMimeBytes: budget.maxRawBytes,
+    )).single!;
+    final mime = item.mimeBytes;
+    if (mime == null) {
+      throw const EwsException(MailProblemCode.providerFailure);
+    }
+    operation.check();
+    final parsed = codec.parse(
+      mime,
+      budget: budget,
+      cancellation: lease.cancellation,
+    );
+    operation.check();
+    final message = _completeMessage(parsed);
+    return (
+      item,
+      MailMessage(
         raw: message.raw,
         // Exchange's header properties supplement its generated MIME, which
         // can omit Bcc and other mailbox-only metadata.
@@ -654,8 +675,8 @@ final class NativeMailEwsProvider
         attachments: message.attachments,
         localId: ewsMessageId(remote),
         remoteIdentity: remote,
-      );
-    });
+      ),
+    );
   }
 
   MailMessage _completeMessage(MailParseResult parsed) {
@@ -888,4 +909,99 @@ final class NativeMailEwsProvider
       return MailUnit.value;
     });
   }
+
+  @override
+  Future<MailResult<MailServerDraft>> loadServerDraft(
+    MailRemoteIdentity identity, {
+    required MailReadBudget budget,
+    required MailOperationLease lease,
+  }) async {
+    if (!_identityValid(identity)) {
+      return _failure(MailProblemCode.invalidInput);
+    }
+    try {
+      budget.validate();
+    } on ArgumentError {
+      return _failure(MailProblemCode.invalidInput);
+    }
+    final remote = identity as MailOpaqueIdentity;
+    return _run(lease, (client, operation) async {
+      final (item, message) = await _message(
+        client,
+        operation,
+        remote,
+        budget: budget,
+        lease: lease,
+      );
+      if (item.flags?.isDraft != true) {
+        throw const EwsException(MailProblemCode.conflict);
+      }
+      return MailServerDraft(
+        message: message,
+        copy: MailDraftServerCopy(itemId: item.id, changeKey: item.changeKey),
+      );
+    });
+  }
+
+  @override
+  Future<MailResult<MailDraftServerCopy>> createServerDraft(
+    MailServerDraftContent content,
+    MailOperationLease lease,
+  ) async {
+    final recipients = [...content.to, ...content.cc, ...content.bcc];
+    if (!validEwsAddress(content.sender) ||
+        recipients.length > 1000 ||
+        recipients.any((address) => !validEwsAddress(address)) ||
+        content.wire.length == 0) {
+      return _failure(MailProblemCode.invalidInput);
+    }
+    if ((content.wire.length + 2) ~/ 3 * 4 > limits.maxRequestBytes) {
+      return _failure(MailProblemCode.quotaExceeded);
+    }
+    return _run(lease, (client, operation) async {
+      final xml = await operation.post(
+        client,
+        'CreateItem',
+        _soap.createMessage(
+          mime: content.wire.bytes,
+          sender: content.sender,
+          to: content.to.map(MailAddress.new).toList(),
+          cc: content.cc.map(MailAddress.new).toList(),
+          bcc: content.bcc,
+          draft: true,
+        ),
+        mutation: true,
+      );
+      final saved = _soap.savedDraft(xml);
+      return MailDraftServerCopy(
+        itemId: saved.id,
+        changeKey: saved.changeKey,
+        fingerprint: content.fingerprint,
+      );
+    });
+  }
+
+  @override
+  Future<MailResult<bool>> removeServerDraft(
+    MailDraftServerCopy copy,
+    MailOperationLease lease,
+  ) => _run(lease, (client, operation) async {
+    final item = (await _items(client, operation, [
+      copy.itemId,
+    ], allowMissing: true)).single;
+    // Exchange does not check the change key of a deletion itself.
+    if (item == null ||
+        item.changeKey != copy.changeKey ||
+        item.flags?.isDraft != true) {
+      return false;
+    }
+    final xml = await operation.post(
+      client,
+      'DeleteItem',
+      _soap.deleteItem(item.id, item.changeKey),
+      mutation: true,
+    );
+    _soap.mutation(xml, 'DeleteItem');
+    return true;
+  });
 }

@@ -54,6 +54,7 @@ import 'studio_organizer_exchange.dart';
 import 'studio_mail_cached_strings.dart';
 import 'studio_mail_cache_first.dart';
 import 'studio_mail_correspondents.dart';
+import 'studio_mail_server_drafts.dart';
 import 'studio_mail_mailbox_store.dart';
 import 'studio_mail_indexed_search_dialog.dart';
 import 'studio_mail_cached_search_strings.dart';
@@ -417,6 +418,9 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
   int _mailboxGeneration = 0;
   Future<void>? _pendingFlagWrite;
   _SubmissionStorage? _submissionStorage;
+
+  /// Server copies of drafts are written one after another, in the background.
+  Future<void> _serverDraftWork = Future<void>.value();
   MailCancellationSource? _bulkCancellation;
   MailBulkFlagReport? _bulkReport;
   Map<MailRemoteIdentity, String> _bulkSubjects = const {};
@@ -2095,9 +2099,235 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     }
   }
 
+  MailServerDraftProvider? get _serverDrafts => switch (_provider) {
+    MailServerDraftProvider value => value,
+    _ => null,
+  };
+
+  /// [action] returns whether the mailbox changed, and throws on failure.
+  void _queueServerDraftWork(
+    Future<bool> Function(MailServerDraftProvider, MailAccountSession) action, {
+    bool reportFailure = false,
+  }) {
+    final provider = _provider;
+    final session = _session;
+    if (provider == null || session == null || _serverDrafts == null) return;
+    final lease = session.begin();
+    _serverDraftWork = _serverDraftWork.then((_) async {
+      if (!_current(provider, lease)) return;
+      MailProvider? separate;
+      var changed = false;
+      var failed = false;
+      try {
+        // The mailbox connection stays free for reading meanwhile.
+        separate = _openSeparateReader();
+        final writer = switch (separate) {
+          MailServerDraftProvider value => value,
+          _ => _serverDrafts,
+        };
+        if (writer != null) changed = await action(writer, session);
+      } on Object {
+        // The local draft is complete, and the next close tries again.
+        failed = true;
+      } finally {
+        if (separate is MailCloudProvider && !identical(separate, _provider)) {
+          separate.dispose();
+        }
+      }
+      if (!_current(provider, lease)) return;
+      if (failed && reportFailure) {
+        setState(() => _notice = widget.strings.mailDraftServerSaveFailed);
+      }
+      final mailbox = _mailbox;
+      if (changed &&
+          mailbox != null &&
+          !_blocked &&
+          _headers.any((header) => header.flags?.isDraft == true)) {
+        unawaited(_loadHeaders(mailbox, keepOutbox: true));
+      }
+    });
+  }
+
+  void _removeServerDraft(MailDraftServerCopy copy) => _queueServerDraftWork(
+    (provider, session) async =>
+        switch (await provider.removeServerDraft(copy, session.begin())) {
+          MailSuccess<bool>(:final value) => value,
+          MailFailure<bool>() => false,
+        },
+  );
+
+  /// Runs [clear], which sends or discards the selected draft, and then takes
+  /// its copy out of the mailbox.
+  Future<T> _clearingServerDraft<T>(
+    StudioMailDraftStore store,
+    Future<T> Function() clear,
+  ) async {
+    MailDraftServerCopy? copy;
+    if (_serverDrafts != null) {
+      final draftId = switch (store) {
+        StudioMailDraftCatalog value => value.selectedDraftId,
+        _ => null,
+      };
+      if ((draftId, store) case (
+        final String id,
+        final StudioMailServerDraftStore links,
+      )) {
+        try {
+          await _serverDraftWork.timeout(const Duration(seconds: 5));
+        } on TimeoutException {
+          // A copy still being written removes itself once the draft is gone.
+        }
+        try {
+          copy = await links.loadServerCopy(id);
+        } on Object {
+          // The draft itself decides whether clearing works.
+        }
+      }
+    }
+    final result = await clear();
+    if (copy != null && mounted) _removeServerDraft(copy);
+    return result;
+  }
+
+  /// Opens the displayed message from the Drafts folder in the composer.
+  Future<void> _continueServerDraft() => runStudioMailOperation(() async {
+    final provider = _provider;
+    final session = _session;
+    final server = _serverDrafts;
+    final selected = _selected;
+    if (provider == null ||
+        session == null ||
+        server == null ||
+        selected == null ||
+        !_connected ||
+        _blocked) {
+      return;
+    }
+    final lease = session.begin();
+    if (!await _restoreDraftStore(provider, session, lease)) return;
+    if (!mounted || !_current(provider, lease)) return;
+    final store = _draftStore!;
+    final catalog = switch (store) {
+      StudioMailDraftCatalog value => value,
+      _ => null,
+    };
+    final links = switch (store) {
+      StudioMailServerDraftStore value => value,
+      _ => null,
+    };
+    if (catalog == null || links == null) {
+      setState(() => _error = widget.strings.mailDraftContinueFailed);
+      return;
+    }
+    bool current() =>
+        _current(provider, lease) && identical(store, _draftStore);
+    setState(() {
+      _busy = true;
+      _error = null;
+      _notice = null;
+    });
+    var ready = false;
+    try {
+      await _serverDraftWork;
+      final retained = _draft;
+      if (retained != null) {
+        await store.save(retained, submissionUncertain: _submissionUncertain);
+      }
+      if (!current()) return;
+      final loaded = _value<MailServerDraft>(
+        await server.loadServerDraft(
+          selected.remote,
+          budget: const MailReadBudget(),
+          lease: lease,
+        ),
+      );
+      if (!current()) return;
+      final local = await links.findServerCopy(loaded.copy.itemId);
+      if (!mounted || !current()) return;
+      StudioMailStoredDraft opened;
+      if (local != null && local.serverCopy!.sameVersion(loaded.copy)) {
+        opened = await catalog.selectDraft(local);
+      } else {
+        if (studioMailServerDraftLosesFormatting(loaded.message)) {
+          final accepted = await showDialog<bool>(
+            context: context,
+            builder: (context) => AlertDialog(
+              title: Text(widget.strings.mailDraftContinue),
+              content: Text(widget.strings.mailDraftContinueSimplified),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context, false),
+                  child: Text(widget.strings.cancel),
+                ),
+                FilledButton(
+                  key: const ValueKey('studio-mail-continue-simplified'),
+                  onPressed: () => Navigator.pop(context, true),
+                  child: Text(widget.strings.mailDraftContinue),
+                ),
+              ],
+            ),
+          );
+          if (accepted != true || !current()) return;
+        }
+        final draft = buildStudioMailDraftFromServer(loaded.message);
+        final older = local == null ? null : await catalog.selectDraft(local);
+        opened = await catalog.createDraft(draft);
+        await links.linkServerCopy(
+          catalog.selectedDraftId,
+          MailDraftServerCopy(
+            itemId: loaded.copy.itemId,
+            changeKey: loaded.copy.changeKey,
+            fingerprint: studioMailDraftFingerprint(draft),
+          ),
+        );
+        if (local != null && older != null) {
+          if (!older.submissionUncertain &&
+              studioMailDraftFingerprint(older.draft) ==
+                  local.serverCopy!.fingerprint) {
+            // Everything in it was in the version that was edited elsewhere.
+            await catalog.discardDraft(local);
+          } else {
+            // Edited in both places: keep it as a draft of its own.
+            await links.linkServerCopy(local.id, null);
+          }
+        }
+      }
+      if (!current()) return;
+      setState(() {
+        _draft = opened.draft;
+        _submissionUncertain = opened.submissionUncertain;
+      });
+      ready = true;
+    } on Object {
+      if (current()) {
+        // The selected draft may have changed before the failure.
+        StudioMailStoredDraft? selectedDraft;
+        var restored = false;
+        try {
+          selectedDraft = await store.load();
+          restored = true;
+        } on Object {
+          // Release the store below; the next use opens it again.
+        }
+        if (current()) {
+          setState(() {
+            _error = widget.strings.mailDraftContinueFailed;
+            if (!restored) _draftStore = null;
+            _draft = selectedDraft?.draft;
+            _submissionUncertain = selectedDraft?.submissionUncertain ?? false;
+          });
+          if (!restored) await _closeDraftStore(store);
+        }
+      }
+    } finally {
+      if (_current(provider, lease)) setState(() => _busy = false);
+    }
+    if (ready && current()) await _compose();
+  });
+
   Future<bool> _clearAcceptedDraft(StudioMailDraftStore store) async {
     try {
-      await store.clear();
+      await _clearingServerDraft(store, store.clear);
       return true;
     } on Object {
       return false;
@@ -4055,7 +4285,10 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     });
     var queued = false;
     try {
-      final entry = await store.enqueueOutbox(draft, sender);
+      final entry = await _clearingServerDraft(
+        _draftStore!,
+        () => store.enqueueOutbox(draft, sender),
+      );
       queued = true;
       storage.markPreserved();
       if (!_current(provider, lease)) return null;
@@ -4139,6 +4372,8 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         await store.save(retained, submissionUncertain: _submissionUncertain);
       }
       if (!mounted || !current()) return;
+      await _serverDraftWork;
+      if (!mounted || !current()) return;
       catalogOpened = true;
       chosen = await showDialog<StudioMailStoredDraft>(
         context: context,
@@ -4147,6 +4382,13 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
           strings: widget.strings,
           catalog: catalog,
           isCurrent: current,
+          onDeleted: _serverDrafts == null
+              ? null
+              : (summary) {
+                  if (summary.serverCopy case final copy?) {
+                    _removeServerDraft(copy);
+                  }
+                },
         ),
       );
       if (!current()) return;
@@ -4200,6 +4442,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       StudioMailDraftCatalog value => value,
       _ => null,
     };
+    final fresh = initial != null || _draft == null;
     if (initial != null && (catalog != null || _draft == null)) {
       setState(() => _busy = true);
       try {
@@ -4251,6 +4494,27 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         catalog?.selectedDraftId == selectedId &&
         catalog?.selectionEpoch == selectionEpoch;
     setState(() => _dialogOpen = true);
+    final links = _serverDrafts == null
+        ? null
+        : switch (store) {
+            StudioMailServerDraftStore value => value,
+            _ => null,
+          };
+    StudioMailDraft? openedDraft;
+    var syncedWhenOpened = false;
+    if (links != null && selectedId != null) {
+      try {
+        final copy = await links.loadServerCopy(selectedId);
+        final draft = _draft;
+        syncedWhenOpened =
+            copy != null &&
+            draft != null &&
+            copy.fingerprint == studioMailDraftFingerprint(draft);
+      } on Object {
+        // Unknown counts as changed.
+      }
+      if (!mounted || !_current(provider, lease)) return;
+    }
     final draft = await showDialog<StudioMailDraft>(
       context: context,
       barrierDismissible: false,
@@ -4261,6 +4525,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         initialDraft: _draft ?? initial,
         originalMessage: originalMessage,
         previousSubmissionUncertain: _submissionUncertain,
+        onReady: (snapshot) => openedDraft = snapshot,
         composeToolsStore: switch (store) {
           StudioMailComposeToolsStore value => value,
           _ => null,
@@ -4303,7 +4568,10 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
                     MailProblemCode.unavailable,
                   );
                 }
-                await outbox.enqueueOutbox(snapshot, _sender);
+                await _clearingServerDraft(
+                  store,
+                  () => outbox.enqueueOutbox(snapshot, _sender),
+                );
                 if (_current(provider, lease)) {
                   _folderActivity.add(StudioMailFolderActivityKind.outbox);
                   setState(() {
@@ -4321,7 +4589,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
               MailProblemCode.unavailable,
             );
           }
-          await store.clear();
+          await _clearingServerDraft(store, store.clear);
           if (_current(provider, lease) && identical(store, _draftStore)) {
             setState(() {
               _draft = null;
@@ -4343,6 +4611,48 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     );
     if (!_current(provider, lease)) return;
     setState(() => _dialogOpen = false);
+    final kept = _draft;
+    if (draft == null &&
+        kept != null &&
+        links != null &&
+        selectedId != null &&
+        currentDraft() &&
+        !_submissionUncertain) {
+      final sender = _sender;
+      _queueServerDraftWork((server, session) async {
+        final copy = await links.loadServerCopy(selectedId);
+        if (studioMailDraftNeedsUpload(
+          draft: kept,
+          opened: openedDraft,
+          fresh: fresh,
+          syncedWhenOpened: syncedWhenOpened,
+          copy: copy,
+        )) {
+          await saveStudioMailServerDraft(
+            provider: server,
+            store: links,
+            draftId: selectedId,
+            draft: kept,
+            sender: sender,
+            session: session,
+          );
+          return true;
+        }
+        final fingerprint = studioMailDraftFingerprint(kept);
+        if (copy != null && copy.fingerprint != fingerprint) {
+          // The same content as the editor writes it.
+          await links.linkServerCopy(
+            selectedId,
+            MailDraftServerCopy(
+              itemId: copy.itemId,
+              changeKey: copy.changeKey,
+              fingerprint: fingerprint,
+            ),
+          );
+        }
+        return false;
+      }, reportFailure: true);
+    }
     if (draft == null || !currentDraft() || !_canSend) return;
     if (outbox != null) {
       await _sendThroughOutbox(draft, outbox, provider, lease);
@@ -4720,7 +5030,8 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     if (!_current(provider, lease)) return;
     if (discard == true) {
       try {
-        await _draftStore!.clear();
+        final store = _draftStore!;
+        await _clearingServerDraft(store, store.clear);
       } on Object {
         if (_current(provider, lease)) {
           setState(() {
@@ -6436,6 +6747,13 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
             }),
           ),
 
+        if (selected?.flags?.isDraft == true && _serverDrafts != null)
+          IconButton(
+            key: const ValueKey('studio-mail-continue-draft'),
+            tooltip: widget.strings.mailDraftContinue,
+            icon: const Icon(Icons.edit_outlined),
+            onPressed: canChange ? _continueServerDraft : null,
+          ),
         IconButton(
           tooltip: widget.strings.reply,
           icon: const Icon(Icons.reply_outlined),
