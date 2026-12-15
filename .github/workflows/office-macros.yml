@@ -2,6 +2,7 @@ name: Office macros and MCP
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'packages/quds_office_engine/**'
       - 'packages/legacy_doc_parser/**'
@@ -28,6 +29,7 @@ concurrency:
 
 jobs:
   macros:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

@@ -10,6 +10,7 @@ on:
       - 'pubspec.lock'
       - '.github/workflows/parser-security.yml'
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'packages/quds_office_engine/lib/**'
       - 'packages/quds_office_engine/tool/fuzz/**'
@@ -28,6 +29,7 @@ concurrency:
 
 jobs:
   parser-security:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
