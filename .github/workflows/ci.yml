@@ -7,6 +7,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -25,6 +26,7 @@ concurrency:
 # the Flutter SDK (which bundles Dart). The engine itself stays pure Dart.
 jobs:
   plan:
+    if: github.event.pull_request.draft != true
     name: Plan
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -64,7 +66,7 @@ jobs:
   packages:
     name: Dart packages
     needs: plan
-    if: ${{ !cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.packages != '') }}
+    if: "${{ (!cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.packages != '')) && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -83,7 +85,7 @@ jobs:
   credentials:
     name: Credentials (${{ matrix.os }})
     needs: plan
-    if: ${{ !cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.credentials == 'true') }}
+    if: "${{ (!cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.credentials == 'true')) && github.event.pull_request.draft != true }}"
     strategy:
       fail-fast: false
       matrix:
@@ -119,7 +121,7 @@ jobs:
   studio:
     name: Studio
     needs: plan
-    if: ${{ !cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.studio == 'true') }}
+    if: "${{ (!cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.studio == 'true')) && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-latest
     timeout-minutes: 40
     defaults:
@@ -178,7 +180,7 @@ jobs:
   engine:
     name: quds_office_engine
     needs: plan
-    if: ${{ !cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.engine == 'true') }}
+    if: "${{ (!cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.engine == 'true')) && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -214,7 +216,7 @@ jobs:
   pdf_codecs:
     name: PDF codec qualification (VM and dart2js)
     needs: plan
-    if: ${{ !cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.engine == 'true') }}
+    if: "${{ (!cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.engine == 'true')) && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -290,7 +292,7 @@ jobs:
   pdf:
     name: pdf
     needs: plan
-    if: ${{ !cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.pdf == 'true') }}
+    if: "${{ (!cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.pdf == 'true')) && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -354,7 +356,7 @@ jobs:
   editor:
     name: quds_office_editor
     needs: plan
-    if: ${{ !cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.editor == 'true') }}
+    if: "${{ (!cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.editor == 'true')) && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -383,7 +385,7 @@ jobs:
   report_studio:
     name: quds_report_studio
     needs: plan
-    if: ${{ !cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.report_studio == 'true') }}
+    if: "${{ (!cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.report_studio == 'true')) && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -403,7 +405,7 @@ jobs:
 
   studio_example:
     name: Studio example (full suite)
-    if: github.event_name == 'workflow_dispatch' && !inputs.full
+    if: "${{ (github.event_name == 'workflow_dispatch' && !inputs.full) && github.event.pull_request.draft != true }}"
     runs-on: macos-15
     timeout-minutes: 180
     defaults:
