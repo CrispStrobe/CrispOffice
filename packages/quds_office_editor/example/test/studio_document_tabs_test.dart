@@ -7,7 +7,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as paths;
 import 'package:quds_office_editor/quds_office_editor.dart';
-import 'package:quds_office_studio/studio_sample_pdf.dart';
 import 'package:quds_office_studio/studio_pdf_surface.dart';
 import 'package:quds_office_studio/studio_recent_files.dart';
 import 'package:quds_office_studio/studio_ribbon_preferences.dart';
