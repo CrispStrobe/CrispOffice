@@ -189,6 +189,20 @@ abstract final class StudioShortcutCatalog {
       label: 'Close file',
       key: LogicalKeyboardKey.keyW,
     ),
+    // Control on macOS too: Command-Tab switches applications there.
+    StudioShortcutAction(
+      id: 'view.nextDocument',
+      label: 'Next document',
+      key: LogicalKeyboardKey.tab,
+      macControl: true,
+    ),
+    StudioShortcutAction(
+      id: 'view.previousDocument',
+      label: 'Previous document',
+      key: LogicalKeyboardKey.tab,
+      shift: true,
+      macControl: true,
+    ),
     StudioShortcutAction(
       id: 'edit.undo',
       label: 'Undo',

@@ -274,7 +274,7 @@ void main() {
     edit('First unsaved');
 
     picker.input = second;
-    await command('open-another-document');
+    await command('open');
     await waitFor(() => text() == 'Second original');
     final secondController = word();
     expect(secondController, isNot(same(firstController)));
@@ -295,8 +295,7 @@ void main() {
     await waitFor(() => !secondController.isDirty);
     await tester.pump(const Duration(milliseconds: 350));
 
-    await command('switch-document');
-    await tester.tap(find.text('First.docx').last);
+    await tester.tap(find.byKey(const ValueKey('document-tab-0')));
     await waitFor(() => text() != null && identical(word(), firstController));
     expect(text(), 'First unsaved');
     expect(firstController.isDirty, isTrue);
@@ -312,7 +311,7 @@ void main() {
     expect(firstController.isDirty, isTrue);
     expect(find.byKey(const ValueKey('studio-closed-file')), findsNothing);
 
-    await command('open-another-document');
+    await command('open');
     await waitFor(() => text() == 'Second saved');
     expect(word(), isNot(same(secondController)));
     expect(word().isDirty, isFalse);
@@ -339,8 +338,7 @@ void main() {
 
     edit('Second unsaved recovery edit');
     await checkpoint(1);
-    await command('switch-document');
-    await tester.tap(find.text('First.docx').last);
+    await tester.tap(find.byKey(const ValueKey('document-tab-0')));
     await waitFor(() => text() == 'First unsaved');
     await checkpoint(2);
     // Drop all live controllers before opening the on-disk recovery copies.
@@ -509,13 +507,17 @@ void main() {
     final other = File(paths.join(otherDirectory.path, 'original.docx'))
       ..writeAsBytesSync(bytes);
     await drop(other.path);
-    await waitFor(() => find.byType(AlertDialog).evaluate().isNotEmpty);
+    await waitFor(
+      () =>
+          find.byType(QudsWordEditor).evaluate().length == 1 &&
+          !identical(word(), controller),
+    );
     await tester.pump(const Duration(milliseconds: 350));
-    expect(find.byType(AlertDialog), findsOneWidget);
+    // A different file gets its own tab, so there is nothing to ask.
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(word().document.paragraphs.first.text, 'Original document');
     expect(controller.document.paragraphs.first.text, 'Edited document');
-    await tester.tap(find.text('Cancel'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 350));
+    expect(controller.isDirty, isTrue);
     expect(released, ['drop-2']);
 
     await tester.pumpWidget(const SizedBox.shrink());
