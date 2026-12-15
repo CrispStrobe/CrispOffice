@@ -5,6 +5,7 @@ import 'step_input.dart';
 import 'word_header_footer_guard.dart';
 import 'word_list_steps.dart';
 import 'word_page_setup_steps.dart';
+import 'word_review_steps.dart';
 import 'word_section_start_steps.dart';
 import 'word_shading_steps.dart';
 import 'word_spacing_steps.dart';
@@ -27,6 +28,7 @@ const _cellFormattingOperations = <String>{
 };
 const wordOperations = <String, List<String>>{
   ...wordStructureOperations,
+  ...wordReviewOperations,
   'replaceText': ['paragraph', 'text', 'start', 'end', ..._storyFields],
   'heading': ['paragraph', 'level', ..._storyFields],
   'applyStyle': ['paragraph', 'style', ..._storyFields],
@@ -142,6 +144,7 @@ void applyStep(
   Map<String, Object?> values, {
   OfficeMacroAssetResolver? resolveAsset,
 }) {
+  if (applyWordReviewStep(doc, values, resolveAsset: resolveAsset)) return;
   final s = StepInput(values);
   final op = s.string('op');
   final fields = wordOperations[op];

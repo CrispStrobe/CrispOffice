@@ -9,7 +9,9 @@ import 'commands.dart';
 import 'contract.dart';
 import 'convert.dart';
 import 'create.dart';
+import 'check.dart';
 import 'edit.dart';
+import 'find.dart';
 import 'operations.dart';
 import 'limits.dart';
 import 'read.dart';
@@ -341,6 +343,82 @@ final class DocMcpServer {
       ),
     ),
     _Tool(
+      'office_find',
+      'Find text in a Word, ODT or spreadsheet file: literal or regex, whole '
+          'words, and for Word only where it has given formatting (bold, '
+          'italic, font, color, highlight, style, heading). Matches carry the '
+          'paragraph and offsets that replaceText and runFormat take. Without '
+          '"find", lists the formats in use in a Word document.',
+      _object(
+        {
+          'path': _pathSchema,
+          'find': {'type': 'string'},
+          'regex': {'type': 'boolean'},
+          'matchCase': {'type': 'boolean'},
+          'wholeWord': {'type': 'boolean'},
+          'scope': {
+            'type': 'string',
+            'enum': ['body', 'notes', 'headers', 'comments', 'all'],
+          },
+          'match': {
+            'type': 'object',
+            'description':
+                'Formatting filter: bold, italic, underline, strike, font, size, '
+                'color, highlight, style, paragraphStyle, heading.',
+          },
+          'limit': {'type': 'integer', 'minimum': 1, 'default': 200},
+        },
+        required: ['path'],
+      ),
+      (a) {
+        final match = a['match'];
+        if (match != null && match is! Map) {
+          throw const DocException(
+            DocErrorCode.invalidArgument,
+            'match must be an object.',
+          );
+        }
+        return docFind(
+          resolve(a['path']),
+          find: _string(a, 'find'),
+          regex: a['regex'] == true,
+          matchCase: a['matchCase'] == true,
+          wholeWord: a['wholeWord'] == true,
+          scope: _string(a, 'scope') ?? 'body',
+          match: match == null
+              ? const {}
+              : Map<String, Object?>.from(match as Map),
+          limit: _int(a, 'limit') ?? 200,
+          limits: limits,
+        );
+      },
+    ),
+    _Tool(
+      'office_check',
+      'Check a Word, ODT or spreadsheet file for problems to fix before '
+          'handing it on: unfilled {{placeholders}}, broken cross-references, '
+          'empty headings, broken citations, formula errors after '
+          'recalculation, broken names, images without alt text, pending '
+          'tracked changes. Issues carry a suggested fix operation when '
+          'there is one.',
+      _object({'path': _pathSchema}, required: ['path']),
+      (a) => docCheck(resolve(a['path']), limits: limits),
+    ),
+    _Tool(
+      'office_diff',
+      'Compare two documents (any readable format) as a line diff of their '
+          'extracted text.',
+      _object(
+        {'before': _pathSchema, 'after': _pathSchema},
+        required: ['before', 'after'],
+      ),
+      (a) => docDiff(
+        resolve(a['before'], name: 'before'),
+        resolve(a['after'], name: 'after'),
+        limits: limits,
+      ),
+    ),
+    _Tool(
       'office_operations',
       'List the edit operations for docx, xlsx or pptx with a JSON Schema for '
           'each one. Use them as plan steps: {"tool": "docx.<op>", '
@@ -552,8 +630,9 @@ const _planSchema = {
   'description':
       'A plan: {"version": 1, "name": "...", "format": "docx"|"xlsx"|"pptx", '
       '"steps": [{"tool": "docx.replaceText", "arguments": {...}}]}. See '
-      'office_operations for the tools and their arguments.',
-  'required': ['version', 'name', 'format', 'steps'],
+      'office_operations for the tools and their arguments. An '
+      'ExcelLLMAddin steering task {"ops": [{"op": "set_value", ...}]} is '
+      'accepted too; its "assert" ops are checked before anything is written.',
 };
 
 Map<String, Object?> _object(

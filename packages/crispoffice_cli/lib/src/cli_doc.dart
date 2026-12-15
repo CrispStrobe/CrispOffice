@@ -552,3 +552,149 @@ final class _DocVba extends _DocWriteCommand {
     limits: limits,
   );
 }
+
+final class _DocFind extends _DocCommand {
+  _DocFind(super.context) {
+    argParser
+      ..addOption(
+        'find',
+        abbr: 'f',
+        help: 'The text, or a pattern with --regex.',
+      )
+      ..addFlag('regex', negatable: false)
+      ..addFlag('match-case', negatable: false)
+      ..addFlag('whole-word', negatable: false)
+      ..addOption(
+        'scope',
+        allowed: ['body', 'notes', 'headers', 'comments', 'all'],
+        defaultsTo: 'body',
+      )
+      ..addOption(
+        'match',
+        help: 'Formatting filter as JSON, e.g. \'{"bold": true}\'.',
+      )
+      ..addOption('limit', help: 'At most this many matches (default 200).');
+    addLimits();
+  }
+  @override
+  final name = 'find';
+  @override
+  final description =
+      'Find text, optionally by formatting; without --find, list the formats in use.';
+  @override
+  String get invocation => 'crispoffice doc find IN [--find TEXT]';
+
+  @override
+  Future<DocOutcome> execute() {
+    final raw = option('match');
+    Map<String, Object?> match = const {};
+    if (raw != null) {
+      final Object? decoded;
+      try {
+        decoded = jsonDecode(raw);
+      } on FormatException {
+        throw const DocException(DocErrorCode.usage, '--match is not JSON.');
+      }
+      if (decoded is! Map) {
+        throw const DocException(
+          DocErrorCode.usage,
+          '--match must be an object.',
+        );
+      }
+      match = Map<String, Object?>.from(decoded);
+    }
+    return docFind(
+      input,
+      find: option('find'),
+      regex: argResults!.flag('regex'),
+      matchCase: argResults!.flag('match-case'),
+      wholeWord: argResults!.flag('whole-word'),
+      scope: option('scope') ?? 'body',
+      match: match,
+      limit: _integer('limit') ?? 200,
+      limits: limits,
+    );
+  }
+
+  @override
+  void describe(DocOutcome outcome) {
+    final result = outcome.result;
+    final formats = result['formats'];
+    if (formats is List) {
+      for (final format in formats) {
+        context.out.writeln(jsonEncode(format));
+      }
+      return;
+    }
+    for (final match in result['matches']! as List) {
+      final m = match! as Map;
+      final where = m.containsKey('cell')
+          ? '${m['sheet']}!${m['cell']}'
+          : [
+              if (m['story'] != null) '${m['story']}',
+              if (m['note'] != null) 'note ${m['note']}',
+              if (m['section'] != null) 'section ${m['section']}',
+              if (m['comment'] != null) 'comment ${m['comment']}',
+              '¶${m['paragraph']}:${m['start']}-${m['end']}',
+            ].join(' ');
+      context.out.writeln('$where\t${m['context'] ?? m['value']}');
+    }
+    if (result['truncated'] == true) {
+      context.errors.writeln('More matches were found; raise --limit.');
+    }
+  }
+}
+
+final class _DocDiff extends _DocCommand {
+  _DocDiff(super.context) {
+    addLimits();
+  }
+  @override
+  final name = 'diff';
+  @override
+  final description = 'Compare the text of two documents.';
+  @override
+  String get invocation => 'crispoffice doc diff BEFORE AFTER';
+
+  @override
+  Future<DocOutcome> execute() {
+    final rest = argResults!.rest;
+    if (rest.length != 2) {
+      throw const DocException(
+        DocErrorCode.usage,
+        'diff takes two files: BEFORE AFTER.',
+      );
+    }
+    return docDiff(rest[0], rest[1], limits: limits);
+  }
+
+  @override
+  void describe(DocOutcome outcome) =>
+      context.out.write(outcome.result['diff']! as String);
+}
+
+final class _DocCheck extends _DocCommand {
+  _DocCheck(super.context) {
+    addLimits();
+  }
+  @override
+  final name = 'check';
+  @override
+  final description =
+      'Report problems to fix (placeholders, broken references, formula errors).';
+  @override
+  String get invocation => 'crispoffice doc check IN';
+
+  @override
+  Future<DocOutcome> execute() => docCheck(input, limits: limits);
+
+  @override
+  void describe(DocOutcome outcome) {
+    final issues = outcome.result['issues']! as List;
+    if (issues.isEmpty) context.out.writeln('No problems found.');
+    for (final issue in issues) {
+      final i = issue! as Map;
+      context.out.writeln('${i['severity']}\t${i['code']}\t${i['message']}');
+    }
+  }
+}

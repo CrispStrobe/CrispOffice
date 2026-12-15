@@ -144,6 +144,9 @@ crispoffice doc extract old.doc --as text --max-chars 20000
 | `convert IN -o OUT` | The document in the format named by `OUT` |
 | `create -o OUT --from-…` | A new DOCX, XLSX or PPTX |
 | `vba IN -o OUT --source S` | The result of VBA source, as a new file |
+| `find IN [--find T]` | Matches (literal, regex, whole words, or only with given formatting) with the selectors operations take; without `--find`, the formats in use |
+| `check IN` | Problems to fix: unfilled placeholders, broken references, formula errors, … each with a suggested fix operation |
+| `diff A B` | A line diff of two documents' text |
 
 ### Editing
 
@@ -166,6 +169,31 @@ Outputs are written to a temporary file beside the target and renamed only
 when every step succeeded. An output must not exist (`--force` replaces it) and
 is never the input; the input is never changed. `--plan -`, `--source -` and
 `--from-markdown -` read stdin.
+
+### What operations exist
+
+`crispoffice doc operations` lists them all with JSON Schemas. Highlights:
+
+- Word: `findReplace` (regex, whole words, `match` by bold/italic/font/
+  color/highlight/style/heading, `format` to apply), `fillPlaceholders`,
+  `replaceUnderHeading`, footnotes and endnotes (`addNote`, `editNote`,
+  `deleteNote`), comments, styles (`applyStyle`, `styleDefinition`),
+  sections and page setup, tables, lists, TOC, bookmarks and
+  cross-references, `pageBreak`, `watermark`, `documentProperties`,
+  tracked changes (`revisionAccept`, `revisionReject`), and Zotero
+  citations (`citationInsert`/`Update`/`Delete`/`Unlink`,
+  `bibliographyInsert`/`Update`) as fields Zotero can refresh. Pass the
+  rendered citation text, for example from Zotero's citation formatter.
+- Spreadsheets: `rangeValues`, `rangeFormula` (fills relative references),
+  `rangeFormat`, `numberFormat`, `rangeClear`, `sheetAdd`/`Delete`/`Copy`/
+  `Hidden`/`TabColor`, `rowsInsert`/`Delete`, `columnsInsert`/`Delete`,
+  `sort`, `autoFilter`, `dataValidation`, `conditionalFormat`,
+  `definedName`, `cellComment`, `cellHyperlink`, `findReplace`,
+  `printArea`, `chartAdd`, plus merges, widths, heights and freezing.
+
+ExcelLLMAddin steering tasks (`{"ops": [{"op": "set_value", …}]}`) are
+accepted wherever a plan is; their `assert` ops are checked before anything is
+written.
 
 ### Converting and creating
 
@@ -204,8 +232,9 @@ are offered only with `--write`, and always write new files.
 ```
 
 The tools are `office_info`, `office_extract`, `office_inspect`,
-`office_operations`, `office_validate`, `office_apply`, `office_convert`,
-`office_create` and `office_vba`. Their `structuredContent` is exactly the
+`office_find`, `office_check`, `office_diff`, `office_operations`,
+`office_validate`, `office_apply`, `office_convert`, `office_create` and
+`office_vba`. Their `structuredContent` is exactly the
 `result` of the matching `doc` command; errors set `isError` and return the
 same `error` object.
 

@@ -27,3 +27,5 @@ export 'src/create.dart'
         parseCsv,
         rowsToXlsx;
 export 'src/edit.dart' show docVba;
+export 'src/find.dart' show docDiff, docFind, docMaxFindMatches;
+export 'src/check.dart' show docCheck, docMaxIssues;

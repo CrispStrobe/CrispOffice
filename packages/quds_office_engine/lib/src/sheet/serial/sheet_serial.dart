@@ -2209,6 +2209,7 @@ class SheetSerializer {
             cell.fillRgb.isNotEmpty ||
             cell.fontRgb.isNotEmpty ||
             cell.fontBold ||
+            cell.fontItalic != null ||
             cell.fontSize != 11 ||
             cell.wrapText != null) {
           needsStyles = true;
@@ -2239,6 +2240,7 @@ class SheetSerializer {
           size: cell.fontSize,
           fontFamily: cell.fontFamily,
           wrapText: cell.wrapText,
+          italic: cell.fontItalic,
         );
       }
     }
