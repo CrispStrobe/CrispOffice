@@ -4,6 +4,7 @@ import 'package:quds_tasks_core/quds_tasks_core.dart';
 
 import 'calendar.dart';
 import 'configuration.dart';
+import 'contacts.dart';
 import 'tasks.dart';
 
 /// Browsers cannot provide this native integrated-auth transport. The fallback
@@ -184,4 +185,55 @@ final class _UnsupportedEwsCalendarReader implements EwsCalendarReader {
     required DateTime end,
     required MailOperationLease lease,
   }) async => const TaskFailure(TaskProblem(TaskProblemCode.unsupported));
+}
+
+/// Contacts of one mailbox and its organization's directory.
+EwsContactProvider createEwsContactProvider({
+  required MailEwsConfiguration configuration,
+  required MailCredentialStore credentialStore,
+  MailEwsLimits limits = const MailEwsLimits(maxPageSize: 250),
+}) {
+  limits.validate();
+  return _UnsupportedEwsContactProvider(configuration.account);
+}
+
+final class _UnsupportedEwsContactProvider implements EwsContactProvider {
+  const _UnsupportedEwsContactProvider(this.account);
+
+  @override
+  final MailAccountId account;
+
+  MailResult<T> _unsupported<T>() => const MailFailure(
+    MailProblem(MailProblemCode.unsupported, mutationMayHaveOccurred: false),
+  );
+
+  @override
+  Future<MailResult<List<EwsContact>>> contacts(
+    MailOperationLease lease,
+  ) async => _unsupported();
+
+  @override
+  Future<MailResult<List<EwsContact>>> searchDirectory(
+    String query,
+    MailOperationLease lease,
+  ) async => _unsupported();
+
+  @override
+  Future<MailResult<EwsContact>> createContact(
+    Map<EwsContactField, String> fields,
+    MailOperationLease lease,
+  ) async => _unsupported();
+
+  @override
+  Future<MailResult<EwsContact>> updateContact(
+    EwsContact observed,
+    Map<EwsContactField, String> fields,
+    MailOperationLease lease,
+  ) async => _unsupported();
+
+  @override
+  Future<MailResult<MailUnit>> deleteContact(
+    EwsContact observed,
+    MailOperationLease lease,
+  ) async => _unsupported();
 }

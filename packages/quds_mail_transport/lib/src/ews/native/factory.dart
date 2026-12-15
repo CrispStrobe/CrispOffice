@@ -4,6 +4,7 @@ import 'package:quds_tasks_core/quds_tasks_core.dart';
 
 import '../calendar.dart';
 import '../configuration.dart';
+import '../contacts.dart';
 import '../tasks.dart';
 import 'provider.dart';
 
@@ -53,6 +54,20 @@ EwsCalendarReader createEwsCalendarReader({
   account: account,
   canDeleteAppointments: enableDeletes,
   connection: NativeMailEwsProvider(
+    configuration: configuration,
+    credentialStore: credentialStore,
+    codec: const QudsMimeCodec(),
+    limits: limits,
+  ),
+);
+
+/// Contacts of one mailbox and its organization's directory.
+EwsContactProvider createEwsContactProvider({
+  required MailEwsConfiguration configuration,
+  required MailCredentialStore credentialStore,
+  MailEwsLimits limits = const MailEwsLimits(maxPageSize: 250),
+}) => NativeEwsContactProvider(
+  NativeMailEwsProvider(
     configuration: configuration,
     credentialStore: credentialStore,
     codec: const QudsMimeCodec(),

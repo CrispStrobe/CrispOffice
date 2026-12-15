@@ -8,9 +8,11 @@ import 'package:xml/xml_events.dart';
 
 import 'calendar.dart';
 import 'configuration.dart';
+import 'contacts.dart';
 import 'errors.dart';
 
 part 'calendar_soap.dart';
+part 'contact_soap.dart';
 part 'task_soap.dart';
 
 const _soap = 'http://schemas.xmlsoap.org/soap/envelope/';
@@ -1020,7 +1022,14 @@ final class EwsSoap {
         _HeaderBudget(256),
       );
       final responseClass = response.getAttribute('ResponseClass');
-      if (responseClass != 'Success' || code != 'NoError') {
+      if (action == 'ResolveNames' &&
+          code == 'ErrorNameResolutionMultipleResults') {
+        // Exchange reports several matches as a warning, with the matches.
+        result.add(response);
+      } else if (action == 'ResolveNames' &&
+          code == 'ErrorNameResolutionNoResults') {
+        result.add(null);
+      } else if (responseClass != 'Success' || code != 'NoError') {
         if (responseClass == 'Error' &&
             code == 'ErrorItemNotFound' &&
             allowMissing &&

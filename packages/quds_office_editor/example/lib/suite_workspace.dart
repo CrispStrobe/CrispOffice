@@ -47,6 +47,9 @@ import 'studio_link_safety.dart';
 import 'studio_mail.dart';
 import 'studio_calendar_unavailable.dart'
     if (dart.library.io) 'studio_calendar.dart';
+import 'studio_contacts_unavailable.dart'
+    if (dart.library.io) 'studio_contacts.dart';
+import 'studio_mail_compose_request.dart';
 import 'studio_connections_unavailable.dart'
     if (dart.library.io) 'studio_connections_dialog.dart';
 import 'studio_strings.dart';
@@ -162,9 +165,13 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   VoidCallback? _newMailItem;
   VoidCallback? _newTaskItem;
   VoidCallback? _newCalendarItem;
+  VoidCallback? _newContact;
 
-  bool get _productivityActive => _mailOpen || _tasksOpen || _calendarOpen;
-  VoidCallback? get _newProductivityItem => _calendarOpen
+  bool get _productivityActive =>
+      _mailOpen || _tasksOpen || _calendarOpen || _contactsOpen;
+  VoidCallback? get _newProductivityItem => _contactsOpen
+      ? _newContact
+      : _calendarOpen
       ? _newCalendarItem
       : _tasksOpen
       ? _newTaskItem
@@ -338,6 +345,8 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   bool _tasksEverOpened = false;
   bool _calendarOpen = false;
   bool _calendarEverOpened = false;
+  bool _contactsOpen = false;
+  bool _contactsEverOpened = false;
 
   @override
   void initState() {
@@ -925,7 +934,9 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                                   ? const Color(0xFF1B1B1B)
                                   : const Color(0xFFE8E8E8),
                               body: IndexedStack(
-                                index: _calendarOpen
+                                index: _contactsOpen
+                                    ? 4
+                                    : _calendarOpen
                                     ? 3
                                     : (_tasksOpen ? 2 : (_mailOpen ? 1 : 0)),
                                 children: <Widget>[
@@ -982,6 +993,23 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                                       language: _language,
                                       registerNewItem: (action) =>
                                           _newCalendarItem = action,
+                                      compactRibbon: _ribbonPreferences.compact,
+                                      showCommandLabels:
+                                          _ribbonPreferences.showCommandLabels,
+                                      showGroupLabels:
+                                          _ribbonPreferences.showGroupLabels,
+                                    )
+                                  else
+                                    const SizedBox.shrink(),
+                                  if (_contactsEverOpened)
+                                    buildStudioContacts(
+                                      (_) => _titleBar(contacts: true),
+                                      _openConnections,
+                                      writeMail: _writeMailTo,
+                                      active: _contactsOpen,
+                                      language: _language,
+                                      registerNewItem: (action) =>
+                                          _newContact = action,
                                       compactRibbon: _ribbonPreferences.compact,
                                       showCommandLabels:
                                           _ribbonPreferences.showCommandLabels,
@@ -1561,7 +1589,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   }) {
     // Mail owns its focused key handlers. Keep the incoming empty shortcut map
     // so native text editing can reach Flutter's default text shortcuts.
-    if (_mailOpen || _tasksOpen || _calendarOpen) {
+    if (_productivityActive) {
       return const <ShortcutActivator, VoidCallback>{};
     }
     final overrides = _acceptedShortcutOverrides(base);
@@ -1612,7 +1640,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   }
 
   Map<ShortcutActivator, VoidCallback> _reservedShortcutBindings() {
-    if (_mailOpen || _tasksOpen || _calendarOpen || !_hasActiveFile) {
+    if (_productivityActive || !_hasActiveFile) {
       return const <ShortcutActivator, VoidCallback>{};
     }
     final base = _baseShortcutBindings();
@@ -1691,9 +1719,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         ? KeyEventResult.ignored
         : KeyEventResult.handled;
     if (document != null) _workspaceDirectionChord.reset();
-    if (_calendarOpen ||
-        _tasksOpen ||
-        _mailOpen ||
+    if (_productivityActive ||
         !mounted ||
         !_wordRouteIsCurrent ||
         (document != null &&
@@ -1763,7 +1789,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     if (id.startsWith('edit.')) {
       return _hasActiveFile || _focusedTextInput != null;
     }
-    if (_mailOpen || _tasksOpen || _calendarOpen || !_wordRouteIsCurrent) {
+    if (_productivityActive || !_wordRouteIsCurrent) {
       return false;
     }
     if (id == 'file.new' || id == 'file.open') return _fileActionsAvailable;
@@ -1929,7 +1955,9 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       <StudioMenuAction>[
         StudioMenuAction(
           id: 'new',
-          label: _calendarOpen
+          label: _contactsOpen
+              ? _t('New Contact', 'Neuer Kontakt', 'جهة اتصال جديدة')
+              : _calendarOpen
               ? _t('New Event', 'Neuer Termin', 'حدث جديد')
               : _tasksOpen
               ? _t('New Task', 'Neue Aufgabe', 'مهمة جديدة')
@@ -2103,10 +2131,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         return;
       }
     }
-    if (!_mailOpen &&
-        !_tasksOpen &&
-        !_calendarOpen &&
-        (ModalRoute.isCurrentOf(context) ?? true)) {
+    if (!_productivityActive && (ModalRoute.isCurrentOf(context) ?? true)) {
       fallback();
     }
   }
@@ -2429,7 +2454,10 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     }
     // Mail is cached inline while switching apps. Quit is terminal, so dispose
     // it now and let its draft owner flush before approving the native close.
-    if (_mailEverOpened || _tasksEverOpened || _calendarEverOpened) {
+    if (_mailEverOpened ||
+        _tasksEverOpened ||
+        _calendarEverOpened ||
+        _contactsEverOpened) {
       setState(() {
         _mailOpen = false;
         _mailEverOpened = false;
@@ -2437,6 +2465,8 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         _tasksEverOpened = false;
         _calendarEverOpened = false;
         _calendarOpen = false;
+        _contactsEverOpened = false;
+        _contactsOpen = false;
       });
       await WidgetsBinding.instance.endOfFrame;
       if (!mounted) return false;
@@ -2462,11 +2492,13 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     VoidCallback? onCloseMail,
     bool tasks = false,
     bool calendar = false,
+    bool contacts = false,
   }) {
-    final document = mailContext == null && !tasks && !calendar;
+    final document = mailContext == null && !tasks && !calendar && !contacts;
     void switchWorkspace(SuiteApp app) {
       if (tasks) _closeTasks();
       if (calendar) _closeCalendar();
+      if (contacts) _closeContacts();
       if (onCloseMail != null) {
         onCloseMail();
       } else if (mailContext != null) {
@@ -2575,6 +2607,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                                   mail: mailContext != null,
                                   tasks: tasks,
                                   calendar: calendar,
+                                  contacts: contacts,
                                 ),
                             ],
                           ),
@@ -2588,7 +2621,9 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                                     horizontal: 10,
                                   ),
                                   child: Text(
-                                    calendar
+                                    contacts
+                                        ? _contactsTitle
+                                        : calendar
                                         ? _t('Calendar', 'Kalender', 'التقويم')
                                         : tasks
                                         ? _t('Tasks', 'Aufgaben', 'المهام')
@@ -3246,15 +3281,16 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     required bool mail,
     required bool tasks,
     required bool calendar,
+    required bool contacts,
   }) {
     final foreground = Colors.white;
-    final selected = mail || tasks || calendar;
+    final selected = mail || tasks || calendar || contacts;
     return PopupMenuButton<int>(
       key: const ValueKey('studio-organizer-menu'),
       tooltip: _t(
-        'Mail, Calendar and Tasks',
-        'Mail, Kalender und Aufgaben',
-        'البريد والتقويم والمهام',
+        'Mail, Calendar, Tasks and Contacts',
+        'Mail, Kalender, Aufgaben und Kontakte',
+        'البريد والتقويم والمهام وجهات الاتصال',
       ),
       onSelected: (mode) {
         switch (mode) {
@@ -3264,6 +3300,8 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
             _openCalendar();
           case 2:
             _openTasks();
+          case 3:
+            _openContacts();
         }
       },
       child: Padding(
@@ -3279,7 +3317,9 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Icon(
-                  tasks
+                  contacts
+                      ? Icons.people_outline
+                      : tasks
                       ? Icons.checklist_outlined
                       : calendar
                       ? Icons.calendar_month_outlined
@@ -3309,6 +3349,11 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           checked: tasks,
           child: Text(_t('Tasks', 'Aufgaben', 'المهام')),
         ),
+        CheckedPopupMenuItem(
+          value: 3,
+          checked: contacts,
+          child: Text(_contactsTitle),
+        ),
       ],
     );
   }
@@ -3323,6 +3368,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       _mailOpen = true;
       _tasksOpen = false;
       _calendarOpen = false;
+      _contactsOpen = false;
     });
     await StudioWindow.setTitle('${_strings.mailTitle} — CrispOffice');
   }
@@ -3334,6 +3380,8 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       _tasksEverOpened = true;
       _tasksOpen = true;
       _calendarOpen = false;
+      _contactsOpen = false;
+      _mailRecipient = null;
       _mailOpen = false;
     });
     unawaited(
@@ -3349,6 +3397,8 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     setState(() {
       _calendarOpen = true;
       _calendarEverOpened = true;
+      _contactsOpen = false;
+      _mailRecipient = null;
       _tasksOpen = false;
       _mailOpen = false;
     });
@@ -3357,6 +3407,51 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         '${_t('Calendar', 'Kalender', 'التقويم')} — CrispOffice',
       ),
     );
+  }
+
+  String get _contactsTitle => _t('Contacts', 'Kontakte', 'جهات الاتصال');
+
+  void _openContacts() {
+    _zoteroHostGeneration++;
+    _workspaceDirectionChord.reset();
+    setState(() {
+      _contactsOpen = true;
+      _contactsEverOpened = true;
+      _calendarOpen = false;
+      _tasksOpen = false;
+      _mailOpen = false;
+      _mailRecipient = null;
+    });
+    unawaited(StudioWindow.setTitle('$_contactsTitle — CrispOffice'));
+  }
+
+  void _closeContacts() {
+    if (!_contactsOpen) return;
+    _zoteroHostGeneration++;
+    setState(() => _contactsOpen = false);
+    unawaited(StudioWindow.setTitle('$_chromeTitle — CrispOffice'));
+  }
+
+  /// Address of a message to start as soon as a mailbox is connected.
+  String? _mailRecipient;
+
+  void _writeMailTo(String address) {
+    _mailRecipient = address;
+    unawaited(_openMail());
+    _startRequestedMail();
+  }
+
+  void _startRequestedMail() {
+    if (_mailRecipient == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final address = _mailRecipient;
+      final compose = _newMailItem;
+      if (!mounted || !_mailOpen || address == null || compose == null) return;
+      _mailRecipient = null;
+      requestStudioMailTo(address);
+      compose();
+      requestStudioMailTo(null);
+    });
   }
 
   void _closeCalendar() {
@@ -3390,7 +3485,10 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   void _closeMail() {
     if (!_mailOpen) return;
     _zoteroHostGeneration++;
-    setState(() => _mailOpen = false);
+    setState(() {
+      _mailOpen = false;
+      _mailRecipient = null;
+    });
     unawaited(StudioWindow.setTitle('$_chromeTitle — CrispOffice'));
   }
 
@@ -3424,7 +3522,10 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
               enableInboxTabs: true,
               onClose: _closeMail,
               openConnections: _openConnections,
-              registerNewItem: (action) => _newMailItem = action,
+              registerNewItem: (action) {
+                _newMailItem = action;
+                if (action != null) _startRequestedMail();
+              },
               chromeBuilder: (_) => chrome(),
             ),
       );
@@ -6316,9 +6417,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
 
   bool get _zoteroHostIsCurrent =>
       mounted &&
-      !_mailOpen &&
-      !_tasksOpen &&
-      !_calendarOpen &&
+      !_productivityActive &&
       _app == SuiteApp.word &&
       !_word.isDisposed;
 
@@ -11368,7 +11467,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   }
 
   KeyEventResult _onWorkspaceDirectionKey(FocusNode node, KeyEvent event) {
-    if (_mailOpen || _tasksOpen || _calendarOpen || !_canMutate) {
+    if (_productivityActive || !_canMutate) {
       _workspaceDirectionChord.reset();
       return KeyEventResult.ignored;
     }
