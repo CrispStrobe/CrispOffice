@@ -1,8 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:args/args.dart';
 import 'package:args/command_runner.dart';
+import 'package:crispoffice_doc/crispoffice_doc.dart';
 import 'package:path/path.dart' as p;
 import 'package:quds_tasks_caldav/quds_tasks_caldav.dart';
 
@@ -17,8 +19,11 @@ import 'secret_store.dart';
 part 'cli_accounts.dart';
 part 'cli_calendar.dart';
 part 'cli_credentials.dart';
+part 'cli_doc.dart';
 
 /// Runs one command. Returns 0 on success, 1 on failure, 64 on wrong usage.
+/// `doc` commands return the exit codes of their contract (see
+/// `docs/roadmaps/document-cli-and-mcp.md`).
 Future<int> runCrispOffice(
   List<String> arguments, {
   StringSink? output,
@@ -29,6 +34,7 @@ Future<int> runCrispOffice(
   CalendarClient Function(Account) connect = openCalendarClient,
   CloudSignIn signIn = signInToCloud,
   DateTime Function() now = DateTime.now,
+  Future<String> Function()? readStdin,
 }) async {
   final context = _Context(
     output ?? stdout,
@@ -39,11 +45,12 @@ Future<int> runCrispOffice(
     connect,
     signIn,
     now,
+    readStdin ?? _readStdin,
   );
   final runner =
       CommandRunner<void>(
           'crispoffice',
-          'Manage CrispOffice accounts and calendars.',
+          'Manage CrispOffice accounts, calendars and documents.',
         )
         ..addCommand(
           _Group('accounts', 'List, add, check, and remove accounts.', [
@@ -73,6 +80,21 @@ Future<int> runCrispOffice(
             _CredentialsShow(context),
             _CredentialsUse(context),
           ]),
+        )
+        ..addCommand(_Mcp(context))
+        ..addCommand(
+          _Group('doc', 'Read, edit and convert office documents and PDFs.', [
+            _DocVersion(context),
+            _DocInfo(context),
+            _DocExtract(context),
+            _DocInspect(context),
+            _DocOperations(context),
+            _DocValidate(context),
+            _DocApply(context),
+            _DocConvert(context),
+            _DocCreate(context),
+            _DocVba(context),
+          ]),
         );
   runner.argParser
     ..addFlag('json', negatable: false, help: 'Print machine-readable JSON.')
@@ -92,7 +114,16 @@ Future<int> runCrispOffice(
   try {
     await runner.runCommand(context.options = runner.parse(arguments));
     return 0;
+  } on _DocExit catch (exit) {
+    return exit.code;
   } on UsageException catch (error) {
+    if (_docJson(arguments) case final command?) {
+      (output ?? stdout).writeln(
+        jsonEncode(
+          docFailure(command, DocException(DocErrorCode.usage, error.message)),
+        ),
+      );
+    }
     sink.writeln(error);
     return 64;
   } on CliException catch (error) {
@@ -102,6 +133,14 @@ Future<int> runCrispOffice(
     sink.writeln('crispoffice: ${error.message}: ${error.path}');
     return 1;
   }
+}
+
+/// The `doc` command named in [arguments] when they ask for JSON.
+String? _docJson(List<String> arguments) {
+  if (!arguments.contains('--json')) return null;
+  final words = arguments.where((a) => !a.startsWith('-')).toList();
+  if (words.firstOrNull != 'doc') return null;
+  return words.length > 1 ? words[1] : 'doc';
 }
 
 final class _Context {
@@ -114,6 +153,7 @@ final class _Context {
     this.connect,
     this.signIn,
     this.now,
+    this.readStdin,
   );
   final StringSink out;
   final StringSink errors;
@@ -123,6 +163,9 @@ final class _Context {
   final CalendarClient Function(Account) connect;
   final CloudSignIn signIn;
   final DateTime Function() now;
+
+  /// All of stdin, for `--plan -` and similar.
+  final Future<String> Function() readStdin;
   late final ArgResults options;
 
   late final stores = _stores();
@@ -166,6 +209,26 @@ final class _Context {
 
   void json(Object? value) =>
       out.writeln(const JsonEncoder.withIndent('  ').convert(value));
+}
+
+/// Reads stdin as UTF-8, at most 1 MiB.
+Future<String> _readStdin() async {
+  const limit = 1024 * 1024;
+  final bytes = BytesBuilder(copy: false);
+  await for (final chunk in stdin) {
+    bytes.add(chunk);
+    if (bytes.length > limit) {
+      throw const DocException(
+        DocErrorCode.tooLarge,
+        'stdin is limited to 1 MiB.',
+      );
+    }
+  }
+  try {
+    return utf8.decode(bytes.takeBytes());
+  } on FormatException {
+    throw const DocException(DocErrorCode.usage, 'stdin is not UTF-8 text.');
+  }
 }
 
 /// Asks on the terminal without showing the input.

@@ -1,0 +1,236 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crispoffice_doc/crispoffice_doc.dart';
+import 'package:test/test.dart';
+
+import 'fixtures.dart';
+
+void main() {
+  late Directory root;
+  late Directory outside;
+
+  setUp(() {
+    root = Directory.systemTemp.createTempSync('doc-mcp-root-');
+    outside = Directory.systemTemp.createTempSync('doc-mcp-out-');
+    File('${root.path}/report.docx').writeAsBytesSync(sampleDocx());
+    File('${root.path}/book.xlsx').writeAsBytesSync(sampleXlsx());
+    File('${outside.path}/secret.docx').writeAsBytesSync(sampleDocx());
+  });
+  tearDown(() {
+    root.deleteSync(recursive: true);
+    outside.deleteSync(recursive: true);
+  });
+
+  Future<Map<String, Object?>> call(
+    DocMcpServer server,
+    String name,
+    Map<String, Object?> arguments,
+  ) => server.callTool(name, arguments);
+
+  Map<String, Object?> error(Map<String, Object?> response) {
+    expect(response['isError'], isTrue);
+    return (response['structuredContent']! as Map)['error']!
+        as Map<String, Object?>;
+  }
+
+  test(
+    'read-only by default: write tools are not listed or callable',
+    () async {
+      final server = DocMcpServer(root: root.path);
+      final names = [
+        for (final tool in server.listTools()['tools']! as List<Object?>)
+          (tool! as Map)['name'],
+      ];
+      expect(
+        names,
+        containsAll([
+          'office_info',
+          'office_extract',
+          'office_inspect',
+          'office_operations',
+          'office_validate',
+        ]),
+      );
+      expect(names, isNot(contains('office_apply')));
+      expect(names, isNot(contains('office_convert')));
+      final denied = await call(server, 'office_convert', {
+        'path': 'report.docx',
+        'output': 'report.pdf',
+      });
+      expect(error(denied)['code'], 'permission_denied');
+      expect(File('${root.path}/report.pdf').existsSync(), isFalse);
+
+      final writing = DocMcpServer(root: root.path, write: true);
+      final all = [
+        for (final tool in writing.listTools()['tools']! as List<Object?>)
+          tool! as Map,
+      ];
+      final apply = all.firstWhere((t) => t['name'] == 'office_apply');
+      expect(apply['annotations'], containsPair('readOnlyHint', false));
+      expect(apply['annotations'], containsPair('destructiveHint', false));
+    },
+  );
+
+  test('paths outside the root are refused', () async {
+    final server = DocMcpServer(root: root.path, write: true);
+    for (final path in [
+      '../${outside.uri.pathSegments.where((s) => s.isNotEmpty).last}/secret.docx',
+      '${outside.path}/secret.docx',
+      'sub/../../secret.docx',
+      r'C:\Windows\win.ini',
+      '/etc/passwd',
+    ]) {
+      final response = await call(server, 'office_info', {'path': path});
+      expect(error(response)['code'], 'path_outside_root', reason: path);
+    }
+    final output = await call(server, 'office_convert', {
+      'path': 'report.docx',
+      'output': '../escape.pdf',
+    });
+    expect(error(output)['code'], 'path_outside_root');
+  });
+
+  test('a symbolic link out of the root is refused', () async {
+    final link = Link('${root.path}/linked.docx');
+    try {
+      link.createSync('${outside.path}/secret.docx');
+    } on FileSystemException {
+      markTestSkipped('This system does not allow symbolic links here.');
+      return;
+    }
+    final server = DocMcpServer(root: root.path);
+    final response = await call(server, 'office_info', {'path': 'linked.docx'});
+    expect(error(response)['code'], 'path_outside_root');
+  });
+
+  test('structuredContent equals the command result', () async {
+    final server = DocMcpServer(root: root.path, write: true);
+    final report = '${root.path}/report.docx';
+    final book = '${root.path}/book.xlsx';
+    Future<void> same(
+      String tool,
+      Map<String, Object?> arguments,
+      Future<DocOutcome> direct,
+    ) async {
+      final response = await call(server, tool, arguments);
+      expect(response['isError'], isFalse, reason: jsonEncode(response));
+      expect(
+        jsonEncode(response['structuredContent']),
+        jsonEncode((await direct).result),
+        reason: tool,
+      );
+    }
+
+    await same('office_info', {'path': 'report.docx'}, docInfo(report));
+    await same('office_extract', {'path': 'report.docx'}, docExtract(report));
+    await same(
+      'office_extract',
+      {
+        'path': 'book.xlsx',
+        'as': 'json',
+        'sheets': ['Sales'],
+        'range': 'A1:B2',
+      },
+      docExtract(
+        book,
+        options: const ExtractOptions(
+          format: 'json',
+          sheets: ['Sales'],
+          range: 'A1:B2',
+        ),
+      ),
+    );
+    await same('office_inspect', {'path': 'book.xlsx'}, docInspect(book));
+    await same('office_operations', {
+      'format': 'xlsx',
+    }, Future.value(docOperations(format: 'xlsx')));
+    final plan = {
+      'version': 1,
+      'name': 'rename',
+      'format': 'docx',
+      'steps': [
+        {
+          'tool': 'docx.replaceText',
+          'arguments': {'paragraph': 0, 'text': 'New title'},
+        },
+      ],
+    };
+    await same('office_validate', {
+      'path': 'report.docx',
+      'plan': plan,
+    }, docValidate(report, plan: jsonEncode(plan)));
+    final applied = await call(server, 'office_apply', {
+      'path': 'report.docx',
+      'output': 'edited.docx',
+      'plan': plan,
+    });
+    final result = applied['structuredContent']! as Map;
+    expect(result['output'], 'edited.docx');
+    expect(File('${root.path}/edited.docx').existsSync(), isTrue);
+  });
+
+  test('errors carry the same error object', () async {
+    final server = DocMcpServer(root: root.path);
+    final response = await call(server, 'office_info', {
+      'path': 'missing.docx',
+    });
+    expect(error(response)['code'], 'not_found');
+    final bad = await call(server, 'office_extract', {
+      'path': 'report.docx',
+      'as': 7,
+    });
+    expect(error(bad)['code'], 'usage');
+  });
+
+  test('stdio: initialize, list and call', () async {
+    final server = DocMcpServer(root: root.path);
+    final input = StreamController<List<int>>();
+    final directory = Directory.systemTemp.createTempSync('doc-mcp-io-');
+    final file = File('${directory.path}/out.jsonl');
+    final sink = file.openWrite();
+    final done = serveDocMcp(server, input: input.stream, output: sink);
+    void send(Map<String, Object?> message) =>
+        input.add(utf8.encode('${jsonEncode(message)}\n'));
+    send({
+      'jsonrpc': '2.0',
+      'id': 1,
+      'method': 'initialize',
+      'params': {
+        'protocolVersion': '2025-11-25',
+        'capabilities': <String, Object?>{},
+        'clientInfo': {'name': 'test', 'version': '1'},
+      },
+    });
+    send({'jsonrpc': '2.0', 'method': 'notifications/initialized'});
+    send({'jsonrpc': '2.0', 'id': 2, 'method': 'tools/list'});
+    send({
+      'jsonrpc': '2.0',
+      'id': 3,
+      'method': 'tools/call',
+      'params': {
+        'name': 'office_extract',
+        'arguments': {'path': 'report.docx', 'as': 'text'},
+      },
+    });
+    input.add(utf8.encode('not json\n'));
+    await input.close();
+    await done;
+    await sink.close();
+    final responses = [
+      for (final line in file.readAsLinesSync()) jsonDecode(line) as Map,
+    ];
+    directory.deleteSync(recursive: true);
+    expect(responses, hasLength(4));
+    expect((responses[0]['result'] as Map)['protocolVersion'], '2025-11-25');
+    expect(((responses[1]['result'] as Map)['tools'] as List), isNotEmpty);
+    final called = responses[2]['result'] as Map;
+    expect(called['isError'], isFalse);
+    expect(
+      (called['structuredContent'] as Map)['text'],
+      contains('Annual report'),
+    );
+    expect((responses[3]['error'] as Map)['code'], -32700);
+  });
+}

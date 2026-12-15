@@ -1,0 +1,178 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crispoffice_cli/crispoffice_cli.dart';
+import 'package:quds_office_engine/quds_office_engine.dart';
+import 'package:test/test.dart';
+
+void main() {
+  late Directory directory;
+  late StringBuffer out;
+  late StringBuffer errors;
+
+  setUp(() {
+    directory = Directory.systemTemp.createTempSync('doc-cli-');
+    out = StringBuffer();
+    errors = StringBuffer();
+  });
+  tearDown(() => directory.deleteSync(recursive: true));
+
+  Future<int> run(List<String> arguments) =>
+      runCrispOffice(arguments, output: out, errors: errors);
+
+  /// The single JSON object on stdout.
+  Map<String, Object?> envelope() {
+    final lines = out.toString().trim().split('\n');
+    expect(lines, hasLength(1), reason: 'stdout carries exactly one object');
+    return jsonDecode(lines.single) as Map<String, Object?>;
+  }
+
+  String docx() {
+    final path = '${directory.path}/memo.docx';
+    File(path).writeAsBytesSync(
+      (DocxDocumentBuilder()
+            ..heading('Memo')
+            ..paragraph('Body text.'))
+          .build(),
+    );
+    return path;
+  }
+
+  test('version', () async {
+    expect(await run(['--json', 'doc', 'version']), 0);
+    final json = envelope();
+    expect(json['ok'], isTrue);
+    expect(json['contract'], 'crispoffice-doc/1');
+    expect(json['command'], 'version');
+    expect((json['result']! as Map)['contract'], 'crispoffice-doc/1');
+  });
+
+  test('info and extract as JSON', () async {
+    final path = docx();
+    expect(await run(['--json', 'doc', 'info', path]), 0);
+    expect((envelope()['result']! as Map)['kind'], 'docx');
+    out.clear();
+    expect(await run(['--json', 'doc', 'extract', path, '--as', 'text']), 0);
+    final json = envelope();
+    expect(json['command'], 'extract');
+    expect((json['result']! as Map)['text'], 'Memo\nBody text.');
+    expect(json['warnings'], isEmpty);
+  });
+
+  test('extract for people prints the markdown', () async {
+    expect(await run(['doc', 'extract', docx()]), 0);
+    expect(out.toString(), '# Memo\n\nBody text.\n');
+  });
+
+  test('a failure is one JSON object with the contract exit code', () async {
+    expect(
+      await run(['--json', 'doc', 'info', '${directory.path}/no.docx']),
+      66,
+    );
+    final json = envelope();
+    expect(json['ok'], isFalse);
+    expect(json['command'], 'info');
+    expect((json['error']! as Map)['code'], 'not_found');
+  });
+
+  test('an unsupported file exits 65', () async {
+    final path = '${directory.path}/notes.txt';
+    File(path).writeAsStringSync('plain');
+    expect(await run(['--json', 'doc', 'extract', path]), 65);
+    expect((envelope()['error']! as Map)['code'], 'unsupported_format');
+    out.clear();
+    expect(await run(['doc', 'extract', path]), 65);
+    expect(out.toString(), isEmpty);
+    expect(errors.toString(), contains('not a supported'));
+  });
+
+  test('usage errors are envelopes too', () async {
+    expect(await run(['--json', 'doc', 'extract', docx(), '--as', 'html']), 64);
+    final json = envelope();
+    expect(json['ok'], isFalse);
+    expect(json['command'], 'extract');
+    expect((json['error']! as Map)['code'], 'usage');
+    out.clear();
+    expect(await run(['--json', 'doc', 'info']), 64);
+    expect((envelope()['error']! as Map)['code'], 'usage');
+    out.clear();
+    expect(
+      await run(['--json', 'doc', 'extract', docx(), '--slides', 'x']),
+      64,
+    );
+    expect((envelope()['error']! as Map)['code'], 'usage');
+  });
+
+  test('limits can only be lowered', () async {
+    final path = docx();
+    expect(await run(['--json', 'doc', 'info', path, '--max-bytes', '10']), 75);
+    expect((envelope()['error']! as Map)['code'], 'too_large');
+    out.clear();
+    expect(
+      await run(['--json', 'doc', 'info', path, '--max-bytes', '999999999999']),
+      64,
+    );
+  });
+
+  test('apply reads the plan from stdin and writes a new file', () async {
+    final path = docx();
+    final output = '${directory.path}/out.docx';
+    final plan = jsonEncode({
+      'version': 1,
+      'name': 'retitle',
+      'format': 'docx',
+      'steps': [
+        {
+          'tool': 'docx.replaceText',
+          'arguments': {'paragraph': 0, 'text': 'Notice'},
+        },
+      ],
+    });
+    final code = await runCrispOffice(
+      ['--json', 'doc', 'apply', path, '-o', output, '--plan', '-'],
+      output: out,
+      errors: errors,
+      readStdin: () async => plan,
+    );
+    expect(code, 0, reason: out.toString());
+    final result = envelope()['result']! as Map;
+    expect(result['output'], output);
+    expect(result['steps'], 1);
+    out.clear();
+    expect(await run(['doc', 'extract', output, '--as', 'text']), 0);
+    expect(out.toString(), 'Notice\nBody text.\n');
+  });
+
+  test('create from markdown on stdin, and operations', () async {
+    final output = '${directory.path}/new.docx';
+    final code = await runCrispOffice(
+      ['--json', 'doc', 'create', '-o', output, '--from-markdown', '-'],
+      output: out,
+      errors: errors,
+      readStdin: () async => '# Hello\n\n- one\n- two\n',
+    );
+    expect(code, 0, reason: out.toString());
+    out.clear();
+    expect(await run(['doc', 'extract', output]), 0);
+    expect(out.toString(), '# Hello\n\n- one\n- two\n');
+    out.clear();
+    expect(await run(['--json', 'doc', 'operations', '--names-only']), 0);
+    final names = envelope()['result']! as Map;
+    expect(names['xlsx'], contains('cellValue'));
+    out.clear();
+    expect(
+      await run([
+        '--json',
+        'doc',
+        'create',
+        '-o',
+        output,
+        '--from-rows',
+        'x.csv',
+        '--from-outline',
+        'y.json',
+      ]),
+      64,
+    );
+  });
+}
