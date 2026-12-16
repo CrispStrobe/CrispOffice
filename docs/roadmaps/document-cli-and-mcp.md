@@ -129,8 +129,9 @@ crispoffice --json doc <command> [arguments]
 | `extract IN` | `--as text\|markdown\|json` (default `markdown`), `--max-chars N`, `--sheets A,B`, `--range A1:F50`, `--slides 1-5`, `--include notes,comments,headers,footnotes` (default `notes,footnotes`) | `{kind, text, truncated, sheets?: [{name, rows, truncated}], slides?: [{index, title, text, notes}], blocks?, pages?}`. With `--as json`, Word-like documents also return `blocks` (`heading`, `paragraph`, `listItem`, `table`, `notes`, `comments`, `headers`). Markdown keeps headings, lists and tables. Covers every `kind` above; `.doc`/`.dot` go through `legacy_doc_parser`, with its lenient text fallback for old Word, Write and WordPerfect. |
 | `inspect IN` | `--max-items N` | `{kind, revision, document}` with the structure from `OfficeOperationCatalog.inspect`: the indexes that operations refer to. Must be bounded and say when it is truncated. |
 | `operations` | `--format docx\|xlsx\|pptx`, `--names-only` | `{format: {op: {description, params: JSONSchema}}}`. The schema states types, required fields and enums for every parameter. This is the main **new** work in this command. |
-| `validate IN` | `--plan FILE\|-` | `{valid, steps, warnings}` without writing anything. |
-| `apply IN -o OUT` | `--plan FILE\|-`, `--expect-revision R`, `--force` | `{output, kind, steps, revisionBefore, revisionAfter, receipt}`. Atomic: if any step fails, nothing is written. The plan is the existing native macro JSON. |
+| `compile-macro` | `--format docx\|xlsx\|pptx`, `--language L`, `--source FILE\|-`, `--entry Main` | `{language, macro, steps}` with the native plan. Compilation takes no document path. |
+| `validate IN` | `--plan FILE\|-`, `--parameters FILE` | `{valid, steps, warnings}` without writing anything. |
+| `apply IN -o OUT` | `--plan FILE\|-`, `--parameters FILE`, `--expect-revision R`, `--force` | `{output, kind, steps, revisionBefore, revisionAfter, receipt}`. If any plan step fails, nothing is written. The plan is the existing native macro JSON. |
 | `convert IN -o OUT` | `--force` | `{output, from, to, limitations: [...]}`. Required pairs: `doc/dot/rtf → docx` and `docx → pdf`. `odt ↔ docx` and `xlsx → csv` where the engine supports them. Every other pair is `unsupported_conversion`. The output format comes from the `OUT` extension. |
 | `create -o OUT` | `--from-markdown FILE\|-` (DOCX), `--from-rows FILE\|-` (XLSX: CSV, or JSON `[{sheet, rows}]`), `--from-outline FILE\|-` (PPTX: JSON `[{title, bullets, notes}]`), `--template FILE` (optional: take styles from it) | `{output, kind, counts}`. Markdown needs headings, paragraphs, bold, italic, links, nested lists, tables and footnotes (`[^1]`). |
 | `vba IN -o OUT` | `--source FILE.bas\|-`, `--dialect excel\|word\|powerpoint`, `--entry Main` | As for `apply`. Compiles with the existing dialects, then runs the native plan. |
@@ -161,7 +162,7 @@ paragraph may be addressed by its `inspect` anchor.
 ### MCP server
 
 ```text
-crispoffice mcp --root DIR [--write] [--max-bytes N] [--timeout-ms N]
+crispoffice mcp --root DIR [--write [--allow-overwrite]] [--max-bytes N] [--timeout-ms N]
 ```
 
 - Uses the stdio transport of the MCP specification 2025-11-25, like the
@@ -170,11 +171,13 @@ crispoffice mcp --root DIR [--write] [--max-bytes N] [--timeout-ms N]
   paths, `..` and symlinks that lead outside the root are rejected with
   `path_outside_root`. This replaces the "one document per process" model.
 - **Read-only by default.** Tools that write are not even listed without
-  `--write`.
+  `--write`. A separate `--allow-overwrite` flag allows callers to use
+  `force` on a distinct output when the tool supports it.
 - File tools share the CLI command implementations: `office_version`,
   `office_info`, `office_ai_origin`, `office_pdf_page`,
   `office_extract`, `office_inspect`, `office_find`, `office_check`,
-  `office_diff`, `office_zotero`, `office_cite`*, `office_operations`, `office_validate`,
+  `office_diff`, `office_zotero`, `office_cite`*, `office_operations`,
+  `office_macro_compile`, `office_validate`,
   `office_apply`*, `office_compare`*, `office_merge`*, `office_split`*,
   `office_join`*, `office_render`*, `office_convert`*, `office_create`*,
   `office_vba`*. The starred tools write.
@@ -184,8 +187,9 @@ crispoffice mcp --root DIR [--write] [--max-bytes N] [--timeout-ms N]
   - `structuredContent` is exactly the CLI's `result`; the text content
     summarises it.
   - Errors use `isError: true` with the same `error` object.
-  - Set the tool annotations `readOnlyHint`, `destructiveHint: false` (outputs
-    are new files) and `idempotentHint`.
+  - `tools/list` publishes `readOnlyHint`, `destructiveHint` and
+    `idempotentHint`. The workspace marks tools destructive when the host
+    permits replacement through `force`.
 - One request at a time per process is enough. Each call runs in an isolate
   with the policy limits, as the existing bridge does.
 
