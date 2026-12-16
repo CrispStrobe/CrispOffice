@@ -64,6 +64,19 @@ void main() {
     expect(out.toString(), '# Memo\n\nBody text.\n');
   });
 
+  test('pdf-page returns one bounded, page-addressed result', () async {
+    final pdf = '${directory.path}/memo.pdf';
+    expect(await run(['--json', 'doc', 'convert', docx(), '-o', pdf]), 0);
+    out.clear();
+    expect(await run(['--json', 'doc', 'pdf-page', pdf, '--page', '1']), 0);
+    final result = envelope()['result']! as Map;
+    expect(result['page'], 1);
+    expect(result['text'], contains('Body text.'));
+    out.clear();
+    expect(await run(['--json', 'doc', 'pdf-page', pdf, '--page', '2']), 64);
+    expect((envelope()['error']! as Map)['code'], 'invalid_argument');
+  });
+
   test(
     'origin command distinguishes an absent record without authorship claims',
     () async {

@@ -50,6 +50,9 @@ grep -q 'Chapter 20' extract.json || fail "extract lost text"
 
 "$bin" --json doc convert long.docx -o long.pdf >convert.json || { cat convert.json; fail "convert failed"; }
 "$bin" --json doc info long.pdf | grep -q '"kind":"pdf"' || fail "no PDF"
+"$bin" --json doc pdf-page long.pdf --page 1 --max-chars 120 >page.json
+grep -q '"page":1' page.json || fail "PDF page is missing"
+grep -q 'Chapter 1' page.json || fail "PDF page text is missing"
 
 set +e
 "$bin" --json doc info missing.docx >missing.json; code=$?
@@ -61,6 +64,8 @@ printf '%s\n' \
   '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"smoke","version":"1"}}}' \
   '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
   '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"office_info","arguments":{"path":"long.docx"}}}' \
+  '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"office_pdf_page","arguments":{"path":"long.pdf","page":1,"maxChars":120}}}' \
   | "$bin" mcp --root . >mcp.jsonl 2>/dev/null
 grep -q '"kind":"docx"' mcp.jsonl || { cat mcp.jsonl; fail "MCP call failed"; }
+grep -q '"page":1' mcp.jsonl || { cat mcp.jsonl; fail "MCP PDF page call failed"; }
 echo "smoke test passed"

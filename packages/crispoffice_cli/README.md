@@ -96,6 +96,9 @@ Commands use the primary calendar unless `--calendar` names another one. Adding
 or importing skips events with the same title and dates. `delete` only lists its
 matches until `--yes` is given; Exchange moves them to Deleted Items. Repeating
 events and meetings can be listed but not deleted.
+For a reviewed bulk delete, pass the JSON preview's `revision` to
+`--expect-revision` with `--yes`. The command checks the matches again before
+deleting anything.
 
 `import` adds repeating events as single entries, from today for two years
 unless `--from` and `--until` say otherwise. It keeps exceptions and the time
@@ -156,6 +159,7 @@ Reading and checking:
 | `version` | Contract, version, commit and engine version |
 | `info IN` | Kind, size, whether it is encrypted or stores macros, and counts |
 | `origin IN [--records]` | Local verification of self-declared AI-origin information in DOCX/ODT or portable JSON bundles; optional parsed declarations |
+| `pdf-page IN [--page N]` | Searchable PDF text for one physical page, in reading order with page and truncation information |
 | `extract IN` | The text as `markdown` (default), `text` or `json` |
 | `inspect IN` | Paragraphs (with anchors), tables, content controls, equations, sheets or shapes with the indexes that operations use, and a `revision` |
 | `find IN [--find T]` | Matches (literal, regex, whole words, or only with given formatting) with the selectors operations take; without `--find`, the formats in use |
@@ -267,7 +271,8 @@ crispoffice --json doc operations --format docx       # what steps exist
   scatter, stacked, doughnut; one series per value column), plus merges,
   widths, heights and freezing.
 - Presentations: `shapeText`, `shapeTextFrame`, `shapeFormat`,
-  `shapeGeometry`, `slideNotes`, `slideHidden`.
+  `shapeGeometry`, `slideNotes`, `slideHidden`, `slideOrder`, `slideAdd`,
+  `slideDuplicate`, and `slideDelete`.
 
 ### Comparing documents
 
@@ -352,7 +357,7 @@ The contract is described in
 `crispoffice mcp --root DIR` serves the same commands over MCP (stdio) to
 desktop agents. Every path is relative to `DIR`; absolute paths, `..` and
 symbolic links that lead outside it are refused (`path_outside_root`). Tools
-that write (`office_apply`, `office_compare`, `office_merge`, `office_render`,
+that write (`office_apply`, `office_compare`, `office_merge`, `office_render`, `office_cite`,
 `office_split`, `office_join`, `office_convert`, `office_create`, `office_vba`)
 are offered only with `--write`, and always write new files.
 
@@ -362,13 +367,14 @@ are offered only with `--write`, and always write new files.
   "args": ["mcp", "--root", "/home/ada/Documents", "--write"]}}}
 ```
 
-The tools are `office_info`, `office_ai_origin`, `office_extract`, `office_inspect`,
+The tools are `office_version`, `office_info`, `office_ai_origin`,
+`office_pdf_page`, `office_extract`, `office_inspect`,
 `office_find`, `office_check`, `office_diff`, `office_compare`,
 `office_merge`, `office_zotero`, `office_render`, `office_split`,
 `office_join`, `office_operations`, `office_validate`, `office_apply`,
-`office_convert`, `office_create` and `office_vba`. `office_zotero` is the only
-tool that uses the network: it asks the local Zotero app, or zotero.org when a
-library is named. Their `structuredContent` is exactly the `result` of the
+`office_convert`, `office_create`, `office_cite` and `office_vba`.
+The Zotero tools `office_zotero` and `office_cite` ask the local Zotero app,
+or zotero.org when a library is named. Their `structuredContent` is exactly the `result` of the
 matching `doc` command; errors set `isError` and return the same `error`
 object.
 

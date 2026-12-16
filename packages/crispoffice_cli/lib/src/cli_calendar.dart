@@ -456,12 +456,17 @@ final class _EventsEdit extends _CalendarCommand with _EventFields {
 final class _EventsDelete extends _CalendarCommand with _Filters {
   _EventsDelete(super.context) {
     addFilters();
-    argParser.addFlag(
-      'yes',
-      abbr: 'y',
-      negatable: false,
-      help: 'Delete the listed events. Without it they are only shown.',
-    );
+    argParser
+      ..addOption(
+        'expect-revision',
+        help: 'Only delete the exact set from a previous JSON preview.',
+      )
+      ..addFlag(
+        'yes',
+        abbr: 'y',
+        negatable: false,
+        help: 'Delete the listed events. Without it they are only shown.',
+      );
   }
   @override
   final name = 'delete';
@@ -473,16 +478,36 @@ final class _EventsDelete extends _CalendarCommand with _Filters {
     if (!filtered) usageException('Set --tag, --title, or --id.');
     final confirmed = argResults!.flag('yes');
     final removed = <CalendarEntry>[];
+    late final String revision;
     await open((target) async {
-      for (final entry in await find(target)) {
-        if (!entry.editable) continue;
-        if (confirmed) await target.client.delete(target.calendar, entry);
-        removed.add(entry);
+      removed.addAll((await find(target)).where((entry) => entry.editable));
+      final ordered = [...removed]..sort((a, b) => a.id.compareTo(b.id));
+      revision =
+          'sha256:${sha256.convert(utf8.encode(jsonEncode({
+            'calendar': target.calendar.id,
+            'events': [
+              for (final entry in ordered) {
+                  ..._eventJson(entry.event, entry),
+                  'tags': [...entry.event.tags]..sort(),
+                },
+            ],
+          })))}';
+      final expected = option('expect-revision');
+      if (expected != null && expected != revision) {
+        throw const CliException(
+          'The calendar matches changed. Review a new preview.',
+        );
+      }
+      if (confirmed) {
+        for (final entry in removed) {
+          await target.client.delete(target.calendar, entry);
+        }
       }
     });
     if (asJson) {
       return context.json({
         'deleted': confirmed,
+        'revision': revision,
         'events': [for (final entry in removed) _eventJson(entry.event, entry)],
       });
     }

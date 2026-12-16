@@ -181,6 +181,40 @@ final class _DocOrigin extends _DocCommand {
   }
 }
 
+final class _DocPdfPage extends _DocCommand {
+  _DocPdfPage(super.context) {
+    argParser
+      ..addOption(
+        'page',
+        defaultsTo: '1',
+        help: 'One-based physical page number.',
+      )
+      ..addOption(
+        'max-chars',
+        defaultsTo: '12000',
+        help: 'Maximum text length.',
+      );
+    addLimits();
+  }
+
+  @override
+  final name = 'pdf-page';
+  @override
+  final description = 'Read one PDF page in reading order.';
+  @override
+  String get invocation => 'crispoffice doc pdf-page IN [--page N]';
+  @override
+  Future<DocOutcome> execute() => docPdfPage(
+    input,
+    page: int.tryParse(option('page') ?? '') ?? 0,
+    maxChars: int.tryParse(option('max-chars') ?? '') ?? 0,
+    limits: limits,
+  );
+  @override
+  void describe(DocOutcome outcome) =>
+      context.out.writeln(outcome.result['text']);
+}
+
 final class _DocExtract extends _DocCommand {
   _DocExtract(super.context) {
     argParser
@@ -1046,7 +1080,10 @@ final class _DocSplit extends _DocCommand {
   Future<DocOutcome> execute() {
     final directory = option('out-dir');
     if (directory == null || directory.trim().isEmpty) {
-      throw const DocException(DocErrorCode.usage, '--out-dir DIR is required.');
+      throw const DocException(
+        DocErrorCode.usage,
+        '--out-dir DIR is required.',
+      );
     }
     return docSplit(
       input,

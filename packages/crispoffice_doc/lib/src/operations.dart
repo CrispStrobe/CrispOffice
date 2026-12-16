@@ -11,6 +11,7 @@ Map<String, Object?>? _schemas;
 /// The JSON Schemas of every operation, by format and operation name.
 Map<String, Object?> get _allSchemas => _schemas ??= () {
   final all = jsonDecode(operationSchemaJson) as Map<String, Object?>;
+  (all['pptx']! as Map<String, Object?>).addAll(_slideStructureSchemas);
   final docx = all['docx']! as Map<String, Object?>
     ..addAll(reviewOperationSchemas);
   // AI-origin metadata has its own schema and is recorded outside revision markup.
@@ -55,6 +56,42 @@ Map<String, Object?> get _allSchemas => _schemas ??= () {
   }
   return all;
 }();
+
+const _slideIndex = {'type': 'integer', 'minimum': 0};
+const _plainText = {'type': 'string'};
+const _slideStructureSchemas = {
+  'slideAdd': {
+    'description':
+        'Insert a blank slide after a zero-based index. Use -1 at the front. Defaults to appending.',
+    'params': {
+      'type': 'object',
+      'additionalProperties': false,
+      'required': <String>[],
+      'properties': {
+        'after': {'type': 'integer', 'minimum': -1},
+        'notes': _plainText,
+      },
+    },
+  },
+  'slideDuplicate': {
+    'description': 'Duplicate a slide immediately after the source slide.',
+    'params': {
+      'type': 'object',
+      'additionalProperties': false,
+      'required': <String>[],
+      'properties': {'slide': _slideIndex},
+    },
+  },
+  'slideDelete': {
+    'description': 'Delete a slide. The deck must keep at least one slide.',
+    'params': {
+      'type': 'object',
+      'additionalProperties': false,
+      'required': <String>[],
+      'properties': {'slide': _slideIndex},
+    },
+  },
+};
 
 /// The schema entry `{description, params}` of [operation] in [format].
 ///

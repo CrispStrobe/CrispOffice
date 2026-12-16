@@ -19,6 +19,7 @@ export 'src/edit.dart'
     show docApply, docInspect, docInspectItems, docRevision, docValidate;
 export 'src/mcp.dart' show DocMcpServer, DocMcpTool, serveDocMcp;
 export 'src/operations.dart' show docOperations, operationSchema;
+export 'src/pdf_page.dart' show docPdfPage;
 export 'src/create.dart'
     show
         DocCreateSource,

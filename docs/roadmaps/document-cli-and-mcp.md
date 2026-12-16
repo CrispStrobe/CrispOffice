@@ -171,15 +171,15 @@ crispoffice mcp --root DIR [--write] [--max-bytes N] [--timeout-ms N]
   `path_outside_root`. This replaces the "one document per process" model.
 - **Read-only by default.** Tools that write are not even listed without
   `--write`.
-- File tools share the CLI command implementations: `office_info`, `office_ai_origin`,
+- File tools share the CLI command implementations: `office_version`,
+  `office_info`, `office_ai_origin`, `office_pdf_page`,
   `office_extract`, `office_inspect`, `office_find`, `office_check`,
-  `office_diff`, `office_zotero`, `office_operations`, `office_validate`,
+  `office_diff`, `office_zotero`, `office_cite`*, `office_operations`, `office_validate`,
   `office_apply`*, `office_compare`*, `office_merge`*, `office_split`*,
   `office_join`*, `office_render`*, `office_convert`*, `office_create`*,
   `office_vba`*. The starred tools write.
-  CLI-only conveniences include `doc version` and the combined `doc cite`
-  command. MCP clients can look up citation data with `office_zotero` and apply
-  citation steps with `office_apply`.
+  `office_pdf_page` and `doc pdf-page IN --page N` return text in reading
+  order for one physical PDF page, with its page number and truncation status.
   - The input schema of each tool is the command's arguments.
   - `structuredContent` is exactly the CLI's `result`; the text content
     summarises it.

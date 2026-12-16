@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:quds_office_engine/quds_office_automation.dart';
 
 import 'ai_origin.dart';
+import 'cite.dart';
 import 'commands.dart';
 import 'contract.dart';
 import 'convert.dart';
@@ -17,6 +18,7 @@ import 'zotero.dart';
 import 'edit.dart';
 import 'find.dart';
 import 'operations.dart';
+import 'pdf_page.dart';
 import 'limits.dart';
 import 'read.dart';
 import 'render.dart';
@@ -134,7 +136,8 @@ final class DocMcpServer {
               'readOnlyHint': !tool.writes,
               'destructiveHint': false,
               'idempotentHint': !tool.writes,
-              'openWorldHint': false,
+              'openWorldHint':
+                  tool.name == 'office_zotero' || tool.name == 'office_cite',
             },
           },
     ],
@@ -257,6 +260,30 @@ final class DocMcpServer {
   }, outcome.warnings);
 
   List<_Tool> _builtIn() => [
+    _Tool(
+      'office_version',
+      'Report the CrispOffice document contract and engine version.',
+      _object(const {}),
+      (_) async => docVersion(),
+    ),
+    _Tool(
+      'office_pdf_page',
+      'Read searchable PDF text on one physical page in reading order.',
+      _object(
+        {
+          'path': _pathSchema,
+          'page': {'type': 'integer', 'minimum': 1},
+          'maxChars': {'type': 'integer', 'minimum': 1, 'maximum': 12000},
+        },
+        required: ['path', 'page'],
+      ),
+      (a) => docPdfPage(
+        resolve(a['path']),
+        page: _int(a, 'page') ?? 0,
+        maxChars: _int(a, 'maxChars') ?? 12000,
+        limits: limits,
+      ),
+    ),
     _Tool(
       'office_ai_origin',
       'Verify self-declared CrispOffice AI-origin records in DOCX, ODT or '
@@ -614,6 +641,69 @@ final class DocMcpServer {
           locator: _string(a, 'locator'),
         );
       },
+    ),
+    _Tool(
+      'office_cite',
+      'Look up Zotero items, insert a native Word citation into a new DOCX or ODT '
+          'file, and optionally refresh the bibliography.',
+      _object(
+        {
+          'path': _pathSchema,
+          'output': _outputSchema,
+          'keys': {
+            'type': 'array',
+            'minItems': 1,
+            'maxItems': 50,
+            'items': {'type': 'string'},
+          },
+          'paragraph': {'type': 'integer', 'minimum': 0},
+          'offset': {'type': 'integer', 'minimum': 0},
+          'library': {'type': 'string', 'default': 'local'},
+          'style': {'type': 'string', 'default': 'apa'},
+          'locale': {'type': 'string', 'default': 'en-US'},
+          'locator': {'type': 'string'},
+          'bibliography': {'type': 'boolean'},
+          'force': _forceSchema,
+        },
+        required: ['path', 'output', 'keys', 'paragraph'],
+      ),
+      (a) async {
+        final keys = _strings(a, 'keys');
+        final paragraph = _int(a, 'paragraph');
+        final offset = _int(a, 'offset');
+        if (keys == null ||
+            keys.isEmpty ||
+            keys.length > 50 ||
+            paragraph == null ||
+            paragraph < 0 ||
+            (offset != null && offset < 0)) {
+          throw const DocException(
+            DocErrorCode.invalidArgument,
+            'Specify Zotero item keys and nonnegative paragraph and offset indexes.',
+          );
+        }
+        return relative(
+          await docCite(
+            resolve(a['path']),
+            output: resolve(a['output'], name: 'output', output: true),
+            source: ZoteroSource.parse(
+              _string(a, 'library') ?? 'local',
+              apiKey: Platform.environment['ZOTERO_API_KEY'],
+            ),
+            keys: keys,
+            paragraph: paragraph,
+            offset: offset,
+            style: _string(a, 'style') ?? 'apa',
+            locale: _string(a, 'locale') ?? 'en-US',
+            locator: _string(a, 'locator'),
+            bibliography: a['bibliography'] == true,
+            force: a['force'] == true,
+            limits: limits,
+          ),
+          a['output']! as String,
+        );
+      },
+      writes: true,
     ),
     _Tool(
       'office_render',

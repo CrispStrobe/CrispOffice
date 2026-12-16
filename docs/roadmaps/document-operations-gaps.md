@@ -109,8 +109,9 @@ checked against the result before anything is written.
 - Native PivotTables (with caches) and slicers: `pivot` writes a formula
   summary instead.
 - Native charts inside DOCX and PPTX (XLSX charts are native).
-- Presentations: adding, deleting and duplicating slides, and adding or
-  deleting shapes. Plans already support reordering slides with `slideOrder`.
+- Presentations: adding and deleting shapes. Plans already support reordering,
+  inserting, deleting and duplicating slides. Duplication requires an
+  ungrouped slide with supported top-level shapes.
 - HTML → DOCX (the reverse of the HTML export); comments, headers and
   footers in the HTML export.
 - Split: a page break inside a paragraph splits at the next paragraph; lists

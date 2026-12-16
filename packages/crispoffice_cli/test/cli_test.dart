@@ -281,9 +281,30 @@ void main() {
         ]);
       }
       expect((await run(['calendar', 'delete'])).code, 64);
-      await run(['calendar', 'delete', '--tag', 'x']);
+      final preview = await run(['--json', 'calendar', 'delete', '--tag', 'x']);
+      final revision = (jsonDecode(preview.out) as Map)['revision'] as String;
       expect(calendar.entries, hasLength(2));
-      await run(['calendar', 'delete', '--tag', 'x', '--yes']);
+      final stale = await run([
+        'calendar',
+        'delete',
+        '--tag',
+        'x',
+        '--yes',
+        '--expect-revision',
+        'sha256:stale',
+      ]);
+      expect(stale.code, 1);
+      expect(calendar.entries, hasLength(2));
+      final deleted = await run([
+        'calendar',
+        'delete',
+        '--tag',
+        'x',
+        '--yes',
+        '--expect-revision',
+        revision,
+      ]);
+      expect(deleted.code, 0);
       expect(calendar.entries.single.event.title, 'B');
     });
 

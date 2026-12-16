@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:args/args.dart';
 import 'package:args/command_runner.dart';
 import 'package:crispoffice_doc/crispoffice_doc.dart';
+import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'package:quds_tasks_caldav/quds_tasks_caldav.dart';
 
@@ -87,6 +88,7 @@ Future<int> runCrispOffice(
             _DocVersion(context),
             _DocInfo(context),
             _DocOrigin(context),
+            _DocPdfPage(context),
             _DocExtract(context),
             _DocInspect(context),
             _DocOperations(context),

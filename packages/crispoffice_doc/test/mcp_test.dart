@@ -47,6 +47,8 @@ void main() {
         names,
         containsAll([
           'office_info',
+          'office_version',
+          'office_pdf_page',
           'office_extract',
           'office_inspect',
           'office_operations',
@@ -55,6 +57,7 @@ void main() {
       );
       expect(names, isNot(contains('office_apply')));
       expect(names, isNot(contains('office_convert')));
+      expect(names, isNot(contains('office_cite')));
       final denied = await call(server, 'office_convert', {
         'path': 'report.docx',
         'output': 'report.pdf',
@@ -70,6 +73,30 @@ void main() {
       final apply = all.firstWhere((t) => t['name'] == 'office_apply');
       expect(apply['annotations'], containsPair('readOnlyHint', false));
       expect(apply['annotations'], containsPair('destructiveHint', false));
+    },
+  );
+
+  test(
+    'PDF page extraction returns matching CLI core and MCP results',
+    () async {
+      final path = '${root.path}/report.pdf';
+      await docConvert('${root.path}/report.docx', output: path);
+      final core = await docPdfPage(path, page: 1, maxChars: 10);
+      final server = DocMcpServer(root: root.path);
+      final reply = await call(server, 'office_pdf_page', {
+        'path': 'report.pdf',
+        'page': 1,
+        'maxChars': 10,
+      });
+      expect(reply['structuredContent'], core.result);
+      expect(core.result['page'], 1);
+      expect(core.result['truncated'], isTrue);
+      expect((core.result['text']! as String).length, lessThanOrEqualTo(10));
+      final missing = await call(server, 'office_pdf_page', {
+        'path': 'report.pdf',
+        'page': 999,
+      });
+      expect(error(missing)['code'], 'invalid_argument');
     },
   );
 
