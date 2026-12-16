@@ -4902,6 +4902,9 @@ class WordLayoutEngine {
         paragraph.properties.rightToLeft == true ||
         paragraph.properties.bidiBaseLevel == 1;
     var wrapStart = current.length;
+    double paragraphAnchorY(double lineY) =>
+        current.length > wrapStart ? current[wrapStart].y : lineY;
+
     bool canReachEarlierLine(OfficeVisual picture) {
       final adjust = picture.picture;
       if (!_wrapsPicture(picture) && adjust.wrap != PictureWrap.topAndBottom) {
@@ -5179,6 +5182,7 @@ class WordLayoutEngine {
               box.visual!,
               flow!,
               line.y,
+              paragraphY: paragraphAnchorY(line.y),
               indent: paragraph.properties.indent,
               characterX: box.pictureHorizontalOffsetOrigin! + dx,
             );
@@ -5418,6 +5422,7 @@ class WordLayoutEngine {
                     anchor.picture,
                     flow,
                     placement.y,
+                    paragraphY: paragraphAnchorY(placement.y),
                     indent: paragraph.properties.indent,
                     characterX:
                         anchor.picture.picture.horizontalReference ==
@@ -5582,6 +5587,7 @@ class WordLayoutEngine {
           );
           current.clear();
           currentFrames.clear();
+          startWrapFragment();
           idx++;
           cursorY = section.margins.top;
         }
@@ -5706,6 +5712,7 @@ class WordLayoutEngine {
             anchor.picture,
             flow!,
             cursorY,
+            paragraphY: paragraphAnchorY(cursorY),
             indent: paragraph.properties.indent,
             characterX: fromCharacter
                 ? _pictureAnchorX(laid, anchor.offset)
@@ -7841,6 +7848,7 @@ class WordLayoutEngine {
     OfficeVisual picture,
     _Flow flow,
     double y, {
+    double? paragraphY,
     double? characterX,
     required WmlIndent indent,
   }) {
@@ -7890,19 +7898,23 @@ class WordLayoutEngine {
         : horizontalReference?.isSideMargin == true
         ? section.pageSize.width
         : alignmentWidth;
+    final verticalReference = picture.picture.verticalReference;
     final (referenceY, maxHeight) = _pictureVerticalBounds(
       picture,
       section,
-      absolute &&
-              picture.picture.verticalReference != PictureVerticalReference.line
-          ? 0
-          : y,
+      switch (verticalReference) {
+        PictureVerticalReference.paragraph => paragraphY ?? y,
+        PictureVerticalReference.line => y,
+        _ => absolute ? 0 : y,
+      },
       absolute ? section.pageSize.height : section.contentHeight,
     );
+    final preserveExtent =
+        absolute && (horizontalReference != null || verticalReference != null);
     double fitExtent(double size, double limit) {
       // Small pictures keep their authored footprint, including for wrap.
       if (picture.isPicture && size > 0) {
-        return math.min(size, limit);
+        return preserveExtent ? size : math.min(size, limit);
       }
       return size.clamp(math.min(24, limit), limit);
     }
@@ -7968,7 +7980,9 @@ class WordLayoutEngine {
       section.margins.top,
       section.contentHeight,
     ),
-    PictureVerticalReference.line || null => (defaultY, defaultHeight),
+    PictureVerticalReference.paragraph ||
+    PictureVerticalReference.line ||
+    null => (defaultY, defaultHeight),
   };
 
   static double _pictureX(
