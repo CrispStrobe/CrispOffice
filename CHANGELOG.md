@@ -18,6 +18,10 @@ This repository is a Dart workspace. Each published package keeps its own change
   document operations used by MCP and the CLI. Keep Undo/Redo, revision and
   selection checks, bounded context, and read-only/protected document guards.
   See the [assistant guide](docs/roadmaps/document-assistant.md).
+- Identify the actual configured endpoint origin before sending, including
+  overridden provider presets, and explain that generated facts and references
+  need checking. Correct the release/privacy draft for optional inference and
+  record the [EU AI Act follow-up](docs/roadmaps/document-assistant-ai-act.md).
 
 ## Unreleased — Mail organization
 

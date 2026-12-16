@@ -762,6 +762,16 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
                 controller: _scroll,
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
                 children: [
+                  Text(
+                    _t(
+                      'This AI model can give wrong facts or invented references. Check answers before applying or sharing.',
+                      'Dieses KI-Modell kann falsche Fakten oder erfundene Quellen liefern. Prüfen Sie Antworten vor dem Übernehmen oder Teilen.',
+                      'قد يقدم نموذج الذكاء الاصطناعي هذا معلومات خاطئة أو مراجع مختلقة. تحقق من الإجابات قبل تطبيقها أو مشاركتها.',
+                    ),
+                    key: const ValueKey('assistant-ai-notice'),
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 12),
                   if (_loading) const LinearProgressIndicator(),
                   if (_turns.isEmpty && !_busy) ...[
                     Text(
@@ -964,13 +974,21 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
                   Row(
                     children: [
                       Expanded(
-                        child: Text(
-                          _t(
-                            'Your message, context, and recent conversation go to ${_settings.provider.label}.',
-                            'Nachricht, Kontext und letzte Gesprächsbeiträge gehen an ${_settings.provider.label}.',
-                            'تُرسل رسالتك والسياق والمحادثة الأخيرة إلى ${_settings.provider.label}.',
+                        child: Tooltip(
+                          message: _t(
+                            'Uses the API path configured in Assistant settings.',
+                            'Verwendet den API-Pfad aus den Assistenten-Einstellungen.',
+                            'يُستخدم مسار واجهة API المحدد في إعدادات المساعد.',
                           ),
-                          style: Theme.of(context).textTheme.bodySmall,
+                          child: Text(
+                            _t(
+                              'Your message, context, and recent conversation go to ${_settings.effectiveBaseUri.origin}.',
+                              'Nachricht, Kontext und letzte Gesprächsbeiträge gehen an ${_settings.effectiveBaseUri.origin}.',
+                              'تُرسل رسالتك والسياق والمحادثة الأخيرة إلى ${_settings.effectiveBaseUri.origin}.',
+                            ),
+                            key: const ValueKey('assistant-recipient'),
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
                         ),
                       ),
                       const SizedBox(width: 8),

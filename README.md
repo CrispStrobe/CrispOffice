@@ -41,10 +41,16 @@ Scaleway, Hetzner**, local **Ollama**, and other OpenAI-compatible services.
 Model discovery and custom API roots are supported.
 
 Choose selected text, document text, or no document context before sending.
+Explicit assistant requests send the prompt, chosen context and bounded recent
+conversation directly to the configured inference endpoint. This optional
+feature can use a remote service; ordinary document editing remains local.
 Review a proposed insertion or replacement, then apply it as one undoable edit.
 The assistant shares the document operation contracts used by the CLI and MCP.
 See the [assistant guide](docs/roadmaps/document-assistant.md) for setup,
 credential storage, supported editing ranges, and browser behavior.
+The [EU AI Act assessment](docs/roadmaps/document-assistant-ai-act.md) records
+the remaining output-marking and publication work before a public release of
+the assistant. The current implementation is not a compliance certification.
 
 ## Screenshots
 

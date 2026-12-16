@@ -120,6 +120,16 @@ Future<_PanelFixture> _fixture(
 
 Future<void> _tap(WidgetTester tester, String key) async {
   final finder = find.byKey(ValueKey(key));
+  if (finder.evaluate().isEmpty) {
+    await tester.scrollUntilVisible(
+      finder,
+      100,
+      scrollable: find.descendant(
+        of: find.byKey(const ValueKey('assistant-conversation')),
+        matching: find.byType(Scrollable),
+      ),
+    );
+  }
   await tester.ensureVisible(finder);
   await tester.pump();
   await tester.tap(finder);
@@ -177,6 +187,50 @@ List<String> _text(WordEditorController controller) => [
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('discloses the actual endpoint and AI limitations before sending', (
+    tester,
+  ) async {
+    final fixture = await _fixture(
+      tester,
+      (_) async => _answer('Check this answer.'),
+      settings: const AssistantSettings(
+        providerId: 'nebius',
+        baseUrl: 'https://gateway.example:8443/project-a/v1/',
+        model: 'test-writing-model',
+      ),
+    );
+    await tester.pumpWidget(fixture.app());
+    await tester.pumpAndSettle();
+
+    expect(fixture.requests, isEmpty);
+    expect(
+      find
+          .text(
+            'This AI model can give wrong facts or invented references. Check answers before applying or sharing.',
+          )
+          .hitTestable(),
+      findsOneWidget,
+    );
+    expect(
+      find
+          .text(
+            'Your message, context, and recent conversation go to https://gateway.example:8443.',
+          )
+          .hitTestable(),
+      findsOneWidget,
+    );
+    expect(find.textContaining('widget-test-secret'), findsNothing);
+    expect(find.textContaining('go to Nebius'), findsNothing);
+
+    await _send(tester, 'Write one sentence.');
+
+    expect(
+      fixture.requests.single.url,
+      Uri.parse('https://gateway.example:8443/project-a/v1/chat/completions'),
+    );
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('a selection rewrite is previewed before one undoable edit', (
     tester,

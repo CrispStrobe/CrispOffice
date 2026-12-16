@@ -175,6 +175,33 @@ An HTTPS browser app may also restrict connections to local HTTP endpoints.
 The native app avoids those browser restrictions. There is no shared proxy
 that receives everyone's keys or document text.
 
+## Using AI at work and for publication
+
+The assistant generates text that may contain incorrect facts, invented
+references, misleading summaries or translation errors. Check names, numbers,
+quotations and references against the original sources before applying or
+sharing an answer. The review dialog lets you decide what enters the document;
+clicking Apply is not evidence that the facts have been verified.
+
+Before sending, check the actual endpoint origin shown in the panel, the full
+API URL in settings, and the chosen shared context. A preset name can be kept
+while its URL is overridden. Follow your organisation's rules for approved
+providers and document handling. An EU-based provider's name alone does not
+establish the processing location, retention policy or contractual terms of
+every model or endpoint it offers.
+
+Organisations should give staff guidance appropriate to their use and
+experience, covering these limitations, sensitive document handling and who
+reviews published material. Keep a proportionate record of that guidance.
+Reading this page alone is not a declaration of compliance with Article 4;
+see the Commission's [AI literacy questions and answers](https://digital-strategy.ec.europa.eu/en/faqs/ai-literacy-questions-answers).
+
+The assistant currently has no verified output-marking/detection guarantee
+across its provider and export combinations. Keep the
+[EU AI Act assessment and scoped follow-up](document-assistant-ai-act.md) with
+the release decision. A visible AI heading and review-before-apply do not
+resolve that separate question.
+
 ## Validation
 
 Focused tests cover transport, provider settings, secure storage, UI, context
