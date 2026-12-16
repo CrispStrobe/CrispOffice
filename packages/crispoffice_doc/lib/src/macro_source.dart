@@ -6,11 +6,11 @@ import 'contract.dart';
 Map<String, Object?> docMacroCompileSchema({OfficeMacroFormat? format}) => {
   'type': 'object',
   'additionalProperties': false,
-  'properties': {'source': _macroSourceSchema(format)},
+  'properties': {'source': docMacroSourceSchema(format: format)},
   'required': ['source'],
 };
 
-Map<String, Object?> _macroSourceSchema(OfficeMacroFormat? format) => {
+Map<String, Object?> docMacroSourceSchema({OfficeMacroFormat? format}) => {
   'type': 'object',
   'additionalProperties': false,
   'properties': {

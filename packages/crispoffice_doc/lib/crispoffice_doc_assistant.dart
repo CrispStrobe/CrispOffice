@@ -22,5 +22,9 @@ export 'package:quds_office_engine/quds_office_engine.dart'
 export 'src/assistant.dart';
 export 'src/contract.dart';
 export 'src/macro_source.dart'
-    show docCompileMacro, docCompileMacroTool, docMacroCompileSchema;
+    show
+        docCompileMacro,
+        docCompileMacroTool,
+        docMacroCompileSchema,
+        docMacroSourceSchema;
 export 'src/operations.dart' show docOperations, operationSchema;

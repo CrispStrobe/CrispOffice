@@ -252,14 +252,7 @@ Future<DocOutcome> docApply(
     final detection = detectDocument(bytes, name: path);
     final editable = await editableOf(bytes, detection);
     final format = editable.format;
-    final before = docRevision(bytes);
-    if (expectRevision != null && expectRevision != before) {
-      throw DocException(
-        DocErrorCode.revisionMismatch,
-        'The document changed since it was inspected.',
-        detail: {'expected': expectRevision, 'actual': before},
-      );
-    }
+    final before = _checkedRevision(bytes, expectRevision);
     final normalized = normalizePlan(plan);
     final macro = _parsePlan(normalized.json);
     _checkPlan(macro, format, limit);
@@ -320,6 +313,7 @@ Future<DocOutcome> docVba(
   required String source,
   String? dialect,
   String entry = 'Main',
+  String? expectRevision,
   bool force = false,
   DocLimits? limits,
 }) async {
@@ -328,6 +322,7 @@ Future<DocOutcome> docVba(
   final kind = detectDocument(bytes, name: path).kind;
   checkOutput(output, input: path, extensions: {kind.name}, force: force);
   final outcome = await runLimited(() async {
+    final before = _checkedRevision(bytes, expectRevision);
     final detection = detectDocument(bytes, name: path);
     final format = editFormat(detection);
     final expected = switch (format) {
@@ -364,7 +359,6 @@ Future<DocOutcome> docVba(
       throw DocException(DocErrorCode.usage, '${error.message}');
     }
     _checkPlan(macro, format, limit);
-    final before = docRevision(bytes);
     final session = _session(bytes, format, limit);
     try {
       final result = await session.run(macro);
@@ -389,4 +383,16 @@ Future<DocOutcome> docVba(
     extensions: {kind.name},
     force: force,
   );
+}
+
+String _checkedRevision(Uint8List bytes, String? expected) {
+  final actual = docRevision(bytes);
+  if (expected != null && expected != actual) {
+    throw DocException(
+      DocErrorCode.revisionMismatch,
+      'The document changed since it was inspected.',
+      detail: {'expected': expected, 'actual': actual},
+    );
+  }
+  return actual;
 }

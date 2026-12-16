@@ -10,6 +10,13 @@ import 'studio_ocr_model.dart';
 
 typedef StudioPlanReview = Future<bool> Function(Object before, Object after);
 
+final class StudioMacroPreview {
+  const StudioMacroPreview(this.view, this.steps, this.packageChanges);
+  final Object view;
+  final List<OfficeMacroStep> steps;
+  final Map<String, String> packageChanges;
+}
+
 Map<String, Object?> _tool(
   String name,
   String description, {
@@ -130,24 +137,34 @@ StudioAssistantTools studioActiveAssistant({
     if (editable)
       _tool(
         'studio_preview_plan',
-        'Validate and prepare a native Office plan for the open editor. '
+        'Validate and prepare a native Office plan or supported inline VBA '
+            'for the open editor. Supply exactly one of plan or source. '
             'Pass the revision from a current editor read. Studio presents '
-            'a before/after preview and asks whether to apply it.',
+            'all resolved operations and asks whether to apply it.',
         properties: {
           'plan': {'type': 'object'},
+          'source': docMacroSourceSchema(format: format),
           'parameters': {
             'type': 'object',
             'description': 'Values for declared macro parameters.',
           },
           'expectRevision': _index,
         },
-        required: ['plan', 'expectRevision'],
+        required: ['expectRevision'],
       ),
   ];
   late final StudioAssistantTools tools;
   tools = StudioAssistantTools(
     descriptors: descriptors,
     isCurrent: isCurrent,
+    automaticReadTools: const {
+      'studio_read_paragraphs',
+      'studio_read_cells',
+      'studio_read_slide',
+      'studio_read_pdf_page',
+      'studio_operations',
+      'office_macro_compile',
+    },
     call: (name, args) async {
       if (!tools.isCurrent()) return _error('The editor is no longer active.');
       try {
@@ -253,12 +270,26 @@ StudioAssistantTools studioActiveAssistant({
             }
             return operationSchema(format, operation);
           case 'studio_preview_plan' when editable:
-            final plan = OfficeMacro.fromJson(
-              Map<String, Object?>.from(args['plan']! as Map),
-            );
+            final source = args['source'];
+            final native = args['plan'];
+            if ((source == null) == (native == null)) {
+              return _error('Pass exactly one of plan or source.');
+            }
+            final Map<String, Object?> planJson;
+            if (source != null) {
+              if (source is! Map || source['format'] != format.name) {
+                return _error('Use the active editor format.');
+              }
+              final compiled = await compute(docCompileMacroTool, {
+                'source': source,
+              });
+              planJson = compiled.result['macro']! as Map<String, Object?>;
+            } else {
+              planJson = Map<String, Object?>.from(native! as Map);
+            }
             return await _apply(
               controller as OfficeController,
-              plan,
+              OfficeMacro.fromJson(planJson),
               format,
               args['expectRevision'] as int?,
               Map<String, Object?>.from(args['parameters'] as Map? ?? const {}),
@@ -506,27 +537,28 @@ Future<Map<String, Object?>> _apply(
     return _error('Finish the current editor action before applying a plan.');
   }
   if (!current()) return _error('The editor changed during preparation.');
-  final session = OfficeMacroSession(
-    bytes,
-    format: format,
-    policy: OfficeMacroPolicy(maxSteps: 48),
-  );
+  final policy = OfficeMacroPolicy(maxSteps: 48);
+  final session = OfficeMacroSession(bytes, format: format, policy: policy);
   final executed = await session.run(plan, parameters: parameters);
   if (!current()) return _error('The editor changed during validation.');
+  final edited = session.bytes;
+  final changes = _packageChanges(bytes, edited, policy.maxPackageParts);
+  Future<bool> approve(Object view) =>
+      review(before, StudioMacroPreview(view, executed.resolvedSteps, changes));
   final bool applied;
   if (editor is WordEditorController) {
-    final after = await OfficeIsolateOpen.wordDocument(session.bytes);
+    final after = await OfficeIsolateOpen.wordDocument(edited);
     final preview = _word(
       after,
       math.min(editor.documentCaret.paragraphIndex, after.paragraphs.length),
     );
-    if (!current() || !await review(before, preview) || !current()) {
+    if (!current() || !await approve(preview) || !current()) {
       return {'applied': false};
     }
     applied = editor.applyAutomationDocument(after, revision: revision);
   } else if (editor is SheetEditorController) {
     final after = await OfficeIsolateOpen.workbook(
-      session.bytes,
+      edited,
       formulaLocale: editor.workbook.formulaLocale,
     );
     final preview = after.sheets.isEmpty
@@ -536,20 +568,20 @@ Future<Map<String, Object?>> _apply(
             math.min(editor.activeSheetIndex, after.sheets.length - 1),
             editor.selection.range,
           );
-    if (!current() || !await review(before, preview) || !current()) {
+    if (!current() || !await approve(preview) || !current()) {
       return {'applied': false};
     }
     applied = editor.applyAutomationWorkbook(after, revision: revision);
   } else {
     final slides = editor as SlideEditorController;
-    final after = await OfficeIsolateOpen.presentation(session.bytes);
+    final after = await OfficeIsolateOpen.presentation(edited);
     final preview = after.slides.isEmpty
         ? {'slides': 0}
         : _slide(
             after,
             math.min(slides.activeSlideIndex, after.slides.length - 1),
           );
-    if (!current() || !await review(before, preview) || !current()) {
+    if (!current() || !await approve(preview) || !current()) {
       return {'applied': false};
     }
     applied = slides.applyAutomationPresentation(after, revision: revision);
@@ -557,5 +589,31 @@ Future<Map<String, Object?>> _apply(
   return {
     'applied': applied,
     'completedSteps': applied ? executed.completedSteps : 0,
+  };
+}
+
+Map<String, String> _packageChanges(
+  Uint8List before,
+  Uint8List after,
+  int maxParts,
+) {
+  Map<String, (int, int)> parts(Uint8List bytes) => {
+    for (final entry in ZipReader.fromBytes(
+      bytes,
+      maxEntries: maxParts,
+    ).entries)
+      if (!entry.isDirectory)
+        entry.fileName: (entry.crc32, entry.uncompressedSize),
+  };
+  final earlier = parts(before);
+  final later = parts(after);
+  return {
+    for (final name in {...earlier.keys, ...later.keys}.toList()..sort())
+      if (earlier[name] != later[name])
+        name: switch ((earlier.containsKey(name), later.containsKey(name))) {
+          (false, _) => 'added',
+          (_, false) => 'removed',
+          _ => 'changed',
+        },
   };
 }

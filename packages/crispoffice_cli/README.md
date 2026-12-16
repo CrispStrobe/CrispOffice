@@ -363,7 +363,9 @@ that write (`office_apply`, `office_compare`, `office_merge`, `office_render`, `
 are offered only with `--write`, and always write new files.
 To permit replacing a distinct output with `force`, start the server with
 `--write --allow-overwrite`. Compilation through `office_macro_compile`
-is available in read-only mode.
+is available in read-only mode. `--allow-network` enables the optional Zotero
+tools. For OS-level isolation, use the
+[Linux hosting profile](../../tool/hosted-mcp/README.md).
 
 ```json
 {"mcpServers": {"office": {

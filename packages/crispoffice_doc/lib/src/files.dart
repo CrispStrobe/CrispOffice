@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'contract.dart';
+import 'publish_file.dart';
 
 /// Reads the input file named [path], refusing missing and oversized files.
 Uint8List readInputFile(String path, {required int maxBytes}) {
@@ -128,8 +129,7 @@ bool _sameFile(String a, String b) {
   return clean(left.path) == clean(right.path);
 }
 
-/// Writes [bytes] to a temporary file beside [output] and renames it, so the
-/// output either is complete or does not change.
+/// Stages [bytes] on the destination filesystem, then publishes them.
 void writeOutputFile(String output, Uint8List bytes, {required bool force}) {
   final target = File(output).absolute;
   final directory = target.parent;
@@ -139,27 +139,25 @@ void writeOutputFile(String output, Uint8List bytes, {required bool force}) {
       'The folder ${directory.path} does not exist.',
     );
   }
-  final temporary = File(
-    '${directory.path}${Platform.pathSeparator}'
-    '.${target.uri.pathSegments.last}.${DateTime.now().microsecondsSinceEpoch}.tmp',
-  );
-  var created = false;
+  Directory? staging;
+  File? temporary;
   try {
+    staging = directory.createTempSync('.crispoffice-');
+    temporary = File('${staging.path}${Platform.pathSeparator}output');
     temporary.createSync(exclusive: true);
-    created = true;
     temporary.writeAsBytesSync(bytes, flush: true);
-    if (!force &&
-        FileSystemEntity.typeSync(target.path, followLinks: false) !=
-            FileSystemEntityType.notFound) {
-      throw DocException(DocErrorCode.outputExists, '$output already exists.');
-    }
-    temporary.renameSync(target.path);
+    publishFile(temporary, target, force: force);
   } on FileSystemException catch (error) {
     throw DocException(
       DocErrorCode.outputFailed,
       'Cannot write $output: ${error.message}',
     );
   } finally {
-    if (created && temporary.existsSync()) temporary.deleteSync();
+    try {
+      if (temporary?.existsSync() == true) temporary!.deleteSync();
+      staging?.deleteSync();
+    } on FileSystemException {
+      // Publication has its own outcome, even if staging cleanup fails.
+    }
   }
 }

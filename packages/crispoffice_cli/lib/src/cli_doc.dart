@@ -526,6 +526,16 @@ final class _Mcp extends _Command {
         help:
             'With --write, allow a tool to replace a distinct output when it passes force.',
       )
+      ..addFlag(
+        'allow-network',
+        negatable: false,
+        help: 'Opt in to the Zotero network tools.',
+      )
+      ..addFlag(
+        'split-workspace',
+        negatable: false,
+        help: 'Read inputs/ and outputs/. Create files under outputs/.',
+      )
       ..addOption('max-bytes', help: 'Lower the input size limit (bytes).')
       ..addOption('timeout-ms', help: 'Lower the time limit (milliseconds).')
       ..addMultiOption('font', help: 'TrueType font for PDF output.');
@@ -559,6 +569,8 @@ final class _Mcp extends _Command {
         root: root,
         write: write,
         allowOverwrite: allowOverwrite,
+        allowNetwork: argResults!.flag('allow-network'),
+        splitWorkspace: argResults!.flag('split-workspace'),
         limits: DocLimits.lowered(
           maxBytes: number('max-bytes'),
           timeoutMs: number('timeout-ms'),
@@ -684,6 +696,10 @@ final class _DocVba extends _DocWriteCommand {
       ..addOption('source', help: 'The VBA module (.bas), or - for stdin.')
       ..addOption('dialect', allowed: ['excel', 'word', 'powerpoint'])
       ..addOption('entry', defaultsTo: 'Main', help: 'The Sub to run.')
+      ..addOption(
+        'expect-revision',
+        help: 'Fail if the input no longer has this revision from inspect.',
+      )
       ..addOption('max-steps', help: 'Lower the step limit.');
     addLimits();
   }
@@ -702,6 +718,7 @@ final class _DocVba extends _DocWriteCommand {
     source: await textOption('source'),
     dialect: option('dialect'),
     entry: option('entry') ?? 'Main',
+    expectRevision: option('expect-revision'),
     force: force,
     limits: limits,
   );

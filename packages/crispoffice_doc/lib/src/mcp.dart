@@ -70,13 +70,16 @@ final class DocMcpServer {
     required String root,
     this.write = false,
     this.allowOverwrite = false,
+    this.allowNetwork = false,
+    this.splitWorkspace = false,
     DocLimits? limits,
     this.fontFiles = const [],
     List<DocMcpTool> extraTools = const [],
   }) : limits = limits ?? DocLimits.defaults(),
        root = _canonicalRoot(root) {
     _tools = [
-      ..._builtIn(),
+      for (final tool in _builtIn())
+        if (allowNetwork || !_networkTools.contains(tool.name)) tool,
       for (final tool in extraTools)
         _Tool(
           tool.name,
@@ -96,6 +99,15 @@ final class DocMcpServer {
 
   /// Whether a write tool can explicitly replace an existing output.
   final bool allowOverwrite;
+  final bool allowNetwork;
+
+  /// For hosts that mount separate input and output directories.
+  final bool splitWorkspace;
+  static const _networkTools = {'office_zotero', 'office_cite'};
+  static final _windowsDevice = RegExp(
+    r'^(?:con|prn|aux|nul|conin\$|conout\$|com[1-9¹²³]|lpt[1-9¹²³])$',
+    caseSensitive: false,
+  );
 
   final DocLimits limits;
   final List<String> fontFiles;
@@ -106,6 +118,9 @@ final class DocMcpServer {
     instructions: [
       'Use paths relative to the workspace root. Discover available tools '
           'with tools/list.',
+      if (splitWorkspace)
+        'Read approved inputs under inputs/. Use outputs/ for new files '
+            'and for reading earlier results.',
       if (write) ...[
         'Write tools produce separate outputs.',
         if (allowOverwrite)
@@ -155,8 +170,7 @@ final class DocMcpServer {
                   (tool.schema['properties'] as Map?)?.containsKey('force') ==
                       true,
               'idempotentHint': !tool.writes,
-              'openWorldHint':
-                  tool.name == 'office_zotero' || tool.name == 'office_cite',
+              'openWorldHint': _networkTools.contains(tool.name),
             },
           },
     ],
@@ -259,15 +273,31 @@ final class DocMcpServer {
     }
     final segments = value.split(RegExp(r'[/\\]'));
     if (segments.contains('..')) throw outside;
+    if (Platform.isWindows &&
+        segments.any(
+          (segment) =>
+              segment.contains(':') ||
+              segment.endsWith('.') ||
+              segment.endsWith(' ') ||
+              _windowsDevice.hasMatch(segment.split('.').first.trimRight()),
+        )) {
+      throw outside;
+    }
     final joined = p.normalize(p.join(root, value));
     if (!_inside(joined)) throw outside;
+    if (splitWorkspace && !_insideExchange(joined, output: output)) {
+      throw outside;
+    }
     final type = FileSystemEntity.typeSync(joined, followLinks: false);
     if (type == FileSystemEntityType.link ||
         type != FileSystemEntityType.notFound) {
       // Existing paths, links included, must resolve inside the root.
       try {
         final real = p.normalize(File(joined).resolveSymbolicLinksSync());
-        if (!_inside(real)) throw outside;
+        if (!_inside(real) ||
+            (splitWorkspace && !_insideExchange(real, output: output))) {
+          throw outside;
+        }
       } on FileSystemException {
         // A dangling link names nothing readable; refuse it for writing.
         if (type == FileSystemEntityType.link) throw outside;
@@ -276,7 +306,12 @@ final class DocMcpServer {
     final parent = Directory(p.dirname(joined));
     if (parent.existsSync()) {
       final real = p.normalize(parent.resolveSymbolicLinksSync());
-      if (!_inside(real) && real != root) throw outside;
+      if ((!_inside(real) && real != root) ||
+          (splitWorkspace &&
+              !p.equals(real, root) &&
+              !_insideExchange(real, output: output))) {
+        throw outside;
+      }
     } else if (output) {
       throw DocException(
         DocErrorCode.outputFailed,
@@ -285,6 +320,14 @@ final class DocMcpServer {
       );
     }
     return joined;
+  }
+
+  bool _insideExchange(String path, {required bool output}) {
+    final inputs = p.join(root, 'inputs');
+    final outputs = p.join(root, 'outputs');
+    return p.equals(outputs, path) ||
+        p.isWithin(outputs, path) ||
+        (!output && (p.equals(inputs, path) || p.isWithin(inputs, path)));
   }
 
   bool _inside(String path) {
@@ -1079,6 +1122,10 @@ final class DocMcpServer {
             'description': 'Defaults to the one that fits the document.',
           },
           'entry': {'type': 'string', 'default': 'Main'},
+          'expectRevision': {
+            'type': 'string',
+            'description': 'The revision from office_inspect.',
+          },
           'force': _forceSchema,
         },
         required: ['path', 'output', 'source'],
@@ -1090,6 +1137,7 @@ final class DocMcpServer {
           source: _string(a, 'source') ?? '',
           dialect: _string(a, 'dialect'),
           entry: _string(a, 'entry') ?? 'Main',
+          expectRevision: _string(a, 'expectRevision'),
           force: a['force'] == true,
           limits: limits,
         ),

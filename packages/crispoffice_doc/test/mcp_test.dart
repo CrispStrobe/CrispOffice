@@ -128,6 +128,65 @@ void main() {
     expect(existing.readAsBytesSync(), isNot(before));
   });
 
+  test('split workspace runs VBA in the output directory only', () async {
+    Directory('${root.path}/inputs').createSync();
+    Directory('${root.path}/outputs').createSync();
+    final input = File('${root.path}/inputs/book.xlsx');
+    input.writeAsBytesSync(sampleXlsx());
+    final original = input.readAsBytesSync();
+    final server = DocMcpServer(
+      root: root.path,
+      splitWorkspace: true,
+      write: true,
+    );
+    final names = [
+      for (final tool in server.listTools()['tools']! as List<Object?>)
+        (tool! as Map)['name'],
+    ];
+    expect(names, isNot(contains('office_zotero')));
+    expect(names, isNot(contains('office_cite')));
+    final args = {
+      'path': 'inputs/book.xlsx',
+      'source': 'Sub Main()\nWorksheets(1).Range("A1").Value2 = 42\nEnd Sub',
+    };
+    final denied = await call(server, 'office_vba', {
+      ...args,
+      'output': 'inputs/modified.xlsx',
+    });
+    expect(error(denied)['code'], 'path_outside_root');
+    final stale = await call(server, 'office_vba', {
+      ...args,
+      'output': 'outputs/modified.xlsx',
+      'expectRevision': 'stale',
+    });
+    expect(error(stale)['code'], 'revision_mismatch');
+    final applied = await call(server, 'office_vba', {
+      ...args,
+      'output': 'outputs/modified.xlsx',
+    });
+    expect(applied['isError'], isFalse);
+    expect(input.readAsBytesSync(), original);
+    final read = await call(server, 'office_info', {
+      'path': 'outputs/modified.xlsx',
+    });
+    expect(read['isError'], isFalse);
+    final unmounted = await call(server, 'office_info', {'path': 'book.xlsx'});
+    expect(error(unmounted)['code'], 'path_outside_root');
+  });
+
+  test('Zotero network tools require an explicit host grant', () {
+    final server = DocMcpServer(
+      root: root.path,
+      allowNetwork: true,
+      write: true,
+    );
+    final names = [
+      for (final tool in server.listTools()['tools']! as List<Object?>)
+        (tool! as Map)['name'],
+    ];
+    expect(names, containsAll(['office_zotero', 'office_cite']));
+  });
+
   test(
     'PDF page extraction returns matching CLI core and MCP results',
     () async {

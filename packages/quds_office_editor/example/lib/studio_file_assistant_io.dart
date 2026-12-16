@@ -52,6 +52,18 @@ StudioAssistantTools studioAssistantWorkspace(
     descriptors: (server.listTools()['tools']! as List)
         .cast<Map<String, Object?>>(),
     isCurrent: isCurrent,
+    automaticReadTools: const {
+      'office_list_files',
+      'office_info',
+      'office_extract',
+      'office_inspect',
+      'office_find',
+      'office_check',
+      'office_diff',
+      'office_operations',
+      'office_pdf_page',
+      'office_macro_compile',
+    },
     call: (name, args) async {
       if (!isCurrent()) {
         return {'isError': true, 'error': 'The workspace is no longer active.'};

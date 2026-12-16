@@ -6,6 +6,9 @@ on:
     paths:
       - 'packages/quds_office_engine/**'
       - 'packages/legacy_doc_parser/**'
+      - 'packages/crispoffice_doc/**'
+      - 'packages/crispoffice_cli/**'
+      - 'tool/hosted-mcp/**'
       - '.github/workflows/office-macros.yml'
       - '.fvmrc'
       - 'pubspec.lock'
@@ -14,6 +17,9 @@ on:
     paths:
       - 'packages/quds_office_engine/**'
       - 'packages/legacy_doc_parser/**'
+      - 'packages/crispoffice_doc/**'
+      - 'packages/crispoffice_cli/**'
+      - 'tool/hosted-mcp/**'
       - '.github/workflows/office-macros.yml'
       - '.fvmrc'
       - 'pubspec.lock'
@@ -43,6 +49,13 @@ jobs:
           channel: stable
           cache: true
       - run: flutter pub get
+      - name: Test hosted document MCP
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y podman
+          dart compile exe packages/crispoffice_cli/bin/crispoffice.dart -o tool/hosted-mcp/crispoffice
+          podman build --tag localhost/crispoffice-mcp:local tool/hosted-mcp
+          python3 tool/hosted-mcp/smoke.py
       - name: Analyze engine
         working-directory: packages/quds_office_engine
         run: dart analyze --fatal-infos

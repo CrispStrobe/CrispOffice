@@ -44,9 +44,12 @@ void main() {
         canEdit: true,
         review: (before, after) async {
           expect(controller.workbook, same(initial));
-          expect((after as Map)['cells'], [
+          final preview = after as StudioMacroPreview;
+          expect((preview.view as Map)['cells'], [
             {'cell': 'A1', 'value': 12},
           ]);
+          expect(preview.steps.single.arguments['cell'], 'A1');
+          expect(preview.packageChanges, contains('xl/worksheets/sheet1.xml'));
           return ++reviewCount == 2;
         },
       );
@@ -123,7 +126,12 @@ void main() {
       expect(reviewCount, 0);
       expect(
         await tools.call('studio_preview_plan', {
-          'plan': (compiled as Map)['macro'],
+          'source': {
+            'language': 'vba-excel',
+            'format': 'xlsx',
+            'source':
+                'Sub Main()\nWorksheets(1).Range("A1").Value2 = 42\nEnd Sub',
+          },
           'expectRevision': controller.contentRevision,
         }),
         containsPair('applied', true),
@@ -135,103 +143,124 @@ void main() {
     },
   );
 
-  testWidgets('keeps tool results local until the user chooses to share', (
-    tester,
-  ) async {
-    final requests = <Map<String, Object?>>[];
-    final client = StudioAssistantClient(
-      createClient: () => MockClient((request) async {
-        requests.add(jsonDecode(request.body) as Map<String, Object?>);
-        final toolRequest = requests.length == 1;
-        return http.Response(
-          jsonEncode({
-            'choices': [
-              {
-                'finish_reason': toolRequest ? 'tool_calls' : 'stop',
-                'message': {
-                  'role': 'assistant',
-                  'content': toolRequest ? null : 'Done.',
-                  if (toolRequest)
-                    'tool_calls': [
-                      {
-                        'id': 'read-1',
-                        'type': 'function',
-                        'function': {
-                          'name': 'office_info',
-                          'arguments': '{"path":"sample.docx"}',
+  for (final (automaticReads, toolName) in [
+    (false, 'office_info'),
+    (true, 'office_info'),
+    (true, 'office_create'),
+  ]) {
+    testWidgets('assistant approval: $toolName, automatic=$automaticReads', (
+      tester,
+    ) async {
+      final requests = <Map<String, Object?>>[];
+      final client = StudioAssistantClient(
+        createClient: () => MockClient((request) async {
+          requests.add(jsonDecode(request.body) as Map<String, Object?>);
+          final toolRequest = requests.length == 1;
+          return http.Response(
+            jsonEncode({
+              'choices': [
+                {
+                  'finish_reason': toolRequest ? 'tool_calls' : 'stop',
+                  'message': {
+                    'role': 'assistant',
+                    'content': toolRequest ? null : 'Done.',
+                    if (toolRequest)
+                      'tool_calls': [
+                        {
+                          'id': 'read-1',
+                          'type': 'function',
+                          'function': {
+                            'name': toolName,
+                            'arguments': '{"path":"sample.docx"}',
+                          },
                         },
-                      },
-                    ],
+                      ],
+                  },
                 },
-              },
-            ],
-          }),
-          200,
-        );
-      }),
-    );
-    addTearDown(client.dispose);
-    final store = StudioAssistantSettingsStore(
-      settingsBackend: MemoryStudioSettingsBackend(),
-    );
-    await store.save(
-      const AssistantSettings(providerId: 'ollama', model: 'test'),
-    );
-    var calls = 0;
-    final tools = StudioAssistantTools(
-      descriptors: const [
-        {
-          'name': 'office_info',
-          'description': 'Inspect a file',
-          'inputSchema': {'type': 'object'},
+              ],
+            }),
+            200,
+          );
+        }),
+      );
+      addTearDown(client.dispose);
+      final store = StudioAssistantSettingsStore(
+        settingsBackend: MemoryStudioSettingsBackend(),
+      );
+      await store.save(
+        const AssistantSettings(providerId: 'ollama', model: 'test'),
+      );
+      var calls = 0;
+      final tools = StudioAssistantTools(
+        descriptors: const [
+          {
+            'name': 'office_info',
+            'description': 'Inspect a file',
+            'inputSchema': {'type': 'object'},
+          },
+          {
+            'name': 'office_create',
+            'description': 'Create a file',
+            'inputSchema': {'type': 'object'},
+          },
+        ],
+        automaticReadTools: const {'office_info'},
+        call: (name, args) async {
+          calls++;
+          expect(name, toolName);
+          expect(args['path'], 'sample.docx');
+          return {'text': 'LOCAL_RESULT'};
         },
-      ],
-      call: (name, args) async {
-        calls++;
-        expect(name, 'office_info');
-        expect(args['path'], 'sample.docx');
-        return {'text': 'LOCAL_RESULT'};
-      },
-      isCurrent: () => true,
-    );
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: Builder(
-            builder: (context) => TextButton(
-              onPressed: () => showStudioAssistantTools(
-                context,
-                title: 'Assistant test',
-                tools: tools,
-                client: client,
-                settingsStore: store,
+        isCurrent: () => true,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showStudioAssistantTools(
+                  context,
+                  title: 'Assistant test',
+                  tools: tools,
+                  client: client,
+                  settingsStore: store,
+                ),
+                child: const Text('Open tools'),
               ),
-              child: const Text('Open tools'),
             ),
           ),
         ),
-      ),
-    );
-    await tester.tap(find.text('Open tools'));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), 'inspect the sample');
-    await tester.tap(find.text('Send'));
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(calls, 0);
-    expect(find.text('Review tool request'), findsOneWidget);
-    await tester.tap(find.text('Run tool'));
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(calls, 1);
-    expect(requests, hasLength(1));
-    expect(find.text('Review result to share'), findsOneWidget);
-    await tester.tap(find.text('Share with model'));
-    await tester.pumpAndSettle();
-    expect(requests, hasLength(2));
-    final continuation = requests.last['messages']! as List;
-    expect(continuation.last, containsPair('tool_call_id', 'read-1'));
-    expect(continuation.last['content'], contains('LOCAL_RESULT'));
-    expect(find.text('Done.'), findsOneWidget);
-  });
+      );
+      await tester.tap(find.text('Open tools'));
+      await tester.pumpAndSettle();
+      if (automaticReads) {
+        await tester.tap(find.text('Automatically read and share results'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining(':11434'), findsWidgets);
+        await tester.tap(find.text('Allow for this session'));
+        await tester.pumpAndSettle();
+      }
+      await tester.enterText(find.byType(TextField), 'inspect the sample');
+      await tester.tap(find.text('Send'));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 300));
+      if (!automaticReads || toolName == 'office_create') {
+        expect(calls, 0);
+        expect(find.text('Review tool request'), findsOneWidget);
+        await tester.tap(find.text('Run tool'));
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(requests, hasLength(1));
+        expect(find.text('Review result to share'), findsOneWidget);
+        await tester.tap(find.text('Share with model'));
+      }
+      await tester.pumpAndSettle();
+      expect(calls, 1);
+      expect(requests, hasLength(2));
+      final continuation = requests.last['messages']! as List;
+      expect(continuation.last, containsPair('tool_call_id', 'read-1'));
+      expect(continuation.last['content'], contains('LOCAL_RESULT'));
+      expect(find.text('Done.'), findsOneWidget);
+    });
+  }
 }

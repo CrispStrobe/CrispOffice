@@ -13988,9 +13988,9 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       ),
       content: Text(
         _t(
-          'Choose access for this session. Every tool request will still be reviewed.',
-          'Wählen Sie den Zugriff für diese Sitzung. Jede Werkzeuganfrage wird weiterhin geprüft.',
-          'اختر نوع الوصول لهذه الجلسة. ستراجع كل طلب تنفيذ.',
+          'Choose file access for this session. Creating a file always requires approval.',
+          'Wählen Sie den Dateizugriff für diese Sitzung. Das Erstellen von Dateien muss immer bestätigt werden.',
+          'اختر نوع الوصول إلى الملفات لهذه الجلسة. يتطلب إنشاء ملف موافقتك دائمًا.',
         ),
       ),
       actions: [
@@ -14018,6 +14018,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
 
   Future<bool> _reviewAssistantPlan(Object before, Object after) async {
     const encoder = JsonEncoder.withIndent('  ');
+    final macro = after is StudioMacroPreview ? after : null;
     return await showDialog<bool>(
           context: _themedContext,
           builder: (context) => AlertDialog(
@@ -14034,6 +14035,29 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (macro != null) ...[
+                    Text(_t('Plan operations', 'Planschritte', 'عمليات الخطة')),
+                    for (final (index, step) in macro.steps.indexed)
+                      ExpansionTile(
+                        title: Text('${index + 1}. ${step.tool}'),
+                        children: [
+                          SelectableText(encoder.convert(step.arguments)),
+                        ],
+                      ),
+                    ExpansionTile(
+                      title: Text(
+                        _t(
+                          'Changed file parts (${macro.packageChanges.length})',
+                          'Geänderte Dateiteile (${macro.packageChanges.length})',
+                          'أجزاء الملف المتغيرة (${macro.packageChanges.length})',
+                        ),
+                      ),
+                      children: [
+                        SelectableText(encoder.convert(macro.packageChanges)),
+                      ],
+                    ),
+                    const Divider(),
+                  ],
                   Text(
                     _t(
                       'Before · Current view',
@@ -14050,7 +14074,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                       'بعد · العرض الحالي',
                     ),
                   ),
-                  SelectableText(encoder.convert(after)),
+                  SelectableText(encoder.convert(macro?.view ?? after)),
                 ],
               ),
             ),

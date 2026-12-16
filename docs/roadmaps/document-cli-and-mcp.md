@@ -162,7 +162,7 @@ paragraph may be addressed by its `inspect` anchor.
 ### MCP server
 
 ```text
-crispoffice mcp --root DIR [--write [--allow-overwrite]] [--max-bytes N] [--timeout-ms N]
+crispoffice mcp --root DIR [--write [--allow-overwrite]] [--allow-network] [--max-bytes N] [--timeout-ms N]
 ```
 
 - Uses the stdio transport of the MCP specification 2025-11-25, like the
@@ -173,6 +173,9 @@ crispoffice mcp --root DIR [--write [--allow-overwrite]] [--max-bytes N] [--time
 - **Read-only by default.** Tools that write are not even listed without
   `--write`. A separate `--allow-overwrite` flag allows callers to use
   `force` on a distinct output when the tool supports it.
+- **Network tools are opt-in.** `--allow-network` enables the Zotero tools.
+  The [isolated Linux profile](../../tool/hosted-mcp/README.md) mounts input
+  and output separately and disables external network access at the OS level.
 - File tools share the CLI command implementations: `office_version`,
   `office_info`, `office_ai_origin`, `office_pdf_page`,
   `office_extract`, `office_inspect`, `office_find`, `office_check`,

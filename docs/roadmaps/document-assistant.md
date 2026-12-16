@@ -300,6 +300,9 @@ then offers a separate review of the result before sending it to the configured
 endpoint. Tool arguments use relative paths, and file outputs go under the
 chosen root. Results can contain local paths. Studio does not send the root
 when advertising tools.
+Users can grant automatic reads and result sharing to the configured endpoint
+for one assistant dialog. The grant covers selected read tools. Creation,
+editor changes, and productivity actions retain their reviews.
 
 The current editor exposes:
 
@@ -320,7 +323,9 @@ AI-origin declarations.
 For Documents, Spreadsheets, and Presentations,
 `office_macro_compile` compiles explicit native JSON or the corresponding
 bounded VBA dialect locally. It produces a plan for review without accessing
-the editor contents. See [Macro automation](../MACROS.md) for tool discovery,
+the editor contents. Submit the source or a native plan to `studio_preview_plan`
+to execute after review. The review includes each bound operation and a list
+of changed file parts. See [Macro automation](../MACROS.md) for tool discovery,
 accepted languages, and host limits.
 
 In Mail, Calendar, and Tasks, **AI Assistant** uses the same scoped grants and
