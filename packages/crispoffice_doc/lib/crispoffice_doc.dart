@@ -5,6 +5,7 @@
 /// functions, so their results are identical.
 library;
 
+export 'src/assistant.dart';
 export 'src/commands.dart';
 export 'src/contract.dart';
 export 'src/files.dart';

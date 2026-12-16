@@ -4,6 +4,14 @@ All notable changes to `quds_office_editor` are documented here.
 
 ## Unreleased
 
+- Add Studio's BYOK writing-assistant document bridge. Captured body/selection
+  context and reviewed text proposals use the shared `crispoffice_doc` contract
+  and canonical CLI/MCP operations. Apply creates one undo unit, restores the
+  original selection on Undo, and rejects stale documents, moved selections,
+  unsupported stories, read-only surfaces and active IME compositions.
+  `WordEditorController.restoreBodySelectionAfterHostEdit` refreshes layout,
+  list labels and IME state after a host-owned history operation.
+
 - The Word editor handles Page Up and Page Down (with Ctrl: previous and next
   page; with Shift: select), Shift+Delete, Ctrl+Insert and Shift+Insert. Arrow
   keys keep the caret in view.

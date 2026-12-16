@@ -1,0 +1,575 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'studio_assistant_client.dart';
+import 'studio_assistant_credential_settings.dart'
+    if (dart.library.io) 'studio_assistant_credential_settings_io.dart'
+    as credential_ui;
+import 'studio_assistant_settings.dart';
+import 'studio_strings.dart';
+
+/// Configures the user's own inference endpoint without sending document text.
+Future<AssistantSettings?> showStudioAssistantSettings(
+  BuildContext context, {
+  required StudioAssistantSettingsStore store,
+  required StudioAssistantClient client,
+  required AssistantSettings initial,
+  StudioLanguage language = StudioLanguage.en,
+}) => showDialog<AssistantSettings>(
+  context: context,
+  barrierDismissible: false,
+  builder: (_) => StudioAssistantSettingsDialog(
+    store: store,
+    client: client,
+    initial: initial,
+    language: language,
+  ),
+);
+
+class StudioAssistantSettingsDialog extends StatefulWidget {
+  const StudioAssistantSettingsDialog({
+    super.key,
+    required this.store,
+    required this.client,
+    required this.initial,
+    this.language = StudioLanguage.en,
+  });
+
+  final StudioAssistantSettingsStore store;
+  final StudioAssistantClient client;
+  final AssistantSettings initial;
+  final StudioLanguage language;
+
+  @override
+  State<StudioAssistantSettingsDialog> createState() =>
+      _StudioAssistantSettingsDialogState();
+}
+
+class _StudioAssistantSettingsDialogState
+    extends State<StudioAssistantSettingsDialog> {
+  late String _providerId = widget.initial.providerId;
+  late bool _useApiKey = widget.initial.usesApiKey;
+  late final _baseUrl = TextEditingController(
+    text: widget.initial.baseUrl.isEmpty
+        ? widget.initial.provider.defaultBaseUrl
+        : widget.initial.baseUrl,
+  );
+  late final _model = TextEditingController(text: widget.initial.model);
+  late final _limit = TextEditingController(
+    text: '${widget.initial.maxOutputTokens}',
+  );
+  final _key = TextEditingController();
+  List<String> _models = const [];
+  AssistantCancellationToken? _cancellation;
+  int _keyLoad = 0;
+  bool _busy = false;
+  bool _loadingKey = false;
+  bool _persisting = false;
+  bool _obscure = true;
+  String? _error;
+  String? _notice;
+
+  String _t(String en, String de, String ar) => switch (widget.language) {
+    StudioLanguage.en => en,
+    StudioLanguage.de => de,
+    StudioLanguage.ar => ar,
+  };
+
+  AssistantSettings get _settings => AssistantSettings(
+    providerId: _providerId,
+    baseUrl: _baseUrl.text.trim(),
+    model: _model.text.trim(),
+    maxOutputTokens: int.tryParse(_limit.text) ?? 0,
+    useApiKey: _useApiKey,
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.initial.usesApiKey) unawaited(_loadKey());
+  }
+
+  @override
+  void dispose() {
+    _keyLoad++;
+    _cancellation?.cancel();
+    _baseUrl.dispose();
+    _model.dispose();
+    _limit.dispose();
+    _key.dispose();
+    super.dispose();
+  }
+
+  String _message(Object error) => error is AssistantException
+      ? error.message
+      : _t(
+          'Could not access the selected credential storage. Unlock it in Credential storage and try again.',
+          'Der gewählte Zugangsdaten-Speicher ist nicht verfügbar. Entsperren Sie ihn unter Zugangsdaten-Speicher und versuchen Sie es erneut.',
+          'تعذر الوصول إلى مخزن بيانات الاعتماد. افتحه من إعدادات التخزين ثم أعد المحاولة.',
+        );
+
+  Future<void> _loadKey() async {
+    final generation = ++_keyLoad;
+    final settings = _settings;
+    setState(() => _loadingKey = true);
+    try {
+      // An unfinished custom endpoint has no credential identity yet.
+      settings.effectiveBaseUri;
+      final value = await widget.store.loadApiKey(settings);
+      if (!mounted || generation != _keyLoad) return;
+      setState(() {
+        _key.text = value ?? '';
+        if (_key.text.isNotEmpty) _useApiKey = true;
+        _error = null;
+      });
+    } on Object catch (error) {
+      if (mounted && generation == _keyLoad) {
+        setState(() => _error = _message(error));
+      }
+    } finally {
+      if (mounted && generation == _keyLoad) {
+        setState(() => _loadingKey = false);
+      }
+    }
+  }
+
+  void _routeChanged() {
+    _keyLoad++;
+    _cancellation?.cancel();
+    _key.clear();
+    _useApiKey = assistantProviderById(_providerId)!.requiresKey;
+    _loadingKey = false;
+    _models = const [];
+    _error = null;
+    _notice = null;
+  }
+
+  void _selectProvider(String? id) {
+    if (id == null || id == _providerId) return;
+    setState(() {
+      _routeChanged();
+      _providerId = id;
+      _useApiKey = assistantProviderById(id)!.requiresKey;
+      _baseUrl.text = assistantProviderById(id)!.defaultBaseUrl;
+      _model.clear();
+    });
+    if (_baseUrl.text.isNotEmpty && _settings.usesApiKey) {
+      unawaited(_loadKey());
+    }
+  }
+
+  Future<void> _discover() async {
+    if (_busy || _loadingKey) return;
+    final cancellation = AssistantCancellationToken();
+    _cancellation = cancellation;
+    setState(() {
+      _busy = true;
+      _error = null;
+      _notice = null;
+    });
+    try {
+      final models = await widget.client.listModels(
+        settings: _settings,
+        apiKey: _key.text,
+        cancellation: cancellation,
+      );
+      if (!mounted || !identical(_cancellation, cancellation)) return;
+      setState(() {
+        _models = models;
+        _notice = _t(
+          'Found ${models.length} models. Choose a text/chat model.',
+          '${models.length} Modelle gefunden. Wählen Sie ein Text-/Chatmodell.',
+          'تم العثور على ${models.length} نماذج. اختر نموذج محادثة نصية.',
+        );
+      });
+    } on Object catch (error) {
+      if (mounted && identical(_cancellation, cancellation)) {
+        setState(() => _error = _message(error));
+      }
+    } finally {
+      if (mounted && identical(_cancellation, cancellation)) {
+        setState(() => _busy = false);
+      }
+    }
+  }
+
+  Future<void> _save() async {
+    if (_busy || _loadingKey) return;
+    _keyLoad++;
+    setState(() {
+      _busy = true;
+      _persisting = true;
+      _error = null;
+      _notice = null;
+    });
+    try {
+      final settings = _settings;
+      settings.validate();
+      final key = _key.text.trim();
+      if (settings.usesApiKey && key.isEmpty) {
+        throw AssistantException(
+          AssistantErrorCode.configuration,
+          _t(
+            'Enter your API key.',
+            'Geben Sie Ihren API-Schlüssel ein.',
+            'أدخل مفتاح API الخاص بك.',
+          ),
+        );
+      }
+      if (settings.usesApiKey) await widget.store.saveApiKey(settings, key);
+      await widget.store.save(settings);
+      if (mounted) {
+        setState(() => _persisting = false);
+        Navigator.of(context).pop(settings);
+      }
+    } on Object catch (error) {
+      if (mounted) setState(() => _error = _message(error));
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _persisting = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _forget() async {
+    if (_busy) return;
+    _keyLoad++;
+    setState(() {
+      _busy = true;
+      _persisting = true;
+      _loadingKey = false;
+    });
+    try {
+      await widget.store.forgetApiKey(_settings);
+      if (!mounted) return;
+      setState(() {
+        _key.clear();
+        _useApiKey = _settings.provider.requiresKey;
+        _error = null;
+        _notice = _t(
+          'Saved key removed.',
+          'Gespeicherter Schlüssel entfernt.',
+          'تم حذف المفتاح المحفوظ.',
+        );
+      });
+    } on Object catch (error) {
+      if (mounted) setState(() => _error = _message(error));
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _persisting = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _credentialSettings() async {
+    try {
+      await credential_ui.showAssistantCredentialSettings(
+        context,
+        language: widget.language,
+      );
+      if (mounted) await _loadKey();
+    } on Object catch (error) {
+      if (mounted) setState(() => _error = _message(error));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Directionality(
+    textDirection: widget.language == StudioLanguage.ar
+        ? TextDirection.rtl
+        : TextDirection.ltr,
+    child: PopScope(
+      canPop: !_persisting,
+      child: AlertDialog(
+        key: const ValueKey('assistant-settings-dialog'),
+        scrollable: true,
+        title: Text(
+          _t('Assistant settings', 'Assistent einrichten', 'إعدادات المساعد'),
+        ),
+        content: SizedBox(
+          width: 520,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                _t(
+                  'Use your own provider account. Requests are billed by your provider.',
+                  'Verwenden Sie Ihr eigenes Anbieterkonto. Ihr Anbieter rechnet die Anfragen ab.',
+                  'استخدم حسابك لدى المزود. تتم فوترة الطلبات من خلاله.',
+                ),
+              ),
+              const SizedBox(height: 16),
+              DropdownButtonFormField<String>(
+                key: ValueKey('assistant-provider-$_providerId'),
+                initialValue: _providerId,
+                isExpanded: true,
+                decoration: InputDecoration(
+                  labelText: _t('Provider', 'Anbieter', 'المزود'),
+                ),
+                items: [
+                  for (final provider in assistantProviders)
+                    DropdownMenuItem(
+                      value: provider.id,
+                      child: Text(
+                        provider.label,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+                onChanged: _busy ? null : _selectProvider,
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                key: const ValueKey('assistant-base-url'),
+                controller: _baseUrl,
+                enabled: !_busy,
+                autocorrect: false,
+                keyboardType: TextInputType.url,
+                textDirection: TextDirection.ltr,
+                decoration: InputDecoration(
+                  labelText: _t(
+                    'API base URL',
+                    'API-Basis-URL',
+                    'عنوان API الأساسي',
+                  ),
+                  hintText: 'https://your-provider.example/v1',
+                  helperText: _providerId == 'scaleway'
+                      ? 'https://api.scaleway.ai/<PROJECT_ID>/v1'
+                      : null,
+                ),
+                onChanged: (_) => setState(_routeChanged),
+              ),
+              const SizedBox(height: 12),
+              if (!_settings.provider.requiresKey)
+                SwitchListTile.adaptive(
+                  key: const ValueKey('assistant-use-api-key'),
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(
+                    _t(
+                      'Use API key',
+                      'API-Schlüssel verwenden',
+                      'استخدام مفتاح API',
+                    ),
+                  ),
+                  subtitle: Text(
+                    _t(
+                      'Turn off for an endpoint without authentication.',
+                      'Für einen Endpunkt ohne Anmeldung ausschalten.',
+                      'أوقفه إذا كان الخادم لا يتطلب مصادقة.',
+                    ),
+                  ),
+                  value: _useApiKey,
+                  onChanged: _busy
+                      ? null
+                      : (value) {
+                          setState(() {
+                            _useApiKey = value;
+                            _keyLoad++;
+                            _loadingKey = false;
+                          });
+                          if (value && _key.text.isEmpty) unawaited(_loadKey());
+                        },
+                ),
+              TextField(
+                key: const ValueKey('assistant-api-key'),
+                controller: _key,
+                enabled: !_busy,
+                obscureText: _obscure,
+                autocorrect: false,
+                enableSuggestions: false,
+                textDirection: TextDirection.ltr,
+                onChanged: (_) => setState(() {
+                  _keyLoad++;
+                  _loadingKey = false;
+                  if (_key.text.isNotEmpty) _useApiKey = true;
+                }),
+                decoration: InputDecoration(
+                  labelText: _t(
+                    'API key / inference token',
+                    'API-Schlüssel / Inferenz-Token',
+                    'مفتاح API / رمز الاستدلال',
+                  ),
+                  suffixIcon: IconButton(
+                    tooltip: _obscure
+                        ? _t('Show key', 'Schlüssel anzeigen', 'إظهار المفتاح')
+                        : _t(
+                            'Hide key',
+                            'Schlüssel verbergen',
+                            'إخفاء المفتاح',
+                          ),
+                    onPressed: () => setState(() => _obscure = !_obscure),
+                    icon: Icon(
+                      _obscure
+                          ? Icons.visibility_outlined
+                          : Icons.visibility_off_outlined,
+                    ),
+                  ),
+                ),
+              ),
+              Wrap(
+                spacing: 8,
+                children: [
+                  TextButton(
+                    onPressed: _busy ? null : _loadKey,
+                    child: Text(
+                      _t(
+                        'Load saved key',
+                        'Gespeicherten Schlüssel laden',
+                        'تحميل المفتاح المحفوظ',
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _busy ? null : _forget,
+                    child: Text(
+                      _t(
+                        'Remove saved key',
+                        'Gespeicherten Schlüssel entfernen',
+                        'حذف المفتاح المحفوظ',
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              Text(
+                kIsWeb
+                    ? _t(
+                        'The key stays in this browser session.',
+                        'Der Schlüssel bleibt in dieser Browsersitzung.',
+                        'يبقى المفتاح في جلسة المتصفح هذه.',
+                      )
+                    : _t(
+                        'Keys use your selected credential storage.',
+                        'Schlüssel verwenden den gewählten Zugangsdaten-Speicher.',
+                        'تُحفظ المفاتيح في مخزن بيانات الاعتماد المحدد.',
+                      ),
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              if (credential_ui.assistantCredentialSettingsAvailable)
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: TextButton.icon(
+                    onPressed: _busy ? null : _credentialSettings,
+                    icon: const Icon(Icons.key_outlined, size: 18),
+                    label: Text(
+                      _t(
+                        'Credential storage',
+                        'Zugangsdaten-Speicher',
+                        'تخزين بيانات الاعتماد',
+                      ),
+                    ),
+                  ),
+                ),
+              const SizedBox(height: 12),
+              TextField(
+                key: const ValueKey('assistant-model'),
+                controller: _model,
+                enabled: !_busy,
+                autocorrect: false,
+                textDirection: TextDirection.ltr,
+                decoration: InputDecoration(
+                  labelText: _t('Model ID', 'Modell-ID', 'معرّف النموذج'),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: OutlinedButton.icon(
+                  key: const ValueKey('assistant-discover-models'),
+                  onPressed: _busy || _loadingKey ? null : _discover,
+                  icon: const Icon(Icons.refresh, size: 18),
+                  label: Text(
+                    _t('Load models', 'Modelle laden', 'تحميل النماذج'),
+                  ),
+                ),
+              ),
+              if (_models.isNotEmpty)
+                DropdownButtonFormField<String>(
+                  key: ValueKey('assistant-discovered-${_models.hashCode}'),
+                  isExpanded: true,
+                  menuMaxHeight: 280,
+                  decoration: InputDecoration(
+                    labelText: _t(
+                      'Available models',
+                      'Verfügbare Modelle',
+                      'النماذج المتاحة',
+                    ),
+                  ),
+                  items: [
+                    for (final model in _models)
+                      DropdownMenuItem(
+                        value: model,
+                        child: Text(model, overflow: TextOverflow.ellipsis),
+                      ),
+                  ],
+                  onChanged: _busy
+                      ? null
+                      : (value) {
+                          if (value != null) {
+                            setState(() => _model.text = value);
+                          }
+                        },
+                ),
+              const SizedBox(height: 12),
+              TextField(
+                key: const ValueKey('assistant-output-limit'),
+                controller: _limit,
+                enabled: !_busy,
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                decoration: InputDecoration(
+                  labelText: _t(
+                    'Maximum output tokens',
+                    'Maximale Ausgabetokens',
+                    'الحد الأقصى لرموز الإخراج',
+                  ),
+                ),
+              ),
+              if (_busy || _loadingKey)
+                const Padding(
+                  padding: EdgeInsets.only(top: 12),
+                  child: LinearProgressIndicator(),
+                ),
+              if (_notice != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Text(_notice!),
+                ),
+              if (_error != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Text(
+                    _error!,
+                    key: const ValueKey('assistant-settings-error'),
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: _persisting ? null : () => Navigator.of(context).pop(),
+            child: Text(_t('Cancel', 'Abbrechen', 'إلغاء')),
+          ),
+          FilledButton(
+            key: const ValueKey('assistant-save-settings'),
+            onPressed: _busy || _loadingKey ? null : _save,
+            child: Text(_t('Save', 'Speichern', 'حفظ')),
+          ),
+        ],
+      ),
+    ),
+  );
+}

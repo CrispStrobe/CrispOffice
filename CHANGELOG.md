@@ -5,6 +5,20 @@ This repository is a Dart workspace. Each published package keeps its own change
 - [`packages/quds_office_engine/CHANGELOG.md`](packages/quds_office_engine/CHANGELOG.md)
 - [`packages/quds_office_editor/CHANGELOG.md`](packages/quds_office_editor/CHANGELOG.md)
 
+## Unreleased — Document assistant
+
+- Add an in-app writing assistant to Studio Documents with drafting, rewriting,
+  shortening, translation, summarization and document questions. Provider
+  settings support BYOK, model discovery, custom API roots, Nebius, Scaleway,
+  Hetzner, Ollama and other OpenAI-compatible services.
+- Keep keys in the selected native credential store or browser session memory;
+  persist provider preferences separately. Bind credentials to their exact API
+  endpoint and cancel provider work when its request is stopped or closed.
+- Review insertions and replacements before applying through the shared
+  document operations used by MCP and the CLI. Keep Undo/Redo, revision and
+  selection checks, bounded context, and read-only/protected document guards.
+  See the [assistant guide](docs/roadmaps/document-assistant.md).
+
 ## Unreleased — Mail organization
 
 - Studio's **Search saved mail** now saves, reopens, renames, updates and

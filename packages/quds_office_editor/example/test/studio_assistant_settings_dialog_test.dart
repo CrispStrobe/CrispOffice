@@ -1,0 +1,462 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:crispoffice_credentials/crispoffice_credentials.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:quds_office_studio/studio_assistant_client.dart';
+import 'package:quds_office_studio/studio_assistant_settings.dart';
+import 'package:quds_office_studio/studio_assistant_settings_dialog.dart';
+import 'package:quds_office_studio/studio_settings.dart';
+import 'package:quds_office_studio/studio_strings.dart';
+
+const _initial = AssistantSettings(model: 'text-model');
+
+Future<void> _openSettings(
+  WidgetTester tester, {
+  required StudioAssistantSettingsStore store,
+  required StudioAssistantClient client,
+  AssistantSettings initial = _initial,
+  StudioLanguage language = StudioLanguage.en,
+  void Function(AssistantSettings?)? onClosed,
+  bool settle = true,
+}) async {
+  await tester.pumpWidget(
+    MaterialApp(
+      home: Scaffold(
+        body: Builder(
+          builder: (context) => FilledButton(
+            onPressed: () async {
+              final result = await showStudioAssistantSettings(
+                context,
+                store: store,
+                client: client,
+                initial: initial,
+                language: language,
+              );
+              onClosed?.call(result);
+            },
+            child: const Text('Configure assistant'),
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.tap(find.text('Configure assistant'));
+  if (settle) {
+    await tester.pumpAndSettle();
+  } else {
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+  }
+}
+
+String _value(WidgetTester tester, String key) =>
+    tester.widget<TextField>(find.byKey(ValueKey(key))).controller!.text;
+
+Future<void> _enter(WidgetTester tester, String key, String value) async {
+  final finder = find.byKey(ValueKey(key));
+  await tester.ensureVisible(finder);
+  await tester.pump();
+  await tester.enterText(finder, value);
+  await tester.pump();
+}
+
+class _DelayedReadStorage extends InMemorySecureStorage {
+  final pending = Completer<String?>();
+  bool delayNextRead = true;
+
+  @override
+  Future<String?> read(String key) {
+    if (delayNextRead) {
+      delayNextRead = false;
+      return pending.future;
+    }
+    return super.read(key);
+  }
+}
+
+class _DelayedWriteStorage extends InMemorySecureStorage {
+  final pending = Completer<void>();
+
+  @override
+  Future<void> write(String key, String value) async {
+    await pending.future;
+    await super.write(key, value);
+  }
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets(
+    'opening settings stays offline and model discovery is explicit',
+    (tester) async {
+      final storage = InMemorySecureStorage();
+      final store = StudioAssistantSettingsStore(
+        settingsBackend: MemoryStudioSettingsBackend(),
+        credentials: () async => storage,
+      );
+      await store.saveApiKey(_initial, 'test-discovery-key');
+      final requests = <http.Request>[];
+      final client = StudioAssistantClient(
+        createClient: () => MockClient((request) async {
+          requests.add(request);
+          return http.Response(
+            jsonEncode({
+              'data': [
+                {'id': 'text-model'},
+                {'id': 'second-model'},
+              ],
+            }),
+            200,
+          );
+        }),
+      );
+      addTearDown(client.dispose);
+
+      await _openSettings(tester, store: store, client: client);
+      expect(requests, isEmpty);
+      expect(_value(tester, 'assistant-api-key'), 'test-discovery-key');
+      expect(
+        tester
+            .widget<TextField>(find.byKey(const ValueKey('assistant-api-key')))
+            .obscureText,
+        isTrue,
+      );
+      final discover = find.byKey(const ValueKey('assistant-discover-models'));
+      await tester.ensureVisible(discover);
+      await tester.tap(discover);
+      await tester.pumpAndSettle();
+
+      expect(requests, hasLength(1));
+      expect(requests.single.method, 'GET');
+      expect(
+        requests.single.url.toString(),
+        'https://api.tokenfactory.nebius.com/v1/models',
+      );
+      expect(
+        requests.single.headers['authorization'],
+        'Bearer test-discovery-key',
+      );
+      expect(requests.single.body, isEmpty);
+      expect(
+        find.text('Found 2 models. Choose a text/chat model.'),
+        findsOneWidget,
+      );
+      expect(_value(tester, 'assistant-model'), 'text-model');
+    },
+  );
+
+  testWidgets('provider selection saves the new connection and separate key', (
+    tester,
+  ) async {
+    final backend = MemoryStudioSettingsBackend();
+    final storage = InMemorySecureStorage();
+    final store = StudioAssistantSettingsStore(
+      settingsBackend: backend,
+      credentials: () async => storage,
+    );
+    await store.saveApiKey(_initial, 'original-nebius-key');
+    var networkCalls = 0;
+    final client = StudioAssistantClient(
+      createClient: () => MockClient((request) async {
+        networkCalls++;
+        return http.Response('{}', 500);
+      }),
+    );
+    addTearDown(client.dispose);
+    AssistantSettings? selected;
+
+    await _openSettings(
+      tester,
+      store: store,
+      client: client,
+      onClosed: (result) => selected = result,
+    );
+    await tester.tap(find.byKey(const ValueKey('assistant-provider-nebius')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Hetzner').last);
+    await tester.pumpAndSettle();
+    expect(
+      _value(tester, 'assistant-base-url'),
+      'https://inference.hetzner.com/v1',
+    );
+    expect(_value(tester, 'assistant-api-key'), isEmpty);
+    expect(_value(tester, 'assistant-model'), isEmpty);
+
+    await _enter(tester, 'assistant-api-key', 'new-hetzner-key');
+    await _enter(tester, 'assistant-model', 'chosen-chat-model');
+    await _enter(tester, 'assistant-output-limit', '4096');
+    await tester.tap(find.byKey(const ValueKey('assistant-save-settings')));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey('assistant-settings-dialog')),
+      findsNothing,
+    );
+    expect(selected?.providerId, 'hetzner');
+    expect(selected?.model, 'chosen-chat-model');
+    expect(selected?.maxOutputTokens, 4096);
+    expect((await store.load()).providerId, 'hetzner');
+    expect(await store.loadApiKey(selected!), 'new-hetzner-key');
+    expect(await store.loadApiKey(_initial), 'original-nebius-key');
+    expect(backend.contents, isNot(contains('new-hetzner-key')));
+    expect(backend.contents, isNot(contains('original-nebius-key')));
+    expect(networkCalls, 0);
+  });
+
+  testWidgets(
+    'changing API root clears the displayed key and requires a new key',
+    (tester) async {
+      final backend = MemoryStudioSettingsBackend();
+      final storage = InMemorySecureStorage();
+      final store = StudioAssistantSettingsStore(
+        settingsBackend: backend,
+        credentials: () async => storage,
+      );
+      await store.saveApiKey(_initial, 'original-route-key');
+      final client = StudioAssistantClient(
+        createClient: () => MockClient((_) async => http.Response('{}', 500)),
+      );
+      addTearDown(client.dispose);
+
+      await _openSettings(tester, store: store, client: client);
+      await _enter(
+        tester,
+        'assistant-base-url',
+        'https://gateway.example/project/v1',
+      );
+      expect(_value(tester, 'assistant-api-key'), isEmpty);
+      await tester.tap(find.byKey(const ValueKey('assistant-save-settings')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Enter your API key.'), findsOneWidget);
+      expect(backend.writes, 0);
+      expect(await store.loadApiKey(_initial), 'original-route-key');
+      expect(
+        await store.loadApiKey(
+          _initial.copyWith(baseUrl: 'https://gateway.example/project/v1'),
+        ),
+        isNull,
+      );
+    },
+  );
+
+  testWidgets('late saved-key loading cannot overwrite a key the user typed', (
+    tester,
+  ) async {
+    final storage = _DelayedReadStorage();
+    addTearDown(() {
+      if (!storage.pending.isCompleted) storage.pending.complete(null);
+    });
+    final store = StudioAssistantSettingsStore(
+      settingsBackend: MemoryStudioSettingsBackend(),
+      credentials: () async => storage,
+    );
+    final client = StudioAssistantClient(
+      createClient: () => MockClient((_) async => http.Response('{}', 500)),
+    );
+    addTearDown(client.dispose);
+
+    await _openSettings(tester, store: store, client: client, settle: false);
+    await _enter(tester, 'assistant-api-key', 'newly-typed-key');
+    storage.pending.complete('old-saved-key');
+    await tester.pumpAndSettle();
+
+    expect(_value(tester, 'assistant-api-key'), 'newly-typed-key');
+  });
+
+  testWidgets('Cancel and back stay disabled until a pending save finishes', (
+    tester,
+  ) async {
+    final backend = MemoryStudioSettingsBackend();
+    final storage = _DelayedWriteStorage();
+    addTearDown(() {
+      if (!storage.pending.isCompleted) storage.pending.complete();
+    });
+    final store = StudioAssistantSettingsStore(
+      settingsBackend: backend,
+      credentials: () async => storage,
+    );
+    final client = StudioAssistantClient(
+      createClient: () => MockClient((_) async => http.Response('{}', 500)),
+    );
+    addTearDown(client.dispose);
+    AssistantSettings? saved;
+    await _openSettings(
+      tester,
+      store: store,
+      client: client,
+      onClosed: (result) => saved = result,
+    );
+    await _enter(tester, 'assistant-api-key', 'slow-keychain-write');
+    await tester.tap(find.byKey(const ValueKey('assistant-save-settings')));
+    await tester.pump();
+
+    expect(
+      tester
+          .widget<TextButton>(find.widgetWithText(TextButton, 'Cancel'))
+          .onPressed,
+      isNull,
+    );
+    expect(backend.writes, 0);
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    expect(
+      find.byKey(const ValueKey('assistant-settings-dialog')),
+      findsOneWidget,
+    );
+    expect(saved, isNull);
+
+    storage.pending.complete();
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('assistant-settings-dialog')),
+      findsNothing,
+    );
+    expect(saved?.model, _initial.model);
+    expect(backend.writes, 1);
+    expect(await store.loadApiKey(_initial), 'slow-keychain-write');
+  });
+
+  testWidgets('keyless Ollama settings never open a credential store', (
+    tester,
+  ) async {
+    var credentialCalls = 0;
+    const config = AssistantSettings(
+      providerId: 'ollama',
+      model: 'local-model',
+    );
+    final backend = MemoryStudioSettingsBackend();
+    final store = StudioAssistantSettingsStore(
+      settingsBackend: backend,
+      credentials: () async {
+        credentialCalls++;
+        throw StateError('The credential vault is locked.');
+      },
+    );
+    final client = StudioAssistantClient(
+      createClient: () => MockClient((_) async => http.Response('{}', 500)),
+    );
+    addTearDown(client.dispose);
+    await _openSettings(tester, store: store, client: client, initial: config);
+    expect(credentialCalls, 0);
+    await tester.tap(find.byKey(const ValueKey('assistant-save-settings')));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey('assistant-settings-dialog')),
+      findsNothing,
+    );
+    expect(credentialCalls, 0);
+    expect((await store.load()).providerId, 'ollama');
+    expect((await store.load()).usesApiKey, isFalse);
+    expect(backend.writes, 1);
+  });
+
+  testWidgets(
+    'removing an optional key wins over an unfinished saved-key load',
+    (tester) async {
+      const config = AssistantSettings(
+        providerId: 'custom',
+        baseUrl: 'https://gateway.example/v1',
+        model: 'local-model',
+        useApiKey: true,
+      );
+      final storage = _DelayedReadStorage()..delayNextRead = false;
+      final store = StudioAssistantSettingsStore(
+        settingsBackend: MemoryStudioSettingsBackend(),
+        credentials: () async => storage,
+      );
+      await store.saveApiKey(config, 'optional-route-key');
+      storage.delayNextRead = true;
+      addTearDown(() {
+        if (!storage.pending.isCompleted) storage.pending.complete(null);
+      });
+      final client = StudioAssistantClient(
+        createClient: () => MockClient((_) async => http.Response('{}', 500)),
+      );
+      addTearDown(client.dispose);
+      await _openSettings(
+        tester,
+        store: store,
+        client: client,
+        initial: config,
+        settle: false,
+      );
+      expect(
+        tester
+            .widget<FilledButton>(
+              find.byKey(const ValueKey('assistant-save-settings')),
+            )
+            .onPressed,
+        isNull,
+      );
+      final remove = find.widgetWithText(TextButton, 'Remove saved key');
+      await tester.ensureVisible(remove);
+      await tester.tap(remove);
+      await tester.pump();
+      storage.pending.complete('optional-route-key');
+      await tester.pumpAndSettle();
+
+      expect(_value(tester, 'assistant-api-key'), isEmpty);
+      expect(find.text('Saved key removed.'), findsOneWidget);
+      expect(await store.loadApiKey(config), isNull);
+      expect(
+        tester
+            .widget<FilledButton>(
+              find.byKey(const ValueKey('assistant-save-settings')),
+            )
+            .onPressed,
+        isNotNull,
+      );
+      await tester.tap(find.byKey(const ValueKey('assistant-save-settings')));
+      await tester.pumpAndSettle();
+      expect((await store.load()).usesApiKey, isFalse);
+    },
+  );
+
+  for (final language in [StudioLanguage.de, StudioLanguage.ar]) {
+    testWidgets('settings fit a narrow window in ${language.name}', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(320, 600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final store = StudioAssistantSettingsStore(
+        settingsBackend: MemoryStudioSettingsBackend(),
+        credentials: () async => InMemorySecureStorage(),
+      );
+      final client = StudioAssistantClient(
+        createClient: () => MockClient((_) async => http.Response('{}', 500)),
+      );
+      addTearDown(client.dispose);
+
+      await _openSettings(
+        tester,
+        store: store,
+        client: client,
+        language: language,
+      );
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('assistant-output-limit')),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(
+        tester
+            .getRect(find.byKey(const ValueKey('assistant-settings-dialog')))
+            .right,
+        lessThanOrEqualTo(320),
+      );
+      expect(
+        find.byKey(const ValueKey('assistant-save-settings')).hitTestable(),
+        findsOneWidget,
+      );
+    });
+  }
+}

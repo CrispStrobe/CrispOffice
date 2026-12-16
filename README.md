@@ -32,6 +32,20 @@ install additional domain lists, update them, or remove them. The
 [shared Dart package and CLI](packages/crisp_link_safety) explain the built-in
 rules and starter list.
 
+## In-app writing assistant
+
+In **Documents**, open **AI Assistant** beside the ribbon tabs to draft,
+rewrite, shorten, translate, summarize, or ask questions about the open document.
+Choose your own provider, API key and text model: presets include **Nebius,
+Scaleway, Hetzner**, local **Ollama**, and other OpenAI-compatible services.
+Model discovery and custom API roots are supported.
+
+Choose selected text, document text, or no document context before sending.
+Review a proposed insertion or replacement, then apply it as one undoable edit.
+The assistant shares the document operation contracts used by the CLI and MCP.
+See the [assistant guide](docs/roadmaps/document-assistant.md) for setup,
+credential storage, supported editing ranges, and browser behavior.
+
 ## Screenshots
 
 Captured from CrispOffice using sample documents.

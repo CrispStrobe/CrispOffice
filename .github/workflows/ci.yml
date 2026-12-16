@@ -140,6 +140,7 @@ jobs:
       - name: Analyze
         run: >-
           flutter analyze
+          lib/studio_assistant_*.dart
           lib/studio_document_session.dart
           lib/studio_mail_cloud.dart
           lib/studio_mail_credentials.dart
@@ -154,11 +155,16 @@ jobs:
           lib/suite_workspace.dart
           lib/suite_workspace_settings.dart
           test/studio_document_session_test.dart
+          test/studio_assistant_*_test.dart
           test/studio_mail_cloud_test.dart
           test/studio_mail_credentials_test.dart
           test/studio_mail_ews_test.dart
           test/studio_mail_presets_test.dart
           test/studio_settings_test.dart
+      - name: Test document assistant
+        run: flutter test --no-pub test/studio_assistant_*_test.dart
+      - name: Test offline cache credential isolation
+        run: node --test tool/custom_service_worker_test.mjs
       - name: Test mail, settings and tasks
         run: >-
           flutter test --no-pub
