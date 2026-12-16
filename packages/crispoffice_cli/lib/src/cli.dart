@@ -97,6 +97,13 @@ Future<int> runCrispOffice(
             _DocFind(context),
             _DocDiff(context),
             _DocCheck(context),
+            _DocCompare(context),
+            _DocMerge(context),
+            _DocZotero(context),
+            _DocCite(context),
+            _DocRender(context),
+            _DocSplit(context),
+            _DocJoin(context),
           ]),
         );
   runner.argParser

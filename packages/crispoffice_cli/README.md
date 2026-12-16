@@ -120,8 +120,19 @@ The published dates are part of the program, so later ones need an update of
 
 ## Documents
 
-`crispoffice doc` reads office documents and PDFs without the app. Programs call
-it with `--json` and get exactly one JSON object on stdout:
+`crispoffice doc` reads, checks, edits, compares and converts office documents
+and PDFs without the app. Programs call it with `--json` and get exactly one
+JSON object on stdout:
+
+```json
+{"ok":true,"contract":"crispoffice-doc/1","command":"info","result":{},"warnings":[]}
+{"ok":false,"contract":"crispoffice-doc/1","command":"info","error":{"code":"not_found","message":"…"}}
+```
+
+It reads DOCX, DOCM, DOTX, DOC, DOT, RTF, ODT, XLSX, XLSM, ODS, XLS, PPTX,
+PPTM, ODP and PDF. The kind comes from the content, not the extension, so a
+`.doc` that is really a DOCX is read as one. A `.doc` from Word for DOS, Write
+or WordPerfect gets a lenient text reading, with a warning.
 
 ```bash
 crispoffice --json doc version
@@ -132,21 +143,46 @@ crispoffice --json doc extract book.xlsx --sheets Sales --range A1:F50
 crispoffice doc extract old.doc --as text --max-chars 20000
 ```
 
+`extract` keeps headings, lists, tables, links and footnotes in markdown.
+`--include` chooses the extra content (`notes,comments,headers,footnotes`,
+default `notes,footnotes`).
+
+### Commands
+
+Reading and checking:
+
 | Command | Result |
 | --- | --- |
 | `version` | Contract, version, commit and engine version |
 | `info IN` | Kind, size, whether it is encrypted or stores macros, and counts |
 | `extract IN` | The text as `markdown` (default), `text` or `json` |
-| `inspect IN` | Paragraphs, tables, sheets or shapes with the indexes that operations use, and a `revision` |
+| `inspect IN` | Paragraphs (with anchors), tables, content controls, equations, sheets or shapes with the indexes that operations use, and a `revision` |
+| `find IN [--find T]` | Matches (literal, regex, whole words, or only with given formatting) with the selectors operations take; without `--find`, the formats in use |
+| `check IN` | Problems to fix: unfilled placeholders, broken references, empty headings, formula errors, images without alt text, pending changes, broken package parts, and on slides text past the edge, overflowing or overlapping; each with a suggested fix operation |
+| `diff A B` | A line diff of two documents' text and a list of structural changes: headings, styles, tables, pictures, notes, sheets, names, charts, slides (`--no-structure` to skip) |
+| `render IN -o OUT.png [--page N] [--dpi D]` | One page or slide as a PNG (pages count from 1) |
+
+Editing and writing (always to a new file):
+
+| Command | Result |
+| --- | --- |
 | `operations` | Every edit operation for docx, xlsx and pptx, with a JSON Schema for its arguments |
 | `validate IN --plan P` | Whether a plan works, without writing anything |
 | `apply IN -o OUT --plan P` | The plan's result as a new file |
+| `compare BEFORE AFTER… -o OUT` | A redline: BEFORE with every difference to AFTER as tracked changes (words, paragraphs, moves, styles, character formatting); with several copies, all reviewers merged under their names, clashes listed as `conflicts` |
+| `merge TEMPLATE --data D (-o OUT \| --out-dir DIR)` | Mail merge from JSON, CSV or XLSX: one document, or one file per record |
+| `cite IN -o OUT --item KEY --paragraph N` | A Zotero citation inserted, with `--bibliography` refreshed |
+| `split IN --out-dir DIR [--by heading1\|heading2\|section\|pagebreak]` | One Word file per chapter, section or page, named `<stem>-01-<heading>` (`--name-pattern`) |
+| `join A B… -o OUT [--page-break\|--section-break]` | The documents appended to A, each in a new section (default) or after a page break; lists, styles, notes and comments carried over |
 | `convert IN -o OUT` | The document in the format named by `OUT` |
-| `create -o OUT --from-…` | A new DOCX, XLSX or PPTX |
+| `create -o OUT --from-…` | A new DOCX, XLSX or PPTX from markdown, rows or an outline |
 | `vba IN -o OUT --source S` | The result of VBA source, as a new file |
-| `find IN [--find T]` | Matches (literal, regex, whole words, or only with given formatting) with the selectors operations take; without `--find`, the formats in use |
-| `check IN` | Problems to fix: unfilled placeholders, broken references, formula errors, … each with a suggested fix operation |
-| `diff A B` | A line diff of two documents' text |
+| `zotero --item KEY` | Zotero items rendered in a CSL style: citation arguments and bibliography text (reads only) |
+
+Outputs are written to a temporary file beside the target and renamed only
+when everything succeeded. An output must not exist (`--force` replaces it) and
+is never the input; the input is never changed. `--plan -`, `--source -` and
+`--from-markdown -` read stdin.
 
 ### Editing
 
@@ -165,41 +201,72 @@ crispoffice --json doc apply report.docx -o report-2027.docx --plan plan.json \
 crispoffice --json doc operations --format docx       # what steps exist
 ```
 
-Outputs are written to a temporary file beside the target and renamed only
-when every step succeeded. An output must not exist (`--force` replaces it) and
-is never the input; the input is never changed. `--plan -`, `--source -` and
-`--from-markdown -` read stdin.
+- **ODT**: plans also run on ODT files, through the Word model; the result is
+  written as ODT again, with a `converted` warning.
+- **Tracked or not**: every Word step can be recorded as a tracked change with
+  `"track": true` (and `"author"`), or made directly with `"track": false`.
+  Without `track`, the document's own Track Changes setting decides, as in
+  Word. Steps that cannot be tracked (tables, pictures, sections) say so.
+- **Anchors**: a Word step's `paragraph` may be an index or the paragraph's
+  `anchor` from `inspect` (`p:1a2b3c4d`). An anchor follows the paragraph while
+  earlier steps insert, delete or move others, and is refused once its text
+  has changed.
+- **Steering tasks**: ExcelLLMAddin tasks (`{"ops": [{"op": "set_value", …}]}`)
+  are accepted wherever a plan is; their `assert` ops are checked before
+  anything is written.
 
 ### What operations exist
 
 `crispoffice doc operations` lists them all with JSON Schemas. Highlights:
 
-- Word: `findReplace` (regex, whole words, `match` by bold/italic/font/
-  color/highlight/style/heading, `format` to apply), `fillPlaceholders`,
-  `replaceUnderHeading`, footnotes and endnotes (`addNote`, `editNote`,
-  `deleteNote`), comments, styles (`applyStyle`, `styleDefinition`),
-  sections and page setup, tables, lists, TOC, bookmarks and
-  cross-references, `pageBreak`, `watermark`, `documentProperties`,
-  tracked changes (`revisionAccept`, `revisionReject`), and Zotero
-  citations (`citationInsert`/`Update`/`Delete`/`Unlink`,
-  `bibliographyInsert`/`Update`) as fields Zotero can refresh. Pass the
-  rendered citation text, for example from Zotero's citation formatter.
+- Word text: `replaceText`, `findReplace` (regex, whole words, `match` by
+  bold/italic/font/color/highlight/style/heading, `format` to apply),
+  `fillPlaceholders`, `replaceUnderHeading`, `contentControlText` (form and
+  template fields by index, tag or title), `mailMerge`, paragraphs
+  (`paragraphInsert`, `paragraphDelete`, `paragraphMove`, `paragraphSplit`).
+- Word layout: styles (`applyStyle`, `styleDefinition`), paragraph and run
+  formatting, sections and page setup, tables, lists, TOC, `pageBreak`, text
+  and picture `watermark`, `documentProperties`, `protection`.
+- Word references: footnotes and endnotes (`addNote`, `editNote`,
+  `deleteNote`), comments, bookmarks and cross-references, equations
+  (`equationInsert` from linear input like `a^2+b^2=c^2`, `equationDelete`),
+  and Zotero citations (`citationInsert`/`Update`/`Delete`/`Unlink`,
+  `bibliographyInsert`/`Update`) as fields Zotero can refresh.
+- Word review: `revisionAccept`, `revisionReject`, `trackChanges`, and `track`
+  on every step.
 - Spreadsheets: `rangeValues`, `rangeFormula` (fills relative references),
-  `rangeFormat`, `numberFormat`, `rangeClear`, `sheetAdd`/`Delete`/`Copy`/
-  `Hidden`/`TabColor`, `rowsInsert`/`Delete`, `columnsInsert`/`Delete`,
-  `sort`, `autoFilter`, `dataValidation`, `conditionalFormat`,
-  `definedName`, `cellComment`, `cellHyperlink`, `findReplace`,
-  `printArea`, `chartAdd`, plus merges, widths, heights and freezing.
+  `rangeFormat` (with underline, strike, vertical alignment), `rangeBorder`,
+  `numberFormat`, `rangeClear`, `sheetAdd`/`Delete`/`Copy`/`Hidden`/`TabColor`,
+  `rowsInsert`/`Delete`, `columnsInsert`/`Delete`, `sort`, `autoFilter`,
+  `dataValidation` (lists from values or a range), `conditionalFormat`,
+  `definedName`, `cellComment`, `cellHyperlink`, `findReplace`, `printArea`,
+  `pivot` (a formula summary), `chartAdd` (column, bar, line, pie, area,
+  scatter, stacked, doughnut; one series per value column), plus merges,
+  widths, heights and freezing.
+- Presentations: `shapeText`, `shapeTextFrame`, `shapeFormat`,
+  `shapeGeometry`, `slideNotes`, `slideHidden`.
 
-ExcelLLMAddin steering tasks (`{"ops": [{"op": "set_value", …}]}`) are
-accepted wherever a plan is; their `assert` ops are checked before anything is
-written.
+### Comparing documents
+
+`diff` reports; `compare` writes a document:
+
+```bash
+crispoffice --json doc diff v1.docx v2.docx
+crispoffice doc compare v1.docx v2.docx -o redline.docx --author "Legal"
+crispoffice doc compare base.docx ada.docx bo.docx -o merged.docx   # reviewers by file name
+```
+
+The redline compares the accepted text of both files, as Word does. Accepting
+every change gives AFTER, rejecting gives BEFORE. Differences that cannot be
+tracked (inside fields, content controls or table cells) are listed under
+`unmarked` with a warning.
 
 ### Converting and creating
 
 ```bash
 crispoffice doc convert old.doc -o old.docx
 crispoffice doc convert report.docx -o report.pdf --font /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+crispoffice doc convert report.docx -o report.html
 crispoffice doc convert book.xlsx -o book.csv
 crispoffice doc create -o notes.docx --from-markdown notes.md --template letterhead.dotx
 crispoffice doc create -o data.xlsx --from-rows data.csv
@@ -209,20 +276,61 @@ crispoffice doc vba book.xlsx -o book2.xlsx --source fill.bas
 
 Supported conversions: `doc`, `dot` and `rtf` to `docx`, `odt` or `pdf`;
 `docx`, `docm`, `dotx` and `odt` to `pdf` or `odt`/`docx`; `xlsx`, `xlsm`,
-`xls` and `ods` to `csv`, `xlsx` or `ods`; `pptx` and `pptm` to `odp`. The
-result lists what was not kept (`limitations`). PDF output uses `--font`, or
-common TrueType fonts from the system font folders; these are the only other
-files a `doc` command reads.
+`xls` and `ods` to `csv`, `xlsx` or `ods`; `pptx` and `pptm` to `odp`; every Word
+format to `html` (one page with pictures inlined, notes at the end and tracked
+changes as `<ins>`/`<del>`). The result lists what was not kept
+(`limitations`). PDF output uses `--font`, or common TrueType fonts from the
+system font folders; these are the only other files a `doc` command reads.
 
 Markdown for `create` may use headings, paragraphs, bold, italic, code, links,
 nested lists, tables, block quotes and footnotes (`[^1]`).
+
+### Zotero
+
+`doc zotero` and `doc cite` look items up by key in the Zotero app on this
+computer (Zotero 7, with *Allow other applications on this computer to
+communicate with Zotero* on in Settings → Advanced) or, with `--library
+users/ID` or `groups/ID`, on zotero.org (private libraries need an API key in
+`ZOTERO_API_KEY`). Zotero renders the citation and the bibliography in the
+CSL `--style` (default `apa`):
+
+```bash
+crispoffice --json doc zotero --item ABCD2345 --item WXYZ6789 --style chicago-author-date
+crispoffice doc cite paper.docx -o cited.docx --item ABCD2345 --paragraph 3 --locator 12 --bibliography
+```
+
+Citations are native Zotero fields, in DOCX and in ODT, so Zotero's *Refresh*
+in Word or LibreOffice updates them later. When Zotero cannot be reached the
+command fails with `unavailable` (exit 69).
+
+### Exit codes and limits
+
+| Exit | Meaning | `error.code` |
+| --- | --- | --- |
+| 0 | Success | |
+| 64 | Usage error | `usage`, `invalid_argument` |
+| 65 | Not a readable document | `unsupported_format`, `corrupt`, `encrypted` |
+| 66 | Input missing | `not_found` |
+| 67 | Plan invalid | `operation_invalid`, `revision_mismatch` |
+| 69 | Service unavailable (Zotero) | `unavailable` |
+| 70 | Internal error | `internal` |
+| 73 | Output refused | `output_exists`, `output_is_input`, `output_extension`, `output_failed` |
+| 75 | Limit exceeded | `too_large`, `timeout`, `too_many_steps` |
+
+Each command runs in its own isolate. The limits are 64 MiB of input and 30
+seconds, and can only be lowered with `--max-bytes` and `--timeout-ms`. `doc`
+commands never touch credential stores and never run macros stored in a
+document. Only `zotero` and `cite` use the network, and only to reach Zotero.
+The contract is described in
+[`docs/roadmaps/document-cli-and-mcp.md`](../../docs/roadmaps/document-cli-and-mcp.md).
 
 ## MCP server
 
 `crispoffice mcp --root DIR` serves the same commands over MCP (stdio) to
 desktop agents. Every path is relative to `DIR`; absolute paths, `..` and
 symbolic links that lead outside it are refused (`path_outside_root`). Tools
-that write (`office_apply`, `office_convert`, `office_create`, `office_vba`)
+that write (`office_apply`, `office_compare`, `office_merge`, `office_render`,
+`office_split`, `office_join`, `office_convert`, `office_create`, `office_vba`)
 are offered only with `--write`, and always write new files.
 
 ```json
@@ -232,11 +340,14 @@ are offered only with `--write`, and always write new files.
 ```
 
 The tools are `office_info`, `office_extract`, `office_inspect`,
-`office_find`, `office_check`, `office_diff`, `office_operations`,
-`office_validate`, `office_apply`, `office_convert`, `office_create` and
-`office_vba`. Their `structuredContent` is exactly the
-`result` of the matching `doc` command; errors set `isError` and return the
-same `error` object.
+`office_find`, `office_check`, `office_diff`, `office_compare`,
+`office_merge`, `office_zotero`, `office_render`, `office_split`,
+`office_join`, `office_operations`, `office_validate`, `office_apply`,
+`office_convert`, `office_create` and `office_vba`. `office_zotero` is the only
+tool that uses the network: it asks the local Zotero app, or zotero.org when a
+library is named. Their `structuredContent` is exactly the `result` of the
+matching `doc` command; errors set `isError` and return the same `error`
+object.
 
 ## Binaries
 
@@ -245,35 +356,3 @@ The workflow `crispoffice-cli-release.yml` builds `crispoffice-linux-x64`,
 and smoke-tests each one without a Dart SDK. A tag `crispoffice-cli-vX.Y.Z`
 publishes them with `SHA256SUMS`. The Linux binaries run on Ubuntu 22.04 and
 later.
-
-`extract` keeps headings, lists, tables, links and footnotes in markdown. It
-reads DOCX, DOCM, DOTX, DOC, DOT, RTF, ODT, XLSX, XLSM, ODS, XLS, PPTX, PPTM,
-ODP and PDF. The kind comes from the content, not the extension, so a `.doc`
-that is really a DOCX is read as one. A `.doc` from Word for DOS, Write or
-WordPerfect gets a lenient text reading, with a warning. `--include` chooses
-the extra content (`notes,comments,headers,footnotes`, default
-`notes,footnotes`).
-
-Success and failure look like this:
-
-```json
-{"ok":true,"contract":"crispoffice-doc/1","command":"info","result":{},"warnings":[]}
-{"ok":false,"contract":"crispoffice-doc/1","command":"info","error":{"code":"not_found","message":"…"}}
-```
-
-| Exit | Meaning | `error.code` |
-| --- | --- | --- |
-| 0 | Success | |
-| 64 | Usage error | `usage`, `invalid_argument` |
-| 65 | Not a readable document | `unsupported_format`, `corrupt`, `encrypted` |
-| 66 | Input missing | `not_found` |
-| 67 | Plan invalid | `operation_invalid`, `revision_mismatch` |
-| 73 | Output refused | `output_exists`, `output_is_input`, `output_extension`, `output_failed` |
-| 75 | Limit exceeded | `too_large`, `timeout`, `too_many_steps` |
-| 70 | Internal error | `internal` |
-
-Each command runs in its own isolate. The limits are 64 MiB of input and 30
-seconds, and can only be lowered with `--max-bytes` and `--timeout-ms`. `doc`
-commands never touch credential stores or the network, and never run macros
-stored in a document. The contract is described in
-[`docs/roadmaps/document-cli-and-mcp.md`](../../docs/roadmaps/document-cli-and-mcp.md).

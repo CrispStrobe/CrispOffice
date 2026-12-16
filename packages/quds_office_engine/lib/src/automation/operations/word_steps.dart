@@ -2,6 +2,8 @@ import 'package:quds_office_engine/quds_office_engine.dart';
 import 'package:quds_office_engine/src/word/serial/word_property_io.dart';
 
 import 'step_input.dart';
+import 'word_content_control_steps.dart';
+import 'word_document_steps.dart';
 import 'word_header_footer_guard.dart';
 import 'word_list_steps.dart';
 import 'word_page_setup_steps.dart';
@@ -13,6 +15,7 @@ import 'word_structure_steps.dart';
 import 'word_style_steps.dart';
 import 'word_table_cell_text_steps.dart';
 import 'word_text_columns_steps.dart';
+import 'word_tracking.dart';
 
 const _storyFields = <String>['story', 'section', 'note', 'comment'];
 const _formatStoryFields = <String>[..._storyFields, 'table', 'row', 'column'];
@@ -26,7 +29,16 @@ const _cellFormattingOperations = <String>{
   'lineSpacing',
   'paragraphSpaceBefore',
 };
-const wordOperations = <String, List<String>>{
+
+/// Accepted arguments of every Word operation, with [wordTrackingFields].
+final Map<String, List<String>> wordOperations = Map.unmodifiable({
+  for (final MapEntry(:key, :value) in _wordOperations.entries)
+    key: List<String>.unmodifiable([...value, ...wordTrackingFields]),
+});
+
+const _wordOperations = <String, List<String>>{
+  ...wordDocumentOperations,
+  ...wordContentControlOperations,
   ...wordStructureOperations,
   ...wordReviewOperations,
   'replaceText': ['paragraph', 'text', 'start', 'end', ..._storyFields],
@@ -138,6 +150,18 @@ const wordOperations = <String, List<String>>{
   ],
 };
 
+/// The paragraph a step's `paragraph` and story arguments select.
+WmlParagraph selectWordParagraph(WmlDocument doc, Map<String, Object?> values) {
+  final s = StepInput(values);
+  if (s.string('story', fallback: 'body') == 'tableCell') {
+    throw ArgumentError(
+      'Table cell edits cannot be recorded as tracked changes yet; pass '
+      '"track": false',
+    );
+  }
+  return s.item('paragraph', _paragraphs(doc, s));
+}
+
 /// Apply one validated word-processing operation. Indices follow inspect output.
 void applyStep(
   WmlDocument doc,
@@ -145,6 +169,8 @@ void applyStep(
   OfficeMacroAssetResolver? resolveAsset,
 }) {
   if (applyWordReviewStep(doc, values, resolveAsset: resolveAsset)) return;
+  if (applyWordDocumentStep(doc, values)) return;
+  if (applyWordContentControlStep(doc, values)) return;
   final s = StepInput(values);
   final op = s.string('op');
   final fields = wordOperations[op];

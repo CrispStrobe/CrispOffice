@@ -10,11 +10,16 @@ import 'contract.dart';
 import 'convert.dart';
 import 'create.dart';
 import 'check.dart';
+import 'compare.dart';
+import 'merge.dart';
+import 'zotero.dart';
 import 'edit.dart';
 import 'find.dart';
 import 'operations.dart';
 import 'limits.dart';
 import 'read.dart';
+import 'render.dart';
+import 'split_join.dart';
 import 'word_render.dart';
 
 /// A tool that only reads.
@@ -406,17 +411,333 @@ final class DocMcpServer {
     ),
     _Tool(
       'office_diff',
-      'Compare two documents (any readable format) as a line diff of their '
-          'extracted text.',
+      'Compare two documents (any readable format): a line diff of their '
+          'extracted text, and under `structure` what changed besides text '
+          '(heading outline, styles in use, tables, pictures, notes, '
+          'comments, sections, sheets, names, charts, slides) as '
+          'path/before/after entries.',
       _object(
-        {'before': _pathSchema, 'after': _pathSchema},
+        {
+          'before': _pathSchema,
+          'after': _pathSchema,
+          'structure': {
+            'type': 'boolean',
+            'description': 'List structural changes (default true).',
+          },
+        },
         required: ['before', 'after'],
       ),
       (a) => docDiff(
         resolve(a['before'], name: 'before'),
         resolve(a['after'], name: 'after'),
+        structure: a['structure'] != false,
         limits: limits,
       ),
+    ),
+    _Tool(
+      'office_compare',
+      'Write a redline: a copy of BEFORE (DOCX) in which every difference to '
+          'AFTER (any Word document) is a tracked change: words, paragraphs, '
+          'paragraph styles and character formatting. Accepting all changes '
+          'gives AFTER. With `reviewed` (several copies of BEFORE), all '
+          'reviewers\' changes are merged into one document under their '
+          'names, with clashes listed in `conflicts`.',
+      _object(
+        {
+          'before': _pathSchema,
+          'after': _pathSchema,
+          'reviewed': {
+            'type': 'array',
+            'items': _pathSchema,
+            'minItems': 1,
+            'maxItems': 20,
+            'description': 'Instead of after: several changed copies.',
+          },
+          'output': _outputSchema,
+          'authors': {
+            'type': 'array',
+            'items': {'type': 'string'},
+            'description': 'One author per copy (default: file names).',
+          },
+          'author': {
+            'type': 'string',
+            'description': 'Author of the changes (default CrispOffice).',
+          },
+          'force': _forceSchema,
+        },
+        required: ['before', 'output'],
+      ),
+      (a) async {
+        final reviewed = a['reviewed'];
+        final copies = <String>[
+          if (a['after'] != null) resolve(a['after'], name: 'after'),
+          if (reviewed is List)
+            for (final path in reviewed) resolve(path, name: 'reviewed'),
+        ];
+        final authors = a['authors'];
+        return relative(
+          await docConsolidate(
+            resolve(a['before'], name: 'before'),
+            copies,
+            output: resolve(a['output'], name: 'output', output: true),
+            authors: authors is List
+                ? authors.whereType<String>().toList()
+                : [?_string(a, 'author')],
+            force: a['force'] == true,
+            limits: limits,
+          ),
+          a['output']! as String,
+        );
+      },
+      writes: true,
+    ),
+    _Tool(
+      'office_merge',
+      'Mail merge: fill a Word template ({{name}} placeholders, «name» tokens, '
+          'MERGEFIELD fields) once per record. Records come from a JSON array '
+          'file, or CSV/XLSX with a header row. Give `output` for one document '
+          'with a page per record, or `outputDirectory` for a file per record '
+          'named after `nameField`.',
+      _object(
+        {
+          'path': _pathSchema,
+          'data': _pathSchema,
+          'output': _outputSchema,
+          'outputDirectory': {
+            'type': 'string',
+            'description': 'An existing folder, relative to the root.',
+          },
+          'nameField': {'type': 'string'},
+          'allowMissing': {'type': 'boolean', 'default': false},
+          'force': _forceSchema,
+        },
+        required: ['path', 'data'],
+      ),
+      (a) async {
+        final directory = a['outputDirectory'] == null
+            ? null
+            : resolve(
+                a['outputDirectory'],
+                name: 'outputDirectory',
+                output: true,
+              );
+        final outcome = await docMerge(
+          resolve(a['path']),
+          data: resolve(a['data'], name: 'data'),
+          output: a['output'] == null
+              ? null
+              : resolve(a['output'], name: 'output', output: true),
+          outputDirectory: directory,
+          nameField: _string(a, 'nameField'),
+          allowMissing: a['allowMissing'] == true,
+          force: a['force'] == true,
+          limits: limits,
+        );
+        final outputs = outcome.result['outputs'];
+        return DocOutcome({
+          ...outcome.result,
+          if (a['output'] != null) 'output': a['output'],
+          // Report the files as the caller named the folder, not the root.
+          if (outputs is List)
+            'outputs': [
+              for (final path in outputs.cast<String>())
+                p.posix.join(a['outputDirectory']! as String, p.basename(path)),
+            ],
+        }, outcome.warnings);
+      },
+      writes: true,
+    ),
+    _Tool(
+      'office_zotero',
+      'Look up Zotero items by key in the Zotero app on this computer '
+          '(library "local", its local API on) or a zotero.org library '
+          '("users/ID", "groups/ID"; ZOTERO_API_KEY in the server\'s '
+          'environment for private ones), rendered with a CSL style. Returns '
+          '`citation` ({items, text}) to pass to docx.citationInsert and '
+          '`bibliography` text for docx.bibliographyInsert/Update.',
+      _object(
+        {
+          'keys': {
+            'type': 'array',
+            'items': {'type': 'string'},
+            'minItems': 1,
+            'maxItems': 50,
+          },
+          'library': {'type': 'string', 'default': 'local'},
+          'style': {'type': 'string', 'default': 'apa'},
+          'locale': {'type': 'string', 'default': 'en-US'},
+          'locator': {'type': 'string'},
+        },
+        required: ['keys'],
+      ),
+      (a) {
+        final keys = a['keys'];
+        if (keys is! List || keys.any((k) => k is! String)) {
+          throw const DocException(
+            DocErrorCode.usage,
+            'keys must be a list of Zotero item keys.',
+          );
+        }
+        return docZoteroLookup(
+          ZoteroSource.parse(
+            _string(a, 'library') ?? 'local',
+            apiKey: Platform.environment['ZOTERO_API_KEY'],
+          ),
+          keys.cast<String>(),
+          style: _string(a, 'style') ?? 'apa',
+          locale: _string(a, 'locale') ?? 'en-US',
+          locator: _string(a, 'locator'),
+        );
+      },
+    ),
+    _Tool(
+      'office_render',
+      'Draw one page of a DOCX, DOC, RTF, ODT, XLSX, XLS, ODS, PPTX or PDF '
+          'file as a PNG image, to look at its layout. Word files are laid '
+          'out as PDF export would print them; a slide is a page.',
+      _object(
+        {
+          'path': _pathSchema,
+          'output': {
+            ..._outputSchema,
+            'description':
+                'The new .png file, relative to the workspace '
+                'root. It must not exist unless force is true.',
+          },
+          'page': {
+            'type': 'integer',
+            'minimum': 1,
+            'default': 1,
+            'description': 'The page or slide, counted from 1.',
+          },
+          'dpi': {
+            'type': 'number',
+            'minimum': docRenderMinDpi,
+            'maximum': docRenderMaxDpi,
+            'default': 96,
+          },
+          'force': _forceSchema,
+        },
+        required: ['path', 'output'],
+      ),
+      (a) async => relative(
+        await docRender(
+          resolve(a['path']),
+          output: resolve(a['output'], name: 'output', output: true),
+          page: _int(a, 'page') ?? 1,
+          dpi: switch (a['dpi']) {
+            null => 96,
+            final num value => value.toDouble(),
+            _ => throw const DocException(
+              DocErrorCode.usage,
+              'dpi must be a number.',
+            ),
+          },
+          force: a['force'] == true,
+          limits: limits,
+        ),
+        a['output']! as String,
+      ),
+      writes: true,
+    ),
+    _Tool(
+      'office_split',
+      'Split a Word document (DOCX, DOC or ODT) into one file per part, '
+          'written to an existing folder: parts start at each heading 1 '
+          '(by "heading1", default), heading 1 or 2 ("heading2"), section '
+          '("section") or page break ("pagebreak"). Each part keeps the '
+          'styles, lists, headers, notes and comments of the input. Files are '
+          'named <stem>-01-<slug of heading>.',
+      _object(
+        {
+          'path': _pathSchema,
+          'outputDirectory': {
+            'type': 'string',
+            'description': 'An existing folder, relative to the root.',
+          },
+          'by': {
+            'type': 'string',
+            'enum': docSplitModes,
+            'default': 'heading1',
+          },
+          'namePattern': {
+            'type': 'string',
+            'description':
+                'File names with {stem}, {n} (part number) and {slug} '
+                '(default $docSplitNamePattern).',
+          },
+          'force': _forceSchema,
+        },
+        required: ['path', 'outputDirectory'],
+      ),
+      (a) async {
+        final outcome = await docSplit(
+          resolve(a['path']),
+          outputDirectory: resolve(
+            a['outputDirectory'],
+            name: 'outputDirectory',
+            output: true,
+          ),
+          by: _string(a, 'by') ?? 'heading1',
+          namePattern: _string(a, 'namePattern') ?? docSplitNamePattern,
+          force: a['force'] == true,
+          limits: limits,
+        );
+        final outputs = outcome.result['outputs'];
+        return DocOutcome({
+          ...outcome.result,
+          // Report the files as the caller named the folder, not the root.
+          if (outputs is List)
+            'outputs': [
+              for (final path in outputs.cast<String>())
+                p.posix.join(a['outputDirectory']! as String, p.basename(path)),
+            ],
+        }, outcome.warnings);
+      },
+      writes: true,
+    ),
+    _Tool(
+      'office_join',
+      'Append Word documents (DOCX, DOC or ODT) to the first and write the '
+          'result. Each starts in a new section with its own page setup, or '
+          'after a page break with `pageBreak`. Lists keep their numbering, '
+          'missing styles are copied (the first document wins on a clash), '
+          'and footnotes, comments, tracked changes and bookmarks are '
+          'renumbered.',
+      _object(
+        {
+          'paths': {
+            'type': 'array',
+            'items': _pathSchema,
+            'minItems': 2,
+            'maxItems': docJoinMaxInputs,
+          },
+          'output': _outputSchema,
+          'pageBreak': {'type': 'boolean', 'default': false},
+          'force': _forceSchema,
+        },
+        required: ['paths', 'output'],
+      ),
+      (a) async {
+        final paths = a['paths'];
+        if (paths is! List || paths.length < 2) {
+          throw const DocException(
+            DocErrorCode.invalidArgument,
+            'paths must list at least two documents.',
+          );
+        }
+        return relative(
+          await docJoin(
+            [for (final path in paths) resolve(path, name: 'paths')],
+            output: resolve(a['output'], name: 'output', output: true),
+            pageBreak: a['pageBreak'] == true,
+            force: a['force'] == true,
+            limits: limits,
+          ),
+          a['output']! as String,
+        );
+      },
+      writes: true,
     ),
     _Tool(
       'office_operations',
@@ -484,7 +805,8 @@ final class DocMcpServer {
       'office_convert',
       'Write a document in another format, chosen by the output extension: '
           'doc/dot/rtf to docx, docx/doc/rtf/odt to pdf, odt and docx to each '
-          'other, xlsx/xls/ods to csv, xls/ods to xlsx, pptx to odp.',
+          'other, any Word document to a self-contained html page, xlsx/xls/ods '
+          'to csv, xls/ods to xlsx, pptx to odp.',
       _object(
         {'path': _pathSchema, 'output': _outputSchema, 'force': _forceSchema},
         required: ['path', 'output'],

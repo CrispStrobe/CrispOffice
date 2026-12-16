@@ -476,7 +476,7 @@ void main() {
     expect(line.visual.points.map((p) => p.value), [12, 9, 3]);
     final document = _open();
     for (final args in <Map<String, Object?>>[
-      {'range': 'A1:B4', 'kind': 'scatter'},
+      {'range': 'A1:B4', 'kind': 'radar'},
       {'range': 'A1', 'kind': 'column'},
     ]) {
       expect(() => document.apply('xlsx.chartAdd', args), throwsArgumentError);
@@ -489,6 +489,448 @@ void main() {
       }),
       throwsArgumentError,
     );
+  });
+
+  test('rangeBorder writes native borders merged with cell styles', () async {
+    final book = await _run([
+      ('rangeFormat', {'range': 'A1:C1', 'bold': true, 'fill': 'FFFF00'}),
+      (
+        'rangeBorder',
+        {
+          'range': 'A1:C4',
+          'edges': 'outline',
+          'style': 'medium',
+          'color': 'ff0000',
+        },
+      ),
+      ('rangeBorder', {'range': 'A1:C4', 'edges': 'inside', 'style': 'dashed'}),
+      ('rangeBorder', {'sheet': 'Notes', 'range': 'A1:A2'}),
+      ('rangeBorder', {'sheet': 'Notes', 'range': 'A2', 'edges': 'none'}),
+    ]);
+    final styles = book.styles!;
+    final a1 = _at(book, 'A1').styleIndex;
+    expect(styles.boldAt(a1), isTrue);
+    expect(styles.fillAt(a1), 'FFFF00');
+    final edges = styles.bordersAt(a1)!;
+    expect((edges.top!.color, edges.top!.widthPoints), ('FF0000', 1.5));
+    expect((edges.left!.color, edges.left!.widthPoints), ('FF0000', 1.5));
+    const dashed = (style: 'dashed', color: '000000');
+    const medium = (style: 'medium', color: 'FF0000');
+    expect(styles.borderLinesAt(a1), {
+      'left': medium,
+      'top': medium,
+      'right': dashed,
+      'bottom': dashed,
+    });
+    expect(styles.borderLinesAt(_at(book, 'B2').styleIndex), {
+      'left': dashed,
+      'right': dashed,
+      'top': dashed,
+      'bottom': dashed,
+    });
+    expect(styles.borderLinesAt(_at(book, 'C4').styleIndex), {
+      'left': dashed,
+      'top': dashed,
+      'right': medium,
+      'bottom': medium,
+    });
+    final notes = styles.bordersAt(_at(book, 'A1', sheet: 1).styleIndex)!;
+    expect(notes.bottom!.widthPoints, 0.75);
+    expect(notes.bottom!.color, '000000');
+    expect(styles.borderLinesAt(_at(book, 'A2', sheet: 1).styleIndex), isEmpty);
+    expect(styles.bordersAt(_at(book, 'A2', sheet: 1).styleIndex), isNull);
+
+    // A later font edit keeps the border and the earlier fill.
+    final again = await _run([
+      ('rangeFormat', {'range': 'A1', 'italic': true}),
+    ], bytes: SheetSerializer().writeBytes(book, recalculate: false));
+    final index = _at(again, 'A1').styleIndex;
+    expect(again.styles!.italicAt(index), isTrue);
+    expect(again.styles!.fillAt(index), 'FFFF00');
+    expect(again.styles!.borderLinesAt(index)['top'], medium);
+
+    final document = _open();
+    for (final args in <Map<String, Object?>>[
+      {'range': 'A1', 'style': 'wavy'},
+      {'range': 'A1', 'edges': 'diagonal'},
+      {'range': 'A1', 'color': 'red'},
+    ]) {
+      expect(
+        () => document.apply('xlsx.rangeBorder', args),
+        throwsArgumentError,
+        reason: '$args',
+      );
+    }
+  });
+
+  test('underline, strike and vertical alignment round-trip', () async {
+    final book = await _run([
+      (
+        'cellFormat',
+        {
+          'cell': 'A1',
+          'underline': 'double',
+          'strike': true,
+          'verticalAlignment': 'center',
+        },
+      ),
+      (
+        'rangeFormat',
+        {
+          'range': 'B2:C2',
+          'underline': 'single',
+          'bold': true,
+          'verticalAlignment': 'top',
+        },
+      ),
+    ]);
+    final styles = book.styles!;
+    final a1 = _at(book, 'A1').styleIndex;
+    expect(styles.underlineAt(a1), 'double');
+    expect(styles.strikeAt(a1), isTrue);
+    expect(styles.verticalAlignAt(a1), SmlVAlign.center);
+    final c2 = _at(book, 'C2').styleIndex;
+    expect(styles.underlineAt(c2), 'single');
+    expect(styles.boldAt(c2), isTrue);
+    expect(styles.strikeAt(c2), isFalse);
+    expect(styles.verticalAlignAt(c2), SmlVAlign.top);
+    final a2 = _at(book, 'A2').styleIndex;
+    expect(styles.underlineAt(a2), 'none');
+    expect(styles.verticalAlignAt(a2), isNull);
+
+    final cleared = await _run([
+      ('cellFormat', {'cell': 'A1', 'underline': 'none', 'strike': false}),
+    ], bytes: SheetSerializer().writeBytes(book, recalculate: false));
+    final index = _at(cleared, 'A1').styleIndex;
+    expect(cleared.styles!.underlineAt(index), 'none');
+    expect(cleared.styles!.strikeAt(index), isFalse);
+    expect(cleared.styles!.verticalAlignAt(index), SmlVAlign.center);
+
+    final document = _open();
+    for (final args in <Map<String, Object?>>[
+      {'cell': 'A1', 'underline': 'wavy'},
+      {'cell': 'A1', 'verticalAlignment': 'middle'},
+      {'cell': 'A1', 'strike': 'yes'},
+    ]) {
+      expect(
+        () => document.apply('xlsx.cellFormat', args),
+        throwsArgumentError,
+        reason: '$args',
+      );
+    }
+  });
+
+  test('list validation can take its items from a range', () async {
+    final book = await _run([
+      ('sheetAdd', {'name': 'Lists'}),
+      (
+        'rangeValues',
+        {
+          'sheet': 'Lists',
+          'cell': 'A1',
+          'values': [
+            ['North'],
+            ['South'],
+            ['East'],
+          ],
+        },
+      ),
+      (
+        'dataValidation',
+        {'range': 'A2:A4', 'kind': 'list', 'source': 'lists!A1:A3'},
+      ),
+      (
+        'dataValidation',
+        {'range': 'D2:D4', 'kind': 'list', 'source': r'=$A$2:$A$4'},
+      ),
+    ]);
+    String source(SmlWorkbook workbook, String first) => workbook
+        .sheets
+        .first
+        .validations
+        .firstWhere((rule) => rule.range.start.a1 == first)
+        .formula1;
+    expect(source(book, 'A2'), r"'Lists'!$A$1:$A$3");
+    expect(source(book, 'D2'), r'$A$2:$A$4');
+    // An imported range source is written back as a reference.
+    final resaved = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(
+        book..sheets.first.validations.first.prompt = 'Pick',
+        recalculate: false,
+      ),
+    );
+    expect(source(resaved, 'A2'), r"'Lists'!$A$1:$A$3");
+
+    final document = _open();
+    for (final args in <Map<String, Object?>>[
+      {
+        'range': 'A1',
+        'kind': 'list',
+        'source': 'Notes!A1:A2',
+        'values': ['a'],
+      },
+      {'range': 'A1', 'kind': 'list', 'source': 'Missing!A1:A2'},
+      {'range': 'A1', 'kind': 'list', 'source': 'A1:B3'},
+      {'range': 'A1', 'kind': 'list', 'source': 'not a range'},
+      {'range': 'A1', 'kind': 'whole', 'formula1': '1', 'source': 'A1:A3'},
+    ]) {
+      expect(
+        () => document.apply('xlsx.dataValidation', args),
+        throwsArgumentError,
+        reason: '$args',
+      );
+    }
+  });
+
+  test('chartAdd writes native multi-series and new chart kinds', () async {
+    final document = _open();
+    for (final args in <Map<String, Object?>>[
+      {'range': 'A1:C4', 'kind': 'column'},
+      {'range': 'A1:C4', 'kind': 'stackedColumn', 'title': 'Stacked'},
+      {'range': 'A1:C4', 'kind': 'area'},
+      {'range': 'B1:C4', 'kind': 'scatter'},
+      {'range': 'A1:C4', 'kind': 'doughnut'},
+      {'range': 'A1:B4', 'kind': 'bar'},
+    ]) {
+      document.apply('xlsx.chartAdd', args);
+    }
+    final book = SheetDeserializer().readBytes(
+      await document.save(recalculate: true),
+    );
+    expect(
+      book.sheets.first.drawings.where((d) => d.visual.isChart),
+      hasLength(6),
+    );
+    final parts = {
+      for (final part in book.package!.parts)
+        if (part.uri.startsWith('/xl/charts/') && part.uri.endsWith('.xml'))
+          part.uri: XmlDocument.parse(part.readText()),
+    };
+    XmlElement? find(XmlElement node, String name) {
+      if (node.localName == name) return node;
+      for (final child in node.childElements) {
+        final found = find(child, name);
+        if (found != null) return found;
+      }
+      return null;
+    }
+
+    XmlElement plot(String tag) {
+      final matches = [
+        for (final document in parts.values) ?find(document.root!, tag),
+      ];
+      expect(matches, isNotEmpty, reason: tag);
+      return matches.first;
+    }
+
+    String formula(XmlElement node, String region) =>
+        find(find(node, region)!, 'f')!.text;
+    int count(XmlElement node) => node.childrenNamed('ser').length;
+    for (final document in parts.values) {
+      expect(document.root!.localName, 'chartSpace');
+      expect(find(document.root!, 'plotArea'), isNotNull);
+    }
+    final bars = [
+      for (final document in parts.values) ?find(document.root!, 'barChart'),
+    ];
+    final clustered = bars.firstWhere(
+      (bar) =>
+          find(bar, 'grouping')!.getAttribute('val') == 'clustered' &&
+          count(bar) == 2,
+    );
+    final series = clustered.childrenNamed('ser');
+    expect(formula(series[0], 'tx'), r"'Sales'!$B$1");
+    expect(formula(series[1], 'tx'), r"'Sales'!$C$1");
+    expect(formula(series[0], 'cat'), r"'Sales'!$A$2:$A$4");
+    expect(formula(series[1], 'val'), r"'Sales'!$C$2:$C$4");
+    final stacked = bars.firstWhere(
+      (bar) => find(bar, 'grouping')!.getAttribute('val') == 'stacked',
+    );
+    expect(count(stacked), 2);
+    expect(find(stacked, 'overlap')!.getAttribute('val'), '100');
+    expect(count(plot('areaChart')), 2);
+    expect(count(plot('doughnutChart')), 2);
+    final scatter = plot('scatterChart');
+    expect(count(scatter), 1);
+    expect(formula(scatter, 'xVal'), r"'Sales'!$B$2:$B$4");
+    expect(formula(scatter, 'yVal'), r"'Sales'!$C$2:$C$4");
+    expect(
+      find(
+        find(scatter, 'yVal')!,
+        'numCache',
+      )!.childrenNamed('pt').map((point) => point.firstChild('v')!.text),
+      ['12', '9', '3'],
+    );
+    // The single-series bar keeps the editable chart model.
+    final single = book.sheets.first.drawings.firstWhere(
+      (d) => d.visual.kind == OfficeVisualKind.chartBar,
+    );
+    expect(single.visual.points.map((p) => p.value), [10, 7, 15]);
+
+    // Charts survive another unrelated edit and save.
+    final resaved = await _run([
+      ('cellValue', {'cell': 'B2', 'value': 11}),
+    ], bytes: SheetSerializer().writeBytes(book, recalculate: false));
+    expect(
+      resaved.sheets.first.drawings.where((d) => d.visual.isChart),
+      hasLength(6),
+    );
+    expect(
+      resaved.package!.parts.where(
+        (part) =>
+            part.uri.startsWith('/xl/charts/') &&
+            part.readText().contains('<c:scatterChart>'),
+      ),
+      hasLength(1),
+    );
+  });
+
+  test('pivot writes a live formula summary', () async {
+    final book = await _run([
+      (
+        'rangeValues',
+        {
+          'cell': 'D1',
+          'values': [
+            ['Year'],
+            [2024],
+            [2025],
+            [2024],
+          ],
+        },
+      ),
+      (
+        'rangeValues',
+        {
+          'cell': 'A5',
+          'values': [
+            ['North', 5, 1, 2025],
+          ],
+        },
+      ),
+      (
+        'pivot',
+        {
+          'range': 'A1:D5',
+          'rows': 'Region',
+          'values': 'Q1',
+          'target': 'Summary',
+        },
+      ),
+      (
+        'pivot',
+        {
+          'range': 'A1:D5',
+          'rows': 'region',
+          'columns': 'Year',
+          'values': 'Q2',
+          'aggregate': 'max',
+          'target': 'Summary',
+          'targetCell': 'D1',
+        },
+      ),
+      (
+        'pivot',
+        {
+          'range': 'A1:D5',
+          'rows': 'Region',
+          'values': 'Q1',
+          'aggregate': 'average',
+        },
+      ),
+      (
+        'pivot',
+        {
+          'range': 'A1:D5',
+          'rows': 'Year',
+          'values': 'Q1',
+          'aggregate': 'count',
+          'targetCell': 'J1',
+        },
+      ),
+    ]);
+    final summary = book.sheets.firstWhere((sheet) => sheet.name == 'Summary');
+    Object? at(String a1) => summary.cellA1(a1).value;
+    expect([at('A1'), at('B1')], ['Region', 'Sum of Q1']);
+    expect(
+      [at('A2'), at('A3'), at('A4'), at('A5')],
+      ['North', 'South', 'East', 'Total'],
+    );
+    expect([at('B2'), at('B3'), at('B4'), at('B5')], [15, 7, 15, 37]);
+    expect(
+      summary.cellA1('B2').formula,
+      r"SUMIFS('Sales'!$B$2:$B$5,'Sales'!$A$2:$A$5,$A$2)",
+    );
+    expect(book.styles!.boldAt(summary.cellA1('A5').styleIndex), isTrue);
+    // rows x columns with a Total column and row.
+    expect(
+      [at('D1'), at('E1'), at('F1'), at('G1')],
+      ['Region', 2024, 2025, 'Total'],
+    );
+    expect([at('E2'), at('F2'), at('G2')], [12, 1, 12]);
+    expect([at('E4'), at('F4'), at('G4')], [3, 0, 3]);
+    expect([at('E5'), at('F5'), at('G5')], [12, 9, 12]);
+    expect(summary.cellA1('E2').formula, contains('MAXIFS('));
+    // Default target: two columns right of the source on the same sheet.
+    final sales = book.sheets.first;
+    expect(sales.cellA1('F1').value, 'Region');
+    expect(sales.cellA1('G1').value, 'Average of Q1');
+    expect(sales.cellA1('G2').value, 7.5);
+    expect(sales.cellA1('G5').value, closeTo(37 / 4, 1e-9));
+    expect(sales.cellA1('K1').value, 'Count of Q1');
+    expect(sales.cellA1('K2').value, 2);
+
+    // The summary recalculates when source data changes.
+    final changed = await _run([
+      ('cellValue', {'cell': 'B2', 'value': 100}),
+    ], bytes: SheetSerializer().writeBytes(book, recalculate: false));
+    final updated = changed.sheets.firstWhere((s) => s.name == 'Summary');
+    expect(updated.cellA1('B2').value, 105);
+
+    final document = _open();
+    for (final args in <Map<String, Object?>>[
+      {'range': 'A1:C4', 'rows': 'Missing', 'values': 'Q1'},
+      {'range': 'A1:C4', 'rows': 'Region', 'values': 'Q1', 'aggregate': 'x'},
+      {'range': 'A1:C4', 'rows': 'Region', 'values': 'Q1', 'targetCell': 'B2'},
+      {'range': 'A1:C4', 'rows': 'Region', 'columns': 'Region', 'values': 'Q1'},
+      {'range': 'A1:C1', 'rows': 'Region', 'values': 'Q1'},
+      {'range': 'A1:C4', 'rows': 'Region', 'values': 'Q1', 'target': 'a/b'},
+    ]) {
+      expect(
+        () => document.apply('xlsx.pivot', args),
+        throwsArgumentError,
+        reason: '$args',
+      );
+    }
+  });
+
+  test('generated stylesheets write authored decorations', () {
+    final styles = SmlStyleSheet();
+    final xf = styles.xfWithDecorations(
+      0,
+      borders: {'top': (style: 'thick', color: '00FF00')},
+      vertical: SmlVAlign.bottom,
+      underline: 'single',
+      strike: true,
+    );
+    expect(
+      styles.xfWithDecorations(
+        0,
+        borders: {'top': (style: 'thick', color: '00ff00')},
+        vertical: SmlVAlign.bottom,
+        underline: 'single',
+        strike: true,
+      ),
+      xf,
+    );
+    final parsed = SmlStyleSheet.parse(styles.toXml());
+    expect(parsed.bordersAt(xf)!.top!.color, '00FF00');
+    expect(parsed.bordersAt(xf)!.top!.widthPoints, 2.25);
+    expect(parsed.verticalAlignAt(xf), SmlVAlign.bottom);
+    expect(parsed.underlineAt(xf), 'single');
+    expect(parsed.strikeAt(xf), isTrue);
+    expect(parsed.bordersAt(0), isNull);
+    expect(parsed.underlineAt(0), 'none');
   });
 
   test('range operations charge rows times columns', () {

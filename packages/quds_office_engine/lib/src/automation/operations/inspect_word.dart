@@ -1,9 +1,13 @@
 import 'package:quds_office_engine/quds_office_engine.dart';
 
 import 'table_selector.dart';
+import 'word_anchors.dart';
+import 'word_content_control_steps.dart';
+import 'word_document_steps.dart';
 import 'word_structure_steps.dart';
 
 Map<String, Object?> inspectWord(WmlDocument doc) {
+  final anchors = wordParagraphAnchors(doc);
   Map<String, Object?> p(WmlParagraph value) => <String, Object?>{
     'text': value.text,
     'style': value.properties.styleId,
@@ -56,7 +60,10 @@ Map<String, Object?> inspectWord(WmlDocument doc) {
   };
   return <String, Object?>{
     'format': 'docx',
-    'paragraphs': <Object?>[for (final value in doc.paragraphs) p(value)],
+    'paragraphs': <Object?>[
+      for (final (i, value) in doc.paragraphs.indexed)
+        {'anchor': anchors[i], ...p(value)},
+    ],
     'notes': <Object?>[
       for (final n in <WmlNote>[...doc.footnotes, ...doc.endnotes])
         <String, Object?>{
@@ -178,6 +185,25 @@ Map<String, Object?> inspectWord(WmlDocument doc) {
           'evenFooterImages': <Object?>[
             for (final v in s.evenFooterVisuals) image(v),
           ],
+        },
+    ],
+    'equations': <Object?>[
+      for (final e in wordEquations(doc))
+        <String, Object?>{
+          'linear': OmmlLinear.write(e.math.root),
+          'inline': e.math.display == OmmlDisplay.inline,
+        },
+    ],
+    'protection': doc.restrictEditing ? doc.restrictMode.name : 'none',
+    'contentControls': <Object?>[
+      for (final c in wordContentControls(doc))
+        <String, Object?>{
+          'tag': c.data.tag,
+          'alias': c.data.alias,
+          'kind': wordContentControlKind(c.data),
+          'block': c.block != null,
+          'placeholder': wordContentControlShowsPlaceholder(c.data),
+          'text': wordContentControlText(c),
         },
     ],
     'properties': <String, Object?>{

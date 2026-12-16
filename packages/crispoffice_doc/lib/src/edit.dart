@@ -2,9 +2,11 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:quds_office_engine/quds_office_automation.dart';
+import 'package:quds_office_engine/quds_office_engine.dart';
 
 import 'contract.dart';
 import 'files.dart';
+import 'find.dart' show wordDocumentOf;
 import 'kind.dart';
 import 'limits.dart';
 import 'steering.dart';
@@ -32,12 +34,45 @@ OfficeMacroFormat editFormat(DocDetection detection) {
     DocKind.pptx || DocKind.pptm => OfficeMacroFormat.pptx,
     final kind => throw DocException(
       DocErrorCode.unsupportedFormat,
-      'Only DOCX, XLSX and PPTX files can be inspected and edited; '
+      'Only DOCX, ODT, XLSX and PPTX files can be inspected and edited; '
       'this is ${kind.name}. Convert it first.',
       detail: {'kind': kind.name},
     ),
   };
 }
+
+/// What a plan edits: DOCX, XLSX and PPTX as they are; ODT through the Word
+/// model as a DOCX, written back to ODT by [finishEdit].
+typedef Editable = ({Uint8List bytes, OfficeMacroFormat format, bool odt});
+
+/// The bytes and format a plan runs on for [detection].
+Future<Editable> editableOf(Uint8List bytes, DocDetection detection) async {
+  if (detection.kind == DocKind.odt && !detection.encrypted) {
+    final document = await wordDocumentOf(bytes, detection);
+    return (
+      bytes: WordSerializer().writeBytes(document),
+      format: OfficeMacroFormat.docx,
+      odt: true,
+    );
+  }
+  return (bytes: bytes, format: editFormat(detection), odt: false);
+}
+
+/// The edited [bytes] in the input's own format. Zotero citations in an ODT
+/// stay editable reference marks.
+Uint8List finishEdit(Uint8List bytes, Editable editable) {
+  if (!editable.odt) return bytes;
+  final document = WordDeserializer().readBytes(bytes);
+  return WordZotero.fields(document).isEmpty
+      ? OdtDocumentWriter.writeBytes(document)
+      : OdtDocumentWriter.writeEditableZoteroBytes(document);
+}
+
+const _odtWarning = DocWarning(
+  'converted',
+  'The ODT was edited through the Word model and written back as ODT; '
+      'features only LibreOffice knows may have changed.',
+);
 
 /// `inspect IN`: the structure that operations refer to by index.
 Future<DocOutcome> docInspect(
@@ -53,10 +88,11 @@ Future<DocOutcome> docInspect(
   }
   final limit = limits ?? DocLimits.defaults();
   final bytes = readInputFile(path, maxBytes: limit.maxBytes);
-  return runLimited(() {
+  return runLimited(() async {
     final detection = detectDocument(bytes, name: path);
-    final format = editFormat(detection);
-    final session = _session(bytes, format, limit);
+    final editable = await editableOf(bytes, detection);
+    final format = editable.format;
+    final session = _session(editable.bytes, format, limit);
     final truncated = <bool>[false];
     final document = _bound(_inspect(session), maxItems, truncated);
     return DocOutcome({
@@ -176,11 +212,12 @@ Future<DocOutcome> docValidate(
   final bytes = readInputFile(path, maxBytes: limit.maxBytes);
   return runLimited(() async {
     final detection = detectDocument(bytes, name: path);
-    final format = editFormat(detection);
+    final editable = await editableOf(bytes, detection);
+    final format = editable.format;
     final normalized = normalizePlan(plan);
     final macro = _parsePlan(normalized.json);
     _checkPlan(macro, format, limit);
-    final session = _session(bytes, format, limit);
+    final session = _session(editable.bytes, format, limit);
     try {
       final result = await session.validate(macro);
       return DocOutcome({
@@ -211,7 +248,8 @@ Future<DocOutcome> docApply(
   checkOutput(output, input: path, extensions: {kind.name}, force: force);
   final outcome = await runLimited(() async {
     final detection = detectDocument(bytes, name: path);
-    final format = editFormat(detection);
+    final editable = await editableOf(bytes, detection);
+    final format = editable.format;
     final before = docRevision(bytes);
     if (expectRevision != null && expectRevision != before) {
       throw DocException(
@@ -223,21 +261,24 @@ Future<DocOutcome> docApply(
     final normalized = normalizePlan(plan);
     final macro = _parsePlan(normalized.json);
     _checkPlan(macro, format, limit);
-    final session = _session(bytes, format, limit);
+    final session = _session(editable.bytes, format, limit);
     try {
       final result = await session.run(macro);
-      final edited = session.bytes;
-      checkAssertions(edited, normalized.assertions);
-      return DocOutcome({
-        'kind': detection.kind.name,
-        'steps': result.completedSteps,
-        if (normalized.assertions.isNotEmpty)
-          'assertions': normalized.assertions.length,
-        'revisionBefore': before,
-        'revisionAfter': docRevision(edited),
-        'receipt': result.toJson(),
-        '_bytes': edited,
-      });
+      checkAssertions(session.bytes, normalized.assertions);
+      final edited = finishEdit(session.bytes, editable);
+      return DocOutcome(
+        {
+          'kind': detection.kind.name,
+          'steps': result.completedSteps,
+          if (normalized.assertions.isNotEmpty)
+            'assertions': normalized.assertions.length,
+          'revisionBefore': before,
+          'revisionAfter': docRevision(edited),
+          'receipt': result.toJson(),
+          '_bytes': edited,
+        },
+        [if (editable.odt) _odtWarning],
+      );
     } on OfficeMacroException catch (error) {
       throw _planError(error, limit.maxSteps);
     }

@@ -25,6 +25,7 @@ connections remain desktop-only.
 | **PDF** | Read, annotate, fill forms, and organise pages. |
 | **Mail, Tasks, Calendar, and Contacts** | Connect accounts and work in dedicated views. Contacts needs an Exchange account. Read, write, and sync capabilities depend on the provider. |
 | **Reports and automation** | Design band reports for PDF, XLSX, or DOCX export. Use the documented MCP bridge and supported macro subsets. |
+| **Command line and AI agents** | `crispoffice doc` and `crispoffice mcp` read, check, edit (tracked or not), compare, mail-merge, split, join, render and convert documents without the app. See the [CLI documentation](packages/crispoffice_cli/README.md#documents). |
 
 Web links in mail, Word documents, and PDFs are checked on the device before
 opening. In **Downloads → Link-safety data**, you can turn warnings on or off,
@@ -109,7 +110,13 @@ disable` restores the complete tree.
   [Report Studio](apps/quds_report_studio) provide report templates, editing,
   and export.
 - [crispoffice_cli](packages/crispoffice_cli) manages accounts and calendars,
-  including holidays in Baden-Württemberg, from a terminal.
+  including holidays in Baden-Württemberg, from a terminal. Its `doc` commands
+  read, check, edit, compare, merge, split, join, render and convert office
+  documents and PDFs without the app, and `crispoffice mcp` offers the same to
+  AI agents over MCP ([documents](packages/crispoffice_cli/README.md#documents)).
+- [crispoffice_doc](packages/crispoffice_doc) is the shared core of those
+  commands: one Dart function per command, with tracked edits, redlines,
+  Zotero citations and mail merge.
 - The [Mail](docs/roadmaps/mail/README.md) and
   [Tasks](docs/roadmaps/tasks/README.md) roadmaps track provider capabilities
   and sync coverage.

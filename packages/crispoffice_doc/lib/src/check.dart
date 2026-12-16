@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:quds_office_engine/quds_office_automation.dart';
 import 'package:quds_office_engine/quds_office_engine.dart';
 
@@ -26,14 +28,19 @@ Future<DocOutcome> docCheck(String path, {DocLimits? limits}) async {
       );
     }
     final issues = <Map<String, Object?>>[];
+    if (detection.kind.isOoxml) _checkPackage(bytes, issues);
     if (detection.kind.isSheet) {
       _checkSheet(readWorkbook(bytes, detection), issues);
     } else if (detection.kind.isText) {
       _checkWord(await wordDocumentOf(bytes, detection), issues);
+    } else if (detection.kind == DocKind.pptx ||
+        detection.kind == DocKind.pptm) {
+      final deck = OfficeOperationCatalog.open(bytes, OfficeMacroFormat.pptx);
+      _checkSlides(deck as PmlPresentation, issues);
     } else {
       throw DocException(
         DocErrorCode.unsupportedFormat,
-        'check works on Word, ODT and spreadsheet files, not '
+        'check works on Word, ODT, spreadsheet and PowerPoint files, not '
         '${detection.kind.name}.',
       );
     }
@@ -288,6 +295,188 @@ void _checkSheet(SmlWorkbook workbook, List<Map<String, Object?>> issues) {
           where: {'name': name.name},
         ),
       );
+    }
+  }
+}
+
+/// Slide layout: shapes off the slide, text that overflows its box (estimated
+/// from the font size, as no layout engine runs here), and text boxes that
+/// overlap.
+void _checkSlides(PmlPresentation deck, List<Map<String, Object?>> issues) {
+  final width = deck.slideWidth / 12700;
+  final height = deck.slideHeight / 12700;
+  for (final (s, slide) in deck.slides.indexed) {
+    if (slide.hidden) continue;
+    final boxes = <(int, String, double, double, double, double)>[];
+    for (final (i, shape) in slide.shapes.indexed) {
+      if (shape.isBackgroundFill) continue;
+      final t = shape.transform;
+      final x = t.xPoints;
+      final y = t.yPoints;
+      final w = t.widthPoints;
+      final h = t.heightPoints;
+      final where = {'slide': s, 'shape': i, 'name': shape.name};
+      if (t.rotationDegrees == 0 &&
+          w > 0 &&
+          h > 0 &&
+          (x < -1 || y < -1 || x + w > width + 1 || y + h > height + 1)) {
+        issues.add(
+          _issue(
+            'warning',
+            'off_slide',
+            '"${shape.name}" reaches past the edge of the slide.',
+            where: where,
+            fix: {
+              'tool': 'pptx.shapeGeometry',
+              'arguments': {
+                'slide': s,
+                'shape': i,
+                'x': x.clamp(0, width).toDouble(),
+                'y': y.clamp(0, height).toDouble(),
+                'width': w.clamp(1, width).toDouble(),
+                'height': h.clamp(1, height).toDouble(),
+              },
+            },
+          ),
+        );
+      }
+      final text = shape.text.trim();
+      if (text.isEmpty || shape.visual != null || shape.table != null) {
+        continue;
+      }
+      boxes.add((i, shape.name, x, y, w, h));
+      // Shrink-on-overflow text already fits.
+      if (shape.textScale < 1 || t.rotationDegrees != 0) continue;
+      final size = shape.fontSizePt > 0 ? shape.fontSizePt : 18.0;
+      final usable = w - 14.4;
+      if (usable <= 0) continue;
+      // An average glyph is about half an em wide.
+      final perLine = (usable / (size * 0.5)).floor().clamp(1, 1 << 20);
+      var lines = 0;
+      for (final line in shape.text.split('\n')) {
+        lines += (line.length / perLine).ceil().clamp(1, 1 << 20);
+      }
+      final needed = lines * size * 1.2 + 7.2;
+      if (needed > h * 1.2 + 4) {
+        final fitting = (size * h / needed).floorToDouble().clamp(8, size);
+        issues.add(
+          _issue(
+            'warning',
+            'text_overflow',
+            'The text of "${shape.name}" probably does not fit its box '
+                '(about ${needed.round()} pt needed, ${h.round()} pt tall).',
+            where: where,
+            fix: {
+              'tool': 'pptx.shapeFormat',
+              'arguments': {'slide': s, 'shape': i, 'size': fitting},
+            },
+          ),
+        );
+      }
+    }
+    for (var a = 0; a < boxes.length; a++) {
+      for (var b = a + 1; b < boxes.length; b++) {
+        final (ia, na, xa, ya, wa, ha) = boxes[a];
+        final (ib, nb, xb, yb, wb, hb) = boxes[b];
+        final ox =
+            (xa + wa < xb + wb ? xa + wa : xb + wb) - (xa > xb ? xa : xb);
+        final oy =
+            (ya + ha < yb + hb ? ya + ha : yb + hb) - (ya > yb ? ya : yb);
+        if (ox <= 0 || oy <= 0) continue;
+        final smaller = wa * ha < wb * hb ? wa * ha : wb * hb;
+        if (smaller > 0 && ox * oy / smaller > 0.1) {
+          issues.add(
+            _issue(
+              'warning',
+              'overlapping_text',
+              'The text boxes "$na" and "$nb" overlap.',
+              where: {
+                'slide': s,
+                'shapes': [ia, ib],
+              },
+            ),
+          );
+        }
+      }
+    }
+  }
+}
+
+/// The package itself: XML parts that do not parse, relationships to missing
+/// parts, and parts without a content type. Word, Excel and PowerPoint
+/// refuse or "repair" such files.
+void _checkPackage(Uint8List bytes, List<Map<String, Object?>> issues) {
+  final OpcPackage package;
+  try {
+    package = OpcPackage.openBytes(bytes);
+  } on Object catch (error) {
+    issues.add(
+      _issue(
+        'error',
+        'package_unreadable',
+        'The ZIP package cannot be read: $error',
+      ),
+    );
+    return;
+  }
+  final names = package.partNames.toList();
+  if (names.length > 4096) return;
+  final existing = {for (final name in names) name.toLowerCase()};
+  void checkRelationships(String source, RelationshipCollection rels) {
+    for (final rel in rels.items) {
+      if (rel.targetMode == RelationshipTargetMode.external) continue;
+      final target = rels.resolve(rel).split('#').first;
+      if (target.isEmpty || existing.contains(target.toLowerCase())) continue;
+      issues.add(
+        _issue(
+          'error',
+          'missing_part',
+          '$source refers to $target (${rel.type.split('/').last}), which '
+              'is not in the package.',
+          where: {'part': source, 'relationship': rel.id},
+        ),
+      );
+    }
+  }
+
+  checkRelationships('the package', package.packageRelationships);
+  for (final name in names) {
+    final part = package.getPart(name);
+    if (part == null) continue;
+    final type = package.contentTypes.contentTypeFor(name);
+    if (type == 'application/octet-stream' &&
+        !name.toLowerCase().endsWith('.bin')) {
+      issues.add(
+        _issue(
+          'warning',
+          'no_content_type',
+          '$name has no content type.',
+          where: {'part': name},
+        ),
+      );
+    }
+    final xml =
+        type.endsWith('+xml') ||
+        type == 'application/xml' ||
+        name.toLowerCase().endsWith('.xml') ||
+        name.toLowerCase().endsWith('.rels');
+    if (xml && part.length <= 64 * 1024 * 1024) {
+      try {
+        final reader = XmlPullReader(part.readText());
+        while (reader.next()) {}
+      } on Object catch (error) {
+        issues.add(
+          _issue(
+            'error',
+            'malformed_xml',
+            '$name is not well-formed XML: $error',
+            where: {'part': name},
+          ),
+        );
+      }
+    }
+    if (!name.toLowerCase().endsWith('.rels')) {
+      checkRelationships(name, package.relationshipsFor(name));
     }
   }
 }

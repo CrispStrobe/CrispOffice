@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:quds_office_engine/quds_office_engine.dart';
@@ -14,6 +15,9 @@ const _formatFields = <String>[
   'alignment',
   'wrap',
   'numberFormat',
+  'underline',
+  'strike',
+  'verticalAlignment',
 ];
 
 const sheetOperations = <String, List<String>>{
@@ -51,6 +55,7 @@ const sheetOperations = <String, List<String>>{
     'formula1',
     'formula2',
     'values',
+    'source',
     'allowBlank',
     'prompt',
     'error',
@@ -82,6 +87,17 @@ const sheetOperations = <String, List<String>>{
   ],
   'printArea': ['sheet', 'range'],
   'chartAdd': ['sheet', 'range', 'kind', 'title', 'anchor'],
+  'rangeBorder': ['sheet', 'range', 'edges', 'style', 'color'],
+  'pivot': [
+    'sheet',
+    'range',
+    'rows',
+    'columns',
+    'values',
+    'aggregate',
+    'target',
+    'targetCell',
+  ],
 };
 
 const _maxCellText = 32767;
@@ -234,7 +250,9 @@ int _cellCount(Iterable<SmlWorksheet> sheets) {
         'rangeFormat' ||
         'numberFormat' ||
         'sort' ||
-        'chartAdd':
+        'chartAdd' ||
+        'rangeBorder' ||
+        'pivot':
       return area();
     case 'rangeClear':
       final (rows, columns) = area();
@@ -447,7 +465,7 @@ void applySheetStep(SmlWorkbook book, Map<String, Object?> values) {
     case 'printArea':
       sheet.printArea = _optionalRange(s, op);
     case 'dataValidation':
-      _validation(sheet, s);
+      _validation(book, sheet, s);
     case 'conditionalFormat':
       _conditional(sheet, s);
     case 'definedName':
@@ -472,6 +490,10 @@ void applySheetStep(SmlWorkbook book, Map<String, Object?> values) {
       _findReplace(book, s.has('sheet') ? [sheet] : book.sheets, s);
     case 'chartAdd':
       _chart(book, sheet, s);
+    case 'rangeBorder':
+      _border(book, sheet, s);
+    case 'pivot':
+      _pivot(book, sheet, s);
   }
 }
 
@@ -527,11 +549,16 @@ String _numberFormatCode(StepInput s, String key) {
 /// Selects an xf with [code] derived from the cell's style; the serializer's
 /// style sync keeps it because the other modeled properties still match.
 void _setNumberFormat(SmlWorkbook book, SmlCell cell, String code) {
-  final styles = book.styles ??= SmlStyleSheet();
   cell
-    ..styleIndex = styles.xfFor(
+    ..styleIndex = _syncedStyle(book, cell, numFmtCode: code)
+    ..hasExplicitStyleIndex = true;
+}
+
+/// The xf matching the cell's modeled properties, derived from its style.
+int _syncedStyle(SmlWorkbook book, SmlCell cell, {String? numFmtCode}) =>
+    (book.styles ??= SmlStyleSheet()).xfFor(
       baseStyleIndex: cell.styleIndex,
-      numFmtCode: code,
+      numFmtCode: numFmtCode,
       align: cell.horizontalAlign,
       fillRgb: cell.fillRgb,
       fillColorExplicit: cell.hasExplicitFillColorEdit,
@@ -542,6 +569,27 @@ void _setNumberFormat(SmlWorkbook book, SmlCell cell, String code) {
       fontFamily: cell.fontFamily,
       wrapText: cell.wrapText,
       italic: cell.fontItalic,
+    );
+
+/// Applies properties the cell model does not carry (borders, vertical
+/// alignment, underline, strikethrough) as a derived native xf, which the
+/// save-time style sync keeps because the modeled properties still match.
+void _decorate(
+  SmlWorkbook book,
+  SmlCell cell, {
+  Map<String, SmlBorderLine?> borders = const {},
+  SmlVAlign? vertical,
+  String? underline,
+  bool? strike,
+}) {
+  final styles = book.styles ??= SmlStyleSheet();
+  cell
+    ..styleIndex = styles.xfWithDecorations(
+      _syncedStyle(book, cell),
+      borders: borders,
+      vertical: vertical,
+      underline: underline,
+      strike: strike,
     )
     ..hasExplicitStyleIndex = true;
 }
@@ -567,6 +615,18 @@ void _format(SmlWorkbook book, Iterable<SmlCell> cells, StepInput s) {
   final code = s.has('numberFormat')
       ? _numberFormatCode(s, 'numberFormat')
       : null;
+  final underline = s.has('underline') ? s.string('underline') : null;
+  if (underline != null &&
+      !const {'none', 'single', 'double'}.contains(underline)) {
+    throw ArgumentError('underline must be one of: none, single, double');
+  }
+  final strike = s.has('strike') ? s.boolean('strike') : null;
+  final vertical = s.has('verticalAlignment')
+      ? _choice(s, 'verticalAlignment', {
+          for (final value in SmlVAlign.values) value.name: value,
+        })
+      : null;
+  final decorated = underline != null || strike != null || vertical != null;
   for (final target in cells) {
     if (bold != null) target.fontBold = bold;
     if (italic != null) target.fontItalic = italic;
@@ -577,6 +637,15 @@ void _format(SmlWorkbook book, Iterable<SmlCell> cells, StepInput s) {
     if (font != null) target.fontFamily = font;
     if (alignment != null) target.horizontalAlign = alignment;
     if (code != null) _setNumberFormat(book, target, code);
+    if (decorated) {
+      _decorate(
+        book,
+        target,
+        vertical: vertical,
+        underline: underline,
+        strike: strike,
+      );
+    }
   }
 }
 
@@ -633,8 +702,10 @@ void _clear(SmlWorkbook book, SmlWorksheet sheet, SmlRange range, StepInput s) {
   }
 }
 
-String _newSheetName(SmlWorkbook book, StepInput s) {
-  final name = s.string('name');
+String _newSheetName(SmlWorkbook book, StepInput s) =>
+    _checkNewSheetName(book, s.string('name'));
+
+String _checkNewSheetName(SmlWorkbook book, String name) {
   if (name.trim().isEmpty ||
       name.length > 31 ||
       RegExp(r'[\x00-\x1f\x7f\[\]:*?/\\]').hasMatch(name) ||
@@ -1201,7 +1272,7 @@ const _validationKinds = <String, SmlValidationKind>{
   'custom': SmlValidationKind.custom,
 };
 
-void _validation(SmlWorksheet sheet, StepInput s) {
+void _validation(SmlWorkbook book, SmlWorksheet sheet, StepInput s) {
   final range = _range(s.string('range'));
   final kindName = s.string('kind');
   if (kindName == 'none') {
@@ -1221,7 +1292,14 @@ void _validation(SmlWorksheet sheet, StepInput s) {
       : SmlValidationOperator.between;
   var formula1 = '';
   var formula2 = '';
-  if (kind == SmlValidationKind.list) {
+  SmlRange? sourceRange;
+  String? sourceSheet;
+  if (kind == SmlValidationKind.list && s.has('source')) {
+    if (s.has('values') || s.has('formula1') || s.has('formula2')) {
+      throw ArgumentError('List validation takes source or values, not both');
+    }
+    (formula1, sourceRange, sourceSheet) = _listSource(book, s);
+  } else if (kind == SmlValidationKind.list) {
     if (s.has('formula1') || s.has('formula2')) {
       throw ArgumentError('List validation takes values, not formulas');
     }
@@ -1249,8 +1327,8 @@ void _validation(SmlWorksheet sheet, StepInput s) {
       throw ArgumentError('List values must total at most 255 characters');
     }
   } else {
-    if (s.has('values')) {
-      throw ArgumentError('values is only valid for list validation');
+    if (s.has('values') || s.has('source')) {
+      throw ArgumentError('values and source need list validation');
     }
     formula1 = _formulaText(s, 'formula1', max: 255);
     final between =
@@ -1278,8 +1356,54 @@ void _validation(SmlWorksheet sheet, StepInput s) {
         error: error,
         showInputMessage: true,
         showErrorMessage: true,
+        listSourceRange: sourceRange,
+        listSourceSheet: sourceSheet,
       ),
     );
+}
+
+final _listSourcePattern = RegExp(
+  r"^=?(?:('(?:[^']|'')+'|[^'!]+)!)?"
+  r'(\$?[A-Za-z]{1,3}\$?[0-9]{1,7}(?::\$?[A-Za-z]{1,3}\$?[0-9]{1,7})?)$',
+);
+
+/// Parses a list validation source such as `Lists!$A$1:$A$5` into its
+/// absolute formula, range and (canonical) worksheet name. Excel requires a
+/// single row or column.
+(String, SmlRange, String?) _listSource(SmlWorkbook book, StepInput s) {
+  final text = s.string('source').trim();
+  final match = _listSourcePattern.firstMatch(text);
+  if (match == null) {
+    throw ArgumentError(r'source must be a cell range such as Lists!$A$1:$A$5');
+  }
+  final range = _range(match[2]!);
+  if (_rows(range) > 1 && _cols(range) > 1) {
+    throw ArgumentError('source must be a single row or column');
+  }
+  String? sheetName;
+  if (match[1] case final quoted?) {
+    final name = quoted.startsWith("'")
+        ? quoted.substring(1, quoted.length - 1).replaceAll("''", "'")
+        : quoted;
+    sheetName = book.sheets
+        .firstWhere(
+          (sheet) => sheet.name.toLowerCase() == name.toLowerCase(),
+          orElse: () => throw ArgumentError('No worksheet named: $name'),
+        )
+        .name;
+  }
+  final address = _absolute(range);
+  final formula = sheetName == null
+      ? address
+      : "'${sheetName.replaceAll("'", "''")}'!$address";
+  return (formula, range, sheetName);
+}
+
+String _absolute(SmlRange range) {
+  String cell(SmlCellRef ref) => '\$${_letters(ref.col)}\$${ref.row + 1}';
+  return range.isSingleCell
+      ? cell(range.start)
+      : '${cell(range.start)}:${cell(range.end)}';
 }
 
 const _cellIsOperators = <String, SmlConditionalKind>{
@@ -1562,18 +1686,44 @@ const _chartKinds = <String, OfficeVisualKind>{
   'pie': OfficeVisualKind.chartPie,
 };
 
-/// One-series chart: a single row/column of values, or a block whose first
-/// column holds labels and whose last column holds values. A text first row
-/// above numeric values is a header and supplies the default title.
+/// Kinds written as native linked chart parts: DrawingML kind, horizontal
+/// bars, and the closest editable projection for the drawing model.
+const _linkedChartKinds = <String, (ChartKind, bool, OfficeVisualKind)>{
+  'column': (ChartKind.bar, false, OfficeVisualKind.chartColumn),
+  'bar': (ChartKind.bar, true, OfficeVisualKind.chartBar),
+  'line': (ChartKind.line, false, OfficeVisualKind.chartLine),
+  'area': (ChartKind.area, false, OfficeVisualKind.chartLine),
+  'stackedArea': (ChartKind.stackedArea, false, OfficeVisualKind.chartLine),
+  'scatter': (ChartKind.scatter, false, OfficeVisualKind.chartLine),
+  'stackedColumn': (ChartKind.stackedBar, false, OfficeVisualKind.chartColumn),
+  'stackedBar': (ChartKind.stackedBar, true, OfficeVisualKind.chartBar),
+  'percentStackedColumn': (
+    ChartKind.percentStackedBar,
+    false,
+    OfficeVisualKind.chartColumn,
+  ),
+  'doughnut': (ChartKind.donut, false, OfficeVisualKind.chartPie),
+};
+
+/// Adds a chart linked to sheet data.
+///
+/// column, bar, line and pie over a single row/column or a two-column block
+/// (labels, values) keep the editable one-series chart model. Other kinds,
+/// and column/bar/line blocks with several value columns, are written as a
+/// native chart part with one series per value column: the first column
+/// holds categories (x values for scatter) and a text first row holds the
+/// series names. A text header above a single series supplies the default
+/// title.
 void _chart(SmlWorkbook book, SmlWorksheet sheet, StepInput s) {
   final range = _range(s.string('range'));
   final kindName = s.string('kind', fallback: 'column');
-  if (kindName == 'scatter' || kindName == 'area') {
+  final linkedKind = _linkedChartKinds[kindName];
+  if (linkedKind == null && !_chartKinds.containsKey(kindName)) {
     throw ArgumentError(
-      '$kindName charts are not supported by the XLSX chart writer',
+      'kind must be one of: '
+      '${{..._chartKinds.keys, ..._linkedChartKinds.keys}.join(', ')}',
     );
   }
-  final kind = _choice(s, 'kind', _chartKinds);
   if (range.isSingleCell) {
     throw ArgumentError('A chart needs at least two cells');
   }
@@ -1585,6 +1735,14 @@ void _chart(SmlWorkbook book, SmlWorksheet sheet, StepInput s) {
           range.minRow,
         );
   final horizontal = _rows(range) == 1;
+  final native =
+      !_chartKinds.containsKey(kindName) ||
+      (kindName != 'pie' && !horizontal && _cols(range) > 2);
+  if (native) {
+    _linkedChart(book, sheet, range, linkedKind!, title, anchor);
+    return;
+  }
+  final kind = _chartKinds[kindName]!;
   final valueCol = range.maxCol;
   final headerValue = sheet
       .cellOrNull(SmlCellRef(valueCol, range.minRow))
@@ -1626,6 +1784,368 @@ void _chart(SmlWorkbook book, SmlWorksheet sheet, StepInput s) {
   );
   SheetChartData.refreshDrawing(book, sheet, drawing);
   sheet.drawings.add(drawing);
+}
+
+const _maxChartSeries = 255;
+
+/// Writes a native multi-series chart part and attaches it as an imported
+/// chart, so the drawing writer keeps it while the drawing is unchanged.
+void _linkedChart(
+  SmlWorkbook book,
+  SmlWorksheet sheet,
+  SmlRange range,
+  (ChartKind, bool, OfficeVisualKind) kind,
+  String? title,
+  SmlCellRef anchor,
+) {
+  final package = book.package;
+  if (package == null) {
+    throw ArgumentError('Native charts need a workbook opened from a file');
+  }
+  final (chartKind, horizontalBars, visualKind) = kind;
+  final scatter = chartKind == ChartKind.scatter;
+  String text(SmlCellRef ref) {
+    final value = sheet.cellOrNull(ref)?.value;
+    if (value is double && value == value.roundToDouble()) {
+      return value.toInt().toString();
+    }
+    return value?.toString() ?? '';
+  }
+
+  double? number(SmlCellRef ref) => sheet.cellOrNull(ref)?.asNumber;
+  bool isHeader(SmlCellRef ref) {
+    final value = sheet.cellOrNull(ref)?.value;
+    return value is String &&
+        value.trim().isNotEmpty &&
+        double.tryParse(value.trim()) == null;
+  }
+
+  final sheetPrefix = "'${sheet.name.replaceAll("'", "''")}'!";
+  String ref(SmlRange cells) => '$sheetPrefix${_absolute(cells)}';
+  // Each series: optional name cell and its value cells.
+  final columns = <(SmlCellRef?, SmlRange)>[];
+  SmlRange? categories;
+  var header = false;
+  if (_rows(range) == 1) {
+    columns.add((null, range));
+  } else {
+    final valueColumns = _cols(range) == 1
+        ? [range.minCol]
+        : [for (var c = range.minCol + 1; c <= range.maxCol; c++) c];
+    header = valueColumns.any((col) => isHeader(SmlCellRef(col, range.minRow)));
+    final top = header ? range.minRow + 1 : range.minRow;
+    if (top > range.maxRow) throw ArgumentError('The chart range has no data');
+    if (valueColumns.length > _maxChartSeries) {
+      throw ArgumentError('A chart takes at most $_maxChartSeries series');
+    }
+    if (_cols(range) > 1) {
+      categories = SmlRange(
+        SmlCellRef(range.minCol, top),
+        SmlCellRef(range.minCol, range.maxRow),
+      );
+    }
+    for (final col in valueColumns) {
+      columns.add((
+        header ? SmlCellRef(col, range.minRow) : null,
+        SmlRange(SmlCellRef(col, top), SmlCellRef(col, range.maxRow)),
+      ));
+    }
+  }
+  final series = <LinkedChartSeries>[
+    for (final (index, (nameCell, values)) in columns.indexed)
+      (
+        name: nameCell == null || text(nameCell).isEmpty
+            ? 'Series ${index + 1}'
+            : text(nameCell),
+        nameRef: nameCell == null ? null : ref(SmlRange(nameCell, nameCell)),
+        valuesRef: ref(values),
+        values: [for (final cell in values.cells) number(cell)],
+      ),
+  ];
+  final categoryRange = categories;
+  final resolvedTitle =
+      title ?? (series.length == 1 && header ? series.single.name : '');
+  final xml = DrawingmlCharts.linked(
+    kind: chartKind,
+    title: resolvedTitle,
+    series: series,
+    horizontal: horizontalBars,
+    categoriesRef: categoryRange == null ? null : ref(categoryRange),
+    categories: categoryRange == null
+        ? const []
+        : [for (final cell in categoryRange.cells) text(cell)],
+    xValues: categoryRange == null || !scatter
+        ? const []
+        : [for (final cell in categoryRange.cells) number(cell)],
+  );
+  final first = columns.first.$2;
+  final drawing = SmlDrawing(
+    visual: OfficeVisual(kind: visualKind, title: resolvedTitle),
+    col: anchor.col,
+    row: anchor.row,
+    sourceFromA1: first.start.a1,
+    sourceToA1: first.end.a1,
+    labelsFromA1: scatter ? null : categoryRange?.start.a1,
+    labelsToA1: scatter ? null : categoryRange?.end.a1,
+  );
+  SheetChartData.refreshDrawing(book, sheet, drawing);
+  var n = 1;
+  String uri;
+  do {
+    uri = '/xl/charts/linkedChart${n++}.xml';
+  } while (package.getPart(uri) != null);
+  package.createPart(uri, OfficeContentTypes.drawingChart, utf8.encode(xml));
+  drawing
+    ..sourceChartPartUri = uri
+    ..sourceChartState = SheetDrawingIo.chartState(drawing, sheet);
+  sheet.drawings.add(drawing);
+}
+
+const _borderEdges = {
+  'all',
+  'outline',
+  'inside',
+  'top',
+  'bottom',
+  'left',
+  'right',
+  'none',
+};
+const _borderStyles = {'thin', 'medium', 'thick', 'dashed', 'dotted', 'double'};
+
+/// Native cell borders (styles.xml borders and xf borderId), merged with each
+/// cell's existing style. Edges: all (every side of every cell), outline (the
+/// range perimeter), inside (shared inner edges), one perimeter side, or none.
+void _border(SmlWorkbook book, SmlWorksheet sheet, StepInput s) {
+  final range = _range(s.string('range'));
+  final edges = s.string('edges', fallback: 'all');
+  if (!_borderEdges.contains(edges)) {
+    throw ArgumentError('edges must be one of: ${_borderEdges.join(', ')}');
+  }
+  final style = s.string('style', fallback: 'thin');
+  if (!_borderStyles.contains(style)) {
+    throw ArgumentError('style must be one of: ${_borderStyles.join(', ')}');
+  }
+  final color = s.has('color') ? s.color('color') : '000000';
+  final SmlBorderLine? line = edges == 'none'
+      ? null
+      : (style: style, color: color);
+  for (final ref in range.cells) {
+    final top = ref.row == range.minRow;
+    final bottom = ref.row == range.maxRow;
+    final left = ref.col == range.minCol;
+    final right = ref.col == range.maxCol;
+    final sides = switch (edges) {
+      'all' || 'none' => smlBorderSides,
+      'outline' => [
+        if (left) 'left',
+        if (right) 'right',
+        if (top) 'top',
+        if (bottom) 'bottom',
+      ],
+      'inside' => [
+        if (!left) 'left',
+        if (!right) 'right',
+        if (!top) 'top',
+        if (!bottom) 'bottom',
+      ],
+      'top' => [if (top) 'top'],
+      'bottom' => [if (bottom) 'bottom'],
+      'left' => [if (left) 'left'],
+      _ => [if (right) 'right'],
+    };
+    if (sides.isEmpty) continue;
+    // Removing borders never needs to materialize empty cells.
+    final cell = line == null ? sheet.cellOrNull(ref) : sheet.cell(ref);
+    if (cell == null) continue;
+    _decorate(book, cell, borders: {for (final side in sides) side: line});
+  }
+}
+
+const _pivotFunctions = {
+  'sum': ('SUMIFS', 'SUM', 'Sum'),
+  'count': ('COUNTIFS', 'COUNTA', 'Count'),
+  'average': ('AVERAGEIFS', 'AVERAGE', 'Average'),
+  'min': ('MINIFS', 'MIN', 'Min'),
+  'max': ('MAXIFS', 'MAX', 'Max'),
+};
+const _maxPivotCells = 10000;
+
+/// Writes a pivot-style summary of [StepInput] `range` (first row: headers)
+/// grouped by the `rows` column and optionally the `columns` column.
+///
+/// This is a formula summary, not a native PivotTable: each value is a live
+/// SUMIFS/COUNTIFS/AVERAGEIFS/MINIFS/MAXIFS formula over the source columns
+/// with the row/column labels as criteria, followed by a Total row (and a
+/// Total column), so it recalculates when source values change. The label
+/// set itself is a snapshot; new categories need the operation again.
+/// Labels match like Excel criteria, so text containing `*`, `?` or a
+/// leading comparison operator is interpreted as a pattern.
+void _pivot(SmlWorkbook book, SmlWorksheet source, StepInput s) {
+  final range = _range(s.string('range'));
+  if (_rows(range) < 2) {
+    throw ArgumentError('pivot needs a header row and at least one data row');
+  }
+  final headers = <String, int>{};
+  for (var col = range.minCol; col <= range.maxCol; col++) {
+    final text =
+        source.cellOrNull(SmlCellRef(col, range.minRow))?.asString.trim() ?? '';
+    if (text.isNotEmpty) headers.putIfAbsent(text.toLowerCase(), () => col);
+  }
+  int column(String key) {
+    final name = s.string(key).trim();
+    final col = headers[name.toLowerCase()];
+    if (col == null) {
+      throw ArgumentError('$key: no column headed "$name" in the range');
+    }
+    return col;
+  }
+
+  final rowCol = column('rows');
+  final colCol = s.has('columns') ? column('columns') : null;
+  final valueCol = column('values');
+  if (colCol == rowCol) {
+    throw ArgumentError('rows and columns must be different columns');
+  }
+  final aggregate = s.string('aggregate', fallback: 'sum');
+  final functions = _pivotFunctions[aggregate];
+  if (functions == null) {
+    throw ArgumentError(
+      'aggregate must be one of: ${_pivotFunctions.keys.join(', ')}',
+    );
+  }
+  final (conditional, total, caption) = functions;
+  List<Object> keys(int col) {
+    final seen = <String>{};
+    final out = <Object>[];
+    for (var row = range.minRow + 1; row <= range.maxRow; row++) {
+      final value = source.cellOrNull(SmlCellRef(col, row))?.value;
+      if (value is String && value.trim().isNotEmpty) {
+        if (seen.add('s:${value.toLowerCase()}')) out.add(value);
+      } else if ((value is num && value.isFinite) || value is bool) {
+        if (seen.add('v:$value')) out.add(value!);
+      }
+    }
+    return out;
+  }
+
+  final rowKeys = keys(rowCol);
+  final colKeys = colCol == null ? const <Object>[] : keys(colCol);
+  if (rowKeys.isEmpty) throw ArgumentError('rows column has no values');
+  if (colCol != null && colKeys.isEmpty) {
+    throw ArgumentError('columns column has no values');
+  }
+  final width = colCol == null ? 2 : colKeys.length + 2;
+  final height = rowKeys.length + 2;
+  if (width * height > _maxPivotCells) {
+    throw ArgumentError('pivot summary exceeds $_maxPivotCells cells');
+  }
+  final targetName = s.has('target') ? s.string('target') : null;
+  final existing = targetName == null
+      ? source
+      : book.sheets
+            .where(
+              (sheet) => sheet.name.toLowerCase() == targetName.toLowerCase(),
+            )
+            .firstOrNull;
+  if (existing == null) _checkNewSheetName(book, targetName!);
+  final origin = s.has('targetCell')
+      ? _cell(s.string('targetCell'))
+      : targetName != null
+      ? SmlCellRef(0, 0)
+      : SmlCellRef(range.maxCol + 2, range.minRow);
+  if (origin.row + height > SmlWorksheet.excelRowCount ||
+      origin.col + width > SmlWorksheet.excelColumnCount) {
+    throw ArgumentError('pivot summary extends beyond the worksheet');
+  }
+  final output = SmlRange(
+    origin,
+    SmlCellRef(origin.col + width - 1, origin.row + height - 1),
+  );
+  if (identical(existing, source) &&
+      output.minRow <= range.maxRow &&
+      output.maxRow >= range.minRow &&
+      output.minCol <= range.maxCol &&
+      output.maxCol >= range.minCol) {
+    throw ArgumentError('pivot summary would overlap its source range');
+  }
+  final target =
+      existing ?? SmlWorksheet(name: targetName!, sheetId: _nextSheetId(book));
+  if (existing == null) _reorder(book, () => book.sheets.add(target));
+
+  final prefix = "'${source.name.replaceAll("'", "''")}'!";
+  String data(int col) =>
+      '$prefix${_absolute(SmlRange(SmlCellRef(col, range.minRow + 1), SmlCellRef(col, range.maxRow)))}';
+  String label(int col, int row) =>
+      _absolute(SmlRange(SmlCellRef(col, row), SmlCellRef(col, row)));
+  final values = data(valueCol);
+  String formula(List<(int, String)> criteria) {
+    final String body;
+    if (criteria.isEmpty) {
+      body = '$total($values)';
+    } else {
+      final conditions = [
+        for (final (col, cell) in criteria) '${data(col)},$cell',
+      ].join(',');
+      body = aggregate == 'count'
+          ? '$conditional($values,"<>",$conditions)'
+          : '$conditional($values,$conditions)';
+    }
+    return aggregate == 'average' ? 'IFERROR($body,"")' : body;
+  }
+
+  void put(int col, int row, Object value, {bool bold = false}) {
+    final cell = target.cell(SmlCellRef(origin.col + col, origin.row + row));
+    _setValue(cell, value, formulas: false);
+    if (bold) cell.fontBold = true;
+  }
+
+  void putFormula(int col, int row, String text, {bool bold = false}) {
+    final cell = target.cell(SmlCellRef(origin.col + col, origin.row + row))
+      ..type = SmlCellType.formula
+      ..formula = text
+      ..value = null;
+    if (bold) cell.fontBold = true;
+  }
+
+  String header(int col) =>
+      source.cellOrNull(SmlCellRef(col, range.minRow))!.asString.trim();
+  final totalRow = height - 1;
+  put(0, 0, header(rowCol), bold: true);
+  if (colCol == null) {
+    put(1, 0, '$caption of ${header(valueCol)}', bold: true);
+  } else {
+    for (final (index, key) in colKeys.indexed) {
+      put(index + 1, 0, key, bold: true);
+    }
+    put(width - 1, 0, 'Total', bold: true);
+  }
+  for (final (index, key) in rowKeys.indexed) {
+    final row = index + 1;
+    put(0, row, key);
+    final rowCriterion = (rowCol, label(origin.col, origin.row + row));
+    for (var i = 0; i < colKeys.length; i++) {
+      putFormula(
+        i + 1,
+        row,
+        formula([
+          rowCriterion,
+          (colCol!, label(origin.col + i + 1, origin.row)),
+        ]),
+      );
+    }
+    putFormula(width - 1, row, formula([rowCriterion]));
+  }
+  put(0, totalRow, 'Total', bold: true);
+  for (var i = 0; i < colKeys.length; i++) {
+    putFormula(
+      i + 1,
+      totalRow,
+      formula([(colCol!, label(origin.col + i + 1, origin.row))]),
+      bold: true,
+    );
+  }
+  putFormula(width - 1, totalRow, formula(const []), bold: true);
 }
 
 const _inspectListLimit = 100;

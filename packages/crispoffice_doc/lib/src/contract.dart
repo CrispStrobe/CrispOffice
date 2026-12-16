@@ -70,6 +70,9 @@ enum DocErrorCode {
   /// The plan exceeds the step limit.
   tooManySteps(75),
 
+  /// A service the command needs (such as Zotero) cannot be reached.
+  unavailable(69),
+
   /// A bug.
   internal(70);
 
