@@ -118,6 +118,15 @@ StudioAssistantTools studioActiveAssistant({
         'List available ${format.name} plan operation names or describe one operation.',
         properties: {'operation': _string},
       ),
+    if (format != null)
+      {
+        'name': 'office_macro_compile',
+        'description':
+            'Compile explicit native JSON or supported VBA to an '
+            'inspectable plan for this editor. Compilation opens and edits no files. '
+            'Use studio_preview_plan to review and apply the result.',
+        'inputSchema': docMacroCompileSchema(format: format),
+      },
     if (editable)
       _tool(
         'studio_preview_plan',
@@ -126,6 +135,10 @@ StudioAssistantTools studioActiveAssistant({
             'a before/after preview and asks whether to apply it.',
         properties: {
           'plan': {'type': 'object'},
+          'parameters': {
+            'type': 'object',
+            'description': 'Values for declared macro parameters.',
+          },
           'expectRevision': _index,
         },
         required: ['plan', 'expectRevision'],
@@ -139,6 +152,13 @@ StudioAssistantTools studioActiveAssistant({
       if (!tools.isCurrent()) return _error('The editor is no longer active.');
       try {
         switch (name) {
+          case 'office_macro_compile' when format != null:
+            final source = args['source'];
+            if (source is! Map || source['format'] != format.name) {
+              return _error('Use the active editor format.');
+            }
+            final compiled = await compute(docCompileMacroTool, args);
+            return compiled.result;
           case 'studio_read_paragraphs' when controller is WordEditorController:
             return {
               ..._word(controller.document, args['offset'] as int? ?? 0),
@@ -241,6 +261,7 @@ StudioAssistantTools studioActiveAssistant({
               plan,
               format,
               args['expectRevision'] as int?,
+              Map<String, Object?>.from(args['parameters'] as Map? ?? const {}),
               review,
               tools.isCurrent,
             );
@@ -248,6 +269,8 @@ StudioAssistantTools studioActiveAssistant({
             return _error('This tool is unavailable in the active editor.');
         }
       } on OfficeMacroException catch (error) {
+        return {'isError': true, 'error': error.toJson()};
+      } on DocException catch (error) {
         return {'isError': true, 'error': error.toJson()};
       } on Object {
         return _error(
@@ -433,6 +456,7 @@ Future<Map<String, Object?>> _apply(
   OfficeMacro plan,
   OfficeMacroFormat format,
   int? expectedRevision,
+  Map<String, Object?> parameters,
   StudioPlanReview review,
   bool Function() isCurrent,
 ) async {
@@ -487,7 +511,7 @@ Future<Map<String, Object?>> _apply(
     format: format,
     policy: OfficeMacroPolicy(maxSteps: 48),
   );
-  final executed = await session.run(plan);
+  final executed = await session.run(plan, parameters: parameters);
   if (!current()) return _error('The editor changed during validation.');
   final bool applied;
   if (editor is WordEditorController) {

@@ -52,6 +52,21 @@ abstract class _DocCommand extends _Command {
     return readTextFile(value);
   }
 
+  Map<String, Object?> readMacroParameters() {
+    final path = option('parameters');
+    if (path == null) return const {};
+    try {
+      final values = jsonDecode(readTextFile(path));
+      if (values is Map<String, Object?>) return values;
+    } on FormatException {
+      // Use the ordinary document error envelope.
+    }
+    throw const DocException(
+      DocErrorCode.usage,
+      '--parameters must name a file containing a JSON object.',
+    );
+  }
+
   /// The single positional input.
   String get input {
     final rest = argResults!.rest;
@@ -371,6 +386,10 @@ final class _DocValidate extends _DocCommand {
   _DocValidate(super.context) {
     argParser
       ..addOption('plan', help: 'The plan as a JSON file, or - for stdin.')
+      ..addOption(
+        'parameters',
+        help: 'JSON file with declared parameter values.',
+      )
       ..addOption('max-steps', help: 'Lower the step limit.');
     addLimits();
   }
@@ -382,8 +401,12 @@ final class _DocValidate extends _DocCommand {
   String get invocation => 'crispoffice doc validate IN --plan FILE|-';
 
   @override
-  Future<DocOutcome> execute() async =>
-      docValidate(input, plan: await textOption('plan'), limits: limits);
+  Future<DocOutcome> execute() async => docValidate(
+    input,
+    plan: await textOption('plan'),
+    parameters: readMacroParameters(),
+    limits: limits,
+  );
 
   @override
   void describe(DocOutcome outcome) => context.out.writeln(
@@ -395,6 +418,10 @@ final class _DocApply extends _DocWriteCommand {
   _DocApply(super.context) {
     argParser
       ..addOption('plan', help: 'The plan as a JSON file, or - for stdin.')
+      ..addOption(
+        'parameters',
+        help: 'JSON file with declared parameter values.',
+      )
       ..addOption(
         'expect-revision',
         help: 'Fail if the input no longer has this revision from inspect.',
@@ -414,6 +441,7 @@ final class _DocApply extends _DocWriteCommand {
     input,
     output: output,
     plan: await textOption('plan'),
+    parameters: readMacroParameters(),
     expectRevision: option('expect-revision'),
     force: force,
     limits: limits,
@@ -492,6 +520,12 @@ final class _Mcp extends _Command {
         negatable: false,
         help: 'Offer the tools that write new files.',
       )
+      ..addFlag(
+        'allow-overwrite',
+        negatable: false,
+        help:
+            'With --write, allow a tool to replace a distinct output when it passes force.',
+      )
       ..addOption('max-bytes', help: 'Lower the input size limit (bytes).')
       ..addOption('timeout-ms', help: 'Lower the time limit (milliseconds).')
       ..addMultiOption('font', help: 'TrueType font for PDF output.');
@@ -508,6 +542,11 @@ final class _Mcp extends _Command {
     if (root == null || root.trim().isEmpty) {
       usageException('--root is required.');
     }
+    final write = argResults!.flag('write');
+    final allowOverwrite = argResults!.flag('allow-overwrite');
+    if (allowOverwrite && !write) {
+      usageException('--allow-overwrite requires --write.');
+    }
     int? number(String name) {
       final value = option(name);
       if (value == null) return null;
@@ -518,7 +557,8 @@ final class _Mcp extends _Command {
     try {
       server = DocMcpServer(
         root: root,
-        write: argResults!.flag('write'),
+        write: write,
+        allowOverwrite: allowOverwrite,
         limits: DocLimits.lowered(
           maxBytes: number('max-bytes'),
           timeoutMs: number('timeout-ms'),
@@ -528,10 +568,12 @@ final class _Mcp extends _Command {
     } on DocException catch (error) {
       usageException(error.message);
     }
-    context.errors.writeln(
-      'crispoffice mcp: serving ${server.root}'
-      '${server.write ? ' (write)' : ' (read-only)'}',
-    );
+    final mode = switch ((write, allowOverwrite)) {
+      (true, true) => 'overwrite enabled',
+      (true, false) => 'create-only',
+      _ => 'read-only',
+    };
+    context.errors.writeln('crispoffice mcp: serving ${server.root} ($mode)');
     await serveDocMcp(server);
   }
 }
@@ -592,6 +634,48 @@ final class _DocCreate extends _DocWriteCommand {
       limits: limits,
     );
   }
+}
+
+final class _DocCompileMacro extends _DocCommand {
+  _DocCompileMacro(super.context) {
+    argParser
+      ..addOption('format', allowed: ['docx', 'xlsx', 'pptx'], mandatory: true)
+      ..addOption(
+        'language',
+        allowed: ['quds-json', 'vba-excel', 'vba-word', 'vba-powerpoint'],
+        defaultsTo: 'quds-json',
+      )
+      ..addOption('source', help: 'Source file or - for stdin.')
+      ..addOption('entry', defaultsTo: 'Main')
+      ..addOption('timeout-ms', help: 'Lower the compilation time limit.');
+  }
+
+  @override
+  final name = 'compile-macro';
+  @override
+  final description = 'Compile explicit source into a native macro plan.';
+
+  @override
+  Future<DocOutcome> execute() async {
+    if (argResults!.rest.isNotEmpty) {
+      throw const DocException(
+        DocErrorCode.usage,
+        'Pass source with --source.',
+      );
+    }
+    final source = {
+      'format': option('format'),
+      'language': option('language'),
+      'source': await textOption('source'),
+      'entryPoint': option('entry'),
+    };
+    return runLimited(() => docCompileMacro(source), timeout: limits.timeout);
+  }
+
+  @override
+  void describe(DocOutcome outcome) => context.out.writeln(
+    const JsonEncoder.withIndent('  ').convert(outcome.result['macro']),
+  );
 }
 
 final class _DocVba extends _DocWriteCommand {

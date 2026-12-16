@@ -172,6 +172,7 @@ Editing and writing (always to a new file):
 | Command | Result |
 | --- | --- |
 | `operations` | Every edit operation for docx, xlsx and pptx, with a JSON Schema for its arguments |
+| `compile-macro --format F --language L --source FILE` | Native JSON plan, compiled without opening a document |
 | `validate IN --plan P` | Whether a plan works, without writing anything |
 | `apply IN -o OUT --plan P` | The plan's result as a new file |
 | `compare BEFORE AFTER… -o OUT` | A redline: BEFORE with every difference to AFTER as tracked changes (words, paragraphs, moves, styles, character formatting); with several copies, all reviewers merged under their names, clashes listed as `conflicts` |
@@ -360,6 +361,9 @@ symbolic links that lead outside it are refused (`path_outside_root`). Tools
 that write (`office_apply`, `office_compare`, `office_merge`, `office_render`, `office_cite`,
 `office_split`, `office_join`, `office_convert`, `office_create`, `office_vba`)
 are offered only with `--write`, and always write new files.
+To permit replacing a distinct output with `force`, start the server with
+`--write --allow-overwrite`. Compilation through `office_macro_compile`
+is available in read-only mode.
 
 ```json
 {"mcpServers": {"office": {

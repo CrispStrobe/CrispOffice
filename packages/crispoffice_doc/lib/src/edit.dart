@@ -206,6 +206,7 @@ DocException _planError(OfficeMacroException error, int maxSteps) {
 Future<DocOutcome> docValidate(
   String path, {
   required String plan,
+  Map<String, Object?> parameters = const {},
   DocLimits? limits,
 }) async {
   final limit = limits ?? DocLimits.defaults();
@@ -219,7 +220,7 @@ Future<DocOutcome> docValidate(
     _checkPlan(macro, format, limit);
     final session = _session(editable.bytes, format, limit);
     try {
-      final result = await session.validate(macro);
+      final result = await session.validate(macro, parameters: parameters);
       return DocOutcome({
         'valid': true,
         'steps': result.completedSteps,
@@ -238,6 +239,7 @@ Future<DocOutcome> docApply(
   String path, {
   required String output,
   required String plan,
+  Map<String, Object?> parameters = const {},
   String? expectRevision,
   bool force = false,
   DocLimits? limits,
@@ -263,7 +265,7 @@ Future<DocOutcome> docApply(
     _checkPlan(macro, format, limit);
     final session = _session(editable.bytes, format, limit);
     try {
-      final result = await session.run(macro);
+      final result = await session.run(macro, parameters: parameters);
       checkAssertions(session.bytes, normalized.assertions);
       final edited = finishEdit(session.bytes, editable);
       return DocOutcome(
@@ -305,7 +307,7 @@ DocOutcome writeResult(
   final bytes = result.remove('_bytes')! as Uint8List;
   // The output may have appeared while the command ran.
   checkOutput(output, input: input, extensions: extensions, force: force);
-  writeOutputFile(output, bytes);
+  writeOutputFile(output, bytes, force: force);
   return DocOutcome({'output': output, ...result}, outcome.warnings);
 }
 

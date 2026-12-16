@@ -44,6 +44,35 @@ are preserved by the Office serializers.
 
 ## Execution model
 
+### What a model receives
+
+Studio assembles the tool prompt in
+[`studio_assistant_tools.dart`](../packages/quds_office_editor/example/lib/studio_assistant_tools.dart)
+and sends the current tool descriptors as function schemas. The Word writing
+panel uses a separate prompt in
+[`studio_assistant_panel.dart`](../packages/quds_office_editor/example/lib/studio_assistant_panel.dart)
+to generate literal text. MCP clients discover available tools via
+`tools/list`; the workspace MCP server also sends brief instructions in
+`initialize`. An agent can request precise operation arguments with
+`office_operations`, `studio_operations`, or
+`crispoffice --json doc operations --format xlsx`. These schemas and
+`OfficeOperationCatalog` define the callable surface. Markdown guides
+document it for clients and people.
+
+Use `office_macro_compile` to turn inline `quds-json`, `vba-excel`,
+`vba-word`, or `vba-powerpoint` source into a plan in Studio or MCP.
+The portable CLI exposes the same compilation through
+`crispoffice doc compile-macro --format xlsx --language vba-excel --source report.bas`.
+The result contains the native macro, and compilation takes no document path.
+Inspect the target and use `office_validate` or the Studio plan preview
+before applying. Plain CLI output is reusable native JSON.
+Pass literal arguments for declared macro parameters with `parameters` in
+Studio or MCP, or `--parameters FILE` with CLI validation and application.
+Studio checks the open editor revision and applies approved plans as one
+undoable edit. Its before/after preview shows the local editor context. Review
+the tool request as well when the plan targets other paragraphs, ranges or
+slides.
+
 ```mermaid
 flowchart TD
   Recorded["Recorded tool calls"] --> Plan["Versioned macro plan"]
@@ -628,6 +657,20 @@ proposal review and performs any subsequent user-approved work through its
 normal editor and outbox.
 
 ## MCP security and headless hosting
+
+Studio reviews each tool request locally and separately asks before sharing
+its result with the model. The file workspace offers read-only access and
+explicit permission to create new outputs. The packaged MCP server starts
+read-only. `--write` enables new outputs, and `--allow-overwrite` additionally
+permits explicit `force` for a distinct output. The bundled macro languages
+have no open-file, filesystem deletion, subprocess or network operations.
+The grant-based productivity tools use their own review and approval path.
+
+The file root checks confine resolved paths at tool admission. An OS-level
+restricted process is required for isolation from malicious native code,
+untrusted co-tenant processes, or concurrent changes to the workspace paths.
+Use a private workspace for create-only mode. The existence check and rename
+are separate filesystem calls.
 
 The document and snapshot bridges use local stdio with launch-selected inputs.
 The live productivity bridge also presents stdio to the client. Its private

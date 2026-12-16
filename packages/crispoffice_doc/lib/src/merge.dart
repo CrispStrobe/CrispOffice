@@ -110,7 +110,7 @@ Future<DocOutcome> docMerge(
       }
       final path = '$directory${Platform.pathSeparator}$name.${kind.name}';
       checkOutput(path, input: template, extensions: {kind.name}, force: force);
-      writeOutputFile(path, await fill([record]));
+      writeOutputFile(path, await fill([record]), force: force);
       written.add(path);
     }
     return DocOutcome({'records': records.length, 'outputs': written});

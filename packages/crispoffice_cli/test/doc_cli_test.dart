@@ -78,6 +78,68 @@ void main() {
   });
 
   test(
+    'compile-macro prints a plan without an input or output document',
+    () async {
+      final source = File('${directory.path}/plan.json')
+        ..writeAsStringSync(
+          '{"version":1,"name":"Example","format":"docx","steps":[]}',
+        );
+      expect(
+        await run([
+          '--json',
+          'doc',
+          'compile-macro',
+          '--format',
+          'docx',
+          '--source',
+          source.path,
+        ]),
+        0,
+      );
+      final result = envelope()['result']! as Map;
+      expect((result['macro']! as Map)['name'], 'Example');
+      expect(directory.listSync(), hasLength(1));
+    },
+  );
+
+  test('validate and apply bind caller-provided macro parameters', () async {
+    final path = docx();
+    final plan = File('${directory.path}/plan.json')
+      ..writeAsStringSync(
+        jsonEncode({
+          'version': 1,
+          'name': 'Parameterized',
+          'format': 'docx',
+          'parameters': {
+            'text': {'type': 'string'},
+          },
+          'steps': [
+            {
+              'tool': 'docx.replaceText',
+              'arguments': {
+                'paragraph': 1,
+                'text': {r'$parameter': 'text'},
+              },
+            },
+          ],
+        }),
+      );
+    final bindings = File('${directory.path}/bindings.json')
+      ..writeAsStringSync('{"text":"Bound in the CLI"}');
+    final options = ['--plan', plan.path, '--parameters', bindings.path];
+    expect(await run(['--json', 'doc', 'validate', path, ...options]), 0);
+    out.clear();
+    final output = '${directory.path}/changed.docx';
+    expect(
+      await run(['--json', 'doc', 'apply', path, '-o', output, ...options]),
+      0,
+    );
+    out.clear();
+    expect(await run(['doc', 'extract', output]), 0);
+    expect(out.toString(), contains('Bound in the CLI'));
+  });
+
+  test(
     'origin command distinguishes an absent record without authorship claims',
     () async {
       final path = docx();

@@ -116,6 +116,7 @@ Future<DocOutcome> docSplit(
                 odt: true,
               ))
             : written,
+        force: force,
       );
     }
     return DocOutcome({

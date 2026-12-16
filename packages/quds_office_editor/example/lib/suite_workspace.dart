@@ -13928,8 +13928,13 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         identical(session, _activeSession) &&
         (files || session.owns(identity));
     try {
+      final allowCreate = files ? await _assistantWorkspaceAccess() : false;
+      if (!mounted || !current() || allowCreate == null) return;
       final tools = files
-          ? await pickStudioAssistantWorkspace(isCurrent: current)
+          ? await pickStudioAssistantWorkspace(
+              isCurrent: current,
+              allowCreate: allowCreate,
+            )
           : controller == null
           ? null
           : studioActiveAssistant(
@@ -13974,6 +13979,42 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       );
     }
   }
+
+  Future<bool?> _assistantWorkspaceAccess() => showDialog<bool>(
+    context: _themedContext,
+    builder: (context) => AlertDialog(
+      title: Text(
+        _t('File tool access', 'Zugriff auf Dateien', 'الوصول إلى الملفات'),
+      ),
+      content: Text(
+        _t(
+          'Choose access for this session. Every tool request will still be reviewed.',
+          'Wählen Sie den Zugriff für diese Sitzung. Jede Werkzeuganfrage wird weiterhin geprüft.',
+          'اختر نوع الوصول لهذه الجلسة. ستراجع كل طلب تنفيذ.',
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(MaterialLocalizations.of(context).cancelButtonLabel),
+        ),
+        OutlinedButton(
+          onPressed: () => Navigator.pop(context, true),
+          child: Text(
+            _t(
+              'Allow new files',
+              'Neue Dateien erlauben',
+              'السماح بملفات جديدة',
+            ),
+          ),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: Text(_t('Read only', 'Nur lesen', 'قراءة فقط')),
+        ),
+      ],
+    ),
+  );
 
   Future<bool> _reviewAssistantPlan(Object before, Object after) async {
     const encoder = JsonEncoder.withIndent('  ');

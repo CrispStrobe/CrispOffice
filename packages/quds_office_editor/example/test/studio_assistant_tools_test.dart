@@ -93,6 +93,48 @@ void main() {
     expect(controller.canUndo, isFalse);
   });
 
+  test(
+    'compiles VBA locally before reviewing the compiled editor plan',
+    () async {
+      final controller = SheetEditorController();
+      addTearDown(controller.dispose);
+      final initial = controller.workbook;
+      var reviewCount = 0;
+      final tools = studioActiveAssistant(
+        controller: controller,
+        isCurrent: () => true,
+        canEdit: true,
+        review: (_, _) async {
+          expect(controller.workbook, same(initial));
+          reviewCount++;
+          return true;
+        },
+      );
+      final compiled = await tools.call('office_macro_compile', {
+        'source': {
+          'language': 'vba-excel',
+          'format': 'xlsx',
+          'source':
+              'Sub Main()\nWorksheets(1).Range("A1").Value2 = 42\nEnd Sub',
+        },
+      });
+      expect(compiled, containsPair('steps', 1));
+      expect(controller.workbook, same(initial));
+      expect(reviewCount, 0);
+      expect(
+        await tools.call('studio_preview_plan', {
+          'plan': (compiled as Map)['macro'],
+          'expectRevision': controller.contentRevision,
+        }),
+        containsPair('applied', true),
+      );
+      expect(reviewCount, 1);
+      expect(controller.sheet.cellOrNull(const SmlCellRef(0, 0))?.value, 42);
+      controller.undo();
+      expect(controller.workbook, same(initial));
+    },
+  );
+
   testWidgets('keeps tool results local until the user chooses to share', (
     tester,
   ) async {

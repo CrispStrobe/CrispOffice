@@ -20,6 +20,7 @@ import 'find.dart';
 import 'operations.dart';
 import 'pdf_page.dart';
 import 'limits.dart';
+import 'macro_source.dart';
 import 'read.dart';
 import 'render.dart';
 import 'split_join.dart';
@@ -68,6 +69,7 @@ final class DocMcpServer {
   DocMcpServer({
     required String root,
     this.write = false,
+    this.allowOverwrite = false,
     DocLimits? limits,
     this.fontFiles = const [],
     List<DocMcpTool> extraTools = const [],
@@ -92,18 +94,31 @@ final class DocMcpServer {
   /// Whether the tools that write are offered.
   final bool write;
 
+  /// Whether a write tool can explicitly replace an existing output.
+  final bool allowOverwrite;
+
   final DocLimits limits;
   final List<String> fontFiles;
   late final List<_Tool> _tools;
 
   late final _session = McpToolSession(
     serverName: 'crispoffice-doc',
-    instructions:
-        'Read, inspect, edit, convert and create office documents below the '
-        'workspace root. Paths are relative to that root. Edits are written to '
-        'new files; inputs are never changed. Call office_inspect before '
-        'office_apply and pass its revision as expectRevision. Macros stored '
-        'in documents are never run.',
+    instructions: [
+      'Use paths relative to the workspace root. Discover available tools '
+          'with tools/list.',
+      if (write) ...[
+        'Write tools produce separate outputs.',
+        if (allowOverwrite)
+          'Replacing an output requires force.'
+        else
+          'Use new output paths.',
+        'Call office_inspect before office_apply and pass its revision '
+            'as expectRevision.',
+      ] else
+        'This workspace is read-only.',
+      'Use office_macro_compile for inline macro source and office_validate '
+          'to check a plan on a copy. Embedded macros are never run.',
+    ].join(' '),
     listTools: listTools,
     callTool: callTool,
   );
@@ -131,10 +146,14 @@ final class DocMcpServer {
           {
             'name': tool.name,
             'description': tool.description,
-            'inputSchema': tool.schema,
+            'inputSchema': _toolSchema(tool),
             'annotations': {
               'readOnlyHint': !tool.writes,
-              'destructiveHint': false,
+              'destructiveHint':
+                  tool.writes &&
+                  allowOverwrite &&
+                  (tool.schema['properties'] as Map?)?.containsKey('force') ==
+                      true,
               'idempotentHint': !tool.writes,
               'openWorldHint':
                   tool.name == 'office_zotero' || tool.name == 'office_cite',
@@ -142,6 +161,19 @@ final class DocMcpServer {
           },
     ],
   };
+
+  Map<String, Object?> _toolSchema(_Tool tool) {
+    final properties = tool.schema['properties'];
+    if (allowOverwrite ||
+        properties is! Map ||
+        !properties.containsKey('force')) {
+      return tool.schema;
+    }
+    return {
+      ...tool.schema,
+      'properties': {...properties}..remove('force'),
+    };
+  }
 
   /// `tools/call`.
   Future<Map<String, Object?>> callTool(
@@ -159,6 +191,14 @@ final class DocMcpServer {
         );
       }
       throw McpProtocolException(-32602, 'Unknown tool: $name');
+    }
+    if (tool.writes && !allowOverwrite && arguments['force'] == true) {
+      return _error(
+        const DocException(
+          DocErrorCode.permissionDenied,
+          'This workspace can only create new outputs.',
+        ),
+      );
     }
     try {
       final outcome = await tool.handler(arguments);
@@ -260,6 +300,15 @@ final class DocMcpServer {
   }, outcome.warnings);
 
   List<_Tool> _builtIn() => [
+    _Tool(
+      'office_macro_compile',
+      'Compile inline native JSON or bounded Excel, Word or PowerPoint VBA '
+          'into an inspectable plan. No document is opened or changed. '
+          'Use office_validate with the resulting macro before applying it.',
+      docMacroCompileSchema(),
+      (args) =>
+          runLimited(() => docCompileMacroTool(args), timeout: limits.timeout),
+    ),
     _Tool(
       'office_version',
       'Report the CrispOffice document contract and engine version.',
@@ -876,12 +925,17 @@ final class DocMcpServer {
       'Run a plan on a copy of a DOCX, XLSX or PPTX file and report whether '
           'every step works. Nothing is written.',
       _object(
-        {'path': _pathSchema, 'plan': _planSchema},
+        {
+          'path': _pathSchema,
+          'plan': _planSchema,
+          'parameters': _parametersSchema,
+        },
         required: ['path', 'plan'],
       ),
       (a) => docValidate(
         resolve(a['path']),
         plan: _plan(a['plan']),
+        parameters: _parameters(a['parameters']),
         limits: limits,
       ),
     ),
@@ -895,6 +949,7 @@ final class DocMcpServer {
           'path': _pathSchema,
           'output': _outputSchema,
           'plan': _planSchema,
+          'parameters': _parametersSchema,
           'expectRevision': {
             'type': 'string',
             'description': 'The revision from office_inspect.',
@@ -908,6 +963,7 @@ final class DocMcpServer {
           resolve(a['path']),
           output: resolve(a['output'], name: 'output', output: true),
           plan: _plan(a['plan']),
+          parameters: _parameters(a['parameters']),
           expectRevision: _string(a, 'expectRevision'),
           force: a['force'] == true,
           limits: limits,
@@ -1070,6 +1126,20 @@ const _planSchema = {
       'office_operations for the tools and their arguments. An '
       'ExcelLLMAddin steering task {"ops": [{"op": "set_value", ...}]} is '
       'accepted too; its "assert" ops are checked before anything is written.',
+};
+
+const _parametersSchema = {
+  'type': 'object',
+  'description': 'Literal values for any parameters declared in the plan.',
+};
+
+Map<String, Object?> _parameters(Object? value) => switch (value) {
+  null => const {},
+  final Map<String, Object?> values => values,
+  _ => throw const DocException(
+    DocErrorCode.usage,
+    'parameters must be an object.',
+  ),
 };
 
 Map<String, Object?> _object(

@@ -30,14 +30,26 @@ Uint8List readInputFile(String path, {required int maxBytes}) {
     );
   }
   try {
-    final bytes = file.readAsBytesSync();
-    if (bytes.length > maxBytes) {
-      throw DocException(
-        DocErrorCode.tooLarge,
-        'The file exceeds the limit of $maxBytes bytes.',
-      );
+    final opened = file.openSync();
+    try {
+      final length = opened.lengthSync();
+      if (length > maxBytes) {
+        throw DocException(
+          DocErrorCode.tooLarge,
+          'The file exceeds the limit of $maxBytes bytes.',
+        );
+      }
+      final bytes = opened.readSync(length);
+      if (bytes.length != length || opened.readByteSync() != -1) {
+        throw const DocException(
+          DocErrorCode.revisionMismatch,
+          'The file size changed during the read. Try again.',
+        );
+      }
+      return bytes;
+    } finally {
+      opened.closeSync();
     }
-    return bytes;
   } on FileSystemException catch (error) {
     throw DocException(
       DocErrorCode.notFound,
@@ -118,7 +130,7 @@ bool _sameFile(String a, String b) {
 
 /// Writes [bytes] to a temporary file beside [output] and renames it, so the
 /// output either is complete or does not change.
-void writeOutputFile(String output, Uint8List bytes) {
+void writeOutputFile(String output, Uint8List bytes, {required bool force}) {
   final target = File(output).absolute;
   final directory = target.parent;
   if (!directory.existsSync()) {
@@ -131,9 +143,16 @@ void writeOutputFile(String output, Uint8List bytes) {
     '${directory.path}${Platform.pathSeparator}'
     '.${target.uri.pathSegments.last}.${DateTime.now().microsecondsSinceEpoch}.tmp',
   );
+  var created = false;
   try {
+    temporary.createSync(exclusive: true);
+    created = true;
     temporary.writeAsBytesSync(bytes, flush: true);
-    if (Platform.isWindows && target.existsSync()) target.deleteSync();
+    if (!force &&
+        FileSystemEntity.typeSync(target.path, followLinks: false) !=
+            FileSystemEntityType.notFound) {
+      throw DocException(DocErrorCode.outputExists, '$output already exists.');
+    }
     temporary.renameSync(target.path);
   } on FileSystemException catch (error) {
     throw DocException(
@@ -141,6 +160,6 @@ void writeOutputFile(String output, Uint8List bytes) {
       'Cannot write $output: ${error.message}',
     );
   } finally {
-    if (temporary.existsSync()) temporary.deleteSync();
+    if (created && temporary.existsSync()) temporary.deleteSync();
   }
 }

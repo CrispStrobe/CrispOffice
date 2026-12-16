@@ -8,20 +8,26 @@ import 'studio_assistant_tools.dart';
 
 Future<StudioAssistantTools?> pickStudioAssistantWorkspace({
   required bool Function() isCurrent,
+  bool allowCreate = false,
 }) async {
   final directory = await FilePicker.platform.getDirectoryPath();
   if (directory == null || !isCurrent()) return null;
-  return studioAssistantWorkspace(directory, isCurrent: isCurrent);
+  return studioAssistantWorkspace(
+    directory,
+    isCurrent: isCurrent,
+    allowCreate: allowCreate,
+  );
 }
 
 StudioAssistantTools studioAssistantWorkspace(
   String directory, {
   required bool Function() isCurrent,
+  bool allowCreate = false,
 }) {
   late final DocMcpServer server;
   server = DocMcpServer(
     root: directory,
-    write: true,
+    write: allowCreate,
     extraTools: [
       DocMcpTool(
         'office_list_files',

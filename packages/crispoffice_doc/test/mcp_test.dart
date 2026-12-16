@@ -76,6 +76,58 @@ void main() {
     },
   );
 
+  test('compile-only tool works without any document access', () async {
+    final server = DocMcpServer(root: root.path);
+    final result = await call(server, 'office_macro_compile', {
+      'source': {
+        'language': 'vba-excel',
+        'format': 'xlsx',
+        'source':
+            'Sub Main()\n'
+            'ThisWorkbook.Worksheets("Summary").Range("A1").Value2 = "Amount"\n'
+            'End Sub\n',
+      },
+    });
+    expect(result['isError'], isFalse);
+    final compiled = result['structuredContent']! as Map;
+    expect(compiled['steps'], 1);
+    final plan = compiled['macro']! as Map;
+    expect(plan['format'], 'xlsx');
+    final step = (plan['steps']! as List).single as Map;
+    expect(step['tool'], 'xlsx.cellValue');
+    expect((step['arguments']! as Map)['value'], 'Amount');
+    expect(root.listSync(), hasLength(2));
+  });
+
+  test('MCP overwrite is a separate host permission', () async {
+    final args = {
+      'output': 'book.xlsx',
+      'rows': 'Replacement\n',
+      'force': true,
+    };
+    final existing = File('${root.path}/book.xlsx');
+    final before = existing.readAsBytesSync();
+    final createOnly = DocMcpServer(root: root.path, write: true);
+    final denied = await call(createOnly, 'office_create', args);
+    expect(error(denied)['code'], 'permission_denied');
+    expect(existing.readAsBytesSync(), before);
+    final tool = (createOnly.listTools()['tools']! as List<Object?>)
+        .cast<Map<String, Object?>>()
+        .firstWhere((entry) => entry['name'] == 'office_create');
+    expect(
+      (tool['inputSchema'] as Map)['properties'],
+      isNot(contains('force')),
+    );
+    final overwrite = DocMcpServer(
+      root: root.path,
+      write: true,
+      allowOverwrite: true,
+    );
+    final saved = await call(overwrite, 'office_create', args);
+    expect(saved['isError'], isFalse);
+    expect(existing.readAsBytesSync(), isNot(before));
+  });
+
   test(
     'PDF page extraction returns matching CLI core and MCP results',
     () async {

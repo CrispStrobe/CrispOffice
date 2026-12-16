@@ -293,11 +293,13 @@ explicitly distinguish absence from proof of human authorship.
 
 Use **AI Assistant tools** in the editor toolbar and choose **Current editor**
 or, in native Studio, **Choose file workspace**. The chosen directory is the
-root for the same document commands that MCP exposes. Studio presents the tool
-name and arguments before running it, then offers a separate review of the
-result before sending it to the configured endpoint. File outputs go to paths
-under the chosen root. The model receives the relative paths in approved
-arguments or results. Studio does not send the root when advertising tools.
+root for the document command catalog shared with MCP. Studio offers **Read
+only** first and requires an explicit **Allow new files** choice to expose
+write tools. Studio presents the tool name and arguments before running it,
+then offers a separate review of the result before sending it to the configured
+endpoint. Tool arguments use relative paths, and file outputs go under the
+chosen root. Results can contain local paths. Studio does not send the root
+when advertising tools.
 
 The current editor exposes:
 
@@ -314,6 +316,12 @@ execution and a bounded preview of the current view before publication. Review
 the plan itself for changes outside that view. Studio uses the native
 protection controls for document protection and the writing panel for bound
 AI-origin declarations.
+
+For Documents, Spreadsheets, and Presentations,
+`office_macro_compile` compiles explicit native JSON or the corresponding
+bounded VBA dialect locally. It produces a plan for review without accessing
+the editor contents. See [Macro automation](../MACROS.md) for tool discovery,
+accepted languages, and host limits.
 
 In Mail, Calendar, and Tasks, **AI Assistant** uses the same scoped grants and
 review queues as Live MCP access. The grant's options determine which fields,

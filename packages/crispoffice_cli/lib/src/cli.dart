@@ -94,6 +94,7 @@ Future<int> runCrispOffice(
             _DocOperations(context),
             _DocValidate(context),
             _DocApply(context),
+            _DocCompileMacro(context),
             _DocConvert(context),
             _DocCreate(context),
             _DocVba(context),
