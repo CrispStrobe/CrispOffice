@@ -90,6 +90,8 @@ class SmlStyleSheet {
   List<XmlElement>? _sourceFonts;
   List<XmlElement>? _sourceFills;
   final Map<int, int> _fontBases = {};
+  // Italic overrides for authored fonts; other fonts follow their base/native.
+  final Map<int, bool> _fontItalics = {};
   final Set<int> _explicitFontColors = {};
   final Map<int, int> _xfBases = {};
   final List<SmlCellBorders> _borders = [];
@@ -988,13 +990,26 @@ class SmlStyleSheet {
   /// Italic from the retained native font. Scalar cell edits keep these source
   /// attributes, so a derived style follows its font base without rewriting it.
   bool italicAt(int styleIndex) {
-    final font = _nativeFontAt(styleIndex);
+    if (styleIndex < 0 || styleIndex >= cellXfsFontId.length) return false;
+    return _italicOfFont(cellXfsFontId[styleIndex]);
+  }
+
+  /// Italic of font [id]: an authored override, else the native base font.
+  bool _italicOfFont(int id) {
+    final start = id;
+    final visited = <int>{};
+    while (true) {
+      final override = _fontItalics[id];
+      if (override != null) return override;
+      final base = _fontBases[id];
+      if (base == null) break;
+      if (!visited.add(id)) return false;
+      id = base;
+    }
+    final font = _nativeFontById(id);
     final value = font?.firstChild('i', namespaceUri: font.namespaceUri);
     if (value == null) {
-      return _generatedNormalFont?.italic == true &&
-          styleIndex >= 0 &&
-          styleIndex < cellXfsFontId.length &&
-          cellXfsFontId[styleIndex] == 0;
+      return start == 0 && _generatedNormalFont?.italic == true;
     }
     final enabled = value.getAttribute('val', namespaceUri: '');
     return enabled == null || enabled == '1' || enabled.toLowerCase() == 'true';
@@ -1044,6 +1059,7 @@ class SmlStyleSheet {
     int? baseStyleIndex,
     String? numFmtCode,
     bool? wrapText,
+    bool? italic,
   }) {
     if (cellXfsAlign.isEmpty) {
       cellXfsNumFmt.add(0);
@@ -1093,6 +1109,7 @@ class SmlStyleSheet {
         boldAt(base) == bold &&
         sizeAt(base) == size &&
         (wrapText == null || cellXfsWrap[base] == desiredWrap) &&
+        (italic == null || italicAt(base) == italic) &&
         _familyOf(cellXfsFontId[base]) == desiredFamily &&
         (desiredFormat == null || cellXfsNumFmt[base] == desiredFormat)) {
       return base;
@@ -1105,8 +1122,11 @@ class SmlStyleSheet {
         : _fillId(fill);
     final int? baseFont = base == null ? null : cellXfsFontId[base];
     final int fontId;
+    final italicChanged =
+        baseFont != null && italic != null && _italicOfFont(baseFont) != italic;
     if (baseFont != null &&
         (explicitColor ||
+            italicChanged ||
             fontRgbs[baseFont] != font ||
             fontBolds[baseFont] != bold ||
             fontSizes[baseFont] != size ||
@@ -1118,10 +1138,17 @@ class SmlStyleSheet {
       fontFamilies.add(desiredFamily);
       _fontBases[fontId] = baseFont;
       if (explicitColor) _explicitFontColors.add(fontId);
+      if (italicChanged) _fontItalics[fontId] = italic;
     } else {
       fontId =
           baseFont ??
-          _fontId(rgb: font, bold: bold, size: size, family: desiredFamily);
+          _fontId(
+            rgb: font,
+            bold: bold,
+            size: size,
+            family: desiredFamily,
+            italic: italic ?? false,
+          );
     }
 
     for (int i = 0; i < cellXfsAlign.length; i++) {
@@ -1186,6 +1213,7 @@ class SmlStyleSheet {
     required bool bold,
     required double size,
     String family = 'Calibri',
+    bool italic = false,
   }) {
     final int n = fontRgbs.length;
     while (fontBolds.length < n) {
@@ -1201,7 +1229,8 @@ class SmlStyleSheet {
       if (fontRgbs[i] == rgb &&
           fontBolds[i] == bold &&
           fontSizes[i] == size &&
-          fontFamilies[i] == family) {
+          fontFamilies[i] == family &&
+          _italicOfFont(i) == italic) {
         return i;
       }
     }
@@ -1209,6 +1238,9 @@ class SmlStyleSheet {
     fontBolds.add(bold);
     fontSizes.add(size);
     fontFamilies.add(family);
+    if (italic != _italicOfFont(fontRgbs.length - 1)) {
+      _fontItalics[fontRgbs.length - 1] = italic;
+    }
     return fontRgbs.length - 1;
   }
 
@@ -1346,7 +1378,7 @@ class SmlStyleSheet {
       if (bold) {
         buf.write('<b/>');
       }
-      if (i == 0 && _generatedNormalFont?.italic == true) {
+      if (_italicOfFont(i)) {
         buf.write('<i/>');
       }
       buf.write('<sz val="$size"/>');
@@ -1501,6 +1533,7 @@ class SmlStyleSheet {
             // replace an imported size/property which the user did not edit.
             final changed = <String>[
               if (fontBolds[i] != fontBolds[base]) 'b',
+              if (_italicOfFont(i) != _italicOfFont(base)) 'i',
               if (fontSizes[i] != fontSizes[base]) 'sz',
               if (_explicitFontColors.contains(i) ||
                   fontRgbs[i] != fontRgbs[base])
@@ -1516,7 +1549,8 @@ class SmlStyleSheet {
                 key,
                 namespaceUri: namespace,
               );
-              if (previous != null && (replacement != null || key == 'b')) {
+              if (previous != null &&
+                  (replacement != null || key == 'b' || key == 'i')) {
                 // Preserve extension attributes and children attached to the
                 // property which is changing, as well as unrelated properties.
                 final attributes = key == 'color'
@@ -1558,6 +1592,10 @@ class SmlStyleSheet {
             if (cellXfsFillId[i] != cellXfsFillId[base]) {
               _setAttribute(template, 'fillId', '${cellXfsFillId[i]}');
               _setAttribute(template, 'applyFill', '1');
+            }
+            if (cellXfsNumFmt[i] != cellXfsNumFmt[base]) {
+              _setAttribute(template, 'numFmtId', '${cellXfsNumFmt[i]}');
+              _setAttribute(template, 'applyNumberFormat', '1');
             }
             final wrapChanged =
                 cellXfsWrap[i] !=

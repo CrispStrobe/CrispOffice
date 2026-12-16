@@ -4,12 +4,16 @@ import 'package:quds_office_engine/quds_office_automation.dart';
 
 import 'contract.dart';
 import 'operation_schemas.dart';
+import 'operation_schemas_review.dart';
 
 Map<String, Object?>? _schemas;
 
 /// The JSON Schemas of every operation, by format and operation name.
-Map<String, Object?> get _allSchemas =>
-    _schemas ??= jsonDecode(operationSchemaJson) as Map<String, Object?>;
+Map<String, Object?> get _allSchemas => _schemas ??= () {
+  final all = jsonDecode(operationSchemaJson) as Map<String, Object?>;
+  (all['docx']! as Map<String, Object?>).addAll(reviewOperationSchemas);
+  return all;
+}();
 
 /// The schema entry `{description, params}` of [operation] in [format].
 ///

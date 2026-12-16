@@ -180,5 +180,63 @@ Map<String, Object?> inspectWord(WmlDocument doc) {
           ],
         },
     ],
+    'properties': <String, Object?>{
+      'title': doc.properties.title,
+      'subject': doc.properties.subject,
+      'creator': doc.properties.creator,
+      'keywords': doc.properties.keywords,
+      'description': doc.properties.description,
+      'category': doc.properties.category,
+      'company': doc.properties.company,
+      'lastModifiedBy': doc.properties.lastModifiedBy,
+    },
+    'revisions': <Object?>[
+      for (final r in doc.revisions)
+        <String, Object?>{
+          'id': r.id,
+          'kind': r.kind.name,
+          'author': r.author,
+          'date': r.dateIso,
+          'text': r.text,
+          'paragraph': r.paragraphIndex,
+        },
+    ],
+    'citations': <Object?>[
+      for (final f in _zoteroFields(doc, ZoteroFieldKind.citation))
+        <String, Object?>{
+          'text': f.cachedText,
+          'paragraph': doc.paragraphs.toList().indexOf(f.paragraph),
+          'editable': f.canEdit,
+          'items': <Object?>[
+            for (final item
+                in (f.citation?.toJson()['citationItems'] as List?) ?? const [])
+              if (item is Map)
+                <String, Object?>{
+                  'id': item['id'],
+                  'uris': item['uris'],
+                  'title': (item['itemData'] as Map?)?['title'],
+                  'locator': item['locator'],
+                },
+          ],
+        },
+    ],
+    'bibliographies': <Object?>[
+      for (final f in _zoteroFields(doc, ZoteroFieldKind.bibliography))
+        <String, Object?>{
+          'paragraph': doc.paragraphs.toList().indexOf(f.paragraph),
+          'editable': f.canEdit,
+        },
+    ],
   };
+}
+
+List<WmlZoteroField> _zoteroFields(WmlDocument doc, ZoteroFieldKind kind) {
+  try {
+    return [
+      for (final field in WordZotero.fields(doc))
+        if (field.kind == kind) field,
+    ];
+  } on Object {
+    return const [];
+  }
 }

@@ -7,6 +7,7 @@ import 'contract.dart';
 import 'files.dart';
 import 'kind.dart';
 import 'limits.dart';
+import 'steering.dart';
 
 /// The default number of items `inspect` keeps in each list.
 const docInspectItems = 500;
@@ -176,7 +177,8 @@ Future<DocOutcome> docValidate(
   return runLimited(() async {
     final detection = detectDocument(bytes, name: path);
     final format = editFormat(detection);
-    final macro = _parsePlan(plan);
+    final normalized = normalizePlan(plan);
+    final macro = _parsePlan(normalized.json);
     _checkPlan(macro, format, limit);
     final session = _session(bytes, format, limit);
     try {
@@ -218,15 +220,19 @@ Future<DocOutcome> docApply(
         detail: {'expected': expectRevision, 'actual': before},
       );
     }
-    final macro = _parsePlan(plan);
+    final normalized = normalizePlan(plan);
+    final macro = _parsePlan(normalized.json);
     _checkPlan(macro, format, limit);
     final session = _session(bytes, format, limit);
     try {
       final result = await session.run(macro);
       final edited = session.bytes;
+      checkAssertions(edited, normalized.assertions);
       return DocOutcome({
         'kind': detection.kind.name,
         'steps': result.completedSteps,
+        if (normalized.assertions.isNotEmpty)
+          'assertions': normalized.assertions.length,
         'revisionBefore': before,
         'revisionAfter': docRevision(edited),
         'receipt': result.toJson(),

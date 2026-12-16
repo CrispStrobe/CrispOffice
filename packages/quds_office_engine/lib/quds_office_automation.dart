@@ -23,3 +23,5 @@ export 'src/automation/office_vba_language.dart'
         OfficeVbaMacroLanguage,
         OfficeVbaWordMacroLanguage,
         OfficeVbaPowerPointMacroLanguage;
+export 'src/automation/operations/word_review_steps.dart'
+    show WordFind, WordFindMatch, WordFindQuery, WordFindScope;

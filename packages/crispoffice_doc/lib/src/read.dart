@@ -207,12 +207,16 @@ int _cp1252(int byte) {
   return byte < 0xA0 ? high[byte - 0x80] : byte;
 }
 
+/// The workbook in [bytes], whichever spreadsheet format [detection] found.
+SmlWorkbook readWorkbook(Uint8List bytes, DocDetection detection) =>
+    switch (detection.kind) {
+      DocKind.xls => LegacySheetReader.readBytes(bytes),
+      DocKind.ods => OdsSheetReader.readBytes(bytes),
+      _ => SheetDeserializer().readBytes(bytes),
+    };
+
 void _readSheets(DocContent content, Uint8List bytes, String? range) {
-  final SmlWorkbook workbook = switch (content.detection.kind) {
-    DocKind.xls => LegacySheetReader.readBytes(bytes),
-    DocKind.ods => OdsSheetReader.readBytes(bytes),
-    _ => SheetDeserializer().readBytes(bytes),
-  };
+  final SmlWorkbook workbook = readWorkbook(bytes, content.detection);
   final SmlRange? window = range == null ? null : _range(range);
   for (final sheet in workbook.sheets) {
     var maxRow = -1;

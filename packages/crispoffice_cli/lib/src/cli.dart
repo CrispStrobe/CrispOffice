@@ -94,6 +94,9 @@ Future<int> runCrispOffice(
             _DocConvert(context),
             _DocCreate(context),
             _DocVba(context),
+            _DocFind(context),
+            _DocDiff(context),
+            _DocCheck(context),
           ]),
         );
   runner.argParser
