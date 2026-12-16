@@ -5,6 +5,18 @@ This repository is a Dart workspace. Each published package keeps its own change
 - [`packages/quds_office_engine/CHANGELOG.md`](packages/quds_office_engine/CHANGELOG.md)
 - [`packages/quds_office_editor/CHANGELOG.md`](packages/quds_office_editor/CHANGELOG.md)
 
+## Unreleased — Studio assistant tools
+
+- Add reviewed BYOK tools for the current editor, native file workspaces,
+  Mail, Calendar, and Tasks. Spreadsheet, Word, and presentation plans use
+  the shared operation catalog and an undoable editor transaction.
+- Add page-addressed PDF reading to the CLI and MCP, and add local OCR,
+  forms, and bookmarks to the Studio assistant. Add slide insertion,
+  duplication, and deletion to the shared plan catalog.
+- Add saved-account Calendar CLI workflows in Studio, with reviewed batches
+  and revision-checked deletions. The Pages build retains public assistant
+  activation as a separate release decision.
+
 ## Unreleased — Document assistant
 
 - Add an in-app writing assistant to Studio Documents with drafting, rewriting,

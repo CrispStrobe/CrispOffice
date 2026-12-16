@@ -21,9 +21,12 @@ import 'package:share_plus/share_plus.dart';
 
 import 'sample_library.dart';
 import 'studio_about.dart';
+import 'studio_active_assistant.dart';
 import 'studio_assistant_client.dart';
 import 'studio_assistant_panel.dart';
 import 'studio_assistant_settings.dart';
+import 'studio_assistant_tools.dart';
+import 'studio_file_assistant.dart';
 import 'studio_chrome.dart';
 import 'studio_table_size_picker.dart';
 import 'studio_material_theme.dart';
@@ -99,6 +102,11 @@ part 'suite_workspace_settings.dart';
 Uint8List _buildOrganizedPdf(PdfPageOrganizerPlan plan) => plan.buildPdf();
 
 enum SuiteApp { word, excel, powerpoint, pdf }
+
+const _studioAssistantEnabled = bool.fromEnvironment(
+  'CRISPOFFICE_ASSISTANT_ENABLED',
+  defaultValue: true,
+);
 
 enum SuiteLook { light, dark, highContrast }
 
@@ -3804,7 +3812,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                       : null,
                 ),
               ],
-              if (_app == SuiteApp.word)
+              if (_studioAssistantEnabled && _app == SuiteApp.word)
                 StudioIconCmd(
                   key: const ValueKey('studio-assistant-toggle'),
                   icon: Icons.auto_awesome_outlined,
@@ -3821,6 +3829,42 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                           _showAssistant = !_showAssistant;
                           if (_showAssistant) _findOpen = false;
                         }),
+                ),
+              if (_studioAssistantEnabled)
+                PopupMenuButton<bool>(
+                  key: const ValueKey('studio-assistant-tools'),
+                  icon: const Icon(Icons.handyman_outlined),
+                  tooltip: _t(
+                    'AI Assistant tools',
+                    'KI-Assistent-Werkzeuge',
+                    'أدوات مساعد الذكاء الاصطناعي',
+                  ),
+                  enabled: !_opening && (_hasActiveFile || !kIsWeb),
+                  onSelected: (files) => unawaited(_openAssistantTools(files)),
+                  itemBuilder: (_) => [
+                    if (_hasActiveFile)
+                      PopupMenuItem(
+                        value: false,
+                        child: Text(
+                          _t(
+                            'Current editor',
+                            'Aktueller Editor',
+                            'المحرر الحالي',
+                          ),
+                        ),
+                      ),
+                    if (!kIsWeb)
+                      PopupMenuItem(
+                        value: true,
+                        child: Text(
+                          _t(
+                            'Choose file workspace…',
+                            'Datei-Arbeitsordner wählen…',
+                            'اختيار مجلد العمل…',
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
               StudioIconCmd(
                 key: const ValueKey('studio-customize-ribbon'),
@@ -13789,7 +13833,10 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       color: dark ? const Color(0xFF121212) : const Color(0xFFD0D0D0),
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final assistantVisible = _app == SuiteApp.word && _showAssistant;
+          final assistantVisible =
+              _studioAssistantEnabled &&
+              _app == SuiteApp.word &&
+              _showAssistant;
           final assistantOverlay =
               assistantVisible && constraints.maxWidth < 1040;
           final commentsBelow =
@@ -13868,6 +13915,120 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       _wordFocus.requestFocus();
     },
   );
+
+  Future<void> _openAssistantTools(bool files) async {
+    final app = _app;
+    final session = _activeSession;
+    final identity = session.documentId;
+    final controller = session.controller;
+    bool current() =>
+        mounted &&
+        !_productivityActive &&
+        _app == app &&
+        identical(session, _activeSession) &&
+        (files || session.owns(identity));
+    try {
+      final tools = files
+          ? await pickStudioAssistantWorkspace(isCurrent: current)
+          : controller == null
+          ? null
+          : studioActiveAssistant(
+              controller: controller,
+              isCurrent: current,
+              canEdit: _canMutate && !_printPreview,
+              ocrModel: studioOcrModel,
+              review: _reviewAssistantPlan,
+            );
+      if (!mounted || !current() || tools == null) return;
+      await showStudioAssistantTools(
+        _themedContext,
+        title: files
+            ? _t(
+                'AI Assistant · Files',
+                'KI-Assistent · Dateien',
+                'مساعد الذكاء الاصطناعي · الملفات',
+              )
+            : _t(
+                'AI Assistant · Current editor',
+                'KI-Assistent · Aktueller Editor',
+                'مساعد الذكاء الاصطناعي · المحرر الحالي',
+              ),
+        tools: tools,
+        client: _assistantClient ??=
+            widget.assistantClientFactory?.call() ?? StudioAssistantClient(),
+        settingsStore: _assistantSettings,
+        language: _language,
+      );
+    } on Object {
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(
+          content: Text(
+            _t(
+              'The assistant workspace could not be opened.',
+              'Der Arbeitsordner für den Assistenten konnte nicht geöffnet werden.',
+              'تعذر فتح مساحة عمل المساعد.',
+            ),
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<bool> _reviewAssistantPlan(Object before, Object after) async {
+    const encoder = JsonEncoder.withIndent('  ');
+    return await showDialog<bool>(
+          context: _themedContext,
+          builder: (context) => AlertDialog(
+            title: Text(
+              _t(
+                'Review editor changes',
+                'Änderungen prüfen',
+                'مراجعة التغييرات',
+              ),
+            ),
+            scrollable: true,
+            content: SizedBox(
+              width: 580,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    _t(
+                      'Before · Current view',
+                      'Vorher · Aktuelle Ansicht',
+                      'قبل · العرض الحالي',
+                    ),
+                  ),
+                  SelectableText(encoder.convert(before)),
+                  const Divider(),
+                  Text(
+                    _t(
+                      'After · Current view',
+                      'Nachher · Aktuelle Ansicht',
+                      'بعد · العرض الحالي',
+                    ),
+                  ),
+                  SelectableText(encoder.convert(after)),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: Text(
+                  MaterialLocalizations.of(context).cancelButtonLabel,
+                ),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: Text(_t('Apply plan', 'Plan anwenden', 'تطبيق الخطة')),
+              ),
+            ],
+          ),
+        ) ==
+        true;
+  }
 
   Widget _stage(bool dark) {
     return Padding(

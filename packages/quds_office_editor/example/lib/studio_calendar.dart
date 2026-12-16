@@ -22,6 +22,7 @@ import 'credentials/utils/async_lock.dart';
 import 'studio_live_productivity.dart';
 import 'studio_productivity_export.dart';
 import 'studio_calendar_categories.dart';
+import 'studio_calendar_assistant.dart';
 import 'studio_calendar_editor.dart';
 import 'studio_calendar_grid.dart';
 import 'studio_calendar_strings.dart';
@@ -177,6 +178,7 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
   List<String> _discoveryIssues = [];
   List<String> _issues = [];
   Map<CalDavEvent, _CalendarSource> _eventSources = {};
+
   /// Categories that each account offers, by lowercase name.
   final _categories = <TaskAccountId, Map<String, StudioCalendarCategory>>{};
   final _agendaCache = <_CachedCalendarRange, CalDavAgenda>{};
@@ -2135,6 +2137,19 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
                       ? () => _captureCalendarActions(events)
                       : null,
                   enabled: widget.active && !_busy && _agenda != null,
+                ),
+                IconButton(
+                  tooltip: 'Calendar assistant tools',
+                  icon: const Icon(Icons.event_available_outlined),
+                  onPressed: !widget.active || _busy
+                      ? null
+                      : () => unawaited(
+                          showStudioCalendarAssistant(
+                            context,
+                            isCurrent: () => mounted && widget.active,
+                            language: widget.language,
+                          ),
+                        ),
                 ),
                 if (visible.isNotEmpty)
                   SizedBox(

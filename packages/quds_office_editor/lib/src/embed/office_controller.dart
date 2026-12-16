@@ -1723,6 +1723,50 @@ class WordEditorController extends OfficeController {
     notifyListeners();
   }
 
+  /// Publishes an already validated automation result as one undoable edit.
+  bool applyAutomationDocument(WmlDocument updated, {required int revision}) {
+    if (!canApplyAutomationDocument ||
+        contentRevision != revision ||
+        updated.restrictEditing ||
+        updated.paragraphs.isEmpty) {
+      return false;
+    }
+    final before = document;
+    final paragraph = documentCaret.paragraphIndex;
+    final offset = documentCaret.logicalIndex;
+    final anchorParagraph = documentCaret.selectionAnchorParagraph;
+    final anchorOffset = documentCaret.selectionAnchor;
+    void activate(WmlDocument value, {required bool restoreSelection}) {
+      document = value;
+      selectedCommentId = null;
+      selectedRevisionIndex = null;
+      findSession.clear();
+      restoreBodySelectionAfterHostEdit(
+        paragraphIndex: paragraph,
+        offset: offset,
+        anchorParagraphIndex: restoreSelection ? anchorParagraph : null,
+        anchorOffset: restoreSelection ? anchorOffset : null,
+      );
+    }
+
+    commands.commit(
+      _CallbackCommand(
+        executeFn: () => activate(updated, restoreSelection: false),
+        undoFn: () => activate(before, restoreSelection: true),
+      ),
+    );
+    return true;
+  }
+
+  /// Whether a detached automation result can replace the active body model.
+  bool get canApplyAutomationDocument =>
+      !isDisposed &&
+      config.allowsMutation &&
+      !isEditingComment &&
+      !isEditingHeaderFooter &&
+      noteEditingTarget == null &&
+      !(input.composing.isValid && !input.composing.isCollapsed);
+
   @override
   void commitPendingEdits() => commitNoteEdits();
 
@@ -15275,6 +15319,56 @@ class SheetEditorController extends OfficeController {
     notifyListeners();
   }
 
+  /// Publishes an already validated automation result as one undoable edit.
+  /// Existing undo commands retain their references to the original workbook.
+  bool applyAutomationWorkbook(SmlWorkbook updated, {required int revision}) {
+    if (isDisposed ||
+        !config.allowsMutation ||
+        cellEditor.editing ||
+        contentRevision != revision ||
+        updated.sheets.isEmpty) {
+      return false;
+    }
+    final before = workbook;
+    final active = _activeSheet;
+    final anchor = selection.anchor;
+    final focus = selection.focus;
+    final selectionKind = selection.kind;
+    final drawing = selectedDrawingIndex;
+    final viewOrigin = viewport.origin;
+    final viewScale = viewport.scale;
+    final sheetName = sheet.name;
+    updated.formulaLocale ??= before.formulaLocale;
+    updated.resolveColumnMetrics(columnMetricsResolver);
+    final matchingSheet = updated.sheets.indexWhere(
+      (candidate) => candidate.name == sheetName && !candidate.hidden,
+    );
+    commands.commit(
+      _CallbackCommand(
+        executeFn: () {
+          workbook = updated;
+          _activeSheet = _initialSheetIndex(matchingSheet);
+          selectedDrawingIndex = null;
+          _restoreSheetView();
+        },
+        undoFn: () {
+          workbook = before;
+          _activeSheet = active;
+          selectedDrawingIndex = drawing;
+          selection
+            ..anchor = anchor
+            ..focus = focus
+            ..kind = selectionKind;
+          viewport
+            ..origin = viewOrigin
+            ..scale = viewScale;
+        },
+      ),
+    );
+    findSession.clear();
+    return true;
+  }
+
   int _initialSheetIndex([int? requested]) {
     final sheets = workbook.sheets;
     final index = requested ?? workbook.importedActiveSheetIndex;
@@ -17637,6 +17731,52 @@ class SlideEditorController extends OfficeController {
     _cancelTextEditSilent();
     _dirty = false;
     notifyListeners();
+  }
+
+  /// Publishes an already validated automation result as one undoable edit.
+  bool applyAutomationPresentation(
+    PmlPresentation updated, {
+    required int revision,
+  }) {
+    if (isDisposed ||
+        !config.allowsMutation ||
+        isPresenting ||
+        textEditor.editing ||
+        contentRevision != revision ||
+        updated.slides.isEmpty) {
+      return false;
+    }
+    final before = presentation;
+    final active = _activeSlide;
+    final beforeSelection = selected;
+    final beforeSelections = selectedShapes.toList();
+    final animation = _selectedAnimationIndex;
+    final matchingSlide = updated.slides.indexWhere(
+      (slide) => slide.id == before.slides.elementAtOrNull(active)?.id,
+    );
+    commands.commit(
+      _CallbackCommand(
+        executeFn: () {
+          presentation = updated;
+          _activeSlide = matchingSlide < 0
+              ? active.clamp(0, updated.slides.length - 1)
+              : matchingSlide;
+          selected = null;
+          _selectedAnimationIndex = null;
+        },
+        undoFn: () {
+          presentation = before;
+          _activeSlide = active;
+          selected = beforeSelection;
+          selectedShapes
+            ..clear()
+            ..addAll(beforeSelections);
+          _selectedAnimationIndex = animation;
+        },
+      ),
+    );
+    findSession.clear();
+    return true;
   }
 
   @override

@@ -208,6 +208,17 @@ document.
 
 ## Release status and evidence
 
+Studio tool-assisted answers also support portable JSON with self-declared
+AI-origin data. This path can disclose reviewed file output, PDF form and OCR
+data, or productivity tool results to the selected inference endpoint.
+Qualification and privacy publication must cover these additional paths.
+Structured editor plans and reviewed productivity writes do not currently
+carry the fragment bindings used by the literal Word writing panel.
+
+The public GitHub Pages build sets `CRISPOFFICE_ASSISTANT_ENABLED=false`
+while the public release follow-up is open. The editor tools are enabled by
+default in native Studio and development builds.
+
 The feature has transport, UI, contract/MCP parity, rollback, Undo/Redo and
 browser-build verification. Those tests establish software behaviour; they
 do not establish upstream marking guarantees, contractual data handling or

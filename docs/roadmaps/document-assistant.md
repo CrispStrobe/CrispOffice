@@ -289,6 +289,61 @@ explicitly distinguish absence from proof of human authorship.
 
 ## Follow-up work
 
+### Studio tool access
+
+Use **AI Assistant tools** in the editor toolbar and choose **Current editor**
+or, in native Studio, **Choose file workspace**. The chosen directory is the
+root for the same document commands that MCP exposes. Studio presents the tool
+name and arguments before running it, then offers a separate review of the
+result before sending it to the configured endpoint. File outputs go to paths
+under the chosen root. The model receives the relative paths in approved
+arguments or results. Studio does not send the root when advertising tools.
+
+The current editor exposes:
+
+| Editor | Studio tools |
+| --- | --- |
+| Documents | Read body paragraphs and use the shared Word plan catalog, including explicitly tracked steps. The writing panel still supports reviewed literal edits and binds applied text to its AI-origin entry. |
+| Spreadsheets | Read bounded cell ranges and formulas. Validate and recalculate plans on a detached workbook, preview the current selection, and apply through one Undo entry. |
+| Presentations | Read slide text and notes. Validate plans on a detached deck and apply reviewed changes through one Undo entry. |
+| PDFs | Read and navigate by physical page, run the installed local OCR model for one eligible page, inspect editable form fields, fill forms, and add bookmarks. |
+
+Editor plans require the revision returned by a current read. Preview and
+publication recheck that revision. The dialog shows the exact plan before
+execution and a bounded preview of the current view before publication. Review
+the plan itself for changes outside that view. Studio uses the native
+protection controls for document protection and the writing panel for bound
+AI-origin declarations.
+
+In Mail, Calendar, and Tasks, **AI Assistant** uses the same scoped grants and
+review queues as Live MCP access. The grant's options determine which fields,
+messages, folders or actions are available. Suggestions use the normal review
+dialog, including the final confirmation for sending mail. Closing the
+assistant withdraws its grant. No inference provider gets account credentials
+or the loopback grant ticket.
+
+Native Calendar also offers **Calendar assistant tools** for a saved account
+you select locally. This uses the calendar CLI implementation for calendar
+enumeration, date and tag searches, appointments, ICS exchange, and holiday
+batches. Pick a directory to enable ICS exchange. Bulk writes present a dry
+run for approval, then recheck it before applying.
+
+Tool answers support copying a portable JSON bundle with self-declared AI
+information. Tool results are displayed separately from generated answers.
+A reviewed answer from Mail can be copied with AI information and attached
+using **Paste AI handoff** in Tasks or Calendar. Review the pasted text, enter
+a new request, and approve the destination tool or proposal in that workspace.
+A native file workspace is required for file operations, while web editors
+can use supported tools on the open document.
+
+### Remaining coverage
+
+The handoff is an explicit clipboard transfer between scopes. Automatic
+multi-workspace orchestration and assistant-driven account setup are open.
+Account and key management is handled by the existing local UI.
+The [release assessment](document-assistant-ai-act.md) tracks wider marking,
+clipboard and PDF/print preservation, and live privacy and store materials.
+
 Future extensions can reuse these provider and document contracts for:
 
 - Streaming display while keeping incomplete output ineligible for edits.
@@ -296,8 +351,6 @@ Future extensions can reuse these provider and document contracts for:
   after canonical range/structure contracts can preserve their metadata.
 - Header/footer, note, comment and citation-aware writing with their own
   captured story targets.
-- Spreadsheet and presentation panels using the corresponding operation
-  schemas and transaction contracts.
-- Additional explicitly allowed tool workflows with a review phase for writes.
-
-These are separate capabilities; the implemented surface is Studio Documents.
+- Richer spreadsheet and presentation previews that show every affected
+  range or object, including changes outside the current view.
+- Additional tool workflows with a review phase for writes.

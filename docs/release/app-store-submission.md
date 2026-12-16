@@ -257,6 +257,17 @@ Mail requires the reviewer's own IMAP/SMTP account. Local document editing and p
 
 To inspect the assistant: open Documents, choose AI Assistant beside the ribbon tabs, then Connect provider. Choose a compatible endpoint and text model, and supply your own API key if that endpoint requires one. The assistant does not bundle an LLM or provide a shared service account. Load models requests the catalog; Send transmits the prompt, chosen document context and recent conversation directly to that endpoint. No model request occurs automatically on startup or while typing. The user can inspect or omit document context and must review an insertion or replacement before applying it. Local editing and proofing work without configuring AI.
 
+The separate AI Assistant tools dialog is available in Documents, Sheets,
+Slides, and PDF. Native Studio can use a directory selected by the user for
+file tools. In Mail, Calendar, and Tasks the assistant uses a time-limited
+view grant. Sending a prompt shares it with the configured provider, along
+with the available tool names and argument schemas. Studio presents individual
+tool requests for review before executing them. Studio separately presents
+the tool result and provider endpoint before forwarding the result. Approved
+results can include relative filenames, document content, form values, mail
+subjects or plain text, or calendar and task data within the grant. Account
+credentials and the live grant ticket stay in the local host.
+
 Entitlements: network.client for mail, pack downloads, Zotero and explicitly requested assistant provider calls; network.server only for two temporary listeners on the loopback address 127.0.0.1: the OAuth sign-in redirect (Microsoft 365 and Gmail accounts) and the optional "Live MCP access" that a user grants to a local client for at most 10 minutes; user-selected read-write and app-scoped bookmarks to reopen documents the user picked.
 ```
 (`network.server`: the listeners are the OAuth loopback in

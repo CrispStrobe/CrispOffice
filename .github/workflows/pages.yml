@@ -38,6 +38,7 @@ jobs:
         run: >-
           flutter build web --wasm --release
           --base-href /CrispOffice/
+          --dart-define=CRISPOFFICE_ASSISTANT_ENABLED=false
           --tree-shake-icons
       - name: Install the offline service worker
         working-directory: packages/quds_office_editor/example
