@@ -924,7 +924,7 @@ class WmlFrame extends WmlBlock {
 
   /// pageY API.
   double pageY(WmlSection section) =>
-      anchor == WmlFrameAnchor.margin ? section.margins.top + y : y;
+      anchor == WmlFrameAnchor.margin ? section.margins.bodyTopInset + y : y;
 }
 
 /// Class WmlEquation.
@@ -1411,7 +1411,8 @@ class WmlSection {
   double get contentWidth => pageSize.width - margins.left - margins.right;
 
   /// contentHeight API.
-  double get contentHeight => pageSize.height - margins.top - margins.bottom;
+  double get contentHeight =>
+      pageSize.height - margins.bodyTopInset - margins.bodyBottomInset;
 
   /// resolvedColumnCount API.
   int get resolvedColumnCount => columnCount < 1 ? 1 : columnCount;
