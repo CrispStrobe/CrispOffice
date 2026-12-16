@@ -11,7 +11,44 @@ Map<String, Object?>? _schemas;
 /// The JSON Schemas of every operation, by format and operation name.
 Map<String, Object?> get _allSchemas => _schemas ??= () {
   final all = jsonDecode(operationSchemaJson) as Map<String, Object?>;
-  (all['docx']! as Map<String, Object?>).addAll(reviewOperationSchemas);
+  final docx = all['docx']! as Map<String, Object?>
+    ..addAll(reviewOperationSchemas);
+  // Every Word operation can be made directly or recorded as a tracked change.
+  for (final MapEntry(:key, value: entry) in docx.entries.toList()) {
+    final operation = entry! as Map<String, Object?>;
+    final params = operation['params']! as Map<String, Object?>;
+    final properties = Map<String, Object?>.of(
+      params['properties']! as Map<String, Object?>,
+    );
+    properties['track'] = {
+      'type': 'boolean',
+      'description':
+          'true: record this step as a tracked change; false: make it '
+          'directly. Default: the document\'s Track Changes setting. Text, '
+          'run and paragraph formatting, paragraph insert/delete and '
+          'find/replace can be tracked.',
+    };
+    final paragraph = properties['paragraph'];
+    if (paragraph is Map && paragraph['type'] == 'integer') {
+      // A body paragraph may also be named by its anchor from inspect.
+      properties['paragraph'] = {
+        ...paragraph,
+        'type': ['integer', 'string'],
+        'description':
+            '${paragraph['description'] ?? 'Paragraph index.'} Or a body '
+            'paragraph\'s anchor from inspect (p:…), which stays valid while '
+            'other paragraphs change.',
+      };
+    }
+    properties['author'] = {
+      'type': 'string',
+      'description': 'Author of the tracked change (default CrispOffice).',
+    };
+    docx[key] = {
+      ...operation,
+      'params': {...params, 'properties': properties},
+    };
+  }
   return all;
 }();
 

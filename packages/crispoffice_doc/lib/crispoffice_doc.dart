@@ -31,3 +31,17 @@ export 'src/create.dart'
 export 'src/edit.dart' show docVba;
 export 'src/find.dart' show docDiff, docFind, docMaxFindMatches;
 export 'src/check.dart' show docCheck, docMaxIssues;
+export 'src/compare.dart' show docCompare, docCompareMaxCells, docConsolidate;
+export 'src/merge.dart' show docMerge, docMergeMaxRecords;
+export 'src/split_join.dart'
+    show
+        docJoin,
+        docJoinMaxInputs,
+        docSplit,
+        docSplitModes,
+        docSplitNamePattern;
+export 'src/cite.dart' show docCite;
+export 'src/render.dart'
+    show docRender, docRenderMaxDpi, docRenderMaxPixels, docRenderMinDpi;
+export 'src/zotero.dart' show ZoteroSource, docZoteroLookup, docZoteroMaxItems;
+export 'src/structure_diff.dart' show docDiffMaxChanges, docStructureDiff;

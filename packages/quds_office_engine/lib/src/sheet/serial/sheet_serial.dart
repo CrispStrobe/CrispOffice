@@ -2269,6 +2269,22 @@ class SheetSerializer {
     }
   }
 
+  static final _listReference = RegExp(
+    r"^=?(?:(?:'(?:[^']|'')+'|[A-Za-z_][A-Za-z0-9_.]*)!)?"
+    r'\$?[A-Za-z]{1,3}\$?[0-9]{1,7}(?::\$?[A-Za-z]{1,3}\$?[0-9]{1,7})?$',
+  );
+
+  /// A list rule's formula1: a cell-range source stays a reference, while
+  /// literal items (including ranges an importer already resolved) are
+  /// written quoted and comma-separated.
+  static String _listValidationFormula(SmlDataValidation rule) {
+    final raw = rule.formula1.trim();
+    if (_listReference.hasMatch(raw)) {
+      return raw.startsWith('=') ? raw.substring(1) : raw;
+    }
+    return '"${rule.listItems.join(',')}"';
+  }
+
   // A native dxf can be shared by multiple rules and contain properties that
   // the compact model does not expose. Keep every original entry and allocate
   // a modified copy only when a modeled color changes. The current package is
@@ -2976,7 +2992,7 @@ class SheetSerializer {
           });
         }
         final formula1 = rule.kind == SmlValidationKind.list
-            ? '"${rule.listItems.join(',')}"'
+            ? _listValidationFormula(rule)
             : rule.formula1;
         if (formula1.isNotEmpty) {
           w.writeStartElement('formula1');

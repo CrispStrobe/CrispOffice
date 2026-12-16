@@ -8,6 +8,7 @@ import 'package:quds_office_engine/quds_word_rtf.dart' show readWordRtf;
 import 'contract.dart';
 import 'edit.dart';
 import 'files.dart';
+import 'html_export.dart';
 import 'kind.dart';
 import 'limits.dart';
 import 'read.dart';
@@ -24,15 +25,15 @@ const _wordInputs = {
 
 /// The output extensions each input kind converts to.
 const docConversions = <DocKind, Set<String>>{
-  DocKind.doc: {'docx', 'odt', 'pdf'},
-  DocKind.dot: {'docx', 'odt', 'pdf'},
-  DocKind.rtf: {'docx', 'odt', 'pdf'},
-  DocKind.odt: {'docx', 'pdf'},
-  DocKind.docx: {'odt', 'pdf'},
+  DocKind.doc: {'docx', 'odt', 'pdf', 'html'},
+  DocKind.dot: {'docx', 'odt', 'pdf', 'html'},
+  DocKind.rtf: {'docx', 'odt', 'pdf', 'html'},
+  DocKind.odt: {'docx', 'pdf', 'html'},
+  DocKind.docx: {'odt', 'pdf', 'html'},
   // Macro-enabled and template packages keep their package type when they
   // are saved again, so they are not converted to DOCX/XLSX/PPTX here.
-  DocKind.docm: {'odt', 'pdf'},
-  DocKind.dotx: {'odt', 'pdf'},
+  DocKind.docm: {'odt', 'pdf', 'html'},
+  DocKind.dotx: {'odt', 'pdf', 'html'},
   DocKind.xlsx: {'csv', 'ods'},
   DocKind.xlsm: {'csv', 'ods'},
   DocKind.xls: {'xlsx', 'csv', 'ods'},
@@ -118,6 +119,11 @@ Future<DocOutcome> _convert(
       output = switch (to) {
         'docx' => WordSerializer().writeBytes(document),
         'odt' => OdtDocumentWriter.writeBytes(document),
+        'html' => Uint8List.fromList(
+          utf8.encode(
+            wordToHtml(document, title: _stem(name), limitations: limitations),
+          ),
+        ),
         _ => _pdf(document, name, fonts, limitations, warnings),
       };
       if (to == 'odt') limitations.add('partialFormatting');
@@ -407,4 +413,10 @@ String csvOf(List<List<String>> rows) {
       : value;
   return rows.map((row) => row.map(cell).join(',')).join('\r\n') +
       (rows.isEmpty ? '' : '\r\n');
+}
+
+String _stem(String path) {
+  final base = path.split(RegExp(r'[/\\]')).last;
+  final dot = base.lastIndexOf('.');
+  return dot <= 0 ? base : base.substring(0, dot);
 }

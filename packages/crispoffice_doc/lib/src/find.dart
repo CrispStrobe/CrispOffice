@@ -9,6 +9,7 @@ import 'files.dart';
 import 'kind.dart';
 import 'limits.dart';
 import 'read.dart';
+import 'structure_diff.dart';
 
 /// The most matches `find` returns.
 const docMaxFindMatches = 10000;
@@ -214,6 +215,7 @@ Future<DocOutcome> docDiff(
   String before,
   String after, {
   int context = 2,
+  bool structure = true,
   DocLimits? limits,
 }) async {
   final a =
@@ -245,12 +247,25 @@ Future<DocOutcome> docDiff(
     ].any((k) => k != ' ');
     if (kind != ' ' || near) buffer.writeln('$kind $line');
   }
-  return DocOutcome({
-    'same': added + removed == 0,
-    'added': added,
-    'removed': removed,
-    'diff': buffer.toString(),
-  });
+  final changes = structure
+      ? await docStructureDiff(before, after, limits: limits)
+      : null;
+  return DocOutcome(
+    {
+      'same': added + removed == 0 && (changes == null || changes.isEmpty),
+      'added': added,
+      'removed': removed,
+      'diff': buffer.toString(),
+      'structure': ?changes,
+    },
+    [
+      if (changes != null && changes.length >= docDiffMaxChanges)
+        const DocWarning(
+          'truncated',
+          'Only the first $docDiffMaxChanges structural changes are listed.',
+        ),
+    ],
+  );
 }
 
 List<(String, String)> _lineDiff(List<String> a, List<String> b) {

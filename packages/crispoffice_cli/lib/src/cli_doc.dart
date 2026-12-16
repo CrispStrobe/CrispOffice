@@ -683,12 +683,19 @@ final class _DocFind extends _DocCommand {
 
 final class _DocDiff extends _DocCommand {
   _DocDiff(super.context) {
+    argParser.addFlag(
+      'structure',
+      defaultsTo: true,
+      help:
+          'Also list structural changes: headings, styles, tables, '
+          'pictures, notes, sheets, names, charts, slides.',
+    );
     addLimits();
   }
   @override
   final name = 'diff';
   @override
-  final description = 'Compare the text of two documents.';
+  final description = 'Compare the text and structure of two documents.';
   @override
   String get invocation => 'crispoffice doc diff BEFORE AFTER';
 
@@ -701,12 +708,236 @@ final class _DocDiff extends _DocCommand {
         'diff takes two files: BEFORE AFTER.',
       );
     }
-    return docDiff(rest[0], rest[1], limits: limits);
+    return docDiff(
+      rest[0],
+      rest[1],
+      structure: argResults!.flag('structure'),
+      limits: limits,
+    );
   }
 
   @override
-  void describe(DocOutcome outcome) =>
-      context.out.write(outcome.result['diff']! as String);
+  void describe(DocOutcome outcome) {
+    context.out.write(outcome.result['diff']! as String);
+    final structure = outcome.result['structure'];
+    if (structure is List && structure.isNotEmpty) {
+      context.out.writeln('Structure:');
+      for (final change in structure.whereType<Map<Object?, Object?>>()) {
+        context.out.writeln(
+          '  ${change['path']}: ${jsonEncode(change['before'])} → '
+          '${jsonEncode(change['after'])}',
+        );
+      }
+    }
+  }
+}
+
+final class _DocCompare extends _DocWriteCommand {
+  _DocCompare(super.context) {
+    argParser.addMultiOption(
+      'author',
+      help:
+          'Author of the tracked changes; with several changed copies, one '
+          'per copy (default: CrispOffice, or the file names).',
+    );
+    addLimits();
+  }
+  @override
+  final name = 'compare';
+  @override
+  final description =
+      'Write BEFORE with every difference to AFTER as a tracked change; '
+      'with several copies, merge all reviewers into one document.';
+  @override
+  String get invocation => 'crispoffice doc compare BEFORE AFTER... -o OUT';
+
+  @override
+  Future<DocOutcome> execute() {
+    final rest = argResults!.rest;
+    if (rest.length < 2) {
+      throw const DocException(
+        DocErrorCode.usage,
+        'compare takes BEFORE and at least one changed copy.',
+      );
+    }
+    final authors = argResults!.multiOption('author');
+    return docConsolidate(
+      rest.first,
+      rest.sublist(1),
+      output: output,
+      authors: authors.isEmpty ? null : authors,
+      force: force,
+      limits: limits,
+    );
+  }
+}
+
+final class _DocMerge extends _DocCommand {
+  _DocMerge(super.context) {
+    argParser
+      ..addOption(
+        'data',
+        help:
+            'Records: a JSON array of objects, or CSV/XLSX with a header row.',
+      )
+      ..addOption('output', abbr: 'o', help: 'One document with all records.')
+      ..addOption('out-dir', help: 'A folder for one document per record.')
+      ..addOption('name-field', help: 'The field that names each file.')
+      ..addFlag(
+        'allow-missing',
+        negatable: false,
+        help: 'Leave placeholders without data instead of failing.',
+      )
+      ..addFlag('force', negatable: false, help: 'Replace existing files.');
+    addLimits();
+  }
+  @override
+  final name = 'merge';
+  @override
+  final description =
+      'Fill a Word template once per record ({{name}}, «name», MERGEFIELD).';
+  @override
+  String get invocation =>
+      'crispoffice doc merge TEMPLATE --data FILE (-o OUT | --out-dir DIR)';
+
+  @override
+  Future<DocOutcome> execute() {
+    final data = option('data');
+    if (data == null) {
+      throw const DocException(DocErrorCode.usage, '--data FILE is required.');
+    }
+    return docMerge(
+      input,
+      data: data,
+      output: option('output'),
+      outputDirectory: option('out-dir'),
+      nameField: option('name-field'),
+      allowMissing: argResults!.flag('allow-missing'),
+      force: argResults!.flag('force'),
+      limits: limits,
+    );
+  }
+
+  @override
+  void describe(DocOutcome outcome) {
+    final result = outcome.result;
+    if (result['output'] != null) {
+      context.out.writeln('Wrote ${result['output']}');
+    } else {
+      for (final path in result['outputs']! as List) {
+        context.out.writeln('Wrote $path');
+      }
+    }
+  }
+}
+
+void _addZoteroOptions(ArgParser parser) {
+  parser
+    ..addMultiOption(
+      'item',
+      help: 'A Zotero item key (repeat or separate with commas).',
+    )
+    ..addOption(
+      'library',
+      defaultsTo: 'local',
+      help:
+          'local (the Zotero app, local API on), local:PORT, users/ID or '
+          'groups/ID (zotero.org; ZOTERO_API_KEY for private libraries).',
+    )
+    ..addOption('style', defaultsTo: 'apa', help: 'CSL style id.')
+    ..addOption('locale', defaultsTo: 'en-US', help: 'CSL locale.')
+    ..addOption('locator', help: 'Page or other locator, such as "12".');
+}
+
+ZoteroSource _zoteroSource(String library) =>
+    ZoteroSource.parse(library, apiKey: Platform.environment['ZOTERO_API_KEY']);
+
+final class _DocZotero extends _DocCommand {
+  _DocZotero(super.context) {
+    _addZoteroOptions(argParser);
+  }
+  @override
+  final name = 'zotero';
+  @override
+  final description =
+      'Look up Zotero items: citation arguments and bibliography text.';
+  @override
+  String get invocation => 'crispoffice doc zotero --item KEY [--style apa]';
+
+  @override
+  Future<DocOutcome> execute() => docZoteroLookup(
+    _zoteroSource(option('library')!),
+    argResults!.multiOption('item'),
+    style: option('style')!,
+    locale: option('locale')!,
+    locator: option('locator'),
+  );
+
+  @override
+  void describe(DocOutcome outcome) {
+    final citation = outcome.result['citation']! as Map;
+    context.out
+      ..writeln(citation['text'])
+      ..writeln()
+      ..writeln(outcome.result['bibliography']);
+  }
+}
+
+final class _DocCite extends _DocWriteCommand {
+  _DocCite(super.context) {
+    _addZoteroOptions(argParser);
+    argParser
+      ..addOption('paragraph', help: 'Paragraph index from inspect.')
+      ..addOption('offset', help: 'Character offset (default: the end).')
+      ..addFlag(
+        'bibliography',
+        negatable: false,
+        help: 'Also write the bibliography of every cited item.',
+      );
+    addLimits();
+  }
+  @override
+  final name = 'cite';
+  @override
+  final description = 'Insert a Zotero citation looked up from a library.';
+  @override
+  String get invocation =>
+      'crispoffice doc cite IN -o OUT --item KEY --paragraph N';
+
+  @override
+  Future<DocOutcome> execute() {
+    int? number(String name) {
+      final value = option(name);
+      if (value == null) return null;
+      final parsed = int.tryParse(value);
+      if (parsed == null || parsed < 0) {
+        throw DocException(
+          DocErrorCode.usage,
+          '--$name must be a whole number.',
+        );
+      }
+      return parsed;
+    }
+
+    final paragraph = number('paragraph');
+    if (paragraph == null) {
+      throw const DocException(DocErrorCode.usage, '--paragraph is required.');
+    }
+    return docCite(
+      input,
+      output: output,
+      source: _zoteroSource(option('library')!),
+      keys: argResults!.multiOption('item'),
+      paragraph: paragraph,
+      offset: number('offset'),
+      style: option('style')!,
+      locale: option('locale')!,
+      locator: option('locator'),
+      bibliography: argResults!.flag('bibliography'),
+      force: force,
+      limits: limits,
+    );
+  }
 }
 
 final class _DocCheck extends _DocCommand {
@@ -732,5 +963,158 @@ final class _DocCheck extends _DocCommand {
       final i = issue! as Map;
       context.out.writeln('${i['severity']}\t${i['code']}\t${i['message']}');
     }
+  }
+}
+
+final class _DocRender extends _DocWriteCommand {
+  _DocRender(super.context) {
+    argParser
+      ..addOption('page', help: 'The page or slide, counted from 1.')
+      ..addOption('dpi', help: 'Resolution (default 96, 24 to 400).');
+    addLimits();
+  }
+  @override
+  final name = 'render';
+  @override
+  final description = 'Draw one page of a document or PDF as a PNG image.';
+  @override
+  String get invocation =>
+      'crispoffice doc render IN -o OUT.png [--page N] [--dpi 96]';
+
+  @override
+  Future<DocOutcome> execute() {
+    final page = option('page');
+    final dpi = option('dpi');
+    final pageNumber = page == null ? 1 : int.tryParse(page.trim());
+    final dpiValue = dpi == null ? 96.0 : double.tryParse(dpi.trim());
+    if (pageNumber == null) {
+      throw const DocException(DocErrorCode.usage, '--page must be a number.');
+    }
+    if (dpiValue == null) {
+      throw const DocException(DocErrorCode.usage, '--dpi must be a number.');
+    }
+    return docRender(
+      input,
+      output: output,
+      page: pageNumber,
+      dpi: dpiValue,
+      force: force,
+      limits: limits,
+    );
+  }
+
+  @override
+  void describe(DocOutcome outcome) {
+    final r = outcome.result;
+    context.out.writeln(
+      'Wrote ${r['output']}: page ${r['page']} of ${r['pages']}, '
+      '${r['width']}x${r['height']} px at ${r['dpi']} dpi',
+    );
+  }
+}
+
+final class _DocSplit extends _DocCommand {
+  _DocSplit(super.context) {
+    argParser
+      ..addOption('out-dir', help: 'An existing folder for the parts.')
+      ..addOption(
+        'by',
+        allowed: docSplitModes,
+        defaultsTo: 'heading1',
+        help: 'Where a part starts.',
+      )
+      ..addOption(
+        'name-pattern',
+        defaultsTo: docSplitNamePattern,
+        help: 'File names: {stem} (input name), {n} (part number), {slug}.',
+      )
+      ..addFlag('force', negatable: false, help: 'Replace existing files.');
+    addLimits();
+  }
+  @override
+  final name = 'split';
+  @override
+  final description =
+      'Write one Word file per heading, section or page break, each with '
+      'the full formatting of the input.';
+  @override
+  String get invocation =>
+      'crispoffice doc split IN --out-dir DIR '
+      '[--by heading1|heading2|section|pagebreak]';
+
+  @override
+  Future<DocOutcome> execute() {
+    final directory = option('out-dir');
+    if (directory == null || directory.trim().isEmpty) {
+      throw const DocException(DocErrorCode.usage, '--out-dir DIR is required.');
+    }
+    return docSplit(
+      input,
+      outputDirectory: directory,
+      by: option('by') ?? 'heading1',
+      namePattern: option('name-pattern') ?? docSplitNamePattern,
+      force: argResults!.flag('force'),
+      limits: limits,
+    );
+  }
+
+  @override
+  void describe(DocOutcome outcome) {
+    for (final path in outcome.result['outputs']! as List) {
+      context.out.writeln('Wrote $path');
+    }
+  }
+}
+
+final class _DocJoin extends _DocWriteCommand {
+  _DocJoin(super.context) {
+    argParser
+      ..addFlag(
+        'page-break',
+        negatable: false,
+        help: 'Start each document on a new page in the same section.',
+      )
+      ..addFlag(
+        'section-break',
+        negatable: false,
+        help:
+            'Start each document in a new section with its own page setup '
+            '(the default).',
+      );
+    addLimits();
+  }
+  @override
+  final name = 'join';
+  @override
+  final description =
+      'Append Word documents to the first, keeping their lists, styles, '
+      'notes, comments and tracked changes.';
+  @override
+  String get invocation =>
+      'crispoffice doc join A B [C…] -o OUT [--page-break|--section-break]';
+
+  @override
+  Future<DocOutcome> execute() {
+    final rest = argResults!.rest;
+    if (rest.length < 2) {
+      throw const DocException(
+        DocErrorCode.usage,
+        'join takes at least two documents.',
+      );
+    }
+    final pageBreak = argResults!.flag('page-break');
+    if (pageBreak && argResults!.flag('section-break')) {
+      throw const DocException(
+        DocErrorCode.usage,
+        'Give --page-break or --section-break, not both.',
+      );
+    }
+    return docJoin(
+      rest,
+      output: output,
+      pageBreak: pageBreak,
+      force: force,
+      limits: limits,
+    );
   }
 }

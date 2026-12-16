@@ -21,9 +21,11 @@ import 'operations/inspect_word.dart';
 import 'operations/sheet_steps.dart';
 import 'operations/slide_steps.dart';
 import 'operations/step_input.dart';
+import 'operations/word_anchors.dart';
 import 'operations/word_steps.dart';
 import 'operations/word_structure_steps.dart';
 import 'operations/word_table_cell_text_steps.dart';
+import 'operations/word_tracking.dart';
 
 export 'operations/step_input.dart' show OfficeMacroAssetResolver;
 
@@ -71,7 +73,11 @@ final class OfficeOperationDocument {
       maxExpandedBytes: maxExpandedBytes,
       maxPackageParts: maxPackageParts,
     );
-    OfficeOperationCatalog.assertEditable(document, allowTrackedChanges: true);
+    OfficeOperationCatalog.assertEditable(
+      document,
+      allowTrackedChanges: true,
+      allowProtection: true,
+    );
     return OfficeOperationDocument._(
       document,
       maxCellVisits,
@@ -94,7 +100,16 @@ final class OfficeOperationDocument {
     OfficeMacroAssetResolver? resolveAsset,
   }) {
     final values = _operationValues(_document, tool, arguments);
-    OfficeOperationCatalog.assertTrackedStep(_document, values['op']);
+    final document = _document;
+    if (document is WmlDocument &&
+        document.restrictEditing &&
+        values['op'] != 'protection') {
+      throw UnsupportedError(
+        'The document is protected (${document.restrictMode.name}). Lift '
+        'protection first with {"op": "protection", "mode": "none"}, and '
+        'protect it again as the last step.',
+      );
+    }
     _chargeWork(values);
     _dispatchOperation(_document, values, resolveAsset: resolveAsset);
     if (_document is SmlWorkbook &&
@@ -117,6 +132,7 @@ final class OfficeOperationDocument {
           'sort',
           'definedName',
           'findReplace',
+          'pivot',
         }.contains(values['op'])) {
       _needsRecalculation = true;
     }
@@ -125,7 +141,11 @@ final class OfficeOperationDocument {
   /// Rechecks the final document, optionally recalculates spreadsheet formulas,
   /// and serializes. No document state is published by this object itself.
   Future<Uint8List> save({bool recalculate = false}) async {
-    OfficeOperationCatalog.assertEditable(_document, allowTrackedChanges: true);
+    OfficeOperationCatalog.assertEditable(
+      _document,
+      allowTrackedChanges: true,
+      allowProtection: true,
+    );
     if (recalculate && _needsRecalculation && _document is SmlWorkbook) {
       _OfficeFormulaPreflight(_document, _chargeCells).run();
       FormulaEvaluator.recalculate(_document);
@@ -602,28 +622,6 @@ abstract final class OfficeOperationCatalog {
     return _saveDocument(document);
   }
 
-  /// Steps a document that tracks changes accepts: resolving changes, or
-  /// turning tracking off. Other edits would not be recorded as changes.
-  static const trackedSteps = {
-    'revisionAccept',
-    'revisionReject',
-    'trackChanges',
-  };
-
-  /// Refuses [op] on a Word document that tracks changes, unless it is one of
-  /// [trackedSteps].
-  static void assertTrackedStep(Object document, Object? op) {
-    if (document is WmlDocument &&
-        document.trackRevisions &&
-        !trackedSteps.contains(op)) {
-      throw UnsupportedError(
-        'The document tracks changes, and $op would not be recorded as one. '
-        'Accept or reject the changes (revisionAccept/revisionReject) or turn '
-        'tracking off (trackChanges) first.',
-      );
-    }
-  }
-
   /// Refuses editing that the operation layer cannot faithfully authorize or
   /// record: document/worksheet protection, locked Word controls, tracked
   /// changes, password-to-modify metadata, and package signatures.
@@ -633,17 +631,23 @@ abstract final class OfficeOperationCatalog {
   /// their own readonly mode before allowing a macro to run.
   ///
   /// With [allowTrackedChanges], a Word document that tracks changes is
-  /// admitted; [assertTrackedStep] then limits it to steps that resolve or
-  /// stop tracking, so no edit is ever made silently untracked.
+  /// admitted: each step is then recorded as a tracked change unless it says
+  /// `"track": false`. With [allowProtection], a Word document protected
+  /// without a password is admitted so a plan can lift its protection.
   static void assertEditable(
     Object document, {
     bool allowTrackedChanges = false,
+    bool allowProtection = false,
   }) {
     final format = formatOf(document);
     final OpcPackage? package;
     switch (document) {
       case WmlDocument():
-        if (document.restrictEditing ||
+        // Protection without a password can be lifted by a plan's own
+        // `protection` step; [OfficeOperationDocument.apply] refuses every
+        // other step while the document is protected.
+        if ((document.restrictEditing &&
+                (!allowProtection || document.protectionHasPassword)) ||
             document.protectionFormattingRestricted ||
             (document.trackRevisions && !allowTrackedChanges)) {
           throw UnsupportedError(
@@ -680,6 +684,7 @@ abstract final class OfficeOperationCatalog {
         package.getPart(part.uri)!.readText(),
         format,
         allowTrackedChanges: allowTrackedChanges,
+        allowProtection: allowProtection,
       );
     }
   }
@@ -703,6 +708,7 @@ Map<String, Object?> _operationValues(
   }
   final values = <String, Object?>{'op': operation, ...arguments};
   StepInput(values).fields(accepted);
+  if (document is WmlDocument) resolveWordAnchor(document, values);
   return values;
 }
 
@@ -713,7 +719,7 @@ void _dispatchOperation(
 }) {
   switch (document) {
     case WmlDocument():
-      applyStep(document, values, resolveAsset: resolveAsset);
+      applyWordStep(document, values, resolveAsset: resolveAsset);
     case SmlWorkbook():
       applySheetStep(document, values);
     case PmlPresentation():
@@ -799,6 +805,7 @@ void _assertNativeXml(
   String xml,
   OfficeMacroFormat format, {
   bool allowTrackedChanges = false,
+  bool allowProtection = false,
 }) {
   final reader = XmlPullReader(xml);
   while (reader.next()) {
@@ -816,7 +823,8 @@ void _assertNativeXml(
                 !allowTrackedChanges &&
                 _enabled(reader.getAttribute('val'), whenAbsent: true)) ||
             (local == 'documentProtection' &&
-                (_enabled(reader.getAttribute('enforcement')) ||
+                ((!allowProtection &&
+                        _enabled(reader.getAttribute('enforcement'))) ||
                     _enabled(reader.getAttribute('formatting')))) ||
             local == 'writeProtection') {
           throw UnsupportedError('Macros cannot edit protected Word content');

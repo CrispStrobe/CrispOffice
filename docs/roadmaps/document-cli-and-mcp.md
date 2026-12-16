@@ -1,8 +1,11 @@
 # Documents from the command line and over MCP
 
 Status: implemented (2026-12-15). P0–P3 are in `packages/crispoffice_doc` and
-`crispoffice_cli`; P4 is `.github/workflows/crispoffice-cli-release.yml`. Open:
-the Open XML SDK validation of created files in CI, and a first tagged release.
+`crispoffice_cli`; P4 is `.github/workflows/crispoffice-cli-release.yml`. After
+comparing other office MCP servers, more commands and operations were added;
+they are listed under [Later additions](#later-additions) and in
+[document-operations-gaps.md](document-operations-gaps.md). Open: the Open XML
+SDK validation of created files in CI, and a first tagged release.
 
 This plan makes the headless document engine (`quds_office_engine`) usable
 by programs that are not CrispOffice Studio. It adds two front ends:
@@ -135,6 +138,26 @@ crispoffice --json doc <command> [arguments]
 `-` means stdin. Callers pass a plan or markdown as stdin, never as an
 argument.
 
+### Later additions
+
+Added after the first phases, with the same contract:
+
+| Command | `result` |
+| --- | --- |
+| `find IN [--find T]` | Matches with the selectors operations take, or the formats in use |
+| `check IN` | `{issues: [{severity, code, message, where, fix?}]}`: placeholders, references, headings, citations, formula errors, names, alt text, pending changes, package integrity (malformed XML, missing parts, missing content types), slide layout |
+| `diff A B` | `{same, added, removed, diff, structure?: [{path, before, after}]}` |
+| `compare BEFORE AFTER… -o OUT` | `{same, changedParagraphs, insertedParagraphs, deletedParagraphs, movedParagraphs, formattedParagraphs, revisions, authors?, conflicts?, unmarked?}` |
+| `merge TEMPLATE --data D` | One document, or `{outputs}` with `--out-dir` |
+| `split IN --out-dir DIR` | `{by, parts, outputs, titles}` |
+| `join A B… -o OUT` | `{inputs, sections, revision, output}` |
+| `render IN -o OUT.png` | `{output, page, pages, width, height}` |
+| `zotero --item K` / `cite IN -o OUT` | CSL-rendered citations; Zotero fields inserted (exit 69 when Zotero cannot be reached) |
+
+`convert` also writes HTML from every Word format. `apply` runs on ODT
+through the Word model. Every Word step takes `track` and `author`, and a
+paragraph may be addressed by its `inspect` anchor.
+
 ### MCP server
 
 ```text
@@ -149,9 +172,11 @@ crispoffice mcp --root DIR [--write] [--max-bytes N] [--timeout-ms N]
 - **Read-only by default.** Tools that write are not even listed without
   `--write`.
 - The tools map one-to-one onto the commands above: `office_info`, `office_ai_origin`,
-  `office_extract`, `office_inspect`, `office_operations`, `office_validate`,
-  `office_apply`*, `office_convert`*, `office_create`*, `office_vba`*. The
-  starred tools write.
+  `office_extract`, `office_inspect`, `office_find`, `office_check`,
+  `office_diff`, `office_zotero`, `office_operations`, `office_validate`,
+  `office_apply`*, `office_compare`*, `office_merge`*, `office_split`*,
+  `office_join`*, `office_render`*, `office_convert`*, `office_create`*,
+  `office_vba`*. The starred tools write.
   - The input schema of each tool is the command's arguments.
   - `structuredContent` is exactly the CLI's `result`; the text content
     summarises it.

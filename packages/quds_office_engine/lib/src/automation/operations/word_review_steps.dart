@@ -1,8 +1,10 @@
+import 'dart:convert';
+
 import 'package:quds_office_engine/quds_office_engine.dart';
 
 import 'step_input.dart';
 import 'word_header_footer_guard.dart';
-import 'word_steps.dart';
+import 'word_tracking.dart';
 
 /// Search, review, citation and document-level operations. Text edits are
 /// delegated to `replaceText` and `runFormat`, so they keep those operations'
@@ -23,7 +25,7 @@ const wordReviewOperations = <String, List<String>>{
   'replaceUnderHeading': ['heading', 'paragraphs', 'style'],
   'pageBreak': ['paragraph', 'offset'],
   'tableDelete': ['table'],
-  'watermark': ['text'],
+  'watermark': ['text', 'file', 'width', 'height', 'washout'],
   'trackChanges': ['enabled'],
   'revisionAccept': ['id'],
   'revisionReject': ['id'],
@@ -44,11 +46,13 @@ const wordReviewOperations = <String, List<String>>{
     'text',
     'citationId',
     'noteIndex',
+    'style',
+    'locale',
   ],
   'citationUpdate': ['citation', 'items', 'text'],
   'citationDelete': ['citation'],
   'citationUnlink': ['citation'],
-  'bibliographyInsert': ['section', 'index', 'text'],
+  'bibliographyInsert': ['section', 'index', 'text', 'style', 'locale'],
   'bibliographyUpdate': ['bibliography', 'text'],
 };
 
@@ -229,9 +233,26 @@ abstract final class WordFind {
     int limit = 1000,
   }) {
     final result = <WordFindMatch>[];
+    // Text deleted as a tracked change is still in the paragraph, but it is
+    // no longer part of the document.
+    final deleted = <WmlParagraph, List<WmlRevision>>{};
+    for (final revision in doc.revisions) {
+      if (revision.kind != WmlRevisionKind.delete &&
+          revision.kind != WmlRevisionKind.moveFrom) {
+        continue;
+      }
+      final paragraph = WordRevisions.resolveParagraph(doc, revision);
+      if (paragraph != null) {
+        (deleted[paragraph] ??= []).add(revision);
+      }
+    }
     for (final (story, paragraphs) in stories(doc, query.scope)) {
       for (final (index, paragraph) in paragraphs.indexed) {
+        final gone = deleted[paragraph] ?? const <WmlRevision>[];
         for (final match in _paragraphMatches(doc, paragraph, query)) {
+          if (gone.any((r) => r.start < match.end && r.end > match.start)) {
+            continue;
+          }
           result.add(
             WordFindMatch(
               story: story,
@@ -405,14 +426,14 @@ bool applyWordReviewStep(
       var breakAt = paragraph;
       if (offset > 0) {
         if (offset == length) {
-          applyStep(doc, {
+          applyNestedWordStep(doc, {
             'op': 'paragraphInsert',
             'section': _sectionOf(doc, target),
             'index': _indexInSection(doc, target) + 1,
             'text': '',
           });
         } else {
-          applyStep(doc, {
+          applyNestedWordStep(doc, {
             'op': 'paragraphSplit',
             'paragraph': paragraph,
             'offset': offset,
@@ -420,7 +441,7 @@ bool applyWordReviewStep(
         }
         breakAt = paragraph + 1;
       }
-      applyStep(doc, {
+      applyNestedWordStep(doc, {
         'op': 'paragraphFormat',
         'paragraph': breakAt,
         'pageBreakBefore': true,
@@ -444,7 +465,18 @@ bool applyWordReviewStep(
       if (text != null && (text is! String || text.length > 200)) {
         throw ArgumentError('text must be a string of at most 200 characters');
       }
-      doc.watermark = (text as String?)?.trim() ?? '';
+      if (s.has('file')) {
+        _imageWatermark(doc, s, resolveAsset);
+        if (text != null) doc.watermark = (text as String).trim();
+      } else {
+        doc.watermark = (text as String?)?.trim() ?? '';
+        if (doc.watermark.isEmpty) {
+          // Removing the watermark removes picture watermarks too.
+          for (final section in doc.sections) {
+            _removeImageWatermark(section);
+          }
+        }
+      }
     case 'trackChanges':
       doc.trackRevisions = s.boolean('enabled');
     case 'revisionAccept' || 'revisionReject':
@@ -476,6 +508,7 @@ bool applyWordReviewStep(
       if (s.has('company')) p.company = text('company');
       if (s.has('lastModifiedBy')) p.lastModifiedBy = text('lastModifiedBy');
     case 'citationInsert':
+      _ensureZoteroPreferences(doc, s);
       final paragraph = s.item('paragraph', doc.paragraphs);
       final offset = s.integer(
         'offset',
@@ -501,6 +534,7 @@ bool applyWordReviewStep(
     case 'citationUnlink':
       WordZotero.unlink(_field(doc, s, ZoteroFieldKind.citation, 'citation'));
     case 'bibliographyInsert':
+      _ensureZoteroPreferences(doc, s);
       final section = s.item('section', doc.sections, fallback: 0);
       final at = s.integer(
         'index',
@@ -573,7 +607,7 @@ void _findReplace(
       final text = query.regex
           ? WordFind.expand(replace, match.groups)
           : replace;
-      applyStep(doc, {
+      applyNestedWordStep(doc, {
         'op': 'replaceText',
         ...story,
         'paragraph': match.paragraph,
@@ -584,7 +618,7 @@ void _findReplace(
       end = match.start + text.length;
     }
     if (formatting.isNotEmpty && end > match.start) {
-      applyStep(doc, {
+      applyNestedWordStep(doc, {
         'op': 'runFormat',
         ...story,
         'paragraph': match.paragraph,
@@ -728,7 +762,7 @@ void _fillPlaceholders(
     final matches = WordFind.find(doc, query, limit: 100000);
     final text = value?.toString() ?? '';
     for (final match in matches.reversed) {
-      applyStep(doc, {
+      applyNestedWordStep(doc, {
         'op': 'replaceText',
         ...match.story,
         'paragraph': match.paragraph,
@@ -815,11 +849,20 @@ void _replaceUnderHeading(
     final block = blocks[i];
     if (block is WmlParagraph) {
       final at = doc.paragraphs.toList().indexOf(block);
+      if (wordTrackingActive && block.text.isEmpty) {
+        // An empty paragraph has nothing to mark as deleted.
+        continue;
+      }
       if (at < 0) {
         blocks.removeAt(i);
       } else {
-        applyStep(doc, {'op': 'paragraphDelete', 'paragraph': at});
+        applyNestedWordStep(doc, {'op': 'paragraphDelete', 'paragraph': at});
       }
+    } else if (wordTrackingActive) {
+      throw ArgumentError(
+        'A table or other object under the heading cannot be deleted as a '
+        'tracked change; pass "track": false',
+      );
     } else if (block is WmlTable) {
       final tables = [
         for (final section in doc.sections)
@@ -835,7 +878,7 @@ void _replaceUnderHeading(
   }
   final at = blocks.indexOf(heading) + 1;
   for (final (offset, text) in texts.cast<String>().indexed) {
-    applyStep(doc, {
+    applyNestedWordStep(doc, {
       'op': 'paragraphInsert',
       'section': section,
       'index': at + offset,
@@ -843,4 +886,90 @@ void _replaceUnderHeading(
       if (s.has('style')) 'style': s.string('style'),
     }, resolveAsset: resolveAsset);
   }
+}
+
+/// Alt title that marks a picture watermark, so it can be found and removed.
+const wordWatermarkTitle = 'Watermark';
+
+/// A picture behind the text of every page, centred on the page and washed
+/// out like Word's picture watermark.
+void _imageWatermark(
+  WmlDocument doc,
+  StepInput s,
+  OfficeMacroAssetResolver? resolveAsset,
+) {
+  final bytes = readPicture(s, resolveAsset);
+  final washout = s.boolean('washout', fallback: true);
+  for (final section in doc.sections) {
+    _removeImageWatermark(section);
+    final usable = section.contentWidth;
+    final width = s.number('width', fallback: usable * 0.8, min: 1);
+    final height = s.number('height', fallback: width * 0.5, min: 1);
+    final visual = OfficeVisual(
+      kind: OfficeVisualKind.picture,
+      title: wordWatermarkTitle,
+      imageBytes: bytes,
+      width: width,
+      height: height,
+    );
+    visual.picture
+      ..wrap = PictureWrap.behind
+      ..horizontalReference = PictureHorizontalReference.margin
+      ..horizontalAlignment = PictureHorizontalAlignment.center
+      ..verticalReference = PictureVerticalReference.margin
+      ..verticalAlignment = PictureVerticalAlignment.center
+      ..altTitle = wordWatermarkTitle
+      ..lockAspect = !s.has('height');
+    if (washout) {
+      // Close to Word's Washout, as far as the picture model reaches.
+      visual.picture
+        ..brightness = 0.5
+        ..contrast = 0.5;
+    }
+    section.headerVisuals.add(WmlVisual(visual: visual));
+  }
+}
+
+void _removeImageWatermark(WmlSection section) {
+  section.headerVisuals.removeWhere(
+    (v) => v.visual.picture.altTitle == wordWatermarkTitle,
+  );
+  // A header that held only the watermark was kept verbatim on import, and
+  // would otherwise be written back with the picture.
+  final preserved = section.preservedStories['header'];
+  if (preserved != null &&
+      preserved.xml.contains('title="$wordWatermarkTitle"') &&
+      RegExp(r'<(?:\w+:)?drawing\b').allMatches(preserved.xml).length == 1 &&
+      !RegExp(r'<(?:\w+:)?t(?:\s[^>]*)?>[^<]*\S').hasMatch(preserved.xml)) {
+    section.preservedStories.remove('header');
+  }
+}
+
+/// Zotero keeps the citation style and field type per document. A document
+/// that never had Zotero citations gets them here, so Zotero (and editable
+/// ODT export) can refresh the fields; existing preferences are kept.
+void _ensureZoteroPreferences(WmlDocument doc, StepInput s) {
+  final style = s.string('style', fallback: 'apa');
+  final locale = s.string('locale', fallback: 'en-US');
+  if (!RegExp(r'^[A-Za-z0-9._:/-]{1,200}$').hasMatch(style) ||
+      !RegExp(r'^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$').hasMatch(locale)) {
+    throw ArgumentError('style must be a CSL style id; locale like en-US');
+  }
+  if ((doc.zoteroDocumentData ?? '').isNotEmpty ||
+      WordZoteroDocumentData.read(doc).isNotEmpty) {
+    return;
+  }
+  doc.zoteroDocumentData = jsonEncode({
+    'dataVersion': 4,
+    'sessionID': 'CrispOffice',
+    'style': {
+      'styleID': style.contains('/')
+          ? style
+          : 'http://www.zotero.org/styles/$style',
+      'locale': locale,
+      'hasBibliography': true,
+      'bibliographyStyleHasBeenSet': false,
+    },
+    'prefs': {'fieldType': 'Field', 'noteType': 0},
+  });
 }

@@ -47,6 +47,18 @@ const _citationItems = {
   'items': {'type': 'object'},
 };
 
+const _zoteroStyle = {
+  'type': 'string',
+  'description':
+      'CSL style id (e.g. apa) for a document without Zotero citations yet; '
+      'existing Zotero document preferences are kept.',
+};
+
+const _zoteroLocale = {
+  'type': 'string',
+  'description': 'CSL locale such as en-US, with style.',
+};
+
 /// `{format: {operation: {description, params}}}` for the operations above.
 const reviewOperationSchemas = <String, Map<String, Object?>>{
   'findReplace': {
@@ -144,17 +156,25 @@ const reviewOperationSchemas = <String, Map<String, Object?>>{
   },
   'watermark': {
     'description':
-        'Set a diagonal text watermark on every page, or remove it with null '
-        'or an empty text.',
+        'Set a diagonal text watermark on every page, or a picture watermark '
+        '(`file`: washed out, centred behind the text). An empty or null text '
+        'without `file` removes both.',
     'params': {
       'type': 'object',
       'additionalProperties': false,
-      'required': ['text'],
+      'required': <String>[],
       'properties': {
         'text': {
           'type': ['string', 'null'],
           'maxLength': 200,
         },
+        'file': {
+          'type': 'string',
+          'description': 'PNG or JPEG picture, resolved like imageAdd.',
+        },
+        'width': {'type': 'number', 'description': 'Points.'},
+        'height': {'type': 'number', 'description': 'Points.'},
+        'washout': {'type': 'boolean', 'default': true},
       },
     },
   },
@@ -229,6 +249,8 @@ const reviewOperationSchemas = <String, Map<String, Object?>>{
         'text': {'type': 'string', 'description': 'Rendered citation.'},
         'citationId': _str,
         'noteIndex': _index,
+        'style': _zoteroStyle,
+        'locale': _zoteroLocale,
       },
     },
   },
@@ -270,7 +292,13 @@ const reviewOperationSchemas = <String, Map<String, Object?>>{
       'type': 'object',
       'additionalProperties': false,
       'required': ['text'],
-      'properties': {'section': _index, 'index': _index, 'text': _str},
+      'properties': {
+        'section': _index,
+        'index': _index,
+        'text': _str,
+        'style': _zoteroStyle,
+        'locale': _zoteroLocale,
+      },
     },
   },
   'bibliographyUpdate': {
@@ -282,6 +310,109 @@ const reviewOperationSchemas = <String, Map<String, Object?>>{
       'additionalProperties': false,
       'required': ['bibliography', 'text'],
       'properties': {'bibliography': _index, 'text': _str},
+    },
+  },
+  'equationInsert': {
+    'description':
+        'Insert an equation, written in Word\'s linear (UnicodeMath) format '
+        'such as "a^2+b^2=c^2", "(a+b)/c" or "\\sqrt(x)", as a native Word '
+        'equation at a block index of a section.',
+    'params': {
+      'type': 'object',
+      'additionalProperties': false,
+      'required': ['linear'],
+      'properties': {
+        'section': _index,
+        'index': _index,
+        'linear': _str,
+        'inline': {
+          'type': 'boolean',
+          'description': 'Inline instead of display math.',
+        },
+      },
+    },
+  },
+  'equationDelete': {
+    'description': 'Delete an equation (inspect equations[] index).',
+    'params': {
+      'type': 'object',
+      'additionalProperties': false,
+      'required': ['equation'],
+      'properties': {'equation': _index},
+    },
+  },
+  'protection': {
+    'description':
+        'Restrict editing in Word (no password: a guard against accidental '
+        'edits, not security). A protected document accepts only this step: '
+        'lift it with mode none first and protect again as the last step.',
+    'params': {
+      'type': 'object',
+      'additionalProperties': false,
+      'required': ['mode'],
+      'properties': {
+        'mode': {
+          'type': 'string',
+          'enum': ['readOnly', 'comments', 'forms', 'trackedChanges', 'none'],
+        },
+      },
+    },
+  },
+  'mailMerge': {
+    'description':
+        'Repeat the document body once per record, filling {{name}} '
+        'placeholders, «name» tokens and MERGEFIELD fields. Single-section '
+        'documents '
+        'without notes or comments. For one file per record use `doc merge`.',
+    'params': {
+      'type': 'object',
+      'additionalProperties': false,
+      'required': ['records'],
+      'properties': {
+        'records': {
+          'type': 'array',
+          'minItems': 1,
+          'maxItems': 5000,
+          'items': {'type': 'object'},
+        },
+        'separator': {
+          'type': 'string',
+          'enum': ['page', 'none'],
+        },
+        'open': _str,
+        'close': _str,
+        'allowMissing': _bool,
+      },
+    },
+  },
+  'contentControlText': {
+    'description':
+        'Fill a content control (Word form/template field) with text: by '
+        'index (inspect contentControls[]), or every control with a tag '
+        'and/or title (alias). The placeholder look is removed. Check boxes, '
+        'pictures and groups do not take text.',
+    'params': {
+      'type': 'object',
+      'additionalProperties': false,
+      'required': ['text'],
+      'properties': {
+        'control': _index,
+        'tag': _str,
+        'alias': _str,
+        'text': _str,
+      },
+    },
+  },
+  'paragraphMove': {
+    'description':
+        'Move a paragraph before another one (`before` = paragraph count: to '
+        'the end). Tracked, Word shows it as moved from/moved to; accepting '
+        'keeps it at the new place, rejecting at the old.',
+    'params': {
+      'type': 'object',
+      'additionalProperties': false,
+      'required': ['paragraph', 'before'],
+      'properties': {'paragraph': _index, 'before': _index},
     },
   },
 };

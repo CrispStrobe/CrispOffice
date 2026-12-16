@@ -17,6 +17,23 @@ All notable changes to `quds_office_engine` are documented here.
   compliance guarantee. PDF and plain-text copying do not yet retain it, and
   preservation by other Office applications has not been qualified.
 
+- Office operations: every Word step takes `track` and `author` and is
+  recorded as a tracked change (insertions, deletions, formatting, paragraph
+  moves with native move ranges) or applied directly. New Word operations
+  `equationInsert`/`equationDelete` (linear input), `protection`, `mailMerge`,
+  `contentControlText`, `paragraphMove`, picture `watermark`, and CSL style
+  and locale for Zotero citations; a body paragraph can be addressed by a
+  content anchor from `inspect`, which also lists equations, protection and
+  content controls. New sheet operations: `rangeBorder`, underline, strike and
+  vertical alignment, list validation from a range, more chart kinds with
+  several series, and `pivot` as a formula summary.
+- `PdfPageRaster` renders a page display list to a PNG in pure Dart.
+- `WordJoin` appends one Word document to another, carrying styles, list
+  numbering, notes, comments, tracked changes, bookmarks and referenced parts,
+  and prunes what a deletion left without anchors.
+- The Word serializer removes header and footer parts and relationships that
+  no section uses any more, so a removed picture watermark stays removed.
+
 - Accept separately named visited/unvisited ODT hyperlink styles when resolved
   supported formatting and inheritance state match across all script slots.
   Preserve nullable fallback and explicit-property distinctions so child spans
