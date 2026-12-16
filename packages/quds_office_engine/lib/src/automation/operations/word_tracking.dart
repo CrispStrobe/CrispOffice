@@ -6,13 +6,16 @@ import 'word_document_steps.dart';
 import 'word_review_steps.dart';
 import 'word_steps.dart';
 
-/// Arguments every Word operation accepts: `track` records the step as a
+/// Arguments for Word change tracking: `track` records the step as a
 /// tracked change (`true`) or makes it directly (`false`); without it the
 /// document's own Track Changes setting decides. `author` names the change.
 const wordTrackingFields = <String>['track', 'author'];
 
-/// Operations that are never change content and run in either mode.
+/// Operations that run directly in either mode.
 const _notRecorded = {
+  'recordAiOrigin',
+  'commentAdd',
+  'commentReply',
   'revisionAccept',
   'revisionReject',
   'trackChanges',
@@ -75,8 +78,10 @@ void applyWordStep(
   Map<String, Object?> values, {
   OfficeMacroAssetResolver? resolveAsset,
 }) {
+  final op = values['op'];
+  final hasCommentAuthor = op == 'commentAdd' || op == 'commentReply';
   final track = values['track'];
-  final author = values['author'];
+  final author = hasCommentAuthor ? null : values['author'];
   if (track != null && track is! bool) {
     throw ArgumentError('track must be true or false');
   }
@@ -84,10 +89,8 @@ void applyWordStep(
       (author is! String || author.trim().isEmpty || author.length > 255)) {
     throw ArgumentError('author must be a name of 1–255 characters');
   }
-  final clean = Map<String, Object?>.of(values)
-    ..remove('track')
-    ..remove('author');
-  final op = clean['op'];
+  final clean = Map<String, Object?>.of(values)..remove('track');
+  if (!hasCommentAuthor) clean.remove('author');
   final tracked = (track as bool?) ?? doc.trackRevisions;
   final previous = _active;
   try {

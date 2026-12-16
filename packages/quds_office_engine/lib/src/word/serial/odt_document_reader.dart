@@ -1037,7 +1037,9 @@ final class _OdtReader {
         !_is(children[1], odfTextNamespace, 'note-body')) {
       _unsupported(element);
     }
-    _attributes(children[0], {});
+    _attributes(children[0], {
+      odfTextNamespace: {'label'},
+    });
     _attributes(children[1], {});
     if (children[0].childElements.isNotEmpty) _unsupported(children[0]);
     final notes = kind == 'endnote' ? document.endnotes : document.footnotes;
@@ -1048,7 +1050,10 @@ final class _OdtReader {
         ? rawLabel
         : rawLabel.trim();
     final expectedLabel = configuration.labelFor(id);
+    final fixedLabel = _attr(children[0], 'label', odfTextNamespace);
     if (expectedLabel == null ||
+        (fixedLabel != null &&
+            (fixedLabel != expectedLabel || rawLabel != fixedLabel)) ||
         ((configuration.verifyCachedOrdinal || label.isNotEmpty) &&
             label != expectedLabel)) {
       throw UnsupportedError('Custom ODT note numbering is not supported.');

@@ -13,8 +13,9 @@ Map<String, Object?> get _allSchemas => _schemas ??= () {
   final all = jsonDecode(operationSchemaJson) as Map<String, Object?>;
   final docx = all['docx']! as Map<String, Object?>
     ..addAll(reviewOperationSchemas);
-  // Every Word operation can be made directly or recorded as a tracked change.
+  // AI-origin metadata has its own schema and is recorded outside revision markup.
   for (final MapEntry(:key, value: entry) in docx.entries.toList()) {
+    if (key == 'recordAiOrigin') continue;
     final operation = entry! as Map<String, Object?>;
     final params = operation['params']! as Map<String, Object?>;
     final properties = Map<String, Object?>.of(
@@ -40,10 +41,13 @@ Map<String, Object?> get _allSchemas => _schemas ??= () {
             'other paragraphs change.',
       };
     }
-    properties['author'] = {
-      'type': 'string',
-      'description': 'Author of the tracked change (default CrispOffice).',
-    };
+    properties.putIfAbsent(
+      'author',
+      () => {
+        'type': 'string',
+        'description': 'Author of the tracked change (default CrispOffice).',
+      },
+    );
     docx[key] = {
       ...operation,
       'params': {...params, 'properties': properties},

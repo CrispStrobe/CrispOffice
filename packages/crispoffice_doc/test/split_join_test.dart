@@ -229,6 +229,16 @@ void main() {
           ..numberedList(['A one', 'A two']),
         noteOn: 'Opening',
         noteText: 'Note from A.',
+        edit: (document) => document.styles.add(
+          const WmlStyle(
+            id: 'Heading1',
+            name: 'Heading 1',
+            nameAr: 'Heading 1',
+            headingLevel: 1,
+            bold: true,
+            color: 'AA0000',
+          ),
+        ),
       );
       second = _docx(
         directory,
@@ -256,20 +266,17 @@ void main() {
                   .styleId =
               'Fancy';
           // B colours its headings differently from A.
-          document.styles = [
-            for (final style in document.styles)
-              style.id == 'Heading1'
-                  ? WmlStyle(
-                      id: style.id,
-                      name: style.name,
-                      nameAr: style.nameAr,
-                      headingLevel: 1,
-                      bold: true,
-                      fontSizePoints: 30,
-                      color: '00AA00',
-                    )
-                  : style,
-          ];
+          document.styles.add(
+            const WmlStyle(
+              id: 'Heading1',
+              name: 'Heading 1',
+              nameAr: 'Heading 1',
+              headingLevel: 1,
+              bold: true,
+              fontSizePoints: 30,
+              color: '00AA00',
+            ),
+          );
         },
       );
     });
@@ -293,14 +300,15 @@ void main() {
         final joined = _open(output);
         expect(_texts(joined), [
           'First document',
-          'Opening words.',
+          'Opening words.1',
           'A one',
           'A two',
           'Second document',
-          'Body of B.',
+          'Body of B.2',
           'B one',
           'B two',
           'B three',
+          '\uFFFC', // Object replacement character for the inline picture.
           'Fancy line.',
         ]);
         expect(joined.sections, hasLength(2));

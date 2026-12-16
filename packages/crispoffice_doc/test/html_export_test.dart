@@ -88,9 +88,15 @@ void main() {
     expect(html, matches(RegExp(r'<li value="2"[^>]*>[^<]*Step two')));
     // Tables, with merged cells.
     expect(html, contains('<table>'));
-    expect(html, contains('>Alpha</td>'));
-    expect(html, contains('<td colspan="2">Wide</td>'));
-    expect(html, contains('<td rowspan="2">Tall</td>'));
+    expect(html, matches(RegExp(r'<td[^>]*><span[^>]*>Alpha</span></td>')));
+    expect(
+      html,
+      matches(RegExp(r'<td colspan="2"><span[^>]*>Wide</span></td>')),
+    );
+    expect(
+      html,
+      matches(RegExp(r'<td rowspan="2"><span[^>]*>Tall</span></td>')),
+    );
     expect(RegExp('<tr>').allMatches(html).length, greaterThanOrEqualTo(5));
     // Links, pictures and breaks.
     expect(html, contains('<a href="https://example.com/">'));

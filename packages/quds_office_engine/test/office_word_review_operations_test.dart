@@ -67,6 +67,20 @@ void main() {
     }
   });
 
+  test('comments preserve their authors with Track Changes enabled', () async {
+    final doc = await _run([
+      ('trackChanges', {'enabled': true}),
+      (
+        'commentAdd',
+        {'paragraph': 1, 'text': 'Check wording', 'author': 'Ada'},
+      ),
+      ('commentReply', {'id': 0, 'text': 'Reviewed', 'author': 'Bo'}),
+    ]);
+
+    expect(doc.trackRevisions, isTrue);
+    expect(doc.comments.map((comment) => comment.author), ['Ada', 'Bo']);
+  });
+
   group('find', () {
     final doc = WordDeserializer().readBytes(_docx());
 

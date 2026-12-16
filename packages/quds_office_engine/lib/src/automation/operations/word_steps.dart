@@ -31,10 +31,13 @@ const _cellFormattingOperations = <String>{
   'paragraphSpaceBefore',
 };
 
-/// Accepted arguments of every Word operation, with [wordTrackingFields].
+/// Accepted arguments of each Word operation, including tracking controls
+/// where applicable.
 final Map<String, List<String>> wordOperations = Map.unmodifiable({
   for (final MapEntry(:key, :value) in _wordOperations.entries)
-    key: List<String>.unmodifiable([...value, ...wordTrackingFields]),
+    key: List<String>.unmodifiable(
+      key == 'recordAiOrigin' ? value : {...value, ...wordTrackingFields},
+    ),
 });
 
 const _wordOperations = <String, List<String>>{

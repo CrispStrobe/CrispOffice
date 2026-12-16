@@ -171,12 +171,15 @@ crispoffice mcp --root DIR [--write] [--max-bytes N] [--timeout-ms N]
   `path_outside_root`. This replaces the "one document per process" model.
 - **Read-only by default.** Tools that write are not even listed without
   `--write`.
-- The tools map one-to-one onto the commands above: `office_info`, `office_ai_origin`,
+- File tools share the CLI command implementations: `office_info`, `office_ai_origin`,
   `office_extract`, `office_inspect`, `office_find`, `office_check`,
   `office_diff`, `office_zotero`, `office_operations`, `office_validate`,
   `office_apply`*, `office_compare`*, `office_merge`*, `office_split`*,
   `office_join`*, `office_render`*, `office_convert`*, `office_create`*,
   `office_vba`*. The starred tools write.
+  CLI-only conveniences include `doc version` and the combined `doc cite`
+  command. MCP clients can look up citation data with `office_zotero` and apply
+  citation steps with `office_apply`.
   - The input schema of each tool is the command's arguments.
   - `structuredContent` is exactly the CLI's `result`; the text content
     summarises it.
@@ -229,7 +232,8 @@ Each phase ends with merged tests and an updated `packages/crispoffice_cli/READM
 - Evaluating fields or recalculating a whole workbook beyond what the engine
   already does.
 - Running embedded macros.
-- Network access of any kind, including Zotero.
+- Network access beyond the Zotero lookup used by `zotero`, `cite` and
+  `office_zotero`.
 - Mail, calendar and accounts over MCP, which have their own grant-based
   bridge (`productivity_live_mcp.dart`).
 
