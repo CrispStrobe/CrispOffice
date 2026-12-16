@@ -10,6 +10,23 @@ cd packages/quds_office_editor/example
 flutter run
 ```
 
+## Writing assistant
+
+Open **AI Assistant** (the sparkle button beside the Documents ribbon tabs),
+then **Connect provider**. Choose Nebius, Scaleway, Hetzner or another preset,
+enter your own API key, and load or type a text model ID. Custom API roots and
+local Ollama are supported. Keys use the existing credential storage selection;
+the browser keeps them only for the current session.
+
+Select a passage and choose **Improve writing**, **Shorten** or **Translate**,
+or ask a question with **Document text** as context. **Draft** also works with
+**No document context**. **Send**, or Ctrl/Cmd+Enter in the panel, sends the
+request; **Review shared text** shows the document context first. Review a
+replacement or insertion and choose **Apply edit** to commit one Undo step.
+
+The [assistant guide](../../../docs/roadmaps/document-assistant.md) documents
+the shared MCP/CLI contracts, context limits, supported ranges, and tests.
+
 ## Mail composition
 
 In native **Mail**, Compose, Reply, Reply all and Forward use the shared Word

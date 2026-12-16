@@ -122,6 +122,7 @@ crispoffice --json doc <command> [arguments]
 | --- | --- | --- |
 | `version` | — | `{contract, version, gitHash, engineVersion}` |
 | `info IN` | — | `{kind, detectedBy, bytes, encrypted, hasEmbeddedMacros, legacy, counts: {paragraphs, tables, sections, sheets, slides, pages?}}`. `kind` is one of `docx docm dotx doc dot rtf odt xlsx xlsm ods xls pptx pptm odp pdf`. |
+| `origin IN` | `--records` | `{kind, verificationScope, coverage, assertion: "self-declared", authenticated: false, status, entryCount, matchingEntries, entries, text, records?}`. Local DOCX/ODT/portable-JSON verification. Status is `matching`, `changedOrUnbound`, `absent`, `malformed` or `unsupported`; no inference of human authorship follows from absence. See [AI-origin format](../ai-origin-format.md). |
 | `extract IN` | `--as text\|markdown\|json` (default `markdown`), `--max-chars N`, `--sheets A,B`, `--range A1:F50`, `--slides 1-5`, `--include notes,comments,headers,footnotes` (default `notes,footnotes`) | `{kind, text, truncated, sheets?: [{name, rows, truncated}], slides?: [{index, title, text, notes}], blocks?, pages?}`. With `--as json`, Word-like documents also return `blocks` (`heading`, `paragraph`, `listItem`, `table`, `notes`, `comments`, `headers`). Markdown keeps headings, lists and tables. Covers every `kind` above; `.doc`/`.dot` go through `legacy_doc_parser`, with its lenient text fallback for old Word, Write and WordPerfect. |
 | `inspect IN` | `--max-items N` | `{kind, revision, document}` with the structure from `OfficeOperationCatalog.inspect`: the indexes that operations refer to. Must be bounded and say when it is truncated. |
 | `operations` | `--format docx\|xlsx\|pptx`, `--names-only` | `{format: {op: {description, params: JSONSchema}}}`. The schema states types, required fields and enums for every parameter. This is the main **new** work in this command. |
@@ -147,7 +148,7 @@ crispoffice mcp --root DIR [--write] [--max-bytes N] [--timeout-ms N]
   `path_outside_root`. This replaces the "one document per process" model.
 - **Read-only by default.** Tools that write are not even listed without
   `--write`.
-- The tools map one-to-one onto the commands above: `office_info`,
+- The tools map one-to-one onto the commands above: `office_info`, `office_ai_origin`,
   `office_extract`, `office_inspect`, `office_operations`, `office_validate`,
   `office_apply`*, `office_convert`*, `office_create`*, `office_vba`*. The
   starred tools write.

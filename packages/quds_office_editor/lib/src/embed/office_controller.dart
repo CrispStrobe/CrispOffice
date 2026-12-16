@@ -6669,6 +6669,53 @@ class WordEditorController extends OfficeController {
     return true;
   }
 
+  /// Refreshes the body after a host-owned, undoable document operation.
+  ///
+  /// The host must authorize and apply its operation through [commands] first.
+  /// This method does not mutate text or create a history entry. It makes the
+  /// resulting caret/selection visible, refreshes lists and IME state, and
+  /// tells undo/redo to retain this explicitly restored selection.
+  void restoreBodySelectionAfterHostEdit({
+    required int paragraphIndex,
+    required int offset,
+    int? anchorParagraphIndex,
+    int? anchorOffset,
+  }) {
+    if (isDisposed) return;
+    detachInput();
+    clearNoteEditingTarget(notify: false);
+    _editingComment = false;
+    _editingHeaderFooter = false;
+    selectedVisual = null;
+    selectedEquation = null;
+    selectedFrame = null;
+    editingFrame = false;
+    selectedTable = null;
+    selectedTableBand = null;
+    final paragraphs = document.paragraphs.toList(growable: false);
+    if (paragraphs.isEmpty) return;
+    final current = paragraphIndex.clamp(0, paragraphs.length - 1);
+    final anchor = (anchorParagraphIndex ?? current).clamp(
+      0,
+      paragraphs.length - 1,
+    );
+    documentCaret
+      ..paragraphIndex = current
+      ..logicalIndex = offset.clamp(0, paragraphs[current].text.length)
+      ..selectionAnchorParagraph = anchor
+      ..selectionAnchor = (anchorOffset ?? offset).clamp(
+        0,
+        paragraphs[anchor].text.length,
+      );
+    documentCaret.resetBlink();
+    _historyRestoredSelection = true;
+    _refreshListLabels();
+    relayout();
+    _markLocalEdit();
+    _syncImeSelection();
+    notifyListeners();
+  }
+
   /// insertText API.
   void insertText(String text) =>
       _coalescingNotifications(() => _insertText(text));

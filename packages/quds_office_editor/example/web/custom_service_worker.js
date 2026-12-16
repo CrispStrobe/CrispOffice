@@ -56,7 +56,13 @@ self.addEventListener('activate', (event) => {
 });
 
 function cacheable(request, response) {
+  if (request.headers.has('authorization') || request.cache === 'no-store') {
+    return false;
+  }
   if (!response || response.status !== 200 || response.type === 'opaque') {
+    return false;
+  }
+  if (/\b(?:no-store|private)\b/i.test(response.headers.get('cache-control') || '')) {
     return false;
   }
   const url = new URL(request.url);
@@ -114,6 +120,9 @@ async function cacheFirst(request) {
 self.addEventListener('fetch', (event) => {
   const request = event.request;
   if (request.method !== 'GET') return;
+  // API requests must bypass Cache Storage completely: caching a Request can
+  // persist its Authorization header, even when the response is only models.
+  if (request.headers.has('authorization') || request.cache === 'no-store') return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 

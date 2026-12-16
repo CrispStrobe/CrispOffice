@@ -56,6 +56,10 @@ Map<String, Object?> inspectWord(WmlDocument doc) {
   };
   return <String, Object?>{
     'format': 'docx',
+    'aiOrigin': OfficeAiOriginData.verifyOptional(
+      doc.aiOrigin,
+      doc.aiOriginBodyText,
+    ).toJson(),
     'paragraphs': <Object?>[for (final value in doc.paragraphs) p(value)],
     'notes': <Object?>[
       for (final n in <WmlNote>[...doc.footnotes, ...doc.endnotes])

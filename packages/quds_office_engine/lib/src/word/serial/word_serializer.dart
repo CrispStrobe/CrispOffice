@@ -25,6 +25,7 @@ import '../model/word_tree.dart';
 import '../model/word_zotero.dart';
 import '../model/word_zotero_data.dart';
 import '../properties/wml_properties.dart';
+import 'word_ai_origin_io.dart';
 import 'word_bibliography_io.dart';
 import 'word_bookmark_io.dart';
 import 'word_comment_io.dart';
@@ -140,6 +141,11 @@ class WordSerializer {
     _mainPartUri = office == null
         ? '/word/document.xml'
         : package.packageRelationships.resolve(office);
+    final writeAiOrigin = WordAiOriginIo.prepareWrite(
+      document,
+      package,
+      _mainPartUri,
+    );
     if (package.getPart(_mainPartUri) == null) {
       package.createPart(
         _mainPartUri,
@@ -206,6 +212,7 @@ class WordSerializer {
     _syncSettings(document, package);
     document.properties.writeToPackage(package);
     writeZoteroData();
+    writeAiOrigin();
     document.package = package;
     _unchangedRunProperties = null;
     _unchangedNoteProperties = null;

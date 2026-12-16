@@ -136,6 +136,7 @@ crispoffice doc extract old.doc --as text --max-chars 20000
 | --- | --- |
 | `version` | Contract, version, commit and engine version |
 | `info IN` | Kind, size, whether it is encrypted or stores macros, and counts |
+| `origin IN [--records]` | Local verification of self-declared AI-origin information in DOCX/ODT or portable JSON bundles; optional parsed declarations |
 | `extract IN` | The text as `markdown` (default), `text` or `json` |
 | `inspect IN` | Paragraphs, tables, sheets or shapes with the indexes that operations use, and a `revision` |
 | `operations` | Every edit operation for docx, xlsx and pptx, with a JSON Schema for its arguments |
@@ -147,6 +148,28 @@ crispoffice doc extract old.doc --as text --max-chars 20000
 | `find IN [--find T]` | Matches (literal, regex, whole words, or only with given formatting) with the selectors operations take; without `--find`, the formats in use |
 | `check IN` | Problems to fix: unfilled placeholders, broken references, formula errors, … each with a suggested fix operation |
 | `diff A B` | A line diff of two documents' text |
+
+### AI-origin information
+
+```bash
+crispoffice --json doc origin report.docx
+crispoffice doc origin report.odt --records
+crispoffice --json doc origin response.crispoffice-ai.json
+```
+
+This verifies CrispOffice records without calling a model or remote detector.
+The result reports `matching`, `changedOrUnbound`, `absent`, `malformed` or
+`unsupported`, with `assertion: "self-declared"` and `authenticated: false`.
+Matching hashes bind recorded fragments to content; they do not authenticate
+the provider, model or declaration. Absence does not establish human authorship.
+PDF/plain-text files are currently unsupported by this verifier, not classified
+as human-written. A finding is a successful inspection; unreadable files and
+shared size/time limits use the ordinary command error contract.
+
+`--records` includes parsed declarations and hashes, without document or answer
+text. A normal result omits the detailed records. See the
+[format specification](../../docs/ai-origin-format.md) for exact coverage,
+normalization, carriers and limits.
 
 ### Editing
 
@@ -231,12 +254,16 @@ are offered only with `--write`, and always write new files.
   "args": ["mcp", "--root", "/home/ada/Documents", "--write"]}}}
 ```
 
-The tools are `office_info`, `office_extract`, `office_inspect`,
+The tools are `office_info`, `office_ai_origin`, `office_extract`, `office_inspect`,
 `office_find`, `office_check`, `office_diff`, `office_operations`,
 `office_validate`, `office_apply`, `office_convert`, `office_create` and
 `office_vba`. Their `structuredContent` is exactly the
 `result` of the matching `doc` command; errors set `isError` and return the
 same `error` object.
+
+`office_ai_origin` is available without `--write`. Pass a relative `path` and
+optional `includeRecords: true`; it returns the same local verification result
+as `doc origin` and never makes a network request.
 
 ## Binaries
 

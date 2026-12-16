@@ -5,6 +5,33 @@ This repository is a Dart workspace. Each published package keeps its own change
 - [`packages/quds_office_engine/CHANGELOG.md`](packages/quds_office_engine/CHANGELOG.md)
 - [`packages/quds_office_editor/CHANGELOG.md`](packages/quds_office_editor/CHANGELOG.md)
 
+## Unreleased — Document assistant
+
+- Add an in-app writing assistant to Studio Documents with drafting, rewriting,
+  shortening, translation, summarization and document questions. Provider
+  settings support BYOK, model discovery, custom API roots, Nebius, Scaleway,
+  Hetzner, Ollama and other OpenAI-compatible services.
+- Keep keys in the selected native credential store or browser session memory;
+  persist provider preferences separately. Bind credentials to their exact API
+  endpoint and cancel provider work when its request is stopped or closed.
+- Review insertions and replacements before applying through the shared
+  document operations used by MCP and the CLI. Keep Undo/Redo, revision and
+  selection checks, bounded context, and read-only/protected document guards.
+  See the [assistant guide](docs/roadmaps/document-assistant.md).
+- Identify the actual configured endpoint origin before sending, including
+  overridden provider presets, and explain that generated facts and references
+  need checking. Correct the release/privacy draft for optional inference and
+  record the [EU AI Act follow-up](docs/roadmaps/document-assistant-ai-act.md).
+- Keep filenames, document identities, host revisions and selection coordinates
+  local; send only the chosen text, scope and truncation information to inference.
+- Attach typed, self-declared AI-origin records to accepted text through the
+  shared native operation plan. Preserve exact fragment/body bindings in DOCX
+  and ODT, including atomic rollback and Undo/Redo after saving. Add response
+  and document information views, explicit portable JSON copying, and local
+  CLI/MCP verification with honest matching/changed/absent/unsupported outcomes.
+  These records are unsigned; PDF/plain-text preservation and authenticated
+  marking remain open release work. See the [format](docs/ai-origin-format.md).
+
 ## Unreleased — Mail organization
 
 - Studio's **Search saved mail** now saves, reopens, renames, updates and

@@ -1,0 +1,303 @@
+# In-app document assistant
+
+Implemented in Studio Documents on 2026-12-16. This is a BYOK writing
+assistant: the user chooses the inference service and model, and sends requests
+using their own account. The implementation is fresh Dart code inspired by
+ExcelLLMAddin's provider-selection workflow. It does not import or copy that
+project's GPL implementation.
+
+## Use it
+
+1. Open a document and choose **AI Assistant**, the sparkle button beside the
+   ribbon tabs. On a wide window the assistant sits beside the page; on a
+   narrow window it opens over the document and can be closed from its header.
+2. Choose **Connect provider**, select a provider, and enter the API key or
+   inference token. The base URL is editable for project-specific or custom
+   endpoints. **Load models** reads the provider's model catalog; a model ID can
+   also be entered manually. Choose a text/chat model.
+3. Select **Selected text**, **Document text**, or **No document context**.
+   **Review shared text** previews what the document contributes. A selected
+   passage is the default context when the panel opens with a selection;
+   otherwise the default is document text.
+4. Choose **Draft**, **Improve writing**, **Summarize**, **Shorten**, or
+   **Translate**, or type a question. Quick actions fill the prompt for editing.
+   The writing-action menu beside the context preview switches tasks later.
+   Click **Send**, or press Ctrl+Enter / Cmd+Enter in the assistant panel.
+5. Read or copy the answer. **Review replacement** and **Review insertion**
+   open an explicit before/after preview. **Apply edit** commits the accepted
+   literal text as one undoable command. Native Undo/Redo remains available.
+
+Settings, provider names and connection status remain visible in the panel.
+The key is obscured in settings. A stop action cancels a pending request.
+English, German and Arabic chrome follows the workspace language.
+
+## Providers and keys
+
+All providers use OpenAI-compatible Chat Completions and model discovery.
+Model names are account-dependent and are not baked into the application.
+
+| Preset | Default API root | Credential |
+| --- | --- | --- |
+| Nebius | `https://api.tokenfactory.nebius.com/v1` | API key |
+| Scaleway | `https://api.scaleway.ai/v1` | API key; project-specific base URLs are supported |
+| Hetzner | `https://inference.hetzner.com/v1` | Inference Token |
+| OpenAI | `https://api.openai.com/v1` | API key |
+| Mistral | `https://api.mistral.ai/v1` | API key |
+| OpenRouter | `https://openrouter.ai/api/v1` | API key |
+| Groq | `https://api.groq.com/openai/v1` | API key |
+| Together AI | `https://api.together.ai/v1` | API key |
+| Cerebras | `https://api.cerebras.ai/v1` | API key |
+| Google Gemini | `https://generativelanguage.googleapis.com/v1beta/openai` | API key |
+| Cohere | `https://api.cohere.ai/compatibility/v1` | API key |
+| Hugging Face | `https://router.huggingface.co/v1` | Access token |
+| Requesty | `https://router.requesty.ai/v1` | API key |
+| Ollama | `http://localhost:11434/v1` | Optional |
+| Custom OpenAI-compatible | User supplied | Optional, depending on endpoint |
+
+The three requested cloud endpoints were checked against
+[Nebius documentation](https://dev.nebius.com/cookbook/first-agent-on-nebius),
+[Scaleway documentation](https://www.scaleway.com/en/docs/generative-apis/api-cli/using-generative-apis/),
+and [Hetzner documentation](https://docs.hetzner.com/ai/inference-api/api-usage/text-generation/).
+The provider catalog includes a primary documentation URL for each preset.
+
+Non-secret preferences use Studio's existing settings backend. Native keys use
+the selected credential backend: OS storage, a chosen macOS keychain, the
+encrypted vault, or session memory. **Credential storage** in the assistant
+settings opens that existing selection/unlock UI. Browser keys stay in session
+memory by default. A host may inject another supported credential backend.
+
+Keys are scoped to the provider and complete normalized API root, including
+port and project path. Changing an endpoint clears the visible key and cannot
+retrieve the saved key for another route. Keys are not included in document
+files, preference JSON, conversation messages, logs or error diagnostics.
+Save and deletion require confirmation from the credential backend.
+
+Optional-key endpoints have a **Use API key** switch. With it turned off,
+generation and saving preferences do not open the credential store, so local
+Ollama works without an OS keyring. Turning authentication off does not delete
+an existing stored key; **Remove saved key** is the explicit removal action.
+
+## Context and conversation
+
+The host keeps a bounded, typed `crispoffice-doc/1` context snapshot for local
+edit safety. Its inference projection carries only the chosen text, scope and
+truncation flags. Document names, identities, host revisions, paragraph counts
+and selection coordinates stay local. The assistant does not read other files,
+mail, calendar data, credentials, hidden provider reasoning or external URLs.
+
+- **Selected text** sends the selected body passage. Paragraph indexes and
+  UTF-16 offsets remain in the local operation contract.
+- **Document text** sends bounded body text and identifies a selected writing
+  target when present. Selected text is prioritized within the context budget.
+- **No document context** omits the entire document payload, including its
+  name and selection. The captured insertion target stays local.
+
+The combined document context is limited to 24,000 UTF-16 code units and cuts
+at a complete Unicode code point. Clipping is shown explicitly. A clipped
+selection cannot be replaced with a generated answer. The current prompt is
+limited to 6,000 characters, and at most four complete recent conversation
+pairs, totaling at most 16,000 characters, are sent again. Up to twelve answers
+are retained in panel memory. Changing context scope or provider/model starts
+a new conversation. Closing the panel or changing the open document clears
+its state and cancels pending work.
+
+The system instruction treats document text as untrusted content, preserves
+the user's requested language and facts, and asks for literal text for writing
+tasks. Provider output is never interpreted as HTML, scripts or executable
+macro JSON. The text workflow does not advertise executable model tools.
+
+## Shared API and MCP integration
+
+The web-safe public API is
+`package:crispoffice_doc/crispoffice_doc_assistant.dart`. It exports the existing
+document contract/error types and these host-facing types:
+
+| Type | Responsibility |
+| --- | --- |
+| `DocAssistantCapture` | Capture source, revision, selection and bounded context without I/O or mutation. |
+| `DocAssistantContext` | Keep local edit guards in `toJson()`; serialize only the model-facing text/scope in `toInferenceJson()`. |
+| `DocAssistantProposal` | Bind literal proposed text to its captured target and build a canonical `OfficeMacro` plan. |
+| `DocAssistantAppliedEdit` | Restore identity-preserving before/after states for one Undo/Redo command. |
+| `StudioAssistantDocument` | Bind that core to `WordEditorController`, active document identity, selection, editing mode and undo history. |
+| `OfficeAiOrigin` / `OfficeAiOriginEntry` | Declare a response's configured provider/model and bind its text hash to an exact body fragment. |
+| `OfficeAiOriginData` / `OfficeAiOriginManifest` | Preserve bounded declarations in document carriers and report their current content bindings. |
+| `OfficeAiOriginBundle` | Carry text and its self-declared record together in an explicit portable JSON copy. |
+
+The assistant generates native `OfficeMacro` plans using operations from
+`OfficeOperationCatalog`. Applying calls those same operation handlers that
+power `crispoffice doc validate/apply`, `office_validate`, `office_apply`, and
+the per-document MCP adapter. It does not create a second text-editing engine
+or launch an MCP subprocess for an already open document. A parity test sends
+a generated plan through the actual CLI command core and `DocMcpServer`.
+
+An editor `hostRevision` is distinct from the file-content hash returned by
+`office_inspect`: external callers still use the file's `revision` for
+`office_apply.expectRevision`. The existing CLI/MCP envelopes and protocol
+version remain compatible. The studio assistant does not open a new listener
+or expose credentials through MCP.
+
+The provider transport also represents explicitly requested tool calls as
+typed data for future hosts. A text request that did not advertise tools
+rejects an unexpected tool response; it never executes model-supplied calls.
+
+## AI information, saving and copying
+
+Each completed answer captures the provider setting and actual endpoint origin
+used for that request, the requested model, an optional provider-reported model,
+the task, a declared UTC observation time and a SHA-256 text hash. API keys,
+endpoint paths/query strings, prompts, filenames and local document identifiers
+are excluded. Requested and reported model names remain separate; neither is
+authenticated by this record.
+
+**AI information** displays the response's record. Its **Copy with AI information**
+action copies a portable JSON bundle containing the answer and record. The ordinary
+**Copy text** action copies just the answer and omits the record. Text
+copied through system selection also has no preservation guarantee. No hidden
+Unicode watermark or visible footer is injected into document prose.
+
+Accepting an insertion or replacement appends `docx.recordAiOrigin` to the
+native macro plan. The record binds the generated fragment and the complete
+body-text snapshot, after CRLF/CR-to-LF normalization. Human text outside the
+fragment is not labelled AI-generated. Appending another record retains each
+earlier entry's original binding. Any body-text change conservatively makes
+previous entries changed/unbound; identical text elsewhere is not treated as
+the original fragment. Unsafe boundaries inside CRLF sequences are refused.
+The text and metadata share atomic rollback and one Undo/Redo step, including
+Undo after saving.
+
+DOCX uses a dedicated CrispOffice OPC relationship and bounded JSON part; ODT
+uses a named metadata property with a base64-encoded UTF-8 JSON payload. Save,
+reopen and supported DOCX/ODT conversion retain the record. These are
+CrispOffice extensions; other editors may strip them. Malformed or unknown
+bounded records are retained, and new declarations cannot silently overwrite
+them. Current limits are 128 entries, 256 KiB for the JSON carrier or portable
+bundle, and 8 Mi UTF-16 code units for input body/text before normalization.
+
+The panel's document information action inspects the current document without
+an inference request. For saved files, these use the same local verifier:
+
+```bash
+crispoffice --json doc origin report.docx
+crispoffice doc origin report.odt --records
+crispoffice --json doc origin response.crispoffice-ai.json
+```
+
+The read-only MCP tool is `office_ai_origin` with `path` and optional
+`includeRecords`. Its states are `matching`, `changedOrUnbound`, `absent`,
+`malformed` and `unsupported`. Matching means that content matches a
+**self-declared** record; every result states `authenticated: false`. An absent
+record says nothing about whether the text was written by a person.
+
+PDF export, ordinary plain-text export/copy, generic cross-document paste and
+mail-merge derivatives do not yet preserve the record. This version does not
+implement signed claims, trusted timestamps, C2PA manifests, robust watermarking
+or a general AI-text detector. See the [format specification](../ai-origin-format.md)
+and the [release assessment](document-assistant-ai-act.md) for precise limits.
+
+## Editing and transport boundaries
+
+Insertion uses the captured cursor or the end of the captured selection.
+Multiline generated text creates real paragraphs, retaining inherited
+paragraph/run styling and unaffected surrounding text. Replacement supports
+ordinary text within one paragraph and up to 256 complete adjacent plain
+paragraphs in one section or table cell. The latter uses reverse paragraph
+deletion before splitting the replacement into its new paragraphs. Partial
+selections across paragraph boundaries, intervening objects, and whole
+paragraphs with links, fields, comments, bookmarks, notes or content controls
+are explicitly refused. These ranges remain available as context for reading,
+copying or insertion. Existing index marks prevent edits that change paragraph
+structure because those marks use paragraph indexes.
+
+Before applying, the bridge rechecks document identity, live content revision,
+source text/paragraph identity, selection, IME state and editing mode. It checks
+again after the preview dialog closes. Failed multi-step plans restore the
+original state. It refuses to modify protected/signed documents, pending
+tracked changes, unsupported fields/anchors, and inactive header/footer,
+comment or note editing targets. Read-and-copy mode can still ask questions.
+
+Each inference request has a 90-second total deadline. The transport bounds
+request and response sizes, refuses redirects, cancels in-flight clients and
+streams, and performs no automatic retries. Remote endpoints require HTTPS;
+HTTP is accepted only for loopback servers. An output stopped by the provider's
+token limit is reported as incomplete rather than offered as an editable final
+answer. The output budget is configurable, initially 2,048 tokens. Provider
+errors show fixed messages rather than raw response bodies.
+
+The PWA service worker bypasses authenticated and `no-store` requests entirely
+and refuses to persist `private`/`no-store` responses. This also protects a
+custom same-origin API: its model-discovery Authorization header cannot be
+stored in the application offline cache.
+
+Browser calls go directly to the chosen provider and require its CORS support.
+An HTTPS browser app may also restrict connections to local HTTP endpoints.
+The native app avoids those browser restrictions. There is no shared proxy
+that receives everyone's keys or document text.
+
+## Using AI at work and for publication
+
+The assistant generates text that may contain incorrect facts, invented
+references, misleading summaries or translation errors. Check names, numbers,
+quotations and references against the original sources before applying or
+sharing an answer. The review dialog lets you decide what enters the document;
+clicking Apply is not evidence that the facts have been verified.
+
+Before sending, check the actual endpoint origin shown in the panel, the full
+API URL in settings, and the chosen shared context. A preset name can be kept
+while its URL is overridden. Follow your organisation's rules for approved
+providers and document handling. An EU-based provider's name alone does not
+establish the processing location, retention policy or contractual terms of
+every model or endpoint it offers.
+
+Organisations should give staff guidance appropriate to their use and
+experience, covering these limitations, sensitive document handling and who
+reviews published material. Keep a proportionate record of that guidance.
+Reading this page alone is not a declaration of compliance with Article 4;
+see the Commission's [AI literacy questions and answers](https://digital-strategy.ec.europa.eu/en/faqs/ai-literacy-questions-answers).
+
+The self-declared origin records provide inspectable engineering evidence, but
+the assistant has no verified output-marking/detection guarantee across its
+provider and export combinations. Keep the
+[EU AI Act assessment and scoped follow-up](document-assistant-ai-act.md) with
+the release decision. A visible AI heading and review-before-apply do not
+resolve that separate question.
+
+## Validation
+
+Focused tests cover transport, provider settings, secure storage, UI, context
+capture, plan parity and editor Undo/Redo. They use mock HTTP and in-memory
+credentials; they do not consume paid inference or require live API keys.
+
+```bash
+cd packages/crispoffice_doc
+dart test test/assistant_test.dart test/ai_origin_test.dart test/mcp_test.dart test/edit_test.dart
+
+cd ../quds_office_editor/example
+flutter test --no-pub test/studio_assistant_*_test.dart
+node --test tool/custom_service_worker_test.mjs
+```
+
+The Studio CI job analyzes and tests the assistant files; the package CI job
+tests the shared document core. The provider tests include cancellation,
+timeouts, delayed completion, output limits, redirect rejection, endpoint-bound
+keys, credential-store changes and sanitized failures. UI tests exercise
+explicit sending, model discovery, reviewed application, stale targets,
+read-only documents, context changes and narrow English/German/Arabic layouts.
+Origin tests cover hashes and Unicode, changed/unbound ranges, malformed and
+future carriers, collision-safe DOCX storage, both ODT writer paths, save after
+Undo, bounded portable copying, and file/native MCP parity. Verifier tests
+explicitly distinguish absence from proof of human authorship.
+
+## Follow-up work
+
+Future extensions can reuse these provider and document contracts for:
+
+- Streaming display while keeping incomplete output ineligible for edits.
+- Rich edits across partial paragraph boundaries and tracked-change proposals,
+  after canonical range/structure contracts can preserve their metadata.
+- Header/footer, note, comment and citation-aware writing with their own
+  captured story targets.
+- Spreadsheet and presentation panels using the corresponding operation
+  schemas and transaction contracts.
+- Additional explicitly allowed tool workflows with a review phase for writes.
+
+These are separate capabilities; the implemented surface is Studio Documents.

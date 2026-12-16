@@ -2,6 +2,7 @@ import 'package:quds_office_engine/quds_office_engine.dart';
 import 'package:quds_office_engine/src/word/serial/word_property_io.dart';
 
 import 'step_input.dart';
+import 'word_ai_origin_steps.dart';
 import 'word_header_footer_guard.dart';
 import 'word_list_steps.dart';
 import 'word_page_setup_steps.dart';
@@ -29,6 +30,7 @@ const _cellFormattingOperations = <String>{
 const wordOperations = <String, List<String>>{
   ...wordStructureOperations,
   ...wordReviewOperations,
+  'recordAiOrigin': ['entry'],
   'replaceText': ['paragraph', 'text', 'start', 'end', ..._storyFields],
   'heading': ['paragraph', 'level', ..._storyFields],
   'applyStyle': ['paragraph', 'style', ..._storyFields],
@@ -163,6 +165,8 @@ void applyStep(
   }
 
   switch (op) {
+    case 'recordAiOrigin':
+      recordWordAiOrigin(doc, s);
     case 'replaceText':
       final p = paragraph();
       final range = _range(p, s);

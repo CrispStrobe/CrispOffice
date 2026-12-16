@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:path/path.dart' as p;
 import 'package:quds_office_engine/quds_office_automation.dart';
 
+import 'ai_origin.dart';
 import 'commands.dart';
 import 'contract.dart';
 import 'convert.dart';
@@ -251,6 +252,30 @@ final class DocMcpServer {
   }, outcome.warnings);
 
   List<_Tool> _builtIn() => [
+    _Tool(
+      'office_ai_origin',
+      'Verify self-declared CrispOffice AI-origin records in DOCX, ODT or '
+          'portable JSON bundles. Reports matching, changedOrUnbound, absent, '
+          'malformed or unsupported. Matching hashes do not authenticate '
+          'the declaration; absent records do not prove human authorship. '
+          'No network requests are made.',
+      _object(
+        {
+          'path': _pathSchema,
+          'includeRecords': {
+            'type': 'boolean',
+            'default': false,
+            'description': 'Include parsed declarations without document text.',
+          },
+        },
+        required: ['path'],
+      ),
+      (a) => docAiOrigin(
+        resolve(a['path']),
+        limits: limits,
+        includeRecords: a['includeRecords'] == true,
+      ),
+    ),
     _Tool(
       'office_info',
       'Tell what a document is (detected by content), whether it is encrypted '

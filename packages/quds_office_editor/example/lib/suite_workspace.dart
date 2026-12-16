@@ -21,6 +21,9 @@ import 'package:share_plus/share_plus.dart';
 
 import 'sample_library.dart';
 import 'studio_about.dart';
+import 'studio_assistant_client.dart';
+import 'studio_assistant_panel.dart';
+import 'studio_assistant_settings.dart';
 import 'studio_chrome.dart';
 import 'studio_table_size_picker.dart';
 import 'studio_material_theme.dart';
@@ -129,6 +132,8 @@ class SuiteWorkspace extends StatefulWidget {
     this.initialWorkbook,
     this.initialPresentation,
     this.mailBuilder,
+    this.assistantClientFactory,
+    this.assistantSettingsStore,
   });
 
   /// Creates a connection owned by one Zotero workspace. Hosts may supply
@@ -155,6 +160,11 @@ class SuiteWorkspace extends StatefulWidget {
   /// tests use it to show Mail without contacting a server.
   final Widget Function(StudioStrings strings, WidgetBuilder chrome)?
   mailBuilder;
+
+  /// Optional BYOK assistant dependencies. The workspace owns clients returned
+  /// by the factory; settings and credentials remain outside document files.
+  final StudioAssistantClient Function()? assistantClientFactory;
+  final StudioAssistantSettingsStore? assistantSettingsStore;
 
   @override
   State<SuiteWorkspace> createState() => _SuiteWorkspaceState();
@@ -206,6 +216,11 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   var _showNotes = false;
   var _showComments = false;
   var _showOutline = false;
+  var _showAssistant = false;
+  final _assistantPanelKey = GlobalKey();
+  StudioAssistantClient? _assistantClient;
+  late final _assistantSettings =
+      widget.assistantSettingsStore ?? StudioAssistantSettingsStore();
   late final StudioRibbonPreferences _ribbonPreferences;
   Map<String, String> _shortcutOverrides = const <String, String>{};
   final _workspaceDirectionChord = OfficeDirectionKeyChord();
@@ -813,6 +828,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
 
   @override
   void dispose() {
+    _assistantClient?.dispose();
     _pasteOptionsTimer?.cancel();
     _wordViewportPage.dispose();
     _pdfViewportPage.dispose();
@@ -3788,6 +3804,24 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                       : null,
                 ),
               ],
+              if (_app == SuiteApp.word)
+                StudioIconCmd(
+                  key: const ValueKey('studio-assistant-toggle'),
+                  icon: Icons.auto_awesome_outlined,
+                  tooltip: _t(
+                    'AI Assistant',
+                    'KI-Assistent',
+                    'مساعد الذكاء الاصطناعي',
+                  ),
+                  accent: _accent,
+                  foreground: _officeTheme.chromeText,
+                  onPressed: _opening
+                      ? null
+                      : () => setState(() {
+                          _showAssistant = !_showAssistant;
+                          if (_showAssistant) _findOpen = false;
+                        }),
+                ),
               StudioIconCmd(
                 key: const ValueKey('studio-customize-ribbon'),
                 icon: Icons.tune,
@@ -13755,29 +13789,54 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       color: dark ? const Color(0xFF121212) : const Color(0xFFD0D0D0),
       child: LayoutBuilder(
         builder: (context, constraints) {
+          final assistantVisible = _app == SuiteApp.word && _showAssistant;
+          final assistantOverlay =
+              assistantVisible && constraints.maxWidth < 1040;
           final commentsBelow =
               _app == SuiteApp.word &&
               _showComments &&
+              !assistantVisible &&
               constraints.maxWidth < 1040;
           final stage = Row(
             children: <Widget>[
               if (constraints.maxWidth >= 700 &&
+                  (!assistantVisible || constraints.maxWidth >= 1400) &&
                   !(_app == SuiteApp.powerpoint && _slides.isPresenting) &&
                   (_app != SuiteApp.word || _showOutline) &&
                   (_app != SuiteApp.excel || _showSheetNav))
                 _sidePane(dark),
               Expanded(child: _stage(dark)),
-              if (_app == SuiteApp.word && _showComments && !commentsBelow)
+              if (_app == SuiteApp.word &&
+                  _showComments &&
+                  !commentsBelow &&
+                  !assistantVisible)
                 _wordCommentsPane(dark),
               if (_selectedOfficeVisual != null &&
+                  !assistantVisible &&
                   !(_app == SuiteApp.powerpoint && _slides.isPresenting))
                 _visualPane(dark, math.min(260, constraints.maxWidth * 0.4)),
               if (_app == SuiteApp.powerpoint &&
                   _showAnimPane &&
                   !_slides.isPresenting)
                 _animationPane(dark),
+              if (assistantVisible && !assistantOverlay)
+                SizedBox(width: 400, child: _assistantPane()),
             ],
           );
+          if (assistantOverlay) {
+            return Stack(
+              children: [
+                Positioned.fill(child: stage),
+                PositionedDirectional(
+                  top: 0,
+                  bottom: 0,
+                  end: 0,
+                  width: math.min(400, constraints.maxWidth),
+                  child: _assistantPane(),
+                ),
+              ],
+            );
+          }
           if (!commentsBelow) return stage;
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -13793,6 +13852,22 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       ),
     );
   }
+
+  Widget _assistantPane() => StudioAssistantPanel(
+    key: _assistantPanelKey,
+    controller: _word,
+    documentId: _wordSession.documentId,
+    documentName: _wordName,
+    canMutate: _canMutate && !_printPreview && !_productivityActive,
+    language: _language,
+    client: _assistantClient ??=
+        widget.assistantClientFactory?.call() ?? StudioAssistantClient(),
+    settingsStore: _assistantSettings,
+    onClose: () {
+      setState(() => _showAssistant = false);
+      _wordFocus.requestFocus();
+    },
+  );
 
   Widget _stage(bool dark) {
     return Padding(

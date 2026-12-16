@@ -24,6 +24,7 @@ import 'odt_reader_images.dart';
 import 'odt_reader_styles.dart';
 import 'odt_reader_text_style.dart';
 import 'odt_table_borders.dart';
+import 'word_ai_origin_io.dart';
 
 const _svg = 'urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0';
 const _style = 'urn:oasis:names:tc:opendocument:xmlns:style:1.0';
@@ -130,6 +131,7 @@ abstract final class OdtDocumentReader {
     );
     final document = reader.read();
     reader.readMetadata(metadata);
+    WordAiOriginIo.readOdt(document, metadata);
     if (metadata != null) {
       // Preserve unrelated and future ODF metadata verbatim in the DOCX.
       // Active Zotero settings remain in their separately owned native Word
