@@ -79,13 +79,14 @@ an existing stored key; **Remove saved key** is the explicit removal action.
 
 ## Context and conversation
 
-The document payload is a bounded, typed `crispoffice-doc/1` context snapshot.
-It carries body text, document identity and host revision, plus the selected
-range when applicable. It does not read other files, mail, calendar data,
-credentials, hidden provider reasoning, or external URLs.
+The host keeps a bounded, typed `crispoffice-doc/1` context snapshot for local
+edit safety. Its inference projection carries only the chosen text, scope and
+truncation flags. Document names, identities, host revisions, paragraph counts
+and selection coordinates stay local. The assistant does not read other files,
+mail, calendar data, credentials, hidden provider reasoning or external URLs.
 
-- **Selected text** sends the selected body passage, with paragraph indexes
-  and UTF-16 offsets matching the operation catalog.
+- **Selected text** sends the selected body passage. Paragraph indexes and
+  UTF-16 offsets remain in the local operation contract.
 - **Document text** sends bounded body text and identifies a selected writing
   target when present. Selected text is prioritized within the context budget.
 - **No document context** omits the entire document payload, including its
@@ -114,10 +115,13 @@ document contract/error types and these host-facing types:
 | Type | Responsibility |
 | --- | --- |
 | `DocAssistantCapture` | Capture source, revision, selection and bounded context without I/O or mutation. |
-| `DocAssistantContext` | Serialize the exact context supplied to inference. |
+| `DocAssistantContext` | Keep local edit guards in `toJson()`; serialize only the model-facing text/scope in `toInferenceJson()`. |
 | `DocAssistantProposal` | Bind literal proposed text to its captured target and build a canonical `OfficeMacro` plan. |
 | `DocAssistantAppliedEdit` | Restore identity-preserving before/after states for one Undo/Redo command. |
 | `StudioAssistantDocument` | Bind that core to `WordEditorController`, active document identity, selection, editing mode and undo history. |
+| `OfficeAiOrigin` / `OfficeAiOriginEntry` | Declare a response's configured provider/model and bind its text hash to an exact body fragment. |
+| `OfficeAiOriginData` / `OfficeAiOriginManifest` | Preserve bounded declarations in document carriers and report their current content bindings. |
+| `OfficeAiOriginBundle` | Carry text and its self-declared record together in an explicit portable JSON copy. |
 
 The assistant generates native `OfficeMacro` plans using operations from
 `OfficeOperationCatalog`. Applying calls those same operation handlers that
@@ -135,6 +139,60 @@ or expose credentials through MCP.
 The provider transport also represents explicitly requested tool calls as
 typed data for future hosts. A text request that did not advertise tools
 rejects an unexpected tool response; it never executes model-supplied calls.
+
+## AI information, saving and copying
+
+Each completed answer captures the provider setting and actual endpoint origin
+used for that request, the requested model, an optional provider-reported model,
+the task, a declared UTC observation time and a SHA-256 text hash. API keys,
+endpoint paths/query strings, prompts, filenames and local document identifiers
+are excluded. Requested and reported model names remain separate; neither is
+authenticated by this record.
+
+**AI information** displays the response's record. Its **Copy with AI information**
+action copies a portable JSON bundle containing the answer and record. The ordinary
+**Copy text** action copies just the answer and omits the record. Text
+copied through system selection also has no preservation guarantee. No hidden
+Unicode watermark or visible footer is injected into document prose.
+
+Accepting an insertion or replacement appends `docx.recordAiOrigin` to the
+native macro plan. The record binds the generated fragment and the complete
+body-text snapshot, after CRLF/CR-to-LF normalization. Human text outside the
+fragment is not labelled AI-generated. Appending another record retains each
+earlier entry's original binding. Any body-text change conservatively makes
+previous entries changed/unbound; identical text elsewhere is not treated as
+the original fragment. Unsafe boundaries inside CRLF sequences are refused.
+The text and metadata share atomic rollback and one Undo/Redo step, including
+Undo after saving.
+
+DOCX uses a dedicated CrispOffice OPC relationship and bounded JSON part; ODT
+uses a named metadata property with a base64-encoded UTF-8 JSON payload. Save,
+reopen and supported DOCX/ODT conversion retain the record. These are
+CrispOffice extensions; other editors may strip them. Malformed or unknown
+bounded records are retained, and new declarations cannot silently overwrite
+them. Current limits are 128 entries, 256 KiB for the JSON carrier or portable
+bundle, and 8 Mi UTF-16 code units for input body/text before normalization.
+
+The panel's document information action inspects the current document without
+an inference request. For saved files, these use the same local verifier:
+
+```bash
+crispoffice --json doc origin report.docx
+crispoffice doc origin report.odt --records
+crispoffice --json doc origin response.crispoffice-ai.json
+```
+
+The read-only MCP tool is `office_ai_origin` with `path` and optional
+`includeRecords`. Its states are `matching`, `changedOrUnbound`, `absent`,
+`malformed` and `unsupported`. Matching means that content matches a
+**self-declared** record; every result states `authenticated: false`. An absent
+record says nothing about whether the text was written by a person.
+
+PDF export, ordinary plain-text export/copy, generic cross-document paste and
+mail-merge derivatives do not yet preserve the record. This version does not
+implement signed claims, trusted timestamps, C2PA manifests, robust watermarking
+or a general AI-text detector. See the [format specification](../ai-origin-format.md)
+and the [release assessment](document-assistant-ai-act.md) for precise limits.
 
 ## Editing and transport boundaries
 
@@ -196,8 +254,9 @@ reviews published material. Keep a proportionate record of that guidance.
 Reading this page alone is not a declaration of compliance with Article 4;
 see the Commission's [AI literacy questions and answers](https://digital-strategy.ec.europa.eu/en/faqs/ai-literacy-questions-answers).
 
-The assistant currently has no verified output-marking/detection guarantee
-across its provider and export combinations. Keep the
+The self-declared origin records provide inspectable engineering evidence, but
+the assistant has no verified output-marking/detection guarantee across its
+provider and export combinations. Keep the
 [EU AI Act assessment and scoped follow-up](document-assistant-ai-act.md) with
 the release decision. A visible AI heading and review-before-apply do not
 resolve that separate question.
@@ -210,7 +269,7 @@ credentials; they do not consume paid inference or require live API keys.
 
 ```bash
 cd packages/crispoffice_doc
-dart test test/assistant_test.dart test/mcp_test.dart test/edit_test.dart
+dart test test/assistant_test.dart test/ai_origin_test.dart test/mcp_test.dart test/edit_test.dart
 
 cd ../quds_office_editor/example
 flutter test --no-pub test/studio_assistant_*_test.dart
@@ -223,6 +282,10 @@ timeouts, delayed completion, output limits, redirect rejection, endpoint-bound
 keys, credential-store changes and sanitized failures. UI tests exercise
 explicit sending, model discovery, reviewed application, stale targets,
 read-only documents, context changes and narrow English/German/Arabic layouts.
+Origin tests cover hashes and Unicode, changed/unbound ranges, malformed and
+future carriers, collision-safe DOCX storage, both ODT writer paths, save after
+Undo, bounded portable copying, and file/native MCP parity. Verifier tests
+explicitly distinguish absence from proof of human authorship.
 
 ## Follow-up work
 

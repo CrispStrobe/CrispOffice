@@ -4,6 +4,13 @@ All notable changes to `quds_office_editor` are documented here.
 
 ## Unreleased
 
+- Keep assistant inference payloads free of filenames and local edit guards.
+  Capture the actual endpoint, requested/reported models and an unsigned text
+  hash per response. Add English/German/Arabic response and document AI
+  information views plus explicit portable JSON copying. Reviewed edits attach
+  the record through the shared native plan and restore it with Undo/Redo.
+  Plain copying remains text-only; records are self-declared, not authenticated.
+
 - Add Studio's BYOK writing-assistant document bridge. Captured body/selection
   context and reviewed text proposals use the shared `crispoffice_doc` contract
   and canonical CLI/MCP operations. Apply creates one undo unit, restores the

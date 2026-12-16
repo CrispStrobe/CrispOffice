@@ -145,6 +145,42 @@ final class _DocInfo extends _DocCommand {
   }
 }
 
+final class _DocOrigin extends _DocCommand {
+  _DocOrigin(super.context) {
+    argParser.addFlag(
+      'records',
+      negatable: false,
+      help: 'Include parsed AI-origin declarations without document text.',
+    );
+    addLimits();
+  }
+  @override
+  final name = 'origin';
+  @override
+  final description =
+      'Verify self-declared AI-origin records in DOCX, ODT or JSON bundles.';
+  @override
+  String get invocation => 'crispoffice doc origin IN [--records]';
+
+  @override
+  Future<DocOutcome> execute() => docAiOrigin(
+    input,
+    limits: limits,
+    includeRecords: argResults!.flag('records'),
+  );
+
+  @override
+  void describe(DocOutcome outcome) {
+    final result = outcome.result;
+    context.out
+      ..writeln('AI-origin status: ${result['status']}')
+      ..writeln(result['text']);
+    if (result['records'] case final Map<String, Object?> records) {
+      context.out.writeln(const JsonEncoder.withIndent('  ').convert(records));
+    }
+  }
+}
+
 final class _DocExtract extends _DocCommand {
   _DocExtract(super.context) {
     argParser

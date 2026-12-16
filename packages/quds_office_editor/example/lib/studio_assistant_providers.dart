@@ -225,7 +225,8 @@ class AssistantSettings {
     effectiveBaseUri;
     if ((requireModel && model.trim().isEmpty) ||
         model.length > 1024 ||
-        RegExp(r'[\x00-\x1f\x7f]').hasMatch(model)) {
+        RegExp(r'[\x00-\x1f\x7f-\x9f]').hasMatch(model) ||
+        _hasMalformedUtf16(model)) {
       throw const AssistantException(
         AssistantErrorCode.configuration,
         'Choose a text model or enter its model ID in Settings.',
@@ -284,6 +285,20 @@ class AssistantSettings {
     result.validate(requireModel: false);
     return result;
   }
+}
+
+bool _hasMalformedUtf16(String value) {
+  for (var index = 0; index < value.length; index++) {
+    final unit = value.codeUnitAt(index);
+    if (unit >= 0xd800 && unit <= 0xdbff) {
+      if (index + 1 == value.length) return true;
+      final next = value.codeUnitAt(++index);
+      if (next < 0xdc00 || next > 0xdfff) return true;
+    } else if (unit >= 0xdc00 && unit <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
 }
 
 bool _isLoopback(String host) {

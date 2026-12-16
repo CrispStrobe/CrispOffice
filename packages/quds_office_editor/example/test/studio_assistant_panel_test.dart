@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:crispoffice_credentials/crispoffice_credentials.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -19,8 +20,9 @@ import 'package:quds_office_studio/suite_workspace.dart';
 
 const _settings = AssistantSettings(model: 'test-writing-model');
 
-http.Response _answer(String text) => http.Response(
+http.Response _answer(String text, {String? reportedModel}) => http.Response(
   jsonEncode({
+    'model': ?reportedModel,
     'choices': [
       {
         'message': {'role': 'assistant', 'content': text},
@@ -232,6 +234,115 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('document AI inspection is local and checks current stored records', (
+    tester,
+  ) async {
+    var credentialReads = 0;
+    final fixture = await _fixture(
+      tester,
+      (_) async => throw StateError('Inspection must not call a provider'),
+      settings: const AssistantSettings(providerId: 'ollama'),
+      credentials: () async {
+        credentialReads++;
+        throw StateError('Inspection must not read credentials');
+      },
+    );
+    await tester.pumpWidget(fixture.app(canMutate: false));
+    await tester.pumpAndSettle();
+    await _tap(tester, 'assistant-document-ai-info');
+    expect(
+      find.text(
+        'No AI information record was found. This does not establish human authorship.',
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.text(
+        'These records are self-declared, unauthenticated, and apply only to the recorded text ranges.',
+      ),
+      findsOneWidget,
+    );
+    expect(fixture.controller.canUndo, isFalse);
+    expect(fixture.controller.isDirty, isFalse);
+    await _tap(tester, 'assistant-document-ai-information-close');
+
+    final document = fixture.controller.document;
+    final origin = OfficeAiOrigin.create(
+      text: 'old',
+      providerId: 'scaleway',
+      endpointOrigin: 'https://api.example',
+      requestedModel: 'stored/model',
+      reportedModel: 'stored/reported-model',
+      task: 'draft',
+      recordedAtUtc: DateTime.utc(2026, 12, 16, 11),
+    );
+    document.aiOrigin = OfficeAiOriginData.fromManifest(
+      OfficeAiOriginManifest.create(
+        bodyText: document.aiOriginBodyText,
+        entries: [
+          OfficeAiOriginEntry.create(
+            origin: origin,
+            bodyText: document.aiOriginBodyText,
+            start: 7,
+            end: 10,
+          ),
+        ],
+      ),
+    );
+    await _tap(tester, 'assistant-document-ai-info');
+    expect(
+      find.text(
+        'All self-declared records match their stored document body and text ranges.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Records: 1 · Matching: 1'), findsOneWidget);
+    await _tap(tester, 'assistant-document-ai-entry-0');
+    expect(find.text('stored/model'), findsOneWidget);
+    expect(find.text('stored/reported-model'), findsOneWidget);
+    expect(find.text(origin.textSha256), findsOneWidget);
+    await _tap(tester, 'assistant-document-ai-information-close');
+
+    fixture.controller.caret
+      ..paragraphIndex = 1
+      ..logicalIndex = 0
+      ..selectionAnchorParagraph = 1
+      ..selectionAnchor = 0;
+    fixture.controller.insertText('Manual edit elsewhere. ');
+    await tester.pumpAndSettle();
+    expect(_text(fixture.controller).first, 'Before old after');
+    await _tap(tester, 'assistant-document-ai-info');
+    expect(
+      find.text('Some records no longer match their stored document body.'),
+      findsOneWidget,
+    );
+    expect(find.text('Records: 1 · Matching: 0'), findsOneWidget);
+    expect(
+      find.text(
+        'The check binds each record to the full document body. An edit elsewhere can break that match without changing the generated passage.',
+      ),
+      findsOneWidget,
+    );
+    await _tap(tester, 'assistant-document-ai-information-close');
+
+    document.aiOrigin = OfficeAiOriginData.parse('PRIVATE_MALFORMED_CARRIER');
+    await _tap(tester, 'assistant-document-ai-info');
+    expect(
+      find.text(
+        'The stored AI information record is malformed and cannot be verified.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining('PRIVATE_MALFORMED_CARRIER'), findsNothing);
+    expect(
+      find.byKey(const ValueKey('assistant-document-ai-entry-0')),
+      findsNothing,
+    );
+    expect(credentialReads, 0);
+    expect(fixture.requests, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('a selection rewrite is previewed before one undoable edit', (
     tester,
   ) async {
@@ -256,6 +367,29 @@ void main() {
     );
     expect(request.body, isNot(contains('PRIVATE_UNSELECTED_PARAGRAPH')));
     expect(request.body, isNot(contains('widget-test-secret')));
+    expect(request.body, isNot(contains('Writing.docx')));
+    expect(
+      request.body,
+      isNot(
+        contains(
+          'editor-${identityHashCode(fixture.documentId).toRadixString(16)}',
+        ),
+      ),
+    );
+    final sharedContext = content['documentContext']! as Map<String, Object?>;
+    for (final field in [
+      'documentName',
+      'documentId',
+      'hostRevision',
+      'paragraphCount',
+      'selection',
+      'startParagraph',
+      'startOffset',
+      'endParagraph',
+      'endOffset',
+    ]) {
+      expect(sharedContext.containsKey(field), isFalse, reason: field);
+    }
     expect(_payload(request).containsKey('tools'), isFalse);
     expect(request.headers['authorization'], 'Bearer widget-test-secret');
     expect(_text(fixture.controller), [
@@ -280,8 +414,10 @@ void main() {
       'PRIVATE_UNSELECTED_PARAGRAPH',
     ]);
     expect(fixture.controller.isDirty, isTrue);
+    expect(fixture.controller.document.aiOrigin, isNotNull);
     fixture.controller.undo();
     await tester.pumpAndSettle();
+    expect(fixture.controller.document.aiOrigin, isNull);
     expect(_text(fixture.controller), [
       'Before old after',
       'PRIVATE_UNSELECTED_PARAGRAPH',
@@ -289,10 +425,134 @@ void main() {
     expect(fixture.controller.canUndo, isFalse);
     fixture.controller.redo();
     await tester.pumpAndSettle();
+    expect(fixture.controller.document.aiOrigin, isNotNull);
     expect(_text(fixture.controller).take(2), [
       'Before New',
       'paragraph after',
     ]);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('AI information stays with the answer and portable copy', (
+    tester,
+  ) async {
+    final copied = <String>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+          if (call.method == 'Clipboard.setData') {
+            final Object? arguments = call.arguments;
+            if (arguments is! Map<Object?, Object?>) {
+              throw StateError('Expected clipboard arguments');
+            }
+            final text = arguments['text'];
+            if (text is! String) throw StateError('Expected clipboard text');
+            copied.add(text);
+          }
+          return null;
+        });
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    var answers = 0;
+    final fixture = await _fixture(
+      tester,
+      (_) async {
+        answers++;
+        return _answer(
+          'Generated answer $answers.',
+          reportedModel: 'served/model-$answers',
+        );
+      },
+      settings: const AssistantSettings(
+        providerId: 'nebius',
+        baseUrl: 'https://gateway.example:8443/PRIVATE_PROJECT_PATH/v1',
+        model: 'chosen/model',
+      ),
+    );
+    await tester.pumpWidget(fixture.app());
+    await tester.pumpAndSettle();
+    final before = DateTime.now().toUtc();
+    await _send(tester, 'PRIVATE_PROMPT_NOT_RECORD');
+    final after = DateTime.now().toUtc();
+    await _tap(tester, 'assistant-ai-info-0');
+
+    expect(
+      find.byKey(const ValueKey('assistant-ai-information')),
+      findsOneWidget,
+    );
+    expect(
+      find.text('Self-declared record matches this text.'),
+      findsOneWidget,
+    );
+    expect(
+      find.text(
+        'CrispOffice recorded these details. They are not authenticated by the provider.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('https://gateway.example:8443'), findsOneWidget);
+    expect(find.text('chosen/model'), findsOneWidget);
+    expect(find.text('served/model-1'), findsOneWidget);
+    final recorded = DateTime.parse(
+      tester
+          .widget<SelectableText>(
+            find.byKey(const ValueKey('assistant-ai-recorded-at')),
+          )
+          .data!,
+    );
+    expect(recorded.isUtc, isTrue);
+    expect(recorded.isBefore(before), isFalse);
+    expect(recorded.isAfter(after), isFalse);
+    expect(find.textContaining('PRIVATE_PROJECT_PATH'), findsNothing);
+    expect(find.textContaining('widget-test-secret'), findsNothing);
+    await _tap(tester, 'assistant-copy-ai-information');
+
+    expect(copied, hasLength(1));
+    final firstBundle = copied.single;
+    expect(
+      OfficeAiOriginBundle.verifyJson(firstBundle).status,
+      OfficeAiOriginStatus.matching,
+    );
+    expect(firstBundle, contains('Generated answer 1.'));
+    expect(firstBundle, contains('chosen/model'));
+    expect(firstBundle, contains('served/model-1'));
+    for (final sensitive in [
+      'PRIVATE_PROMPT_NOT_RECORD',
+      'PRIVATE_PROJECT_PATH',
+      'Writing.docx',
+      'widget-test-secret',
+      'hostRevision',
+      'documentId',
+    ]) {
+      expect(firstBundle, isNot(contains(sensitive)), reason: sensitive);
+    }
+    await _tap(tester, 'assistant-copy-0');
+    expect(copied.last, 'Generated answer 1.');
+    expect(find.text('Text copied without AI information.'), findsOneWidget);
+
+    await _tap(tester, 'assistant-settings');
+    await tester.enterText(
+      find.byKey(const ValueKey('assistant-model')),
+      'next/model',
+    );
+    await _tap(tester, 'assistant-save-settings');
+    expect(find.byKey(const ValueKey('assistant-response-0')), findsNothing);
+    expect(find.byKey(const ValueKey('assistant-ai-info-0')), findsNothing);
+    await _send(tester, 'Another writing request');
+    await _tap(tester, 'assistant-ai-info-0');
+    expect(find.text('next/model'), findsOneWidget);
+    expect(find.text('served/model-2'), findsOneWidget);
+    expect(find.text('chosen/model'), findsNothing);
+    await _tap(tester, 'assistant-copy-ai-information');
+    expect(copied, hasLength(3));
+    expect(
+      OfficeAiOriginBundle.verifyJson(copied.last).status,
+      OfficeAiOriginStatus.matching,
+    );
+    expect(copied.last, contains('next/model'));
+    expect(copied.last, contains('served/model-2'));
+    expect(firstBundle, isNot(contains('next/model')));
     expect(tester.takeException(), isNull);
   });
 
@@ -461,6 +721,9 @@ void main() {
     expect(request.body, isNot(contains('PRIVATE_UNSELECTED_PARAGRAPH')));
     expect(request.body, isNot(contains('PREVIOUS_RESPONSE_PRIVATE_CONTEXT')));
     expect(request.body, isNot(contains('Before old after')));
+    expect(request.body, isNot(contains('Writing.docx')));
+    expect(request.body, isNot(contains('hostRevision')));
+    expect(request.body, isNot(contains('documentId')));
   });
 
   testWidgets(
@@ -479,6 +742,11 @@ void main() {
               as Map<String, Object?>;
       expect(context['scope'], 'document');
       expect(context['text'], 'Before old after\nPRIVATE_UNSELECTED_PARAGRAPH');
+      expect(context.containsKey('documentName'), isFalse);
+      expect(context.containsKey('documentId'), isFalse);
+      expect(context.containsKey('hostRevision'), isFalse);
+      expect(context.containsKey('paragraphCount'), isFalse);
+      expect(context.containsKey('selection'), isFalse);
       expect(
         tester
             .widget<OutlinedButton>(
@@ -567,6 +835,19 @@ void main() {
         findsOneWidget,
       );
       expect(tester.takeException(), isNull);
+      await _tap(tester, 'assistant-ai-info-0');
+      expect(
+        find.byKey(const ValueKey('assistant-ai-information')),
+        findsOneWidget,
+      );
+      expect(
+        find
+            .byKey(const ValueKey('assistant-copy-ai-information'))
+            .hitTestable(),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+      await _tap(tester, 'assistant-ai-information-close');
     });
   }
 

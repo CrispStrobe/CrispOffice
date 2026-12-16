@@ -142,6 +142,46 @@ void main() {
   );
 
   test(
+    'rejects C1 controls and malformed Unicode model IDs before saving or sending',
+    () {
+      for (final model in [
+        'PRIVATE_MODEL\u0080id',
+        'PRIVATE_MODEL\u0085id',
+        'PRIVATE_MODEL\u009fid',
+        'PRIVATE_MODEL\ud800',
+        'PRIVATE_MODEL\udc00',
+        'PRIVATE_MODEL\ud800x',
+        'PRIVATE_MODEL\ud800\ud800',
+        List.filled(1025, 'm').join(),
+      ]) {
+        final settings = AssistantSettings(model: model);
+        final sanitized = throwsA(
+          isA<AssistantException>().having(
+            (error) => error.message,
+            'message',
+            isNot(contains('PRIVATE_MODEL')),
+          ),
+        );
+        expect(settings.validate, sanitized);
+        expect(() => settings.validate(requireModel: false), sanitized);
+        expect(() => AssistantSettings.fromJson(settings.toJson()), sanitized);
+      }
+    },
+  );
+
+  test('accepts valid Unicode and the bounded model length', () {
+    for (final model in [
+      'provider/模型-🖋',
+      ' provider/model ',
+      List.filled(1024, 'm').join(),
+    ]) {
+      final settings = AssistantSettings(model: model);
+      expect(settings.validate, returnsNormally);
+      expect(AssistantSettings.fromJson(settings.toJson()).model, model.trim());
+    }
+  });
+
+  test(
     'local provider needs no key and known fields round-trip without secrets',
     () {
       const settings = AssistantSettings(

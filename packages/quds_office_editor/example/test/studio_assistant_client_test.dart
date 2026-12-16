@@ -153,6 +153,61 @@ void main() {
       );
     });
 
+    test('retains a bounded reported model without replaying it', () async {
+      final client = StudioAssistantClient(
+        createClient: () => MockClient(
+          (_) async =>
+              _json(_answer()..['model'] = ' provider/model-revision '),
+        ),
+      );
+      addTearDown(client.dispose);
+      final result = await client.complete(
+        settings: _settings,
+        apiKey: 'unit-test-key',
+        messages: _messages,
+      );
+      expect(result.reportedModel, 'provider/model-revision');
+      expect(result.toMessage().containsKey('model'), isFalse);
+      expect(jsonEncode(result.toMessage()), isNot(contains('model-revision')));
+    });
+
+    test(
+      'invalid optional model metadata does not discard the answer',
+      () async {
+        final invalid = <Object?>[
+          null,
+          '',
+          '   ',
+          42,
+          {'id': 'untrusted-model'},
+          ['untrusted-model'],
+          'model\nspoofed label',
+          'model\u0085spoofed label',
+          'model\ud800',
+          'model\udc00',
+          'model\ud800x',
+          List.filled(1025, 'm').join(),
+        ];
+        for (final value in invalid) {
+          final client = StudioAssistantClient(
+            createClient: () =>
+                MockClient((_) async => _json(_answer()..['model'] = value)),
+          );
+          try {
+            final result = await client.complete(
+              settings: _settings,
+              apiKey: 'unit-test-key',
+              messages: _messages,
+            );
+            expect(result.text, 'Herzliche Grüße aus Tübingen.');
+            expect(result.reportedModel, isNull);
+          } finally {
+            client.dispose();
+          }
+        }
+      },
+    );
+
     test(
       'keyless custom requests ignore accidentally supplied credentials',
       () async {

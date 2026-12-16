@@ -64,6 +64,51 @@ void main() {
     expect(out.toString(), '# Memo\n\nBody text.\n');
   });
 
+  test(
+    'origin command distinguishes an absent record without authorship claims',
+    () async {
+      final path = docx();
+      expect(await run(['--json', 'doc', 'origin', path]), 0);
+      final json = envelope();
+      expect(json['command'], 'origin');
+      final result = json['result']! as Map;
+      expect(result['status'], 'absent');
+      expect(result['authenticated'], isFalse);
+      expect(result['text'], contains('does not establish human authorship'));
+      out.clear();
+      expect(await run(['doc', 'origin', path]), 0);
+      expect(out.toString(), contains('AI-origin status: absent'));
+    },
+  );
+
+  test(
+    'origin command verifies a portable bundle with optional records',
+    () async {
+      const text = 'A model response';
+      final origin = OfficeAiOrigin.create(
+        text: text,
+        providerId: 'custom',
+        endpointOrigin: 'https://model.example.test',
+        requestedModel: 'test-model',
+        task: 'draft',
+        recordedAtUtc: DateTime.utc(2026, 12, 16),
+      );
+      final file = File('${directory.path}/response.json')
+        ..writeAsStringSync(
+          OfficeAiOriginBundle.create(
+            text: text,
+            origin: origin,
+          ).toJsonString(),
+        );
+      expect(await run(['--json', 'doc', 'origin', file.path, '--records']), 0);
+      final result = envelope()['result']! as Map;
+      expect(result['status'], 'matching');
+      expect(result['records'], origin.toJson());
+      expect(result['authenticated'], isFalse);
+      expect(jsonEncode(result), isNot(contains(text)));
+    },
+  );
+
   test('a failure is one JSON object with the contract exit code', () async {
     expect(
       await run(['--json', 'doc', 'info', '${directory.path}/no.docx']),

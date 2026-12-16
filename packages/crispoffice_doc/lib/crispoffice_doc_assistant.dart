@@ -6,6 +6,19 @@
 /// undo history. This entry point imports no filesystem or network code.
 library;
 
+export 'package:quds_office_engine/quds_office_engine.dart'
+    show
+        OfficeAiOrigin,
+        OfficeAiOriginEntry,
+        OfficeAiOriginManifest,
+        OfficeAiOriginData,
+        OfficeAiOriginBundle,
+        OfficeAiOriginLimits,
+        OfficeAiOriginStatus,
+        OfficeAiOriginVerification,
+        OfficeAiOriginEntryVerification,
+        normalizeOfficeAiOriginText;
+
 export 'src/assistant.dart';
 export 'src/contract.dart';
 export 'src/operations.dart' show docOperations, operationSchema;

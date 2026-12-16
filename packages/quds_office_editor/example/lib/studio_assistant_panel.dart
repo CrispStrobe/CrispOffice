@@ -19,12 +19,14 @@ final class _AssistantTurn {
     required this.response,
     required this.document,
     required this.task,
+    required this.origin,
   });
 
   final String prompt;
   final AssistantResponse response;
   final StudioAssistantDocument document;
   final _WritingTask task;
+  final OfficeAiOrigin origin;
   bool applied = false;
 }
 
@@ -293,7 +295,7 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
           'task': _task.name,
           'request': prompt,
           if (_scope != DocAssistantScope.none)
-            'documentContext': document.context.toJson(),
+            'documentContext': document.context.toInferenceJson(),
         }),
       },
     ];
@@ -312,6 +314,7 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
     _cancellation = cancellation;
     final identity = widget.documentId;
     final task = _task;
+    final settings = _settings;
     setState(() {
       _busy = true;
       _pendingPrompt = prompt;
@@ -333,8 +336,8 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
         );
       }
       final messages = _messages(prompt, document);
-      final key = _settings.usesApiKey
-          ? await _store.loadApiKey(_settings) ?? ''
+      final key = settings.usesApiKey
+          ? await _store.loadApiKey(settings) ?? ''
           : '';
       if (!mounted ||
           request != _request ||
@@ -343,7 +346,7 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
       }
       cancellation.throwIfCancelled();
       final response = await _client.complete(
-        settings: _settings,
+        settings: settings,
         apiKey: key,
         messages: messages,
         cancellation: cancellation,
@@ -363,6 +366,15 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
           ),
         );
       }
+      final origin = OfficeAiOrigin.create(
+        text: response.text,
+        providerId: settings.provider.id,
+        endpointOrigin: settings.effectiveBaseUri.origin,
+        requestedModel: settings.model.trim(),
+        reportedModel: response.reportedModel,
+        recordedAtUtc: DateTime.now().toUtc(),
+        task: task.name,
+      );
       setState(() {
         _turns.add(
           _AssistantTurn(
@@ -370,6 +382,7 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
             response: response,
             document: document,
             task: task,
+            origin: origin,
           ),
         );
         if (_turns.length > 12) _turns.removeAt(0);
@@ -502,7 +515,11 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
           'The document or selection changed. Generate a new suggestion before applying it.',
         );
       }
-      final proposal = turn.document.proposal(turn.response.text, mode: mode);
+      final proposal = turn.document.proposal(
+        turn.response.text,
+        mode: mode,
+        origin: turn.origin,
+      );
       final accepted = await showDialog<bool>(
         context: context,
         builder: (dialogContext) => AlertDialog(
@@ -542,9 +559,9 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
                 const SizedBox(height: 16),
                 Text(
                   _t(
-                    'Apply as plain text. You can undo this edit.',
-                    'Als Klartext übernehmen. Sie können diese Änderung rückgängig machen.',
-                    'تطبيق كنص عادي. يمكن التراجع عن هذا التعديل.',
+                    'Apply as plain text with its AI information record. You can undo this edit.',
+                    'Als Klartext mit Angaben zur KI übernehmen. Sie können diese Änderung rückgängig machen.',
+                    'تطبيق كنص عادي مع معلومات الذكاء الاصطناعي. يمكن التراجع عن هذا التعديل.',
                   ),
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
@@ -582,6 +599,329 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
     } on Object catch (error) {
       if (mounted) setState(() => _error = _message(error));
     }
+  }
+
+  Future<bool> _copy(
+    _AssistantTurn turn, {
+    bool includeAiInformation = false,
+  }) async {
+    if (!mounted || !_turns.contains(turn)) return false;
+    try {
+      final text = includeAiInformation
+          ? OfficeAiOriginBundle.create(
+              text: turn.response.text,
+              origin: turn.origin,
+            ).toJsonString()
+          : turn.response.text;
+      await Clipboard.setData(ClipboardData(text: text));
+      if (mounted && _turns.contains(turn)) {
+        setState(() {
+          _error = null;
+          _notice = includeAiInformation
+              ? _t(
+                  'Answer and AI information copied as JSON.',
+                  'Antwort und KI-Angaben als JSON kopiert.',
+                  'تم نسخ الإجابة ومعلومات الذكاء الاصطناعي بصيغة JSON.',
+                )
+              : _t(
+                  'Text copied without AI information.',
+                  'Text ohne KI-Angaben kopiert.',
+                  'تم نسخ النص بدون معلومات الذكاء الاصطناعي.',
+                );
+        });
+        _scrollToEnd();
+      }
+      return true;
+    } on Object {
+      if (mounted && _turns.contains(turn)) {
+        setState(() {
+          _notice = null;
+          _error = _t(
+            'Could not copy this answer. Try again or request a shorter answer.',
+            'Die Antwort konnte nicht kopiert werden. Versuchen Sie es erneut oder fordern Sie eine kürzere Antwort an.',
+            'تعذر نسخ هذه الإجابة. أعد المحاولة أو اطلب إجابة أقصر.',
+          );
+        });
+      }
+      return false;
+    }
+  }
+
+  Widget _aiInformationField(String label, String value, {Key? valueKey}) =>
+      Padding(
+        padding: const EdgeInsets.only(top: 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(label, style: Theme.of(context).textTheme.labelLarge),
+            const SizedBox(height: 4),
+            SelectableText(value, key: valueKey),
+          ],
+        ),
+      );
+
+  List<Widget> _originInformationFields(
+    OfficeAiOrigin origin, {
+    required String keyPrefix,
+    String? taskLabel,
+  }) => [
+    _aiInformationField(
+      _t('Provider preset', 'Anbietervoreinstellung', 'إعداد المزود'),
+      origin.providerId,
+    ),
+    _aiInformationField(
+      _t('Endpoint origin', 'Zieladresse', 'عنوان الوجهة'),
+      origin.endpointOrigin,
+      valueKey: ValueKey('$keyPrefix-endpoint'),
+    ),
+    _aiInformationField(
+      _t('Requested model', 'Angefordertes Modell', 'النموذج المطلوب'),
+      origin.requestedModel,
+      valueKey: ValueKey('$keyPrefix-requested-model'),
+    ),
+    _aiInformationField(
+      _t(
+        'Provider-reported model',
+        'Vom Anbieter gemeldetes Modell',
+        'النموذج الذي أبلغ عنه المزود',
+      ),
+      origin.reportedModel ??
+          _t('Not reported', 'Nicht gemeldet', 'لم يُبلَّغ عنه'),
+      valueKey: ValueKey('$keyPrefix-reported-model'),
+    ),
+    _aiInformationField(
+      _t('Recorded at (UTC)', 'Aufgezeichnet (UTC)', 'وقت التسجيل (UTC)'),
+      origin.recordedAtUtc.toIso8601String(),
+      valueKey: ValueKey('$keyPrefix-recorded-at'),
+    ),
+    _aiInformationField(
+      _t('Writing action', 'Schreibaktion', 'إجراء الكتابة'),
+      taskLabel ?? origin.task,
+    ),
+    _aiInformationField(
+      _t(
+        'Text hash (SHA-256)',
+        'Textprüfsumme (SHA-256)',
+        'بصمة النص (SHA-256)',
+      ),
+      origin.textSha256,
+      valueKey: ValueKey('$keyPrefix-text-hash'),
+    ),
+  ];
+
+  String _documentAiStatus(OfficeAiOriginStatus status) => switch (status) {
+    OfficeAiOriginStatus.matching => _t(
+      'All self-declared records match their stored document body and text ranges.',
+      'Alle selbst deklarierten Datensätze passen zum gespeicherten Dokumenttext und den Textbereichen.',
+      'تتطابق جميع السجلات المصرّح بها ذاتيًا مع نص المستند المخزن ونطاقاته النصية.',
+    ),
+    OfficeAiOriginStatus.changedOrUnbound => _t(
+      'Some records no longer match their stored document body.',
+      'Einige Datensätze passen nicht mehr zum gespeicherten Dokumenttext.',
+      'لم تعد بعض السجلات تتطابق مع نص المستند المخزن.',
+    ),
+    OfficeAiOriginStatus.absent => _t(
+      'No AI information record was found. This does not establish human authorship.',
+      'Es wurde kein KI-Datensatz gefunden. Das belegt keine menschliche Urheberschaft.',
+      'لم يُعثر على سجل لمعلومات الذكاء الاصطناعي. هذا لا يثبت أن النص من تأليف إنسان.',
+    ),
+    OfficeAiOriginStatus.malformed => _t(
+      'The stored AI information record is malformed and cannot be verified.',
+      'Der gespeicherte KI-Datensatz ist fehlerhaft und kann nicht geprüft werden.',
+      'سجل معلومات الذكاء الاصطناعي المخزن تالف ولا يمكن التحقق منه.',
+    ),
+    OfficeAiOriginStatus.unsupported => _t(
+      'The stored AI information record uses an unsupported format and cannot be verified.',
+      'Der gespeicherte KI-Datensatz verwendet ein nicht unterstütztes Format und kann nicht geprüft werden.',
+      'يستخدم سجل معلومات الذكاء الاصطناعي المخزن صيغة غير مدعومة ولا يمكن التحقق منه.',
+    ),
+  };
+
+  Future<void> _showDocumentAiInformation() async {
+    final document = widget.controller.document;
+    final data = document.aiOrigin;
+    final verification = OfficeAiOriginData.verifyOptional(
+      data,
+      document.aiOriginBodyText,
+    );
+    final entries = data?.manifest?.entries ?? const <OfficeAiOriginEntry>[];
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        key: const ValueKey('assistant-document-ai-information'),
+        scrollable: true,
+        title: Text(
+          _t(
+            'Document AI information',
+            'KI-Informationen zum Dokument',
+            'معلومات الذكاء الاصطناعي للمستند',
+          ),
+        ),
+        content: SizedBox(
+          width: 560,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                _documentAiStatus(verification.status),
+                key: const ValueKey('assistant-document-ai-status'),
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                _t(
+                  'These records are self-declared, unauthenticated, and apply only to the recorded text ranges.',
+                  'Diese Datensätze sind selbst deklariert, nicht authentifiziert und beziehen sich nur auf die erfassten Textbereiche.',
+                  'هذه السجلات مصرّح بها ذاتيًا وغير مصادق عليها، وتنطبق فقط على النطاقات النصية المسجلة.',
+                ),
+              ),
+              if (entries.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text(
+                  _t(
+                    'The check binds each record to the full document body. An edit elsewhere can break that match without changing the generated passage.',
+                    'Die Prüfung bindet jeden Datensatz an den gesamten Dokumenttext. Eine Änderung an anderer Stelle kann die Übereinstimmung aufheben, ohne die erzeugte Passage zu ändern.',
+                    'يربط الفحص كل سجل بنص المستند الكامل. قد يزيل تعديل في موضع آخر هذا التطابق دون تغيير المقطع المولّد.',
+                  ),
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  _t(
+                    'Records: ${verification.entryCount} · Matching: ${verification.matchingEntries}',
+                    'Datensätze: ${verification.entryCount} · Passend: ${verification.matchingEntries}',
+                    'السجلات: ${verification.entryCount} · المتطابقة: ${verification.matchingEntries}',
+                  ),
+                  key: const ValueKey('assistant-document-ai-counts'),
+                ),
+                for (var index = 0; index < entries.length; index++)
+                  ExpansionTile(
+                    key: ValueKey('assistant-document-ai-entry-$index'),
+                    tilePadding: EdgeInsets.zero,
+                    title: Text(
+                      _t(
+                        'Record ${index + 1}',
+                        'Datensatz ${index + 1}',
+                        'السجل ${index + 1}',
+                      ),
+                    ),
+                    subtitle: Text(
+                      verification.entries[index].status ==
+                              OfficeAiOriginStatus.matching
+                          ? _t(
+                              'Matches stored body and text range',
+                              'Passt zu gespeichertem Text und Textbereich',
+                              'يتطابق مع النص المخزن والنطاق النصي',
+                            )
+                          : _t(
+                              'Changed or unbound document body',
+                              'Geänderter oder nicht zugeordneter Dokumenttext',
+                              'نص المستند متغير أو غير مرتبط',
+                            ),
+                    ),
+                    children: [
+                      ..._originInformationFields(
+                        entries[index].origin,
+                        keyPrefix: 'assistant-document-ai-entry-$index',
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                  ),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            key: const ValueKey('assistant-document-ai-information-close'),
+            onPressed: () => Navigator.pop(dialogContext),
+            child: Text(_t('Close', 'Schließen', 'إغلاق')),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showAiInformation(_AssistantTurn turn) async {
+    final origin = turn.origin;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        key: const ValueKey('assistant-ai-information'),
+        scrollable: true,
+        title: Text(
+          _t('AI information', 'KI-Informationen', 'معلومات الذكاء الاصطناعي'),
+        ),
+        content: SizedBox(
+          width: 560,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                origin.matchesText(turn.response.text)
+                    ? _t(
+                        'Self-declared record matches this text.',
+                        'Der selbst deklarierte Datensatz passt zu diesem Text.',
+                        'يتطابق السجل المصرّح به ذاتيًا مع هذا النص.',
+                      )
+                    : _t(
+                        'This text differs from its AI information record.',
+                        'Dieser Text weicht von seinem KI-Datensatz ab.',
+                        'يختلف هذا النص عن سجل معلومات الذكاء الاصطناعي الخاص به.',
+                      ),
+                key: const ValueKey('assistant-ai-status'),
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                _t(
+                  'CrispOffice recorded these details. They are not authenticated by the provider.',
+                  'CrispOffice hat diese Angaben aufgezeichnet. Sie sind nicht vom Anbieter authentifiziert.',
+                  'سجّل CrispOffice هذه التفاصيل. لم يصادق عليها المزود.',
+                ),
+              ),
+              ..._originInformationFields(
+                origin,
+                keyPrefix: 'assistant-ai',
+                taskLabel: _taskLabel(turn.task),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                _t(
+                  'Copy with AI information includes the answer and this record in portable JSON. Copy text includes only the answer.',
+                  'Mit KI-Informationen kopieren enthält die Antwort und diesen Datensatz als portables JSON. Text kopieren enthält nur die Antwort.',
+                  'يتضمن النسخ مع معلومات الذكاء الاصطناعي الإجابة وهذا السجل بصيغة JSON قابلة للنقل. نسخ النص يتضمن الإجابة فقط.',
+                ),
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            key: const ValueKey('assistant-copy-ai-information'),
+            onPressed: () async {
+              final copied = await _copy(turn, includeAiInformation: true);
+              if (copied && dialogContext.mounted) {
+                Navigator.pop(dialogContext);
+              }
+            },
+            child: Text(
+              _t(
+                'Copy with AI information',
+                'Mit KI-Informationen kopieren',
+                'نسخ مع معلومات الذكاء الاصطناعي',
+              ),
+            ),
+          ),
+          TextButton(
+            key: const ValueKey('assistant-ai-information-close'),
+            onPressed: () => Navigator.pop(dialogContext),
+            child: Text(_t('Close', 'Schließen', 'إغلاق')),
+          ),
+        ],
+      ),
+    );
   }
 
   Widget _turn(_AssistantTurn turn, int index) {
@@ -622,12 +962,30 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
           spacing: 6,
           runSpacing: 4,
           children: [
+            Tooltip(
+              message: _t(
+                'Copies only the text; AI information is not included.',
+                'Kopiert nur den Text; KI-Informationen sind nicht enthalten.',
+                'ينسخ النص فقط؛ لا يتضمن معلومات الذكاء الاصطناعي.',
+              ),
+              child: TextButton.icon(
+                key: ValueKey('assistant-copy-$index'),
+                onPressed: () => _copy(turn),
+                icon: const Icon(Icons.copy_outlined, size: 16),
+                label: Text(_t('Copy text', 'Text kopieren', 'نسخ النص')),
+              ),
+            ),
             TextButton.icon(
-              key: ValueKey('assistant-copy-$index'),
-              onPressed: () =>
-                  Clipboard.setData(ClipboardData(text: turn.response.text)),
-              icon: const Icon(Icons.copy_outlined, size: 16),
-              label: Text(_t('Copy', 'Kopieren', 'نسخ')),
+              key: ValueKey('assistant-ai-info-$index'),
+              onPressed: () => _showAiInformation(turn),
+              icon: const Icon(Icons.info_outline, size: 16),
+              label: Text(
+                _t(
+                  'AI information',
+                  'KI-Informationen',
+                  'معلومات الذكاء الاصطناعي',
+                ),
+              ),
             ),
             OutlinedButton(
               key: ValueKey('assistant-replace-$index'),
@@ -714,6 +1072,16 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
                       ),
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
+                  ),
+                  IconButton(
+                    key: const ValueKey('assistant-document-ai-info'),
+                    onPressed: _showDocumentAiInformation,
+                    tooltip: _t(
+                      'Document AI information',
+                      'KI-Informationen zum Dokument',
+                      'معلومات الذكاء الاصطناعي للمستند',
+                    ),
+                    icon: const Icon(Icons.fact_check_outlined, size: 20),
                   ),
                   IconButton(
                     key: const ValueKey('assistant-settings'),

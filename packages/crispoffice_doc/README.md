@@ -58,8 +58,11 @@ edit.undo();
 edit.redo();
 ```
 
-`DocAssistantContext.toJson()` is untrusted **data** for the host's prompt. It
-contains no provider settings or credentials. Context is capped at 24,000
+`DocAssistantContext.toInferenceJson()` is untrusted **data** for the host's
+prompt. It contains the chosen text, scope and truncation flags, with no
+document name, identity, revision or selection coordinates. `toJson()` retains
+those fields for local/MCP edit contracts; it is not the inference payload.
+Neither form contains provider credentials. Context is capped at 24,000
 UTF-16 code units by default without splitting a surrogate pair. Document scope
 prioritizes the selected passage as `selectedText` and uses the remaining
 budget for body text; the two together stay within the cap. `truncated` and
@@ -98,3 +101,50 @@ is a hash of an input file. When replaying a generated plan against a file,
 use the exact source document version, obtain its revision with `office_inspect`,
 validate the plan and pass that file revision to `office_apply`. The tests cover
 both the file MCP server and the in-memory macro MCP adapter with the same plans.
+
+## AI-origin declarations and verification
+
+The browser-safe entry point also exports `OfficeAiOrigin`,
+`OfficeAiOriginEntry`, `OfficeAiOriginManifest`, `OfficeAiOriginData` and
+`OfficeAiOriginBundle`. A host can supply an origin record for its literal
+response when creating a proposal:
+
+```dart
+final origin = OfficeAiOrigin.create(
+  text: responseText,
+  providerId: providerId,
+  endpointOrigin: configuredEndpoint.origin,
+  requestedModel: requestedModel,
+  reportedModel: reportedModel,
+  task: 'draft',
+);
+final proposal = capture.proposal(
+  responseText,
+  mode: DocAssistantEditMode.insert,
+  origin: origin,
+);
+```
+
+The host computes the resulting body and exact fragment range and adds
+`docx.recordAiOrigin` as the plan's last step. The same operation validates the
+body hash, UTF-16 range and text hash in the editor and MCP/CLI. Text and origin
+data roll back together if any step fails and share one Undo/Redo snapshot.
+The engine persists the bounded record in an owned DOCX part and in ODT
+metadata. Subsequent text changes conservatively unbind previous entries;
+appending a new entry never moves or rebinds an old claim to identical text.
+
+For files, `docAiOrigin(path, includeRecords: true)` reads DOCX-family, ODT or
+portable JSON bundles. `crispoffice doc origin` and the read-only
+`office_ai_origin` MCP tool return the same result. States are `matching`,
+`changedOrUnbound`, `absent`, `malformed` and `unsupported`.
+Every result identifies the record as **self-declared**, with
+`authenticated: false`. A matching hash is not an authenticated provider
+claim; an absent record does not establish human authorship.
+
+No prompts, keys, filenames, local document IDs or source-document text enter
+the origin metadata. Requested and provider-reported model names are separate
+declarations. Ordinary text copying, PDF export, generic cross-document paste
+and arbitrary external editor rewrites do not have a preservation guarantee.
+See the [format specification](../../docs/ai-origin-format.md) for precise
+bindings, bounds, carriers and limitations. This format is not C2PA and does
+not establish AI Act compliance.

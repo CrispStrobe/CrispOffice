@@ -5,7 +5,8 @@
 /// functions, so their results are identical.
 library;
 
-export 'src/assistant.dart';
+export 'src/ai_origin.dart' show docAiOrigin;
+export 'crispoffice_doc_assistant.dart';
 export 'src/commands.dart';
 export 'src/contract.dart';
 export 'src/files.dart';

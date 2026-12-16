@@ -130,8 +130,10 @@ its definitions and the actual release configuration. Relevant code facts:
   Zotero, and the user-configured AI inference endpoint. Assistant requests
   go directly to that endpoint; CrispOffice supplies no shared inference proxy.
 - Explicit **Send** transmits the prompt, chosen document context and bounded
-  recent conversation. Included document context also carries limited document
-  metadata. **No document context** omits that document payload, but the prompt
+  recent conversation. Included document context contains the chosen text,
+  scope and truncation flags; filenames, document IDs, revision counters and
+  selection coordinates stay local. **No document context** omits that document
+  payload, but the prompt
   and recent conversation are still sent. **Load models** sends a separate
   authenticated catalog request when authentication is configured; it does not
   send document text. Opening the app or typing does not start model requests.
@@ -140,6 +142,12 @@ its definitions and the actual release configuration. Relevant code facts:
   session memory by default. Non-secret preferences are stored separately.
   Authentication sends the configured API key to the selected endpoint when
   required; keys are not written into documents or conversation messages.
+- Accepted assistant fragments store self-declared origin information in DOCX
+  and ODT: chosen endpoint origin, model names, task, observation time and
+  hashes. This record excludes keys, prompts, filenames and source text, but
+  document recipients can inspect it. Explicit copying with AI information
+  includes the answer and record in a portable JSON bundle; text-only copying
+  omits the record. These records are unsigned and do not authenticate origin.
 - The receiving provider can process the request and its network metadata.
   Retention, model-training use, onward processing and processing location
   depend on the selected endpoint, account settings and provider terms. This
@@ -161,7 +169,7 @@ Document editing and the installed spelling and grammar checks run on your Mac. 
 
 When you add a mail account, CrispOffice connects directly from your Mac to that mail provider. Mail, addresses and attachments are processed by that provider and stored in the app's local mail data.
 
-The optional AI writing assistant uses the provider, model and API endpoint you select. When you choose Send, your prompt, chosen document context and a bounded portion of the recent conversation are sent directly to that endpoint. Included document context contains the selected or bounded document text and limited document metadata. You can inspect the shared text, choose No document context, or leave the assistant unused. No document context still sends your prompt and recent conversation. Load models separately requests the endpoint's model catalog, with your API key if configured, but sends no document text. The app does not make model requests automatically on startup, when you open a document or while you type. CrispOffice supplies no shared inference proxy. The selected provider receives these requests and ordinary network metadata; its terms and your account settings determine processing, retention, training use, onward processing and location. Review them before sending confidential or personal information. Provider charges may apply. You decide whether to apply an answer, and accepted edits can be undone.
+The optional AI writing assistant uses the provider, model and API endpoint you select. When you choose Send, your prompt, chosen document context and a bounded portion of the recent conversation are sent directly to that endpoint. Included document context contains the selected or bounded document text, its scope and truncation flags. Filenames, local document identifiers, revision counters and selection coordinates are not sent as context metadata. You can inspect the shared text, choose No document context, or leave the assistant unused. No document context still sends your prompt and recent conversation. Load models separately requests the endpoint's model catalog, with your API key if configured, but sends no document text. The app does not make model requests automatically on startup, when you open a document or while you type. CrispOffice supplies no shared inference proxy. The selected provider receives these requests and ordinary network metadata; its terms and your account settings determine processing, retention, training use, onward processing and location. Review them before sending confidential or personal information. Provider charges may apply. You decide whether to apply an answer, and accepted edits can be undone. Accepted text can store self-declared AI-origin information in DOCX/ODT metadata: the chosen endpoint origin, requested and optional provider-reported model names, task, observation time and content hashes. That metadata contains no keys, prompts, filenames or source-document text, but recipients of the document can inspect it. Copy with AI information explicitly includes the answer and its record in a JSON bundle; ordinary text copying omits that record. These unsigned records do not authenticate the provider or establish legal compliance.
 
 API keys, passwords and tokens use your selected native credential backend: the system credential store, a chosen macOS keychain, an encrypted vault or session memory. The browser assistant uses session memory for API keys by default. API keys authenticate requests to the configured endpoint; they are not included in document files or conversation text. Non-secret provider and model preferences are stored separately. You can remove a saved assistant key in its settings. Assistant conversation is held in panel memory and cleared when you clear or close the panel or change the open document. This does not delete requests or outputs already retained by the provider.
 

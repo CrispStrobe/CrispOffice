@@ -75,7 +75,8 @@ final class StudioAssistantDocument {
   DocAssistantProposal proposal(
     String text, {
     required DocAssistantEditMode mode,
-  }) => _capture.proposal(text, mode: mode);
+    OfficeAiOrigin? origin,
+  }) => _capture.proposal(text, mode: mode, origin: origin);
 
   /// Applies only after an explicit click on the proposal's insert/replace action.
   /// All text changes, layout, and selection are restored in one undo unit.

@@ -85,12 +85,18 @@ class AssistantResponse {
     this.toolCalls = const [],
     this.usage,
     this.finishReason,
+    this.reportedModel,
   });
 
   final String text;
   final List<AssistantToolCall> toolCalls;
   final AssistantUsage? usage;
   final String? finishReason;
+
+  /// Optional, bounded model identifier reported by the endpoint. This is
+  /// unverified metadata, distinct from the model requested by the user.
+  /// It is not replayed as conversation content.
+  final String? reportedModel;
 
   /// Replay only the assistant's answer and tool requests. Provider-specific
   /// hidden reasoning is deliberately not retained or sent back.
@@ -483,7 +489,28 @@ AssistantResponse _parseCompletion(
     toolCalls: List<AssistantToolCall>.unmodifiable(toolCalls),
     usage: _usage(data['usage']),
     finishReason: reason is String ? reason : null,
+    reportedModel: _reportedModel(data['model']),
   );
+}
+
+String? _reportedModel(Object? value) {
+  if (value is! String ||
+      value.trim().isEmpty ||
+      value.length > 1024 ||
+      RegExp(r'[\x00-\x1f\x7f-\x9f]').hasMatch(value)) {
+    return null;
+  }
+  for (var index = 0; index < value.length; index++) {
+    final unit = value.codeUnitAt(index);
+    if (unit >= 0xd800 && unit <= 0xdbff) {
+      if (index + 1 == value.length) return null;
+      final next = value.codeUnitAt(++index);
+      if (next < 0xdc00 || next > 0xdfff) return null;
+    } else if (unit >= 0xdc00 && unit <= 0xdfff) {
+      return null;
+    }
+  }
+  return value.trim();
 }
 
 const _invalidCompletion = AssistantException(

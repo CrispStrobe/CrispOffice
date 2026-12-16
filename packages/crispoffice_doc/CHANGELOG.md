@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Split model-facing context from local edit guards with `toInferenceJson`.
+  Add optional typed origin records to reviewed proposals and the shared native
+  `docx.recordAiOrigin` operation; restore metadata with text on rollback and
+  Undo/Redo. Export the browser-safe origin types and add `docAiOrigin` plus the
+  read-only `office_ai_origin` MCP tool for DOCX/ODT and portable JSON bundles.
+  Verification reports content matches to self-declared records, never
+  authenticated authorship or a claim that unmarked text is human-written.
+
 - Add a browser-safe writing-assistant contract for bounded body/selection
   context, literal text proposals, and atomic edits through the same operation
   handlers used by the document CLI and MCP tools. Prioritize selected text

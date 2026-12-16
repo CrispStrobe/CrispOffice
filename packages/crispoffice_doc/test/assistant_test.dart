@@ -42,7 +42,173 @@ DocAssistantCapture _capture(
 Matcher _error(DocErrorCode code) =>
     isA<DocException>().having((error) => error.code, 'code', code);
 
+OfficeAiOrigin _origin(String text) => OfficeAiOrigin.create(
+  text: text,
+  providerId: 'scaleway',
+  endpointOrigin: 'https://api.example.test',
+  requestedModel: 'requested-model',
+  reportedModel: 'reported-model',
+  task: 'improve',
+  recordedAtUtc: DateTime.utc(2026, 12, 16, 12),
+);
+
 void main() {
+  test(
+    'origin follows the exact accepted fragment through save and history',
+    () {
+      final document = _document([_paragraph('Before old after')]);
+      final capture = _capture(document, start: 7, end: 10);
+      final proposal = capture.proposal(
+        'First\nSecond',
+        mode: DocAssistantEditMode.replaceSelection,
+        origin: _origin('First\nSecond'),
+      );
+      expect(document.aiOrigin, isNull);
+      expect(proposal.macro.steps.last.tool, 'docx.recordAiOrigin');
+      final edit = capture.apply(proposal, document, revision: 7);
+      final data = document.aiOrigin!;
+      final entry = data.manifest!.entries.single;
+      expect(entry.start, 7);
+      expect(entry.end, 19);
+      expect(
+        data.verify(document.aiOriginBodyText).status,
+        OfficeAiOriginStatus.matching,
+      );
+      final saved = WordDeserializer().readBytes(
+        WordSerializer().writeBytes(document),
+      );
+      expect(saved.aiOrigin!.rawJson, data.rawJson);
+      edit.undo();
+      expect(document.paragraphs.single.text, 'Before old after');
+      expect(document.aiOrigin, isNull);
+      // Saving must not resurrect the part retained by the previous save.
+      expect(
+        WordDeserializer()
+            .readBytes(WordSerializer().writeBytes(document))
+            .aiOrigin,
+        isNull,
+      );
+      edit.redo();
+      expect(document.aiOrigin!.rawJson, data.rawJson);
+      expect(
+        document.aiOrigin!.verify(document.aiOriginBodyText).status,
+        OfficeAiOriginStatus.matching,
+      );
+      document.paragraphs.first.inlines.add(WmlRun(text: '!'));
+      expect(
+        document.aiOrigin!.verify(document.aiOriginBodyText).status,
+        OfficeAiOriginStatus.changedOrUnbound,
+      );
+    },
+  );
+
+  test('a rejected origin step rolls the text and carrier back atomically', () {
+    final document = _document([_paragraph('Old')]);
+    final oldData = OfficeAiOriginData.parse('{"futureCarrier":true}');
+    document.aiOrigin = oldData;
+    final capture = _capture(document);
+    final proposal = capture.proposal(
+      'New\nlines',
+      mode: DocAssistantEditMode.replaceSelection,
+      origin: _origin('New\nlines'),
+    );
+    expect(
+      () => capture.apply(proposal, document, revision: 7),
+      throwsA(_error(DocErrorCode.operationInvalid)),
+    );
+    expect(document.paragraphs.map((p) => p.text), ['Old']);
+    expect(identical(document.aiOrigin, oldData), isTrue);
+  });
+
+  test(
+    'a record for different text is refused before a proposal is created',
+    () {
+      final document = _document([_paragraph('Old')]);
+      expect(
+        () => _capture(document).proposal(
+          'New',
+          mode: DocAssistantEditMode.replaceSelection,
+          origin: _origin('Another response'),
+        ),
+        throwsA(_error(DocErrorCode.operationInvalid)),
+      );
+      expect(document.paragraphs.single.text, 'Old');
+      expect(document.aiOrigin, isNull);
+    },
+  );
+
+  test(
+    'origin ranges account for normalized line endings before the target',
+    () {
+      final document = _document([
+        _paragraph('Header\r\nintro'),
+        _paragraph('Before old after'),
+      ]);
+      final capture = _capture(
+        document,
+        startParagraph: 1,
+        endParagraph: 1,
+        start: 7,
+        end: 10,
+      );
+      final proposal = capture.proposal(
+        'New',
+        mode: DocAssistantEditMode.replaceSelection,
+        origin: _origin('New'),
+      );
+      capture.apply(proposal, document, revision: 7);
+      expect(document.aiOrigin!.manifest!.entries.single.start, 20);
+      expect(
+        document.aiOrigin!.verify(document.aiOriginBodyText).status,
+        OfficeAiOriginStatus.matching,
+      );
+    },
+  );
+
+  test(
+    'origin refuses split or merging CRLF boundaries without misattribution',
+    () {
+      for (final (source, end, mode) in [
+        ('a\r\n', 2, DocAssistantEditMode.insert),
+        ('a\rX\n', 3, DocAssistantEditMode.replaceSelection),
+      ]) {
+        final document = _document([_paragraph(source)]);
+        final capture = _capture(document, start: 2, end: end);
+        expect(
+          () => capture.proposal('\n', mode: mode, origin: _origin('\n')),
+          throwsA(_error(DocErrorCode.operationInvalid)),
+        );
+        expect(document.paragraphs.single.text, source);
+        expect(document.aiOrigin, isNull);
+      }
+    },
+  );
+
+  test('inference context excludes local identity and edit guards', () {
+    final document = _document([
+      _paragraph('Background'),
+      _paragraph('Selected text'),
+    ]);
+    final capture = _capture(
+      document,
+      startParagraph: 1,
+      endParagraph: 1,
+      scope: DocAssistantScope.document,
+    );
+    expect(capture.context.toInferenceJson(), {
+      'scope': 'document',
+      'text': 'Background\nSelected text',
+      'truncated': false,
+      'selectedText': 'Selected text',
+      'selectionTruncated': false,
+    });
+    expect(capture.context.toJson()['documentName'], 'Report.docx');
+    expect(capture.context.toJson()['documentId'], 'test-document');
+    expect(capture.context.toJson()['hostRevision'], 7);
+    expect(capture.context.toJson(), contains('selection'));
+    expect(capture.isCurrent(document, revision: 7), isTrue);
+  });
+
   test(
     'bounded source uses canonical body order and never splits a surrogate',
     () {
@@ -613,6 +779,7 @@ void main() {
       final proposal = capture.proposal(
         'First\nSecond',
         mode: DocAssistantEditMode.replaceSelection,
+        origin: _origin('First\nSecond'),
       );
       final validation = await docValidate(
         input.path,
@@ -644,6 +811,19 @@ void main() {
         document.paragraphs.map((p) => p.text),
       );
       expect(input.readAsBytesSync(), bytes);
+      expect(written.aiOrigin!.rawJson, document.aiOrigin!.rawJson);
+      final originResult = await server.callTool('office_ai_origin', {
+        'path': 'output.docx',
+      });
+      expect(originResult['isError'], isFalse);
+      expect(
+        originResult['structuredContent'],
+        containsPair('status', 'matching'),
+      );
+      expect(
+        originResult['structuredContent'],
+        containsPair('authenticated', false),
+      );
     },
   );
 
@@ -663,6 +843,7 @@ void main() {
       final proposal = capture.proposal(
         'First\nSecond\nThird',
         mode: DocAssistantEditMode.replaceSelection,
+        origin: _origin('First\nSecond\nThird'),
       );
       final session = OfficeMacroSession(bytes, format: OfficeMacroFormat.docx);
       final mcp = OfficeMacroMcp(session);
@@ -678,6 +859,7 @@ void main() {
         written.paragraphs.map((p) => p.text),
         document.paragraphs.map((p) => p.text),
       );
+      expect(written.aiOrigin!.rawJson, document.aiOrigin!.rawJson);
     },
   );
 }

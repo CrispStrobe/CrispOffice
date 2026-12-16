@@ -22,6 +22,15 @@ This repository is a Dart workspace. Each published package keeps its own change
   overridden provider presets, and explain that generated facts and references
   need checking. Correct the release/privacy draft for optional inference and
   record the [EU AI Act follow-up](docs/roadmaps/document-assistant-ai-act.md).
+- Keep filenames, document identities, host revisions and selection coordinates
+  local; send only the chosen text, scope and truncation information to inference.
+- Attach typed, self-declared AI-origin records to accepted text through the
+  shared native operation plan. Preserve exact fragment/body bindings in DOCX
+  and ODT, including atomic rollback and Undo/Redo after saving. Add response
+  and document information views, explicit portable JSON copying, and local
+  CLI/MCP verification with honest matching/changed/absent/unsupported outcomes.
+  These records are unsigned; PDF/plain-text preservation and authenticated
+  marking remain open release work. See the [format](docs/ai-origin-format.md).
 
 ## Unreleased — Mail organization
 

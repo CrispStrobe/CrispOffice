@@ -4,6 +4,19 @@ All notable changes to `quds_office_engine` are documented here.
 
 ## Unreleased
 
+- Add immutable, bounded AI-origin declarations for exact Word body-text
+  ranges, a shared `docx.recordAiOrigin` operation and inspection results that
+  distinguish matching, changed/unbound, absent, malformed and unsupported
+  self-declared data. Preserve each historical entry's full-body binding.
+  Persist the carrier through DOCX with a dedicated CrispOffice JSON OPC
+  relationship and through ODT with a named user-defined metadata value;
+  preserve bounded unknown/malformed carrier contents and unrelated OPC parts.
+  Explicitly clearing the model also removes its owned relationship after a
+  previous save, so undo cannot resurrect saved metadata. This extension is
+  not provider authentication, C2PA, a certified watermark or an AI Act
+  compliance guarantee. PDF and plain-text copying do not yet retain it, and
+  preservation by other Office applications has not been qualified.
+
 - Accept separately named visited/unvisited ODT hyperlink styles when resolved
   supported formatting and inheritance state match across all script slots.
   Preserve nullable fallback and explicit-property distinctions so child spans

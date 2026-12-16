@@ -46,6 +46,12 @@ conversation directly to the configured inference endpoint. This optional
 feature can use a remote service; ordinary document editing remains local.
 Review a proposed insertion or replacement, then apply it as one undoable edit.
 The assistant shares the document operation contracts used by the CLI and MCP.
+Filenames and local edit guards stay off the inference request. Accepted text
+can retain self-declared AI-origin information in DOCX/ODT; inspect it in the
+panel, with `crispoffice doc origin`, or through the read-only
+`office_ai_origin` MCP tool. Explicit JSON copying carries the answer and its
+record together. These unsigned records do not authenticate the provider or
+establish that unmarked text was written by a person.
 See the [assistant guide](docs/roadmaps/document-assistant.md) for setup,
 credential storage, supported editing ranges, and browser behavior.
 The [EU AI Act assessment](docs/roadmaps/document-assistant-ai-act.md) records

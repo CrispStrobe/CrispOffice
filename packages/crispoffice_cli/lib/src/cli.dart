@@ -86,6 +86,7 @@ Future<int> runCrispOffice(
           _Group('doc', 'Read, edit and convert office documents and PDFs.', [
             _DocVersion(context),
             _DocInfo(context),
+            _DocOrigin(context),
             _DocExtract(context),
             _DocInspect(context),
             _DocOperations(context),

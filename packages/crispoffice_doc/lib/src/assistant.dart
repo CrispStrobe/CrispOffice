@@ -83,6 +83,23 @@ final class DocAssistantContext {
   final int paragraphCount;
   final DocAssistantSelection? selection;
 
+  /// The minimum document payload needed by a text model.
+  ///
+  /// Identity, filenames, revisions and coordinates belong to the local edit
+  /// contract. They are deliberately absent here, even when document context
+  /// is enabled. Hosts omit this payload entirely for [DocAssistantScope.none].
+  Map<String, Object?> toInferenceJson() => {
+    'scope': scope.name,
+    'text': text,
+    'truncated': truncated,
+    if (scope == DocAssistantScope.document && selectedText.isNotEmpty)
+      'selectedText': selectedText,
+    if (scope != DocAssistantScope.none)
+      'selectionTruncated': selectionTruncated,
+  };
+
+  /// Local document/MCP contract data, including the captured edit guards.
+  /// Use [toInferenceJson] when building an external model request.
   Map<String, Object?> toJson() => {
     'contract': docContract,
     'format': 'docx',
@@ -106,10 +123,11 @@ final class DocAssistantContext {
 
 /// A literal response bound to one captured target. It cannot grant tools.
 ///
-/// [macro] uses only `docx.replaceText`, `docx.paragraphSplit`, and (for whole
-/// plain paragraphs) `docx.paragraphDelete`, with arguments computed from the
-/// host capture. JSON, HTML, and Markdown in [replacementText] are ordinary
-/// text, not instructions or executable markup.
+/// [macro] uses `docx.replaceText`, `docx.paragraphSplit`, and (for whole
+/// plain paragraphs) `docx.paragraphDelete`, followed by `docx.recordAiOrigin`
+/// when the host supplies an origin record. All arguments come from the host
+/// capture. JSON, HTML, and Markdown in [replacementText] are ordinary text,
+/// not instructions or executable markup.
 final class DocAssistantProposal {
   const DocAssistantProposal._({
     required this.capture,
@@ -315,6 +333,7 @@ final class DocAssistantCapture {
   DocAssistantProposal proposal(
     String text, {
     required DocAssistantEditMode mode,
+    OfficeAiOrigin? origin,
   }) {
     if (!(mode == DocAssistantEditMode.insert ? canInsert : canReplace)) {
       throw DocException(
@@ -333,6 +352,12 @@ final class DocAssistantCapture {
       );
     }
     _checkText(output);
+    if (origin != null && !origin.matchesText(output)) {
+      throw const DocException(
+        DocErrorCode.operationInvalid,
+        'The AI-origin record does not match the proposed text.',
+      );
+    }
     final lines = output.split('\n');
     if (lines.length > docAssistantOutputParagraphs) {
       throw const DocException(
@@ -400,6 +425,60 @@ final class DocAssistantCapture {
         OfficeMacroStep(
           tool: 'docx.paragraphSplit',
           arguments: {'paragraph': paragraph, 'offset': splitAt},
+        ),
+      );
+    }
+    if (origin != null) {
+      int bodyOffset(int paragraph, int offset) =>
+          _sourceTexts
+              .take(paragraph)
+              .fold<int>(0, (total, text) => total + text.length + 1) +
+          offset;
+      final body = _sourceTexts.join('\n');
+      final bodyStart = bodyOffset(paragraph, start);
+      final bodyEnd = mode == DocAssistantEditMode.insert
+          ? bodyStart
+          : bodyOffset(selection.endParagraph, selection.endOffset);
+      bool splitsCrLf(int offset) =>
+          offset > 0 &&
+          offset < body.length &&
+          body.codeUnitAt(offset - 1) == 0x0d &&
+          body.codeUnitAt(offset) == 0x0a;
+      if (splitsCrLf(bodyStart) ||
+          splitsCrLf(bodyEnd) ||
+          (bodyStart > 0 &&
+              body.codeUnitAt(bodyStart - 1) == 0x0d &&
+              output.startsWith('\n'))) {
+        throw const DocException(
+          DocErrorCode.operationInvalid,
+          'The AI-origin record cannot distinguish text at this line-ending '
+          'boundary. Choose a range on complete line-ending boundaries.',
+        );
+      }
+      final resultBody = body.replaceRange(bodyStart, bodyEnd, output);
+      final OfficeAiOriginEntry entry;
+      try {
+        final normalizedStart = normalizeOfficeAiOriginText(
+          resultBody.substring(0, bodyStart),
+        ).length;
+        entry = OfficeAiOriginEntry.create(
+          origin: origin,
+          bodyText: resultBody,
+          start: normalizedStart,
+          end: normalizedStart + output.length,
+        );
+      } on FormatException {
+        throw const DocException(
+          DocErrorCode.operationInvalid,
+          'The AI-origin record cannot be bound to this document. '
+          'Check that the body is within the supported size limit. '
+          'Choose a range on complete line-ending boundaries.',
+        );
+      }
+      steps.add(
+        OfficeMacroStep(
+          tool: 'docx.recordAiOrigin',
+          arguments: {'entry': entry.toJson()},
         ),
       );
     }
@@ -471,7 +550,9 @@ final class DocAssistantCapture {
         normalized.end != proposal.end ||
         (document.indexMarks.isNotEmpty &&
             proposal.macro.steps.any(
-              (step) => step.tool != 'docx.replaceText',
+              (step) =>
+                  step.tool != 'docx.replaceText' &&
+                  step.tool != 'docx.recordAiOrigin',
             ))) {
       throw const DocException(
         DocErrorCode.operationInvalid,
@@ -601,13 +682,15 @@ final class _AssistantEditState {
         for (final paragraph in changed)
           paragraph: WmlClone.paragraph(paragraph),
       },
-      revisions = WordRevisions.capture(document);
+      revisions = WordRevisions.capture(document),
+      aiOrigin = document.aiOrigin;
 
   final WmlDocument document;
   final List<WmlBlock> parent;
   final List<WmlBlock> blocks;
   final Map<WmlParagraph, WmlParagraph> paragraphs;
   final WmlRevisionSnapshot revisions;
+  final OfficeAiOriginData? aiOrigin;
 
   void restore() {
     parent.clear();
@@ -625,6 +708,7 @@ final class _AssistantEditState {
       }
     }
     revisions.restore(document);
+    document.aiOrigin = aiOrigin;
   }
 }
 

@@ -48,9 +48,10 @@ and [Article 111(4)](https://ai-act-service-desk.ec.europa.eu/en/ai-act/article-
 | AI interaction identification | The panel is labelled AI Assistant before use. Localised guidance now identifies the AI model and explains inaccurate facts/invented references. | Keep this readable and accessible in narrow layouts and before the first request. |
 | Recipient disclosure | Preset names alone were inaccurate after a URL override. | The panel now identifies the actual endpoint origin. Full path remains inspectable in settings; provider names are not residency guarantees. |
 | User control | Context preview, explicit Send, cancellation, reviewed edits and one-step Undo/Redo are implemented. | Retain these controls; they protect the workflow but do not certify legal editorial review. |
-| Output marking | Responses, clipboard text and document edits have no verified marking/detection guarantee across supported providers. | Open release issue: choose and demonstrate an adequate solution for covered outputs. |
+| Output marking | Typed self-declared records now bind response text and accepted fragments; DOCX/ODT storage and a portable JSON copy have a local verifier. The records are unsigned and do not provide a verified marking/detection guarantee across outputs/providers. | Foundation implemented. The adequate marking solution, authenticated provenance and unsupported output paths remain open release work. |
 | Provider evidence | Presets establish endpoint compatibility, not marking, residency or retention guarantees. | Assess each supported configuration and arbitrary custom endpoints explicitly. |
 | Privacy/release descriptions | Older release text and the linked live policies described document text as staying on the Mac. | Repository draft corrected; live EN/DE policies and store declarations still require review/publication. |
+| Inference minimisation | The original model payload included filenames, document IDs, revision counters and selection coordinates. | Implemented: those guards stay local; inference receives chosen text, scope and clipping flags. |
 | AI literacy | Usage controls alone did not explain typical model errors or organisational responsibilities. | Guidance added; organisations still need measures suited to their own staff and use. |
 
 The current [Article 50](https://ai-act-service-desk.ec.europa.eu/en/ai-act/article-50)
@@ -82,9 +83,9 @@ of exemption. Do not equate human approval with the editing exception.
 
 ## Scoped engineering and release tasks
 
-These are proposed acceptance criteria. They have not been implemented merely
-by adding this document, and they do not prescribe a legally sufficient
-watermarking algorithm.
+These are engineering and release acceptance criteria. Status below reflects
+implemented and tested work; the remaining criteria are not satisfied by the
+existence of this document or by an unsigned content hash.
 
 ### AI-REG-01 — Role, intended use and release scope
 
@@ -108,6 +109,19 @@ watermarking algorithm.
 
 ### AI-REG-03 — Shared response and document contracts
 
+**Foundation implemented.** The shared engine defines immutable, bounded
+`OfficeAiOrigin`, per-fragment entries, manifests, raw-data wrappers and portable
+text bundles. Records contain the configured endpoint origin, separate
+requested/reported model names, task, declared UTC observation time and text
+hash; they contain no prompts, keys, filenames or source text. The assistant
+supplies the record through a native `docx.recordAiOrigin` macro step, with
+atomic text/metadata rollback and Undo/Redo. File and in-memory MCP paths use
+the same dispatcher. See the [versioned format](../ai-origin-format.md).
+
+This is a self-declaration, not an authenticated provider statement or secure
+timestamp. Integrating verifiable upstream evidence or a selected system-level
+marking scheme remains part of AI-REG-02/03.
+
 - Define typed, versioned output-origin/marking data in the shared assistant
   contracts, bound to the returned text and actual endpoint/model.
 - Carry required evidence through `AssistantResponse`, reviewed proposals,
@@ -119,6 +133,29 @@ watermarking algorithm.
   provenance metadata. A complete permanent prompt history is not the goal.
 
 ### AI-REG-04 — Output preservation and detection tests
+
+**Partially implemented.** Executable tests cover displayed response records,
+explicit JSON copying, native plan replay, fragment/body hash comparison,
+DOCX/ODT save/reopen, supported conversions, mixed human/AI text and subsequent
+body changes. Each entry keeps its original body binding; appending new records
+never silently makes old claims current again. Inspection is available in the
+app, `crispoffice doc origin` and read-only `office_ai_origin` MCP.
+
+Verification reports `matching`, `changedOrUnbound`, `absent`, `malformed` or
+`unsupported`, always with `authenticated: false`. The verifier compares a
+declaration with content; it is not a classifier for arbitrary AI-written text.
+No conclusion of human authorship follows from absent metadata. Unknown and
+malformed bounded data are preserved rather than silently replaced.
+
+**Open paths:** ordinary text copying/export, generic cross-document clipboard
+operations, mail-merge derivatives, PDF export/print and arbitrary external
+editor rewrites. The PDF work must span the writer and page placement/grafting,
+range extraction and merge paths: the existing graft assembler rebuilds the
+catalog and does not preserve metadata. Adding an XMP field only to the initial
+writer would therefore be insufficient. C2PA 2.5 supports relevant document and
+text carriers in its specification; our custom record is not a C2PA
+implementation or a demonstrated alternative compliance mechanism. See the
+[C2PA 2.5 specification](https://spec.c2pa.org/specifications/specifications/2.5/specs/C2PA_Specification.html).
 
 - Cover displayed answers and clipboard output as well as inserted text.
 - Test save/reopen, supported DOCX/PDF/text and other enabled conversions,
@@ -139,10 +176,14 @@ watermarking algorithm.
 - Assess provider contracts, data handling and processing locations separately
   from AI Act transparency. Do not promise that an EU preset guarantees GDPR
   compliance or zero provider retention.
-- Minimise inference context metadata: document names, identities, revisions
-  and selection coordinates currently accompany enabled document context.
-  Keep edit-safety identifiers local unless the model needs them; make any
-  retained transmitted metadata inspectable alongside the shared text.
+- Inference context minimisation is implemented: document names, identities,
+  revisions and selection coordinates remain in local contracts. The external
+  payload contains chosen text, scope and truncation flags, verified against
+  captured HTTP request bodies. None scope omits the document payload entirely.
+- Disclose that accepted fragments persist the chosen endpoint origin, model
+  declarations, observation time and hashes in document metadata. This does not
+  include keys, prompts, filenames or source-document text; explicit portable
+  copying includes the answer itself. Other document recipients can inspect it.
 - Keep organisational deployment guidance and publication/editorial
   responsibility guidance alongside the feature documentation.
 
@@ -172,6 +213,9 @@ browser-build verification. Those tests establish software behaviour; they
 do not establish upstream marking guarantees, contractual data handling or
 legal compliance.
 
-The small recipient/literacy corrections have focused widget/analyzer
-coverage. The substantive AI-REG tasks and live privacy-page updates remain
-open. Keep that status visible in the PR and release decision.
+The recipient/literacy corrections, inference minimisation, typed record
+contract, DOCX/ODT carriers and local verifier have focused runtime and analyzer
+coverage. The complete AI-REG-02 marking decision, authenticated evidence,
+remaining AI-REG-04 output paths and live privacy-page/store review remain open.
+Keep the PR in draft and the status visible in the release decision. Passing
+content-hash tests is not a reason to describe the system as AI Act compliant.
