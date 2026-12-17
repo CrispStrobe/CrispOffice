@@ -131,10 +131,11 @@ def inspect_review_metadata(version):
         a = local["attributes"]
         missing = [k for k in ("description", "keywords", "supportUrl") if not a.get(k)]
         shots = listing(f"/v1/appStoreVersionLocalizations/{local['id']}/appScreenshotSets",
-                        {"fields[appScreenshotSets]": "screenshotDisplayType", "include": "appScreenshots"})
+                        {"fields[appScreenshotSets]": "screenshotDisplayType"})
         print(f"{platform} {a['locale']} missing listing fields: {missing}")
         for shot in shots:
-            data = shot.get("relationships", {}).get("appScreenshots", {}).get("data", [])
+            data = listing(f"/v1/appScreenshotSets/{shot['id']}/appScreenshots",
+                           {"fields[appScreenshots]": "assetDeliveryState"})
             print(f"  {shot['attributes']['screenshotDisplayType']}: {len(data)} screenshots")
 
 
@@ -243,18 +244,7 @@ The replacement app removes the private ubiditransform_open, ubiditransform_tran
                {"notes": "\n\n".join(part for part in (current_notes.rstrip(), update) if part)})
 
 
-def submit_store(platform, app, version, build):
-    version_id = version["id"]
-    submissions = listing(f"/v1/apps/{app}/reviewSubmissions", {"filter[platform]": platform})
-    submissions = [item for item in submissions if item["attributes"]["platform"] == platform]
-    platform_state = version["attributes"].get("appVersionState")
-    if platform_state in {"WAITING_FOR_REVIEW", "IN_REVIEW", "ACCEPTED", "PENDING_DEVELOPER_RELEASE"}:
-        print(f"{platform} is already {platform_state}")
-        return
-    existing_build = request(f"/v1/appStoreVersions/{version_id}/build").get("data")
-    if not existing_build or existing_build["id"] != build["id"]:
-        request(f"/v1/appStoreVersions/{version_id}/relationships/build", method="PATCH",
-                data=link("builds", build["id"]))
+def configure_review_contact(platform, app, version_id):
     record = request(f"/v1/appStoreVersions/{version_id}/appStoreReviewDetail")["data"]
     contact_fields = ("contactFirstName", "contactLastName", "contactPhone", "contactEmail")
     if not record and platform == "IOS":
@@ -271,6 +261,116 @@ def submit_store(platform, app, version, build):
             }})["data"]
     if not record or any(not record["attributes"].get(field) for field in contact_fields):
         raise ValueError(f"{platform} App Review contact information is incomplete")
+
+
+def version_by_platform(app, platform):
+    versions = listing(f"/v1/apps/{app}/appStoreVersions", {"filter[platform]": platform})
+    return next(version for version in versions if version["attributes"]["versionString"] in ("1.0", "1.0.0"))
+
+
+def prepare_ios(app):
+    ios = version_by_platform(app, "IOS")
+    mac = version_by_platform(app, "MAC_OS")
+    configure_review_contact("IOS", app, ios["id"])
+    if not ios["attributes"].get("copyright") and mac["attributes"].get("copyright"):
+        attributes(f"/v1/appStoreVersions/{ios['id']}", "appStoreVersions", ios["id"],
+                   {"copyright": mac["attributes"]["copyright"]})
+    localization_type = "appStoreVersionLocalizations"
+    ios_loc = next(item for item in listing(f"/v1/appStoreVersions/{ios['id']}/{localization_type}")
+                   if item["attributes"]["locale"] == "en-GB")
+    mac_loc = next(item for item in listing(f"/v1/appStoreVersions/{mac['id']}/{localization_type}")
+                   if item["attributes"]["locale"] == "en-GB")
+    values = {
+        "description": (
+            "CrispOffice is a local office workspace for iPhone and iPad. Open and edit Word documents, "
+            "Excel spreadsheets and PowerPoint presentations. Work with files on your device or from a "
+            "location you choose in Files. Save your changes or export a copy.\n\n"
+            "The optional AI assistant connects to a compatible service you configure. You choose the "
+            "document context to share and review proposed edits before applying them. Optional web search "
+            "requires a Tavily key. Local document editing works without an AI account."
+        ),
+        "keywords": "office,docx,xlsx,pptx,word,spreadsheet,presentation,pdf,documents",
+        "supportUrl": mac_loc["attributes"]["supportUrl"],
+    }
+    missing = {key: value for key, value in values.items() if not ios_loc["attributes"].get(key)}
+    if missing:
+        attributes(f"/v1/{localization_type}/{ios_loc['id']}", localization_type, ios_loc["id"], missing)
+        print(f"Filled iOS en-GB fields: {', '.join(missing)}")
+    return ios_loc["id"]
+
+
+def upload_screenshots(directory):
+    localization_id = prepare_ios(app_id())
+    variants = {"iphone": "APP_IPHONE_67", "ipad": "APP_IPAD_PRO_3GEN_129"}
+    for device, display in variants.items():
+        files = sorted(Path(directory, f"crisp-office-{device}-app-store-screenshots").glob("*.png"))
+        if len(files) != 3:
+            raise ValueError(f"Expected three tested {device} screenshots")
+        destination = f"/v1/appStoreVersionLocalizations/{localization_id}/appScreenshotSets"
+        sets = listing(destination, {"filter[screenshotDisplayType]": display})
+        if sets:
+            screenshot_set = sets[0]["id"]
+        else:
+            screenshot_set = request("/v1/appScreenshotSets", method="POST", data={"data": {
+                "type": "appScreenshotSets", "attributes": {"screenshotDisplayType": display},
+                "relationships": {"appStoreVersionLocalization": link("appStoreVersionLocalizations", localization_id)},
+            }})["data"]["id"]
+        initial = listing(f"/v1/appScreenshotSets/{screenshot_set}/appScreenshots")
+        names = {asset["attributes"]["fileName"] for asset in initial}
+        if names and not names.issubset({file.name for file in files}):
+            print(f"{device} already has screenshots; preserving those assets")
+            continue
+        screenshot_ids = []
+        for file in files:
+            if file.name in names:
+                screenshot_ids.append(next(asset["id"] for asset in initial
+                                           if asset["attributes"]["fileName"] == file.name))
+                continue
+            data = file.read_bytes()
+            reserve = request("/v1/appScreenshots", method="POST", data={"data": {
+                "type": "appScreenshots", "attributes": {"fileName": file.name, "fileSize": len(data)},
+                "relationships": {"appScreenshotSet": link("appScreenshotSets", screenshot_set)},
+            }})["data"]
+            asset_id = reserve["id"]
+            screenshot_ids.append(asset_id)
+            for operation in reserve["attributes"]["uploadOperations"]:
+                if urllib.parse.urlsplit(operation["url"]).scheme != "https":
+                    raise ValueError("Apple asset upload is not HTTPS")
+                offset, length = operation["offset"], operation["length"]
+                headers = {header["name"]: header["value"] for header in operation["requestHeaders"]}
+                upload = urllib.request.Request(operation["url"], data[offset:offset + length], headers,
+                                                method=operation["method"])
+                with urllib.request.urlopen(upload, timeout=100):
+                    pass
+            attributes(f"/v1/appScreenshots/{asset_id}", "appScreenshots", asset_id,
+                       {"uploaded": True, "sourceFileChecksum": hashlib.md5(data).hexdigest()})
+        for attempt in range(24):
+            assets = listing(f"/v1/appScreenshotSets/{screenshot_set}/appScreenshots")
+            state = {asset["id"]: asset["attributes"]["assetDeliveryState"]["state"] for asset in assets}
+            values = [state.get(asset_id) for asset_id in screenshot_ids]
+            if all(value == "COMPLETE" for value in values):
+                print(f"{device}: all screenshot assets processed")
+                break
+            if "FAILED" in values:
+                raise ValueError(f"{device}: Apple rejected a screenshot asset")
+            time.sleep(10)
+        else:
+            raise ValueError(f"{device}: Apple is still processing screenshot assets")
+
+
+def submit_store(platform, app, version, build):
+    version_id = version["id"]
+    submissions = listing(f"/v1/apps/{app}/reviewSubmissions", {"filter[platform]": platform})
+    submissions = [item for item in submissions if item["attributes"]["platform"] == platform]
+    platform_state = version["attributes"].get("appVersionState")
+    if platform_state in {"WAITING_FOR_REVIEW", "IN_REVIEW", "ACCEPTED", "PENDING_DEVELOPER_RELEASE"}:
+        print(f"{platform} is already {platform_state}")
+        return
+    existing_build = request(f"/v1/appStoreVersions/{version_id}/build").get("data")
+    if not existing_build or existing_build["id"] != build["id"]:
+        request(f"/v1/appStoreVersions/{version_id}/relationships/build", method="PATCH",
+                data=link("builds", build["id"]))
+    configure_review_contact(platform, app, version_id)
     if platform == "MAC_OS":
         mac_review_notes(version_id)
         unresolved = [item for item in submissions if item["attributes"]["state"] == "UNRESOLVED_ISSUES"]
@@ -320,6 +420,10 @@ if __name__ == "__main__":
     operation = sys.argv[1] if len(sys.argv) > 1 else "inspect"
     if operation == "ios-profile":
         ios_profile(sys.argv[2])
+    elif operation == "prepare-ios":
+        prepare_ios(app_id())
+    elif operation == "screenshots":
+        upload_screenshots(sys.argv[2])
     elif operation in ("testflight", "submit"):
         platform = sys.argv[2]
         app, version, build = release_records(platform)

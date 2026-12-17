@@ -13,9 +13,13 @@ on:
       mac_reply_sent:
         type: boolean
         default: false
+      screenshot_run:
+        type: string
+        default: '50146168943'
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   inspect:
@@ -83,7 +87,7 @@ jobs:
         run: bash .github/apple_release.sh "${{ matrix.platform }}"
 
   distribute:
-    if: github.ref == 'refs/heads/ci/apple-store-20261217' && (inputs.sign == 'testflight' || inputs.sign == 'submit')
+    if: github.ref == 'refs/heads/ci/apple-store-20261217' && (inputs.sign == 'testflight' || inputs.sign == 'submit' || inputs.sign == 'prepare-ios' || inputs.sign == 'screenshots')
     runs-on: ubuntu-latest
     env:
       ASC_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
@@ -95,6 +99,13 @@ jobs:
       MAC_REVIEW_REPLY_SENT: ${{ inputs.mac_reply_sent && 'yes' || 'no' }}
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        if: inputs.sign == 'screenshots'
+        with:
+          pattern: crisp-office-*-app-store-screenshots
+          path: release-screenshots
+          run-id: ${{ inputs.screenshot_run }}
+          github-token: ${{ github.token }}
       - name: Process the verified Apple build
         run: |
           set -euo pipefail
@@ -103,4 +114,8 @@ jobs:
           trap 'rm -f "$ASC_KEY_PATH"' EXIT
           printf '%s' "$ASC_KEY_P8_BASE64" | base64 --decode > "$ASC_KEY_PATH"
           unset ASC_KEY_P8_BASE64
-          python3 .github/apple_release.py "$OPERATION" "$PLATFORM"
+          if [[ "$OPERATION" == screenshots ]]; then
+            python3 .github/apple_release.py screenshots release-screenshots
+          else
+            python3 .github/apple_release.py "$OPERATION" "$PLATFORM"
+          fi
