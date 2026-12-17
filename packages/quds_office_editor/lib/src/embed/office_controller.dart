@@ -5732,6 +5732,7 @@ class WordEditorController extends OfficeController {
       return;
     }
     _preflightMultilineInsert(lines);
+    final replacementProperties = _selectionTypingProperties();
     commands.beginBatch();
     if (!caret.isCollapsed) {
       _deleteNormalizedSelection();
@@ -5750,7 +5751,15 @@ class WordEditorController extends OfficeController {
         final String line = lines[i];
         _commitParagraphInlines(
           para,
-          () => WmlRunEdit.replaceRange(para, start, start, line),
+          () => WmlRunEdit.replaceRange(
+            para,
+            start,
+            start,
+            line,
+            insertionProperties:
+                (i == 0 ? replacementProperties : null) ??
+                WmlRunEdit.typingPropsAt(para, start),
+          ),
           textEdit: (start: start, end: start, insertedLength: line.length),
         );
         caret.logicalIndex = start + lines[i].length;
@@ -6521,8 +6530,22 @@ class WordEditorController extends OfficeController {
   }
 
   /// activeRunProps API.
-  WmlRunProps get activeRunProps =>
-      WmlRunEdit.propsAt(_paragraphForCaretDisplay, caret.logicalIndex);
+  WmlRunProps get activeRunProps => caret.isCollapsed
+      ? WmlRunEdit.typingPropsAt(_paragraphForCaretDisplay, caret.logicalIndex)
+      : WmlRunEdit.propsAt(_paragraphForCaretDisplay, caret.logicalIndex);
+
+  WmlRunProps? _selectionTypingProperties() {
+    if (caret.isCollapsed) return null;
+    final range = caret.normalizedRange;
+    if (range.startPara != range.endPara) return null;
+    final paragraph = _activeParagraph;
+    final bounds = WmlRunEdit.normalizeRange(
+      paragraph,
+      range.startIdx,
+      range.endIdx,
+    );
+    return WmlRunEdit.propsAt(paragraph, bounds.start).copy();
+  }
 
   static List<WmlInline> _cloneInlines(WmlParagraph para) =>
       _cloneInlinesFrom(para.inlines);
@@ -6777,6 +6800,7 @@ class WordEditorController extends OfficeController {
     }
     _assertSelectionCanChange();
     final String previous = _activeParagraph.text;
+    final replacementProperties = _selectionTypingProperties();
     commands.beginBatch();
     if (!caret.isCollapsed) {
       _deleteNormalizedSelection();
@@ -6790,7 +6814,14 @@ class WordEditorController extends OfficeController {
     ).start;
     _commitParagraphInlines(
       para,
-      () => WmlRunEdit.replaceRange(para, start, start, text),
+      () => WmlRunEdit.replaceRange(
+        para,
+        start,
+        start,
+        text,
+        insertionProperties:
+            replacementProperties ?? WmlRunEdit.typingPropsAt(para, start),
+      ),
       textEdit: (start: start, end: start, insertedLength: text.length),
     );
     if (document.trackRevisions) {
@@ -7840,6 +7871,9 @@ class WordEditorController extends OfficeController {
       prefix,
       oldEnd,
       text.substring(prefix, newEnd),
+      insertionProperties: prefix == oldEnd
+          ? WmlRunEdit.typingPropsAt(para, prefix)
+          : null,
     );
   }
 

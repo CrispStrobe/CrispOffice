@@ -36,6 +36,28 @@ abstract final class WmlRunEdit {
     return last ?? WmlRunProps();
   }
 
+  /// Formatting for typing at a caret, including at the end of a styled run.
+  static WmlRunProps typingPropsAt(WmlParagraph paragraph, int offset) {
+    final text = paragraph.text;
+    if (offset > 0 && offset <= text.length) {
+      final previous = text.codeUnitAt(offset - 1);
+      if (previous != 0x09 &&
+          previous != 0x0A &&
+          previous != 0x0D &&
+          previous != 0xFFFC) {
+        var end = 0;
+        for (final run in paragraph.inlines.whereType<WmlRun>()) {
+          if (run.paragraphAnchoredPicture != null) continue;
+          end += run.text.length;
+          if (offset > end) continue;
+          if (!run.isAtomic) return run.properties;
+          break;
+        }
+      }
+    }
+    return propsAt(paragraph, offset);
+  }
+
   /// splitAt API.
   static void splitAt(WmlParagraph paragraph, int index) {
     if (normalizeRange(paragraph, index, index).start != index) return;
@@ -226,6 +248,7 @@ abstract final class WmlRunEdit {
     int end,
     String insert, {
     int? styleSource,
+    WmlRunProps? insertionProperties,
   }) {
     final range = normalizeRange(paragraph, start, end);
     start = range.start;
@@ -249,7 +272,8 @@ abstract final class WmlRunEdit {
       );
     }
     final styleIndex = styleSource ?? (start == length ? start - 1 : start);
-    final WmlRunProps props = propsAt(paragraph, styleIndex);
+    final WmlRunProps props =
+        insertionProperties ?? propsAt(paragraph, styleIndex);
     final List<int> commentIds = _commentIdsAt(paragraph, styleIndex);
     if (start == end &&
         (WordContentControls.hasInlineControls(paragraph) ||

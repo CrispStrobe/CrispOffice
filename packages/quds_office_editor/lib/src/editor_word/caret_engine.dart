@@ -717,9 +717,7 @@ class CaretEngine {
 
   /// True when this caret should be painted on [line].
   ///
-  /// Uses min/max logical indices so RTL visual order (high index first)
-  /// still matches. The exclusive end belongs to [line] only when it is
-  /// the last line of the paragraph.
+  /// Uses source offsets so RTL order and trimmed trailing whitespace match.
   bool isOnLine(LaidOutLine line, {required bool lastOfParagraph}) {
     if (line.paragraphIndex != paragraphIndex) {
       return false;
@@ -730,13 +728,9 @@ class CaretEngine {
           : line.emptyCaretOffset == logicalIndex;
     }
     final (:int min, :int max) = logicalSpan(line);
-    if (logicalIndex < min) {
-      return false;
-    }
-    if (logicalIndex < max) {
-      return true;
-    }
-    return logicalIndex == max && lastOfParagraph;
+    final visibleEnd = lastOfParagraph ? max : max - 1;
+    final end = math.max(visibleEnd, line.sourceCaretEnd ?? visibleEnd);
+    return logicalIndex >= min && logicalIndex <= end;
   }
 
   /// Direction hook: true when the insertion point writes RTL.

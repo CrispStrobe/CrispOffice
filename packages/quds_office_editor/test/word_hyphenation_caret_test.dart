@@ -26,6 +26,29 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(OfficeHostFonts.ensureRegistered);
 
+  test('caret owns the trimmed spaces before a hard line break', () {
+    const text = 'Heading 2027 \nDetails';
+    final lines = _lines(_document(text, width: 140));
+    expect(lines, hasLength(2));
+    final breakOffset = text.indexOf('\n');
+    final caret = CaretEngine();
+    for (final offset in [breakOffset - 1, breakOffset]) {
+      caret.logicalIndex = offset;
+      expect(caret.isOnLine(lines.first, lastOfParagraph: false), isTrue);
+      expect(caret.isOnLine(lines.last, lastOfParagraph: true), isFalse);
+      expect(
+        CaretEngine.caretX(lines.first, offset),
+        closeTo(
+          lines.first.glyphs.last.x + lines.first.glyphs.last.advance,
+          0.01,
+        ),
+      );
+    }
+    caret.logicalIndex = breakOffset + 1;
+    expect(caret.isOnLine(lines.first, lastOfParagraph: false), isFalse);
+    expect(caret.isOnLine(lines.last, lastOfParagraph: true), isTrue);
+  });
+
   for (final rtl in [false, true]) {
     test('manual hyphen respects ${rtl ? 'RTL' : 'LTR'} source boundaries', () {
       final source = rtl ? 'אב\u00adגד' : 'ab\u00adcd';
