@@ -24,6 +24,13 @@ trap cleanup EXIT
 umask 077
 mkdir -p "$key_folder"
 printf '%s' "$ASC_KEY_P8_BASE64" | base64 -D > "$ASC_KEY_PATH"
+apple_platform=MAC_OS
+if [[ "$platform" == ios ]]; then apple_platform=IOS; fi
+uploaded="$(python3 "$GITHUB_WORKSPACE/.github/apple_release.py" uploaded "$apple_platform")"
+if [[ "$uploaded" == true ]]; then
+  echo "Apple already has $apple_platform build $build_number"
+  exit 0
+fi
 printf '%s' "$DIST_P12" | base64 -D > "$scratch/distribution.p12"
 keychain_password="$(openssl rand -hex 24)"
 echo "::add-mask::$keychain_password"
@@ -122,6 +129,11 @@ PYTHON
     ;;
 esac
 [[ ${#package[@]} -eq 1 && -f "${package[0]}" ]]
+uploaded="$(python3 "$GITHUB_WORKSPACE/.github/apple_release.py" uploaded "$apple_platform")"
+if [[ "$uploaded" == true ]]; then
+  echo "Apple already has $apple_platform build $build_number"
+  exit 0
+fi
 xcrun altool --validate-app -f "${package[0]}" --type "$platform" \
   --apple-id "$ASC_APP_ID" --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
 xcrun altool --upload-package "${package[0]}" --type "$platform" --apple-id "$ASC_APP_ID" \

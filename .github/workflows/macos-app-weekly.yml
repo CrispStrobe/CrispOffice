@@ -44,23 +44,25 @@ jobs:
           python3 .github/apple_release.py
 
   build:
-    if: github.ref == 'refs/heads/ci/apple-store-20261217' && inputs.sign == 'appstore'
+    if: github.ref == 'refs/heads/ci/apple-store-20261217' && (inputs.sign == 'appstore' || inputs.sign == 'appstore-fallback')
     name: Build, validate and upload (${{ matrix.platform }})
     strategy:
       fail-fast: false
       matrix:
         platform: [ios, macos]
-    runs-on: xcode-27
+    runs-on: ${{ inputs.sign == 'appstore-fallback' && 'macos-26' || 'xcode-27' }}
     timeout-minutes: 120
     env:
       QUDS_BUILD_JOBS: 4
       COCOAPODS_DISABLE_STATS: 'true'
     steps:
       - uses: actions/checkout@v5
-      - name: Select Xcode 27
+      - name: Select the release Xcode
+        env:
+          XCODE_MAJOR: ${{ inputs.sign == 'appstore-fallback' && '26' || '27' }}
         run: |
           set -euo pipefail
-          xcode="$(ls -d /Applications/Xcode_27*.app | sort -V | tail -1)"
+          xcode="$(ls -d /Applications/Xcode_"${XCODE_MAJOR}"*.app | sort -V | tail -1)"
           sudo xcode-select -s "$xcode/Contents/Developer"
           xcodebuild -version
       - uses: actions/setup-python@v5

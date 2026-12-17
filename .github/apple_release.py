@@ -198,14 +198,18 @@ def attributes(path, kind, identifier, values):
 def release_records(platform):
     app = app_id()
     version = version_by_platform(app, platform)
-    builds = listing("/v1/builds", {
-        "filter[app]": app, "filter[version]": "54", "filter[preReleaseVersion.platform]": platform,
-        "include": "preReleaseVersion",
-    })
+    builds = matching_builds(app, platform)
     if len(builds) != 1 or builds[0]["attributes"]["processingState"] != "VALID":
         state = [item["attributes"]["processingState"] for item in builds]
         raise ValueError(f"{platform} build 54 is not VALID: {state}")
     return app, version, builds[0]
+
+
+def matching_builds(app, platform):
+    builds = listing("/v1/builds", {
+        "filter[app]": app, "filter[version]": "54", "filter[preReleaseVersion.platform]": platform,
+    })
+    return builds
 
 
 def await_release(platform):
@@ -436,6 +440,12 @@ if __name__ == "__main__":
     operation = sys.argv[1] if len(sys.argv) > 1 else "inspect"
     if operation == "ios-profile":
         ios_profile(sys.argv[2])
+    elif operation == "uploaded":
+        builds = matching_builds(app_id(), sys.argv[2])
+        if any(build["attributes"]["processingState"] in ("VALID", "PROCESSING") for build in builds):
+            print("true")
+        else:
+            print("false")
     elif operation == "prepare-ios":
         prepare_ios(app_id())
     elif operation == "screenshots":
