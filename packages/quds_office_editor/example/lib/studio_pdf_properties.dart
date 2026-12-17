@@ -6,6 +6,7 @@ import 'package:intl/intl.dart' show NumberFormat;
 import 'package:quds_office_engine/pdf_file.dart'
     show PdfConformanceInspection, PdfDocInfo, PdfFile, pdfCosNumber;
 
+import 'studio_keyboard_dialog.dart';
 import 'studio_pdf_standards.dart';
 import 'studio_pdf_signatures.dart';
 
@@ -34,9 +35,8 @@ Future<void> showStudioPdfProperties(
   int currentPage = 0,
   bool hasUnsavedChanges = false,
   FutureOr<void> Function(StudioPdfPropertiesEdit)? onApply,
-}) => showDialog<void>(
+}) => showStudioKeyboardDialog<void>(
   context: context,
-  barrierDismissible: false,
   builder: (_) => _PdfPropertiesDialog(
     file: file,
     canEdit: canEdit,

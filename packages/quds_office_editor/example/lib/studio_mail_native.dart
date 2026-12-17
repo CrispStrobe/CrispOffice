@@ -20,6 +20,7 @@ import 'package:quds_mail_store/quds_mail_store.dart';
 import 'package:quds_mail_transport/quds_mail_transport.dart';
 import 'package:quds_mail_ui/quds_mail_ui.dart';
 
+import 'studio_keyboard_dialog.dart';
 import 'studio_diagnostics.dart';
 import 'studio_live_productivity.dart';
 import 'studio_mcp_mail_actions.dart';
@@ -3327,9 +3328,8 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     StudioMailDraft? draft;
     setState(() => _dialogOpen = true);
     try {
-      draft = await showDialog<StudioMailDraft>(
+      draft = await showStudioKeyboardDialog<StudioMailDraft>(
         context: context,
-        barrierDismissible: false,
         builder: (context) => StudioMailComposeDialog(
           strings: widget.strings,
           from: account.email,
@@ -5039,9 +5039,8 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     _mailboxCapture?.cancelBodyPrefetch();
     setState(() => _dialogOpen = true);
     try {
-      await showDialog<void>(
+      await showStudioKeyboardDialog<void>(
         context: context,
-        barrierDismissible: false,
         builder: (_) => StudioMailSyncDialog(
           supportsFolderAutoDownload: loader is NativeStudioMailMessageLoader,
           strings: widget.strings,
@@ -6372,12 +6371,11 @@ class _StudioMailDialogState extends State<StudioMailDialog>
   ) async {
     var openedOnly = false;
     try {
-      final layout = await store.load();
-      final preferred = await studioOrganizerDefault(
-        StudioProductivityService.mail,
-      );
-      if (!mounted) return;
-      final rows = await directory.load();
+      final (layout, preferred, rows) = await (
+        store.load(),
+        studioOrganizerDefault(StudioProductivityService.mail),
+        directory.load(),
+      ).wait;
       if (!mounted) return;
       final local = StudioMailAccountNavigationTarget.targetsFromRecords(rows);
       final targets = {for (final target in local) target.record.id: target};
@@ -7060,10 +7058,15 @@ class _StudioMailDialogState extends State<StudioMailDialog>
           const SizedBox(height: 32),
         Expanded(
           child: _inboxLayoutLoading
-              ? Center(
-                  child: CircularProgressIndicator(
-                    semanticsLabel: widget.strings.mailRestoringInboxLayout,
-                  ),
+              ? Column(
+                  children: [
+                    ExcludeFocus(
+                      child: IgnorePointer(child: _mailChrome(context)),
+                    ),
+                    LinearProgressIndicator(
+                      semanticsLabel: widget.strings.mailRestoringInboxLayout,
+                    ),
+                  ],
                 )
               : IndexedStack(
                   index: _unifiedInboxVisible

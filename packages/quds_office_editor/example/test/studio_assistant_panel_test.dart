@@ -432,31 +432,19 @@ void main() {
     final original = _text(controller);
     var calls = 0;
     final fixture = await _fixture(tester, (request) async {
-      if (++calls == 1) {
-        expect(
-          jsonEncode(_payload(request)['tools']),
-          contains('paragraph_range'),
-        );
-        expect(_payload(request)['max_tokens'], 8192);
-        return _toolAnswers([
-          ('inspect_document', {}),
-          ('read_document_structure', {'offset': 0}),
-          ('propose_document_edit', {}),
-        ]);
-      }
-      final results = _messages(
-        request,
-      ).where((message) => message['role'] == 'tool').toList();
-      expect(results.map((entry) => entry['tool_call_id']), [
-        'tool-1',
-        'tool-2',
-        'tool-3',
-      ]);
-      final structure = jsonDecode(results[1]['content']! as String) as Map;
+      calls++;
+      expect(
+        jsonEncode(_payload(request)['tools']),
+        contains('paragraph_range'),
+      );
+      expect(_payload(request)['max_tokens'], 8192);
+      final input =
+          jsonDecode(_messages(request).last['content']! as String) as Map;
+      expect(input['editTargets'], contains('paragraph_range'));
+      final structure = input['documentStructure'] as Map;
       final overview = (structure['paragraphs'] as List)[2] as Map;
       expect(overview['text'], 'Overview');
       expect(overview['sectionEndParagraph'], 3);
-      expect(results[2]['content'], contains('review_not_started'));
       return _toolAnswer('propose_document_edit', {
         'target': 'paragraph_range',
         'range': {'startParagraph': 3, 'endParagraph': 3},
@@ -475,7 +463,7 @@ void main() {
     await tester.pumpWidget(fixture.app(activeController: controller));
     await tester.pumpAndSettle();
     await _send(tester, 'Expand the Overview section.');
-    expect(calls, 2);
+    expect(calls, 1);
     expect(_text(controller), original);
     await _tap(tester, 'assistant-replace-0');
     expect(find.text('Original paragraphs (4)'), findsOneWidget);
@@ -638,7 +626,7 @@ void main() {
     await _send(tester, 'Search for CrispOffice updates', pending: true);
     expect(find.text('Send search to Tavily?'), findsOneWidget);
     expect(calls, 1);
-    await tester.tap(find.widgetWithText(FilledButton, 'Search'));
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
     expect(calls, 3);
     expect(find.text('Found a result.'), findsOneWidget);

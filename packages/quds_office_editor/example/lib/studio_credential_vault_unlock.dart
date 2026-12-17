@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'credentials/biometric_secret_store.dart';
+import 'studio_keyboard_dialog.dart';
 import 'studio_credential_biometric_strings.dart';
 import 'studio_credential_storage.dart';
 import 'studio_strings.dart';
@@ -45,9 +46,8 @@ Future<StudioVaultUnlockOutcome> unlockStudioCredentialVault(
   }
   if (!context.mounted) return StudioVaultUnlockOutcome.cancelled;
   final usable = availability == BiometricUnlockAvailability.available;
-  return await showDialog<StudioVaultUnlockOutcome>(
+  return await showStudioKeyboardDialog<StudioVaultUnlockOutcome>(
         context: context,
-        barrierDismissible: false,
         builder: (_) => StudioVaultUnlockDialog(
           manager: manager,
           strings: strings,

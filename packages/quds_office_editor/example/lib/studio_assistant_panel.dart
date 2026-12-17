@@ -52,6 +52,8 @@ class StudioAssistantPanel extends StatefulWidget {
     this.language = StudioLanguage.en,
     this.client,
     this.settingsStore,
+    this.onOpenEditorTools,
+    this.onOpenFileTools,
   });
 
   final WordEditorController controller;
@@ -64,6 +66,8 @@ class StudioAssistantPanel extends StatefulWidget {
   /// Injected clients are owned by the host; the panel cancels its own work.
   final StudioAssistantClient? client;
   final StudioAssistantSettingsStore? settingsStore;
+  final VoidCallback? onOpenEditorTools;
+  final VoidCallback? onOpenFileTools;
 
   @override
   State<StudioAssistantPanel> createState() => _StudioAssistantPanelState();
@@ -322,6 +326,17 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
       canReadStructure: canReadStructure,
       canPlan: canPlan,
     );
+    if (canInspect) {
+      final request = messages.removeLast();
+      final input =
+          jsonDecode(request['content']! as String) as Map<String, Object?>;
+      input['editTargets'] = targets.toList();
+      if (canReadStructure &&
+          document.isCurrent(documentId: widget.documentId)) {
+        input['documentStructure'] = _documentStructure(document, 0);
+      }
+      messages.add({...request, 'content': jsonEncode(input)});
+    }
     for (var round = 0; round < 4; round++) {
       final response = await _client.complete(
         settings: settings,
@@ -412,28 +427,7 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
                 !document.isCurrent(documentId: widget.documentId)) {
               result = {'error': 'Use a valid offset in the current document.'};
             } else {
-              result = {
-                'total': paragraphs.length,
-                'indexBase': 0,
-                'paragraphs': [
-                  for (final (index, paragraph)
-                      in paragraphs.skip(offset).take(24).indexed)
-                    {
-                      'index': offset + index,
-                      'style': paragraph.properties.styleId ?? 'Normal',
-                      'headingLevel': ?paragraph.properties.headingLevel,
-                      if (paragraph.properties.headingLevel case final level?)
-                        'sectionEndParagraph': _sectionEnd(
-                          paragraphs,
-                          offset + index,
-                          level,
-                        ),
-                      'text': String.fromCharCodes(
-                        paragraph.text.runes.take(180),
-                      ),
-                    },
-                ],
-              };
+              result = _documentStructure(document, offset);
             }
           case 'web_search' when canSearch:
             final query = call.arguments['query'];
@@ -477,6 +471,33 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
       AssistantErrorCode.invalidResponse,
       'The assistant exceeded the document tool limit.',
     );
+  }
+
+  Map<String, Object?> _documentStructure(
+    StudioAssistantDocument document,
+    int offset,
+  ) {
+    final paragraphs = document.controller.document.paragraphs.toList();
+    return {
+      'total': paragraphs.length,
+      'indexBase': 0,
+      'paragraphs': [
+        for (final (index, paragraph)
+            in paragraphs.skip(offset).take(24).indexed)
+          {
+            'index': offset + index,
+            'style': paragraph.properties.styleId ?? 'Normal',
+            'headingLevel': ?paragraph.properties.headingLevel,
+            if (paragraph.properties.headingLevel case final level?)
+              'sectionEndParagraph': _sectionEnd(
+                paragraphs,
+                offset + index,
+                level,
+              ),
+            'text': String.fromCharCodes(paragraph.text.runes.take(180)),
+          },
+      ],
+    };
   }
 
   Map<String, Object?> _documentOperations(Map<String, Object?> arguments) {
@@ -577,6 +598,7 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
               child: Text(MaterialLocalizations.of(context).cancelButtonLabel),
             ),
             FilledButton(
+              autofocus: true,
               onPressed: () => Navigator.pop(context, true),
               child: Text(_t('Search', 'Suchen', 'بحث')),
             ),
@@ -982,6 +1004,7 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
             ),
             actions: [
               TextButton(
+                autofocus: true,
                 onPressed: () => Navigator.pop(context, false),
                 child: Text(
                   MaterialLocalizations.of(context).cancelButtonLabel,
@@ -1086,6 +1109,7 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
           ),
           actions: [
             TextButton(
+              autofocus: true,
               onPressed: () => Navigator.pop(dialogContext, false),
               child: Text(_t('Cancel', 'Abbrechen', 'إلغاء')),
             ),
@@ -1805,6 +1829,45 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
                     ),
                     icon: const Icon(Icons.settings_outlined, size: 20),
                   ),
+                  if (widget.onOpenEditorTools != null ||
+                      widget.onOpenFileTools != null)
+                    PopupMenuButton<bool>(
+                      tooltip: _t(
+                        'More assistant actions',
+                        'Weitere Assistentenaktionen',
+                        'المزيد من إجراءات المساعد',
+                      ),
+                      enabled: !_busy && !_configuring,
+                      onSelected: (files) =>
+                          (files
+                                  ? widget.onOpenFileTools
+                                  : widget.onOpenEditorTools)
+                              ?.call(),
+                      itemBuilder: (_) => [
+                        if (widget.onOpenEditorTools != null)
+                          PopupMenuItem(
+                            value: false,
+                            child: Text(
+                              _t(
+                                'Advanced document operations',
+                                'Erweiterte Dokumentaktionen',
+                                'عمليات المستند المتقدمة',
+                              ),
+                            ),
+                          ),
+                        if (widget.onOpenFileTools != null)
+                          PopupMenuItem(
+                            value: true,
+                            child: Text(
+                              _t(
+                                'Work with files…',
+                                'Mit Dateien arbeiten…',
+                                'العمل مع الملفات…',
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
                   IconButton(
                     key: const ValueKey('assistant-close'),
                     style: _toolbarButtonStyle,

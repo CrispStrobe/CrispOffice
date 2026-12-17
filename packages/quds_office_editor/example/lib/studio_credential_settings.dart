@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'studio_keyboard_dialog.dart';
 import 'studio_credential_biometric_strings.dart';
 import 'studio_credential_storage.dart';
 import 'studio_strings.dart';
@@ -14,9 +15,8 @@ Future<bool> showStudioCredentialSettings(
   final selectedManager = manager ?? StudioCredentialStorage.instance;
   await selectedManager.loadSelection();
   if (!context.mounted) return false;
-  return await showDialog<bool>(
+  return await showStudioKeyboardDialog<bool>(
         context: context,
-        barrierDismissible: false,
         builder: (_) =>
             _CredentialSettings(manager: selectedManager, strings: strings),
       ) ??

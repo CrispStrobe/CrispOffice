@@ -1,7 +1,7 @@
 # CrispOffice
 
 CrispOffice is an office workspace for documents, spreadsheets, presentations,
-PDF, mail, tasks, and calendars. Its pure-Dart document engine also powers the
+PDF, mail, calendars, tasks, and contacts. Its pure-Dart document engine also powers the
 Flutter editing surfaces and report designer.
 
 CrispOffice began as a fork of
@@ -15,17 +15,24 @@ offline after the first visit. Local document, spreadsheet, presentation and
 PDF work runs in the browser; native integrations such as direct mail account
 connections remain desktop-only.
 
-## Workspace
+## What you can do
 
 | Area | What you can do |
 | --- | --- |
-| **Documents** | Edit DOCX, use comments and tracked changes, work with tables and fields, and manage citations with Zotero. Paste formatted text and images, or drop images onto the page. |
-| **Spreadsheets** | Edit XLSX, calculate formulas, make charts, and use conditional formatting and validation. Import legacy XLS and exchange ODS files. |
-| **Presentations** | Edit PPTX slides, shapes, and text, with animations, transitions, and a presenter view. |
-| **PDF** | Read, annotate, fill forms, and organise pages. |
-| **Mail, Tasks, Calendar, and Contacts** | Connect accounts and work in dedicated views. Contacts needs an Exchange account. Read, write, and sync capabilities depend on the provider. |
-| **Reports and automation** | Design band reports for PDF, XLSX, or DOCX export. Use the documented MCP bridge and supported macro subsets. |
-| **Command line and AI agents** | `crispoffice doc` and `crispoffice mcp` read, check, edit (tracked or not), compare, mail-merge, split, join, render and convert documents without the app. See the [CLI documentation](packages/crispoffice_cli/README.md#documents). |
+| **Documents** | Edit DOCX and ODT, import legacy Word files, and export to PDF. Work with layouts, styles, tables, fields, equations, images, comments, tracked changes, and Zotero citations. Use recovery copies and keep several files open in tabs. |
+| **Spreadsheets** | Edit XLSX, import XLS, and exchange ODS files. Use formulas, cell formatting, charts, validation, conditional formatting, filters, frozen panes, and print layouts. |
+| **Presentations** | Edit PPTX slides, text, shapes, images, and notes. Use transitions, animations, and presenter view. |
+| **PDF** | Read and search pages, add annotations and bookmarks, fill forms, organise and rotate pages, review redactions, and use local OCR where supported. |
+| **Mail** | Work with multiple account inboxes and the unified inbox. Search cached mail, read conversations, use folders and tags, compose formatted messages, and manage drafts and the Outbox. Account capabilities vary across IMAP/SMTP, Exchange, Gmail, and Microsoft 365. |
+| **Calendar** | Browse day, week, and month ranges, combine visible calendars, and create or edit appointments on writable accounts. Calendar tools also support ICS exchange and holiday data. |
+| **Tasks and Contacts** | Manage device and connected task lists, completion, and due dates. Browse and search connected Exchange contacts and start email from a contact. |
+| **Reports** | Design banded reports and export them as PDF, XLSX, or DOCX in [Report Studio](apps/quds_report_studio). |
+
+On desktop, **File** is in the top bar. The first editor ribbon tab is named
+**Document**, **Workbook**, **Presentation**, or **PDF**. Open Mail, Calendar,
+Tasks, or Contacts from the organizer menu beside the editor switchers. Open
+editor sessions, their edits, and their undo history stay available when you
+switch workspaces.
 
 Web links in mail, Word documents, and PDFs are checked on the device before
 opening. In **Downloads → Link-safety data**, you can turn warnings on or off,
@@ -33,31 +40,66 @@ install additional domain lists, update them, or remove them. The
 [shared Dart package and CLI](packages/crisp_link_safety) explain the built-in
 rules and starter list.
 
-## In-app writing assistant
+## AI Assistant
 
-In **Documents**, open **AI Assistant** beside the ribbon tabs to draft,
-rewrite, shorten, translate, summarize, or ask questions about the open document.
-Choose your own provider, API key and text model: presets include **Nebius,
-Scaleway, Hetzner**, local **Ollama**, and other OpenAI-compatible services.
-Model discovery and custom API roots are supported.
+The sparkle button opens the assistant for the current editor. In Documents,
+the writing panel drafts, translates, summarizes, answers questions, rewrites
+a named section or the whole document, and proposes native formatting such as
+italicizing every match. Review changes before applying them. One Undo
+restores the original, including objects removed by a full rewrite.
+
+The Documents panel’s **More assistant actions** menu opens advanced document
+operations or a file workspace. The other editors open their own assistant.
+
+| Context | Examples of model tools |
+| --- | --- |
+| **Documents** | Read shared paragraphs and structure, locate exact text, propose native text or formatting edits, and stage reviewed macro plans. |
+| **Spreadsheets** | Read cells and formulas, validate an edit plan, and review and apply workbook changes. |
+| **Presentations** | Read slides and notes, and review a plan against a detached deck before applying it. |
+| **PDF** | Read and navigate pages, use eligible local OCR, inspect and fill forms, and add bookmarks. |
+| **File workspace** | Select a directory and allow read-only access or explicitly enable new output files using the document CLI/MCP capabilities. |
+| **Mail, Calendar, and Tasks** | Grant access to the relevant live scope and review suggestions through the normal account workflows. Calendar also offers account-scoped tools for searches, appointments, ICS exchange, and holiday batches. |
+
+In **Assistant settings**, choose your provider and enter a model ID or use
+the refresh icon to load the provider’s model list. Presets include Nebius,
+Scaleway, Hetzner, Ollama, and other OpenAI-compatible endpoints. The default
+output limit is 8,192 tokens.
 
 Choose selected text, document text, or no document context before sending.
 Explicit assistant requests send the prompt, chosen context and bounded recent
 conversation directly to the configured inference endpoint. This optional
-feature can use a remote service; ordinary document editing remains local.
-Review a proposed insertion or replacement, then apply it as one undoable edit.
-The assistant shares the document operation contracts used by the CLI and MCP.
-Filenames and local edit guards stay off the inference request. Accepted text
-can retain self-declared AI-origin information in DOCX/ODT; inspect it in the
-panel, with `crispoffice doc origin`, or through the read-only
-`office_ai_origin` MCP tool. Explicit JSON copying carries the answer and its
-record together. These unsigned records do not authenticate the provider or
-establish that unmarked text was written by a person.
-See the [assistant guide](docs/roadmaps/document-assistant.md) for setup,
-credential storage, supported editing ranges, and browser behavior.
-The [EU AI Act assessment](docs/roadmaps/document-assistant-ai-act.md) records
-the remaining output-marking and publication work before a public release of
-the assistant. The current implementation is not a compliance certification.
+feature can use a remote service. Ordinary document editing runs locally.
+
+Web search is off by default. Enable it with a separate Tavily key. **Confirm
+each web search** asks before sending the query and is on by default. Turning
+it off lets the assistant send queries automatically. Enter accepts the
+focused action in assistant review dialogs. Escape closes the review.
+
+Provider keys and the Tavily key use the configured credential store. Applied
+writing suggestions can carry inspectable AI-origin information in DOCX and ODT.
+See the [assistant guide](docs/roadmaps/document-assistant.md),
+[model system prompt and tool definitions](packages/quds_office_editor/example/lib/studio_document_assistant_prompt.dart),
+and [AI Act assessment](docs/roadmaps/document-assistant-ai-act.md).
+
+## CLI, MCP, and macros
+
+The [CrispOffice CLI](packages/crispoffice_cli/README.md) runs without the desktop
+app. It manages supported mail and calendar account operations and provides
+`crispoffice doc` for inspecting, extracting, searching, checking, editing,
+comparing, redlining, joining, splitting, rendering, converting, mail merging,
+and citing documents.
+
+`crispoffice mcp --root DIR` exposes the same document commands to agents over
+stdio. It starts read-only. Enable writes explicitly for a separate output
+file, with a further opt-in to replace an existing output. Studio also offers
+scoped live access for supported productivity workflows. The
+[isolated Linux MCP worker](tool/hosted-mcp/README.md) uses rootless Podman with
+controlled input and output mounts, no external network, and resource limits.
+
+[Macro automation](docs/MACROS.md) covers the native CrispOffice plan format
+and the supported Word, Excel, and PowerPoint VBA subsets. Studio, CLI, and
+MCP can compile explicit source to a plan and execute supported operations
+through their respective review and write controls.
 
 ## Screenshots
 

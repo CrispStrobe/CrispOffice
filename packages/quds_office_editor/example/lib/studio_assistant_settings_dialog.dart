@@ -9,6 +9,7 @@ import 'studio_assistant_credential_settings.dart'
     if (dart.library.io) 'studio_assistant_credential_settings_io.dart'
     as credential_ui;
 import 'studio_assistant_settings.dart';
+import 'studio_keyboard_dialog.dart';
 import 'studio_strings.dart';
 
 /// Configures the user's own inference endpoint without sending document text.
@@ -18,9 +19,8 @@ Future<AssistantSettings?> showStudioAssistantSettings(
   required StudioAssistantClient client,
   required AssistantSettings initial,
   StudioLanguage language = StudioLanguage.en,
-}) => showDialog<AssistantSettings>(
+}) => showStudioKeyboardDialog<AssistantSettings>(
   context: context,
-  barrierDismissible: false,
   builder: (_) => StudioAssistantSettingsDialog(
     store: store,
     client: client,
@@ -659,6 +659,7 @@ class _StudioAssistantSettingsDialogState
           ),
           FilledButton(
             key: const ValueKey('assistant-save-settings'),
+            autofocus: true,
             onPressed: _busy || _loadingKey ? null : _save,
             child: Text(_t('Save', 'Speichern', 'حفظ')),
           ),

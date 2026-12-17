@@ -206,6 +206,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   SuiteLook _look = SuiteLook.light;
   OfficeInteractionMode _mode = OfficeInteractionMode.editing;
   _RibbonTab _tab = _RibbonTab.home;
+  final _editorTabs = <SuiteApp, _RibbonTab>{};
   StudioLanguage _language = StudioLanguage.en;
   bool get _arabic => _language == StudioLanguage.ar;
   set _arabic(bool value) =>
@@ -937,111 +938,81 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                       textDirection: _arabic
                           ? TextDirection.rtl
                           : TextDirection.ltr,
-                      child: _app == SuiteApp.powerpoint && _slides.isPresenting
-                          ? ColoredBox(
-                              color: const Color(0xFF000000),
-                              child: Row(
-                                children: <Widget>[
-                                  Expanded(
-                                    child: QudsSlideEditor(
-                                      controller: _slides,
-                                      focusNode: _slideFocus,
-                                      config: _config,
-                                    ),
-                                  ),
-                                  SizedBox(width: 260, child: _presenterPane()),
-                                ],
-                              ),
-                            )
-                          : Scaffold(
-                              backgroundColor: dark
-                                  ? const Color(0xFF1B1B1B)
-                                  : const Color(0xFFE8E8E8),
-                              body: IndexedStack(
-                                index: _contactsOpen
-                                    ? 4
-                                    : _calendarOpen
-                                    ? 3
-                                    : (_tasksOpen ? 2 : (_mailOpen ? 1 : 0)),
-                                children: <Widget>[
-                                  Column(
-                                    children: <Widget>[
-                                      _titleBar(),
-                                      if (_openDocuments[_app]!.length > 1)
-                                        _documentTabs(dark),
-                                      if (_hasActiveFile || _opening) ...[
-                                        _tabStrip(dark),
-                                        _ribbon(),
-                                        if (_showPasteOptions)
-                                          _pasteOptionsBar(dark),
-                                        Expanded(
-                                          // Panes must not carry state from
-                                          // one document to the next.
-                                          child: KeyedSubtree(
-                                            key: ObjectKey(_activeSession),
-                                            child: _body(dark),
-                                          ),
-                                        ),
-                                        _statusBar(),
-                                      ] else
-                                        Expanded(child: _closedFileView()),
-                                    ],
-                                  ),
-                                  if (_mailEverOpened)
-                                    _mailPane()
-                                  else
-                                    const SizedBox.shrink(),
-                                  if (_tasksEverOpened)
-                                    buildStudioTasks(
-                                      _t('Tasks', 'Aufgaben', 'المهام'),
-                                      _closeTasks,
-                                      registerNewItem: (action) =>
-                                          _newTaskItem = action,
-                                      language: _language,
-                                      chromeBuilder: (_) =>
-                                          _titleBar(tasks: true),
-                                      compactRibbon: _ribbonPreferences.compact,
-                                      showCommandLabels:
-                                          _ribbonPreferences.showCommandLabels,
-                                      showGroupLabels: false,
-                                    )
-                                  else
-                                    const SizedBox.shrink(),
-                                  if (_calendarEverOpened)
-                                    buildStudioCalendar(
-                                      _t('Calendar', 'Kalender', 'التقويم'),
-                                      (_) => _titleBar(calendar: true),
-                                      _openConnections,
-                                      active: _calendarOpen,
-                                      language: _language,
-                                      registerNewItem: (action) =>
-                                          _newCalendarItem = action,
-                                      compactRibbon: _ribbonPreferences.compact,
-                                      showCommandLabels:
-                                          _ribbonPreferences.showCommandLabels,
-                                      showGroupLabels: false,
-                                    )
-                                  else
-                                    const SizedBox.shrink(),
-                                  if (_contactsEverOpened)
-                                    buildStudioContacts(
-                                      (_) => _titleBar(contacts: true),
-                                      _openConnections,
-                                      writeMail: _writeMailTo,
-                                      active: _contactsOpen,
-                                      language: _language,
-                                      registerNewItem: (action) =>
-                                          _newContact = action,
-                                      compactRibbon: _ribbonPreferences.compact,
-                                      showCommandLabels:
-                                          _ribbonPreferences.showCommandLabels,
-                                      showGroupLabels: false,
-                                    )
-                                  else
-                                    const SizedBox.shrink(),
-                                ],
-                              ),
-                            ),
+                      child: Scaffold(
+                        backgroundColor: dark
+                            ? const Color(0xFF1B1B1B)
+                            : const Color(0xFFE8E8E8),
+                        body: IndexedStack(
+                          index: _contactsOpen
+                              ? 4
+                              : _calendarOpen
+                              ? 3
+                              : (_tasksOpen ? 2 : (_mailOpen ? 1 : 0)),
+                          children: <Widget>[
+                            _editorPane(dark),
+                            if (_mailEverOpened)
+                              _organizerPane(_mailOpen, _mailPane())
+                            else
+                              const SizedBox.shrink(),
+                            if (_tasksEverOpened)
+                              _organizerPane(
+                                _tasksOpen,
+                                buildStudioTasks(
+                                  _t('Tasks', 'Aufgaben', 'المهام'),
+                                  _closeTasks,
+                                  registerNewItem: (action) =>
+                                      _newTaskItem = action,
+                                  language: _language,
+                                  chromeBuilder: (_) => _titleBar(tasks: true),
+                                  compactRibbon: _ribbonPreferences.compact,
+                                  showCommandLabels:
+                                      _ribbonPreferences.showCommandLabels,
+                                  showGroupLabels: false,
+                                ),
+                              )
+                            else
+                              const SizedBox.shrink(),
+                            if (_calendarEverOpened)
+                              _organizerPane(
+                                _calendarOpen,
+                                buildStudioCalendar(
+                                  _t('Calendar', 'Kalender', 'التقويم'),
+                                  (_) => _titleBar(calendar: true),
+                                  _openConnections,
+                                  active: _calendarOpen,
+                                  language: _language,
+                                  registerNewItem: (action) =>
+                                      _newCalendarItem = action,
+                                  compactRibbon: _ribbonPreferences.compact,
+                                  showCommandLabels:
+                                      _ribbonPreferences.showCommandLabels,
+                                  showGroupLabels: false,
+                                ),
+                              )
+                            else
+                              const SizedBox.shrink(),
+                            if (_contactsEverOpened)
+                              _organizerPane(
+                                _contactsOpen,
+                                buildStudioContacts(
+                                  (_) => _titleBar(contacts: true),
+                                  _openConnections,
+                                  writeMail: _writeMailTo,
+                                  active: _contactsOpen,
+                                  language: _language,
+                                  registerNewItem: (action) =>
+                                      _newContact = action,
+                                  compactRibbon: _ribbonPreferences.compact,
+                                  showCommandLabels:
+                                      _ribbonPreferences.showCommandLabels,
+                                  showGroupLabels: false,
+                                ),
+                              )
+                            else
+                              const SizedBox.shrink(),
+                          ],
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -2849,13 +2820,21 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   }
 
   void _switchApp(SuiteApp app) {
-    _zoteroHostGeneration++;
-    _dismissCommentContext();
-    _dismissPdfNavigationMenu();
-    setState(() {
-      _app = app;
-      _tab = app == SuiteApp.pdf ? _RibbonTab.view : _RibbonTab.home;
-    });
+    if (_app != app) {
+      _zoteroHostGeneration++;
+      _dismissCommentContext();
+      _dismissPdfNavigationMenu();
+      setState(() {
+        _editorTabs[_app] = _tab;
+        _app = app;
+        final preferred = _editorTabs[app];
+        _tab = preferred != null && _visibleRibbonTabs.contains(preferred)
+            ? preferred
+            : app == SuiteApp.pdf
+            ? _RibbonTab.view
+            : _RibbonTab.home;
+      });
+    }
     StudioWindow.setTitle('$_chromeTitle — CrispOffice');
   }
 
@@ -3828,59 +3807,25 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                       : null,
                 ),
               ],
-              if (_studioAssistantEnabled && _app == SuiteApp.word)
+              if (_studioAssistantEnabled)
                 StudioIconCmd(
                   key: const ValueKey('studio-assistant-toggle'),
                   icon: Icons.auto_awesome_outlined,
                   tooltip: _t(
                     'AI Assistant',
                     'KI-Assistent',
-                    'مساعد الذكاء الاصطناعي',
+                    '????? ?????? ?????????',
                   ),
                   accent: _accent,
                   foreground: _officeTheme.chromeText,
                   onPressed: _opening
                       ? null
-                      : () => setState(() {
+                      : _app == SuiteApp.word
+                      ? () => setState(() {
                           _showAssistant = !_showAssistant;
                           if (_showAssistant) _findOpen = false;
-                        }),
-                ),
-              if (_studioAssistantEnabled)
-                PopupMenuButton<bool>(
-                  key: const ValueKey('studio-assistant-tools'),
-                  icon: const Icon(Icons.handyman_outlined),
-                  tooltip: _t(
-                    'AI Assistant tools',
-                    'KI-Assistent-Werkzeuge',
-                    'أدوات مساعد الذكاء الاصطناعي',
-                  ),
-                  enabled: !_opening && (_hasActiveFile || !kIsWeb),
-                  onSelected: (files) => unawaited(_openAssistantTools(files)),
-                  itemBuilder: (_) => [
-                    if (_hasActiveFile)
-                      PopupMenuItem(
-                        value: false,
-                        child: Text(
-                          _t(
-                            'Current editor',
-                            'Aktueller Editor',
-                            'المحرر الحالي',
-                          ),
-                        ),
-                      ),
-                    if (!kIsWeb)
-                      PopupMenuItem(
-                        value: true,
-                        child: Text(
-                          _t(
-                            'Choose file workspace…',
-                            'Datei-Arbeitsordner wählen…',
-                            'اختيار مجلد العمل…',
-                          ),
-                        ),
-                      ),
-                  ],
+                        })
+                      : () => unawaited(_openAssistantTools(!_hasActiveFile)),
                 ),
               StudioIconCmd(
                 key: const ValueKey('studio-customize-ribbon'),
@@ -13834,6 +13779,52 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     _word.refreshView();
   }
 
+  Widget _organizerPane(bool visible, Widget child) => ExcludeFocus(
+    excluding: !visible,
+    child: RepaintBoundary(child: child),
+  );
+
+  Widget _editorPane(bool dark) => ExcludeFocus(
+    excluding: _productivityActive,
+    child: _app == SuiteApp.powerpoint && _slides.isPresenting
+        ? ColoredBox(
+            color: const Color(0xFF000000),
+            child: Row(
+              children: <Widget>[
+                Expanded(
+                  child: QudsSlideEditor(
+                    controller: _slides,
+                    focusNode: _slideFocus,
+                    config: _config,
+                  ),
+                ),
+                SizedBox(width: 260, child: _presenterPane()),
+              ],
+            ),
+          )
+        : Column(
+            children: <Widget>[
+              _titleBar(),
+              if (_openDocuments[_app]!.length > 1) _documentTabs(dark),
+              if (_hasActiveFile || _opening) ...[
+                _tabStrip(dark),
+                _ribbon(),
+                if (_showPasteOptions) _pasteOptionsBar(dark),
+                Expanded(
+                  // Panes must not carry state from
+                  // one document to the next.
+                  child: KeyedSubtree(
+                    key: ObjectKey(_activeSession),
+                    child: _body(dark),
+                  ),
+                ),
+                _statusBar(),
+              ] else
+                Expanded(child: _closedFileView()),
+            ],
+          ),
+  );
+
   Widget _body(bool dark) {
     return ColoredBox(
       color: dark ? const Color(0xFF121212) : const Color(0xFFD0D0D0),
@@ -13916,6 +13907,8 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     client: _assistantClient ??=
         widget.assistantClientFactory?.call() ?? StudioAssistantClient(),
     settingsStore: _assistantSettings,
+    onOpenEditorTools: () => unawaited(_openAssistantTools(false)),
+    onOpenFileTools: kIsWeb ? null : () => unawaited(_openAssistantTools(true)),
     onClose: () {
       setState(() => _showAssistant = false);
       _wordFocus.requestFocus();
@@ -13951,7 +13944,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
               review: _reviewAssistantPlan,
             );
       if (!mounted || !current() || tools == null) return;
-      await showStudioAssistantTools(
+      final openFiles = await showStudioAssistantTools(
         _themedContext,
         title: files
             ? _t(
@@ -13969,7 +13962,9 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
             widget.assistantClientFactory?.call() ?? StudioAssistantClient(),
         settingsStore: _assistantSettings,
         language: _language,
+        offerFileWorkspace: !files && !kIsWeb,
       );
+      if (openFiles && current()) await _openAssistantTools(true);
     } on Object {
       if (!mounted) return;
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
@@ -14015,6 +14010,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           ),
         ),
         FilledButton(
+          autofocus: true,
           onPressed: () => Navigator.pop(context, false),
           child: Text(_t('Read only', 'Nur lesen', 'قراءة فقط')),
         ),

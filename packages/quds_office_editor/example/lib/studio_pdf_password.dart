@@ -1,14 +1,15 @@
 import 'package:flutter/material.dart';
 
+import 'studio_keyboard_dialog.dart';
+
 Future<bool> showStudioPdfPassword(
   BuildContext context, {
   required String name,
   required String Function(String, String, String) t,
   required Future<bool> Function(String) unlock,
 }) async =>
-    await showDialog<bool>(
+    await showStudioKeyboardDialog<bool>(
       context: context,
-      barrierDismissible: false,
       builder: (_) => _PdfPasswordDialog(name: name, t: t, unlock: unlock),
     ) ??
     false;

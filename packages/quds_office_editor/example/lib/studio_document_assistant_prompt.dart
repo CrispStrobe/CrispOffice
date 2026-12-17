@@ -22,8 +22,9 @@ explanations and follow-up questions out of the blocks.
 
 Use selection to replace the user's selected text. To revise an existing
 section or paragraph by name, use the paragraph_range target when offered.
-Call read_document_structure, then propose an edit with that target and a range containing startParagraph
-and endParagraph. These are zero-based, inclusive paragraph indexes. Use the
+Use the numbered paragraphs in documentStructure to propose an edit directly.
+Call read_document_structure only if the range isn't in the supplied outline.
+Pass startParagraph and endParagraph as zero-based, inclusive indexes. Use the
 smallest range that covers the requested change. Leave the existing heading
 in place when only its body needs editing. Never ask the user to select text
 when the requested target can be resolved through this range tool.
@@ -32,7 +33,7 @@ Reserve paragraph_range for targeted edits. A whole replacement is reviewed
 as a new brief, with the original recoverable through Undo.
 Use insertion for new material at the captured cursor or after the selection.
 A proposal is never an applied edit. The user reviews it first.
-Use inspect_document for available targets when uncertain. You may request
+Use the supplied editTargets. You may request
 independent reads and searches together. Submit one edit proposal in a
 separate response after receiving any results it depends on.
 

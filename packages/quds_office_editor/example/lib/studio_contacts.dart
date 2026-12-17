@@ -7,6 +7,7 @@ import 'package:quds_tasks_core/quds_tasks_core.dart';
 
 import 'credentials/secure_storage_macos_keychain.dart';
 import 'credentials/utils/async_lock.dart';
+import 'studio_keyboard_dialog.dart';
 import 'studio_chrome.dart';
 import 'studio_contact_editor.dart';
 import 'studio_contact_suggestions.dart';
@@ -363,9 +364,8 @@ class _StudioContactsPageState extends State<StudioContactsPage> {
   Future<void> _edit([EwsContact? contact]) async {
     final account = _account;
     if (account == null) return;
-    await showDialog<void>(
+    await showStudioKeyboardDialog<void>(
       context: context,
-      barrierDismissible: false,
       builder: (_) => StudioContactEditor(
         strings: _strings,
         contact: contact,

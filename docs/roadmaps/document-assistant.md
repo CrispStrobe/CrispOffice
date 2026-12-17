@@ -31,8 +31,9 @@ project's GPL implementation.
 
 With **Document text** as context, a request such as “Expand the Overview”
 can target that section without a selection. The model reads the heading
-boundaries and proposes an inclusive paragraph range. The preview shows the
-original paragraphs, and Studio rechecks the captured document before applying.
+boundaries supplied in the first request and proposes an inclusive paragraph
+range. It can fetch more structure when needed. The preview shows the original
+paragraphs, and Studio rechecks the captured document before applying.
 An explicit whole-document rewrite can replace a document with comments,
 links, or other attached content. The review explains what the replacement
 removes. One Undo restores the original document and its attachments.
@@ -326,8 +327,10 @@ explicitly distinguish absence from proof of human authorship.
 
 ### Studio tool access
 
-Use **AI Assistant tools** in the editor toolbar and choose **Current editor**
-or, in native Studio, **Choose file workspace**. The chosen directory is the
+Use the **AI Assistant** sparkle in the editor toolbar. In Documents,
+**More assistant actions** opens advanced document operations or **Work with
+files**. The other editors open their current-editor assistant directly.
+On desktop, its folder icon opens **Work with files**. The chosen directory is the
 root for the document command catalog shared with MCP. Studio offers **Read
 only** first and requires an explicit **Allow new files** choice to expose
 write tools. Studio presents the tool name and arguments before running it,

@@ -10,6 +10,7 @@ import 'package:quds_office_editor/quds_office_editor.dart';
 import 'package:quds_office_studio/studio_about.dart';
 import 'package:quds_office_studio/studio_chrome.dart';
 import 'package:quds_office_studio/studio_desktop_menu.dart';
+import 'package:quds_office_studio/studio_pdf_surface.dart';
 import 'package:quds_office_studio/studio_ribbon_preferences.dart';
 import 'package:quds_office_studio/studio_recent_files.dart';
 import 'package:quds_office_studio/studio_settings.dart';
@@ -65,6 +66,7 @@ Future<WordEditorController> _studio(
   WidgetTester tester, {
   StudioRecentFiles? recentFiles,
   Size size = const Size(1440, 1000),
+  bool offlineMail = false,
 }) async {
   final preferences = StudioRibbonPreferences(persist: false);
   await tester.binding.setSurfaceSize(size);
@@ -79,6 +81,16 @@ Future<WordEditorController> _studio(
       home: SuiteWorkspace(
         ribbonPreferences: preferences,
         recentFiles: recentFiles,
+        mailBuilder: offlineMail
+            ? (_, chrome) => Builder(
+                builder: (context) => Column(
+                  children: [
+                    chrome(context),
+                    const Text('Offline mail fixture'),
+                  ],
+                ),
+              )
+            : null,
       ),
     ),
   );
@@ -106,6 +118,76 @@ void main() {
     FilePicker.platform = FilePickerIO();
     StudioWindow.supported = false;
     StudioWindow.fullscreen = false;
+  });
+
+  testWidgets('Mail and editor switches preserve each open editor', (
+    tester,
+  ) async {
+    final word = await _studio(tester, offlineMail: true);
+    word.insertText('Unsaved word edit');
+    final wordText = word.document.paragraphs.first.text;
+    await _frames(tester);
+    await tester.tap(find.byKey(const ValueKey('ribbon-tab-review')));
+    await _frames(tester);
+
+    Finder switcher(IconData icon) => find.byWidgetPredicate(
+      (widget) => widget is StudioAppSwitcher && widget.icon == icon,
+    );
+    Future<void> switchEditor(IconData icon) async {
+      await tester.tap(switcher(icon));
+      await _frames(tester);
+    }
+
+    Element? mailContent;
+    Future<void> openMail() async {
+      await tester.tap(find.byKey(const ValueKey('studio-organizer-menu')));
+      await _frames(tester);
+      await tester.tap(find.widgetWithText(CheckedPopupMenuItem<int>, 'Mail'));
+      await _frames(tester);
+      final content = find.text('Offline mail fixture').hitTestable();
+      expect(content, findsOneWidget);
+      final element = tester.element(content);
+      mailContent ??= element;
+      expect(element, same(mailContent));
+    }
+
+    final editors = <(IconData, Type, Object Function(Widget))>[
+      (
+        Icons.description_outlined,
+        QudsWordEditor,
+        (w) => (w as QudsWordEditor).controller,
+      ),
+      (
+        Icons.grid_on_outlined,
+        QudsSheetEditor,
+        (w) => (w as QudsSheetEditor).controller,
+      ),
+      (
+        Icons.slideshow_outlined,
+        QudsSlideEditor,
+        (w) => (w as QudsSlideEditor).controller,
+      ),
+      (
+        Icons.picture_as_pdf_outlined,
+        StudioPdfSurface,
+        (w) => (w as StudioPdfSurface).controller,
+      ),
+    ];
+    for (final (icon, type, controllerOf) in editors) {
+      await switchEditor(icon);
+      final editor = find.byType(type);
+      final controller = controllerOf(tester.widget(editor));
+      await openMail();
+      await switchEditor(icon);
+      expect(controllerOf(tester.widget(editor)), same(controller));
+    }
+    await switchEditor(Icons.description_outlined);
+    expect(word.document.paragraphs.first.text, wordText);
+    expect(word.canUndo, isTrue);
+    expect(
+      find.byKey(const ValueKey('ribbon-strip-word-review')),
+      findsOneWidget,
+    );
   });
 
   testWidgets(

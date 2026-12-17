@@ -59,7 +59,7 @@ final class StudioAssistantTools {
       contains(name) && _automaticReadTools.contains(name);
 }
 
-Future<void> showStudioAssistantTools(
+Future<bool> showStudioAssistantTools(
   BuildContext context, {
   required String title,
   required StudioAssistantTools tools,
@@ -67,17 +67,21 @@ Future<void> showStudioAssistantTools(
   StudioAssistantSettingsStore? settingsStore,
   StudioLanguage language = StudioLanguage.en,
   Future<void> Function()? reviewSuggestion,
-}) => showDialog<void>(
-  context: context,
-  builder: (_) => _ToolDialog(
-    title: title,
-    tools: tools,
-    client: client,
-    settingsStore: settingsStore,
-    language: language,
-    reviewSuggestion: reviewSuggestion,
-  ),
-);
+  bool offerFileWorkspace = false,
+}) async =>
+    await showDialog<bool>(
+      context: context,
+      builder: (_) => _ToolDialog(
+        title: title,
+        tools: tools,
+        client: client,
+        settingsStore: settingsStore,
+        language: language,
+        reviewSuggestion: reviewSuggestion,
+        offerFileWorkspace: offerFileWorkspace,
+      ),
+    ) ==
+    true;
 
 class _ToolDialog extends StatefulWidget {
   const _ToolDialog({
@@ -87,6 +91,7 @@ class _ToolDialog extends StatefulWidget {
     required this.settingsStore,
     required this.language,
     required this.reviewSuggestion,
+    required this.offerFileWorkspace,
   });
 
   final String title;
@@ -95,6 +100,7 @@ class _ToolDialog extends StatefulWidget {
   final StudioAssistantSettingsStore? settingsStore;
   final StudioLanguage language;
   final Future<void> Function()? reviewSuggestion;
+  final bool offerFileWorkspace;
 
   @override
   State<_ToolDialog> createState() => _ToolDialogState();
@@ -220,6 +226,7 @@ class _ToolDialogState extends State<_ToolDialog> {
           content: SizedBox(width: 560, child: SelectableText(text)),
           actions: [
             TextButton(
+              autofocus: true,
               onPressed: () => Navigator.pop(context, false),
               child: Text(MaterialLocalizations.of(context).cancelButtonLabel),
             ),
@@ -442,7 +449,32 @@ class _ToolDialogState extends State<_ToolDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: Text(widget.title),
+    title: Row(
+      children: [
+        Expanded(child: Text(widget.title)),
+        if (widget.offerFileWorkspace)
+          IconButton(
+            tooltip: _t(
+              'Work with files',
+              'Mit Dateien arbeiten',
+              'العمل مع الملفات',
+            ),
+            onPressed: _request == null
+                ? () => Navigator.pop(context, true)
+                : null,
+            icon: const Icon(Icons.folder_open_outlined),
+          ),
+        IconButton(
+          tooltip: _t(
+            'Assistant settings',
+            'Assistent einrichten',
+            'إعدادات المساعد',
+          ),
+          onPressed: _loading || _request != null ? null : _configure,
+          icon: const Icon(Icons.settings_outlined),
+        ),
+      ],
+    ),
     scrollable: true,
     content: SizedBox(
       width: 580,
@@ -450,17 +482,11 @@ class _ToolDialogState extends State<_ToolDialog> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          TextButton.icon(
-            onPressed: _loading || _request != null ? null : _configure,
-            icon: const Icon(Icons.settings_outlined),
-            label: Text(
-              _settings.model.isEmpty
-                  ? _t('Connect provider', 'Anbieter verbinden', 'ربط المزود')
-                  : '${_settings.provider.label} · ${_settings.model}',
-            ),
-          ),
           if (_settings.model.isNotEmpty)
-            SelectableText(_settings.effectiveBaseUri.origin),
+            SelectableText(
+              '${_settings.provider.label} · ${_settings.model} · '
+              '${_settings.effectiveBaseUri.origin}',
+            ),
           if (widget.tools.supportsAutomaticReads && _settings.model.isNotEmpty)
             SwitchListTile(
               contentPadding: EdgeInsets.zero,

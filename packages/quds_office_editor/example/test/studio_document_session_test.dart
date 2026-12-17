@@ -246,7 +246,7 @@ void main() {
     Future<void> command(String name) async {
       final command = find.byKey(ValueKey('ribbon-file-$name'));
       if (command.evaluate().isEmpty) {
-        await tester.tap(find.text('File').first);
+        await tester.tap(find.byKey(const ValueKey('ribbon-tab-file')));
         await tester.pump(const Duration(milliseconds: 350));
       }
       await tester.ensureVisible(command);
@@ -467,13 +467,15 @@ void main() {
     }
 
     Future<void> waitFor(bool Function() ready) async {
-      for (var attempt = 0; attempt < 150; attempt++) {
+      final elapsed = Stopwatch()..start();
+      while (elapsed.elapsed < const Duration(seconds: 15)) {
         await tester.pump(const Duration(milliseconds: 20));
         if (ready()) return;
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 20)),
         );
       }
+      fail('The workspace did not finish opening the dropped document.');
     }
 
     await drop(file.path, withBookmark: true);

@@ -27,6 +27,7 @@ import 'studio_calendar_editor.dart';
 import 'studio_calendar_grid.dart';
 import 'studio_calendar_strings.dart';
 import 'studio_chrome.dart';
+import 'studio_keyboard_dialog.dart';
 import 'studio_credential_storage.dart';
 import 'studio_device_tasks.dart';
 import 'studio_ews_credentials.dart';
@@ -1110,7 +1111,7 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
   Future<T?> _showCalendarDialog<T>({
     required WidgetBuilder builder,
     bool barrierDismissible = true,
-  }) => showDialog<T>(
+  }) => showStudioKeyboardDialog<T>(
     context: context,
     barrierDismissible: barrierDismissible,
     builder: (_) => Directionality(
@@ -2199,7 +2200,9 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
             ),
           Expanded(
             child:
-                _grid && _agenda != null && (query.isEmpty || events.isNotEmpty)
+                _grid &&
+                    (_agenda != null || _busy || !_periodLoaded) &&
+                    (query.isEmpty || events.isNotEmpty)
                 ? StudioCalendarGrid(
                     key: ValueKey((_period, _start)),
                     period: _period,

@@ -20,6 +20,7 @@ import 'package:quds_mail_ui/quds_mail_ui.dart';
 import 'package:quds_tasks_core/quds_tasks_core.dart' show TaskAccountId;
 import 'package:url_launcher/url_launcher.dart';
 
+import 'studio_keyboard_dialog.dart';
 import 'studio_live_productivity.dart';
 import 'studio_credential_settings.dart';
 import 'studio_credential_storage.dart';
@@ -4548,9 +4549,8 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       }
       if (!mounted || !_current(provider, lease)) return;
     }
-    final draft = await showDialog<StudioMailDraft>(
+    final draft = await showStudioKeyboardDialog<StudioMailDraft>(
       context: context,
-      barrierDismissible: false,
       builder: (context) => StudioMailComposeDialog(
         strings: widget.strings,
         from: _sender,
@@ -4976,9 +4976,8 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     _mailboxCapture?.cancelBodyPrefetch();
     setState(() => _dialogOpen = true);
     try {
-      await showDialog<void>(
+      await showStudioKeyboardDialog<void>(
         context: context,
-        barrierDismissible: false,
         builder: (_) => StudioMailSyncDialog(
           supportsFolderAutoDownload:
               !_cloud || _openCloudOfflineProvider != null,

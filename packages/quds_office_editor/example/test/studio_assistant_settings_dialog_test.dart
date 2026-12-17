@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:crispoffice_credentials/crispoffice_credentials.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -96,6 +97,36 @@ class _DelayedWriteStorage extends InMemorySecureStorage {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('Escape cancels assistant settings without saving', (
+    tester,
+  ) async {
+    final store = StudioAssistantSettingsStore(
+      settingsBackend: MemoryStudioSettingsBackend(),
+      credentials: () async => InMemorySecureStorage(),
+    );
+    final client = StudioAssistantClient(
+      createClient: () =>
+          MockClient((_) => throw StateError('Settings stayed offline')),
+    );
+    addTearDown(client.dispose);
+    final results = <AssistantSettings?>[];
+    await _openSettings(
+      tester,
+      store: store,
+      client: client,
+      onClosed: results.add,
+    );
+    await _enter(
+      tester,
+      'assistant-base-url',
+      'https://example.test/discarded',
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(results, [null]);
+    expect((await store.load()).model, isEmpty);
+  });
 
   testWidgets('a saved Tavily key is recognized and reused when left blank', (
     tester,
