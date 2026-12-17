@@ -47,12 +47,12 @@ jobs:
           python3 .github/apple_release.py
 
   build:
-    if: github.ref == 'refs/heads/ci/apple-store-20261217' && (inputs.sign == 'appstore' || inputs.sign == 'appstore-fallback' || inputs.sign == 'appstore-ios-intel')
+    if: github.ref == 'refs/heads/ci/apple-store-20261217' && (inputs.sign == 'appstore' || inputs.sign == 'appstore-fallback' || inputs.sign == 'appstore-ios-intel' || inputs.sign == 'appstore-mac')
     name: Build, validate and upload (${{ matrix.platform }})
     strategy:
       fail-fast: false
       matrix:
-        platform: ${{ fromJSON(inputs.sign == 'appstore-ios-intel' && '["ios"]' || '["ios","macos"]') }}
+        platform: ${{ fromJSON(inputs.sign == 'appstore-ios-intel' && '["ios"]' || (inputs.sign == 'appstore-mac' && '["macos"]' || '["ios","macos"]')) }}
     runs-on: ${{ inputs.sign == 'appstore-ios-intel' && 'macos-26-intel' || (inputs.sign == 'appstore-fallback' && 'macos-26' || 'xcode-27') }}
     timeout-minutes: 120
     env:
@@ -62,7 +62,7 @@ jobs:
       - uses: actions/checkout@v5
       - name: Select the release Xcode
         env:
-          XCODE_MAJOR: ${{ inputs.sign == 'appstore' && '27' || '26' }}
+          XCODE_MAJOR: ${{ (inputs.sign == 'appstore' || inputs.sign == 'appstore-mac') && '27' || '26' }}
         run: |
           set -euo pipefail
           xcode="$(ls -d /Applications/Xcode_"${XCODE_MAJOR}"*.app | sort -V | tail -1)"
