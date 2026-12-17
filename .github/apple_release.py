@@ -118,9 +118,10 @@ def inspect_review_metadata(version):
     base = f"/v1/appStoreVersions/{version['id']}"
     platform = version["attributes"]["platform"]
     try:
-        detail = request(base + "/appStoreReviewDetail", {
+        record = request(base + "/appStoreReviewDetail", {
             "fields[appStoreReviewDetails]": "contactFirstName,contactLastName,contactPhone,contactEmail,demoAccountRequired,notes",
-        })["data"]["attributes"]
+        })["data"]
+        detail = record["attributes"] if record else {}
         missing = [k for k in ("contactFirstName", "contactLastName", "contactPhone", "contactEmail") if not detail.get(k)]
         print(f"{platform} review contact missing fields: {missing}; reviewer notes present: {bool(detail.get('notes'))}")
     except RuntimeError as error:
@@ -179,8 +180,152 @@ def ios_profile(destination):
     print("Selected an iOS App Store profile for the existing Apple Distribution certificate")
 
 
+def resource(kind, identifier):
+    return {"type": kind, "id": identifier}
+
+
+def link(kind, identifier):
+    return {"data": resource(kind, identifier)}
+
+
+def attributes(path, kind, identifier, values):
+    return request(path, method="PATCH", data={"data": {
+        **resource(kind, identifier), "attributes": values,
+    }})
+
+
+def release_records(platform):
+    app = app_id()
+    versions = listing(f"/v1/apps/{app}/appStoreVersions", {"filter[platform]": platform})
+    versions = [item for item in versions if item["attributes"]["versionString"] in ("1.0", "1.0.0")]
+    if len(versions) != 1:
+        raise ValueError(f"Expected one {platform} CrispOffice 1.0 version")
+    builds = listing("/v1/builds", {
+        "filter[app]": app, "filter[version]": "54", "filter[preReleaseVersion.platform]": platform,
+        "include": "preReleaseVersion",
+    })
+    if len(builds) != 1 or builds[0]["attributes"]["processingState"] != "VALID":
+        state = [item["attributes"]["processingState"] for item in builds]
+        raise ValueError(f"{platform} build 54 is not VALID: {state}")
+    return app, versions[0], builds[0]
+
+
+def configure_testflight(app, build):
+    identifier = build["id"]
+    if build["attributes"].get("usesNonExemptEncryption") is None:
+        attributes(f"/v1/builds/{identifier}", "builds", identifier, {"usesNonExemptEncryption": False})
+    internal_groups = listing(f"/v1/apps/{app}/betaGroups", {"filter[isInternalGroup]": "true"})
+    internal_groups = [item for item in internal_groups if item["attributes"]["isInternalGroup"]]
+    if len(internal_groups) != 1:
+        raise ValueError("Expected a single existing internal TestFlight group")
+    group = internal_groups[0]
+    existing = listing("/v1/betaGroups", {"filter[builds]": identifier})
+    if not any(item["id"] == group["id"] for item in existing):
+        request(f"/v1/betaGroups/{group['id']}/relationships/builds", method="POST",
+                data={"data": [resource("builds", identifier)]})
+    detail = request(f"/v1/builds/{identifier}/buildBetaDetail")["data"]["attributes"]
+    print(f"TestFlight internal: {detail['internalBuildState']}; external: {detail['externalBuildState']}")
+
+
+def mac_review_notes(version_id):
+    detail = request(f"/v1/appStoreVersions/{version_id}/appStoreReviewDetail")["data"]
+    current_notes = detail["attributes"].get("notes") or ""
+    marker = "Build 54 addresses the automated review of build 53."
+    if marker in current_notes:
+        return
+    update = f"""{marker} CrispOffice needs com.apple.security.network.server for two short-lived inbound listeners on the loopback interface only. Gmail and Microsoft 365 browser sign-in use a loopback OAuth redirect. Mail, Calendar and Tasks can also grant a local MCP client temporary access on 127.0.0.1. Live MCP is off until the user grants access, expires after ten minutes, and can be revoked.
+
+To reproduce the OAuth listener, open Mail, add a Gmail or Microsoft 365 account, enter a mailbox address and application client ID, and choose Sign in with browser. The app closes the loopback listener after the callback or cancellation.
+
+The replacement app removes the private ubiditransform_open, ubiditransform_transform and ubiditransform_close imports. The macOS App Store packaging script checks for ICU imports."""
+    identifier = detail["id"]
+    attributes(f"/v1/appStoreReviewDetails/{identifier}", "appStoreReviewDetails", identifier,
+               {"notes": "\n\n".join(part for part in (current_notes.rstrip(), update) if part)})
+
+
+def submit_store(platform, app, version, build):
+    version_id = version["id"]
+    submissions = listing(f"/v1/apps/{app}/reviewSubmissions", {"filter[platform]": platform})
+    submissions = [item for item in submissions if item["attributes"]["platform"] == platform]
+    platform_state = version["attributes"].get("appVersionState")
+    if platform_state in {"WAITING_FOR_REVIEW", "IN_REVIEW", "ACCEPTED", "PENDING_DEVELOPER_RELEASE"}:
+        print(f"{platform} is already {platform_state}")
+        return
+    existing_build = request(f"/v1/appStoreVersions/{version_id}/build").get("data")
+    if not existing_build or existing_build["id"] != build["id"]:
+        request(f"/v1/appStoreVersions/{version_id}/relationships/build", method="PATCH",
+                data=link("builds", build["id"]))
+    record = request(f"/v1/appStoreVersions/{version_id}/appStoreReviewDetail")["data"]
+    contact_fields = ("contactFirstName", "contactLastName", "contactPhone", "contactEmail")
+    if not record and platform == "IOS":
+        mac_versions = listing(f"/v1/apps/{app}/appStoreVersions", {"filter[platform]": "MAC_OS"})
+        mac_version = next(item for item in mac_versions if item["attributes"]["versionString"] == "1.0")
+        mac_detail = request(f"/v1/appStoreVersions/{mac_version['id']}/appStoreReviewDetail")["data"]
+        if mac_detail and all(mac_detail["attributes"].get(field) for field in contact_fields):
+            contact = {field: mac_detail["attributes"][field] for field in contact_fields}
+            record = request("/v1/appStoreReviewDetails", method="POST", data={"data": {
+                "type": "appStoreReviewDetails",
+                "attributes": {**contact, "demoAccountRequired": False,
+                               "notes": "Local document, spreadsheet, presentation and PDF viewing and editing can be tested without an account. Online mail and the optional AI assistant require a configured provider. The assistant asks permission before the first external request and shows the provider and data scope."},
+                "relationships": {"appStoreVersion": link("appStoreVersions", version_id)},
+            }})["data"]
+    if not record or any(not record["attributes"].get(field) for field in contact_fields):
+        raise ValueError(f"{platform} App Review contact information is incomplete")
+    if platform == "MAC_OS":
+        mac_review_notes(version_id)
+        unresolved = [item for item in submissions if item["attributes"]["state"] == "UNRESOLVED_ISSUES"]
+        if unresolved and os.environ.get("MAC_REVIEW_REPLY_SENT") != "yes":
+            raise ValueError("The rejected Mac submission remains open for its App Review reply")
+        for item in unresolved:
+            previous_id = item["id"]
+            attributes(f"/v1/reviewSubmissions/{previous_id}", "reviewSubmissions", previous_id,
+                       {"canceled": True})
+            for attempt in range(24):
+                current = request(f"/v1/reviewSubmissions/{previous_id}")["data"]
+                if current["attributes"]["state"] == "COMPLETE":
+                    break
+                time.sleep(10)
+            else:
+                raise ValueError("The old Mac review submission has not finished closing")
+    drafts = [item for item in submissions if item["attributes"]["state"] == "READY_FOR_REVIEW"]
+    if len(drafts) > 1:
+        raise ValueError(f"More than one {platform} App Review draft")
+    if drafts:
+        submission = drafts[0]
+    else:
+        submission = request("/v1/reviewSubmissions", method="POST", data={"data": {
+            "type": "reviewSubmissions", "attributes": {"platform": platform},
+            "relationships": {"app": link("apps", app)},
+        }})["data"]
+    submission_id = submission["id"]
+    items = listing(f"/v1/reviewSubmissions/{submission_id}/items", {"include": "appStoreVersion"})
+    matching = [item for item in items if item.get("relationships", {}).get("appStoreVersion", {})
+                .get("data", {}).get("id") == version_id]
+    if len(matching) != len(items):
+        raise ValueError(f"The {platform} App Review draft contains additional items")
+    if not matching:
+        request("/v1/reviewSubmissionItems", method="POST", data={"data": {
+            "type": "reviewSubmissionItems", "relationships": {
+                "reviewSubmission": link("reviewSubmissions", submission_id),
+                "appStoreVersion": link("appStoreVersions", version_id),
+            },
+        }})
+    path = f"/v1/reviewSubmissions/{submission_id}"
+    attributes(path, "reviewSubmissions", submission_id, {"submitted": True})
+    final = request(path)["data"]
+    print(f"{platform} App Review submission: {final['attributes']['state']}")
+
+
 if __name__ == "__main__":
-    if len(sys.argv) > 1 and sys.argv[1] == "ios-profile":
+    operation = sys.argv[1] if len(sys.argv) > 1 else "inspect"
+    if operation == "ios-profile":
         ios_profile(sys.argv[2])
+    elif operation in ("testflight", "submit"):
+        platform = sys.argv[2]
+        app, version, build = release_records(platform)
+        if operation == "testflight":
+            configure_testflight(app, build)
+        else:
+            submit_store(platform, app, version, build)
     else:
         inspect()
