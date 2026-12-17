@@ -19,6 +19,9 @@ on:
       screenshot_fallback_run:
         type: string
         default: ''
+      use_macos_26:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -53,7 +56,7 @@ jobs:
       fail-fast: false
       matrix:
         platform: ${{ fromJSON(inputs.sign == 'appstore-ios-intel' && '["ios"]' || (inputs.sign == 'appstore-mac' && '["macos"]' || '["ios","macos"]')) }}
-    runs-on: ${{ inputs.sign == 'appstore-ios-intel' && 'macos-26-intel' || (inputs.sign == 'appstore-fallback' && 'macos-26' || 'xcode-27') }}
+    runs-on: ${{ inputs.sign == 'appstore-ios-intel' && 'macos-26-intel' || ((inputs.sign == 'appstore-fallback' || inputs.use_macos_26) && 'macos-26' || 'xcode-27') }}
     timeout-minutes: 120
     env:
       QUDS_BUILD_JOBS: 4
@@ -62,7 +65,7 @@ jobs:
       - uses: actions/checkout@v5
       - name: Select the release Xcode
         env:
-          XCODE_MAJOR: ${{ (inputs.sign == 'appstore' || inputs.sign == 'appstore-mac') && '27' || '26' }}
+          XCODE_MAJOR: ${{ ((inputs.sign == 'appstore' || inputs.sign == 'appstore-mac') && !inputs.use_macos_26) && '27' || '26' }}
         run: |
           set -euo pipefail
           xcode="$(ls -d /Applications/Xcode_"${XCODE_MAJOR}"*.app | sort -V | tail -1)"
