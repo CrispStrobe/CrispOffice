@@ -16,7 +16,8 @@ project's GPL implementation.
    or custom endpoints. Studio reuses the saved model list for that endpoint
    and loads one automatically when a configured connection has no list. The
    refresh icon reloads it. Type to filter the dropdown or enter a custom model ID.
-3. Select **Selected text**, **Document text**, or **No document context**.
+3. Select **Selected text**, **Document text**, **Document and parts**, or
+   **No document context**.
    **Review shared text** previews what the document contributes. A selected
    passage is the default context when the panel opens with a selection;
    otherwise the default is document text.
@@ -45,18 +46,35 @@ through `document_operations`, finds exact text ranges with
 `find_document_text`, and stages the operations with `propose_document_plan`.
 The macro review shows the proposed operations and matched text before Apply.
 
-For **Translate** or a request such as “Translate it to German, preserve
-formatting,” the assistant proposes text changes inside the existing runs
-using `propose_formatted_text`. Paragraphs, character formatting, and list
-numbering stay in place. Fields and hyperlinks remain outside the editable
-spans. The current edit limit is 48 spans. For a larger document, share a
-smaller selection. Review the translation before applying it as one undoable edit.
+For **Translate** or a request such as "Translate it to German, preserve
+formatting," the assistant can stage a native plan that translates a complete
+paragraph and places each translated phrase in a run with the corresponding
+original format. `docx.replaceStyledParagraph` takes the exact original
+paragraph and ordered text segments, each with a source run index. The
+paragraph's style and list settings stay in place. This operation accepts
+ordinary text runs. For paragraphs with bookmarks, linked text, comments,
+tabs, or other inline content, use `docx.replaceRunText` to replace text
+within a particular run and retain its local formatting and hyperlink.
+Field results and atomic references are guarded. The editable span
+tool works on selected text and also uses exact run edits. Span reads
+are paged and a proposal supports up to 48 operations.
 
 `read_document_formatting` returns the shared text with paragraph properties
 and UTF-16 ranges for character runs. `read_document_styles` lists the native
 style IDs. Use `document_operations` to discover range formatting, named
 character styles, and paragraph styles and to get the arguments for a reviewed
-native plan.
+native plan. Both text operations use the same schema and native engine in
+Studio, CLI and MCP.
+
+Choose **Document and parts** to let the model list and read headers, footers,
+footnotes, endnotes, and comments on demand. **Review shared text** lists
+available auxiliary parts. Use `list_document_parts` for their selectors and
+`read_document_part` for paragraphs and runs. Pass `sourceRun` to inspect
+the imported paragraph and run property markup of that run. Use the same
+story selector when staging exact text and formatting changes. The engine
+validates ownership of edited headers and footers, including linked or opaque
+parts, before review and apply. The model receives regular body text under
+the default **Document text** scope.
 
 The info button shows guidance, the selected model, and the actual endpoint.
 The Send tooltip and context preview also identify the endpoint. The key is
@@ -79,6 +97,22 @@ one edit proposal after any supporting tool results are available.
 
 New configurations default to **8,192 output tokens**. A truncated reply is
 discarded before review.
+
+## DOCX run editing compared to the reference projects
+
+| Project | Granularity and write path |
+| --- | --- |
+| [crisp-docx](https://github.com/CrispStrobe/crisp-docx/tree/26dff5224c8806b271ce6c69c6e1d497ccef26d3) | Extracts and writes body paragraphs and runs with native property fragments and note references. Its separate workflows include token alignment, package cleanup, note conversion, and formatting transplant. |
+| [CrispTranslator](https://github.com/CrispStrobe/CrispTranslator/blob/21dfd575d87f888f18ce0dade9ea1fb7767f7276/translator.py) | Extracts formatted runs, translates whole paragraphs, and maps the resulting tokens to source formatting using aligners such as SimAlign. Its main walker visits body, table, and header/footer paragraphs. |
+| [CrispTranslator-flutter](https://github.com/CrispStrobe/CrispTranslator-flutter/blob/68fdeeb55e9de358755289b2a0f1b99f47e9b8ce/lib/services/docx_translator.dart) | Reads and writes body, table, and footnote runs in the archive and has a word aligner. Separate header/footer extraction is a placeholder in this service. |
+| CrispOffice | Reads body and opted-in auxiliary stories down to run offsets. The model can propose exact run edits or assign source formatting to reordered segments, and the editor shows the plan before applying it as one undoable change. |
+
+The remaining parity work is to integrate a deterministic alignment backend,
+extend paragraph style remapping to preserve and reposition inline anchors,
+and expose the applicable package-level repair, note conversion and
+formatting-transplant operations through equivalent reviewed workflows.
+Typed story access covers the editor model. Add byte-preserving OPC part
+operations separately, with explicit sharing and a package diff for review.
 
 ## Providers and keys
 
@@ -138,6 +172,7 @@ mail, calendar data, credentials, hidden provider reasoning or external URLs.
   UTF-16 offsets remain in the local operation contract.
 - **Document text** sends bounded body text and identifies a selected writing
   target when present. Selected text is prioritized within the context budget.
+- **Document and parts** also authorizes the on-demand auxiliary story tools.
 - **No document context** omits the entire document payload, including its
   name and selection. The captured insertion target stays local.
 

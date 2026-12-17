@@ -461,6 +461,7 @@ void main() {
           'Product brief',
           'Local',
           'editing',
+          'manual',
         ]);
         final tools = jsonEncode(_payload(request)['tools']);
         expect(tools, contains('propose_formatted_text'));
@@ -476,6 +477,7 @@ void main() {
           'Product brief': 'Produktübersicht',
           'Local': 'Lokales',
           'editing': 'Bearbeiten',
+          'manual': 'Handbuch',
         };
         return _toolAnswer('propose_formatted_text', {
           'replacements': [
@@ -515,7 +517,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(_text(controller), [
         'Produktübersicht',
-        'Lokales Bearbeiten manual',
+        'Lokales Bearbeiten Handbuch',
       ]);
       expect(controller.document.paragraphs.first.properties.styleId, 'Title');
       final runs = controller.document.paragraphs.last.inlines
@@ -526,6 +528,149 @@ void main() {
       expect(runs.last.hyperlink?.url, 'https://example.test/guide');
       controller.undo();
       expect(_text(controller), original);
+    },
+  );
+
+  testWidgets(
+    'auxiliary parts require opt-in and expose native run coordinates',
+    (tester) async {
+      final document = WmlDocument.empty(text: 'Public body');
+      document.sections.single.header.add(
+        WmlParagraph(inlines: [WmlRun(text: 'Private header')]),
+      );
+      document.footnotes.add(
+        WmlNote(
+          id: 2,
+          endnote: false,
+          paragraphs: [
+            WmlParagraph(inlines: [WmlRun(text: 'Private note')]),
+          ],
+        ),
+      );
+      final controller = WordEditorController(document: document);
+      addTearDown(controller.dispose);
+      var calls = 0;
+      final fixture = await _fixture(tester, (request) async {
+        final tools = jsonEncode(_payload(request)['tools']);
+        final messages = _messages(request);
+        final wire = jsonEncode(messages);
+        switch (++calls) {
+          case 1:
+            expect(tools, isNot(contains('list_document_parts')));
+            expect(wire, isNot(contains('Private header')));
+            expect(wire, isNot(contains('Private note')));
+            return _answer('Only body shared.');
+          case 2:
+            expect(tools, contains('list_document_parts'));
+            expect(wire, isNot(contains('Private header')));
+            return _toolAnswer('list_document_parts', {});
+          case 3:
+            final result =
+                jsonDecode(messages.last['content'] as String) as Map;
+            final parts = (result['parts'] as List).cast<Map>();
+            expect(parts.map((part) => part['story']), [
+              'body',
+              'header',
+              'footnote',
+            ]);
+            expect(parts[2]['note'], 2);
+            expect(wire, isNot(contains('Private note')));
+            return _toolAnswer('read_document_part', {
+              'part': 1,
+              'paragraph': 0,
+            });
+          default:
+            final result =
+                jsonDecode(messages.last['content'] as String) as Map;
+            expect(result['story'], 'header');
+            expect(result['section'], 0);
+            expect(result['text'], 'Private header');
+            expect((result['runs'] as List).single, containsPair('runEnd', 14));
+            return _toolAnswer('propose_document_plan', {
+              'plan': {
+                'version': 1,
+                'format': 'docx',
+                'name': 'Revise header',
+                'steps': [
+                  {
+                    'tool': 'docx.replaceRunText',
+                    'arguments': {
+                      'story': 'header',
+                      'section': 0,
+                      'paragraph': 0,
+                      'run': 0,
+                      'expectText': 'Private header',
+                      'text': 'New header',
+                    },
+                  },
+                ],
+              },
+            });
+        }
+      });
+      await tester.pumpWidget(fixture.app(activeController: controller));
+      await tester.pumpAndSettle();
+      await _send(tester, 'Check document context.');
+      await tester.tap(
+        find.byKey(const ValueKey('assistant-context-document')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Document and parts').last);
+      await tester.pumpAndSettle();
+      await tester.runAsync(() async {
+        await _send(tester, 'Replace the header text.', pending: true);
+        final proposal = find.byKey(const ValueKey('assistant-plan-0'));
+        for (
+          var attempt = 0;
+          attempt < 120 && proposal.evaluate().isEmpty;
+          attempt++
+        ) {
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+          await tester.pump();
+        }
+      });
+      await tester.pumpAndSettle();
+      expect(calls, 4);
+      final preview = find.byKey(const ValueKey('assistant-plan-preview'));
+      await tester.runAsync(() async {
+        await tester.tap(find.byKey(const ValueKey('assistant-plan-0')));
+        for (
+          var attempt = 0;
+          attempt < 120 && preview.evaluate().isEmpty;
+          attempt++
+        ) {
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+          await tester.pump();
+        }
+      });
+      await tester.pumpAndSettle();
+      expect(preview, findsOneWidget);
+      expect(
+        controller.document.sections.single.header.single.text,
+        'Private header',
+      );
+      await tester.runAsync(() async {
+        await tester.tap(find.byKey(const ValueKey('assistant-apply-plan')));
+        for (var attempt = 0; attempt < 120 && !controller.canUndo; attempt++) {
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+          await tester.pump();
+        }
+      });
+      await tester.pumpAndSettle();
+      expect(
+        controller.document.sections.single.header.single.text,
+        'New header',
+      );
+      expect(controller.document.paragraphs.single.text, 'Public body');
+      expect(
+        controller.document.footnotes.single.paragraphs.single.text,
+        ' Private note',
+      );
+      controller.undo();
+      expect(
+        controller.document.sections.single.header.single.text,
+        'Private header',
+      );
     },
   );
 

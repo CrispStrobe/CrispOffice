@@ -5,7 +5,7 @@ import 'studio_assistant_client.dart';
 import 'studio_assistant_document.dart';
 import 'studio_document_assistant_prompt.dart';
 
-typedef _TextSpan = ({int paragraph, int start, int end, String text});
+typedef _TextSpan = ({int paragraph, int run, int start, int end, String text});
 
 /// A bounded list of literal text spans from the request's shared scope.
 /// The model can replace their text, while Studio owns all edit coordinates.
@@ -39,7 +39,7 @@ final class StudioFormattedText {
       index <= (selected?.endParagraph ?? paragraphs.length - 1);
       index++
     ) {
-      final paragraph = WmlClone.paragraph(paragraphs[index]);
+      final paragraph = paragraphs[index];
       // Complex fields and protected wrappers can cover more than one run.
       if (paragraph.inlines.any(
         (inline) =>
@@ -47,7 +47,6 @@ final class StudioFormattedText {
       )) {
         continue;
       }
-      WmlRunEdit.coalesce(paragraph);
       final start = selected?.startParagraph == index
           ? selected!.startOffset
           : 0;
@@ -55,13 +54,11 @@ final class StudioFormattedText {
           ? selected!.endOffset
           : paragraph.text.length;
       var offset = 0;
-      for (final inline in paragraph.inlines.whereType<WmlRun>()) {
+      for (final (run, inline)
+          in paragraph.inlines.whereType<WmlRun>().indexed) {
         if (inline.paragraphAnchoredPicture != null) continue;
         final next = offset + inline.text.length;
-        if (!inline.isAtomic &&
-            inline.hyperlink == null &&
-            offset < end &&
-            next > start) {
+        if (!inline.isAtomic && offset < end && next > start) {
           final from = start.clamp(offset, next);
           final to = end.clamp(offset, next);
           for (final part in textParts.allMatches(
@@ -74,11 +71,12 @@ final class StudioFormattedText {
                 from + part.start + raw.length - raw.trimLeft().length;
             spans.add((
               paragraph: index,
-              start: first,
-              end: first + text.length,
+              run: run,
+              start: first - offset,
+              end: first - offset + text.length,
               text: text,
             ));
-            if (spans.length > maxSpans) return null;
+            if (spans.length > 2000) return null;
           }
         }
         offset = next;
@@ -87,10 +85,17 @@ final class StudioFormattedText {
     return spans.isEmpty ? null : StudioFormattedText._(spans);
   }
 
-  Map<String, Object?> toInferenceJson() => {
+  Map<String, Object?> toInferenceJson({int offset = 0}) => {
+    'total': _spans.length,
+    if (offset + maxSpans < _spans.length) 'nextOffset': offset + maxSpans,
     'spans': [
-      for (final (id, span) in _spans.indexed)
-        {'id': id, 'paragraph': span.paragraph, 'text': span.text},
+      for (final (id, span) in _spans.indexed.skip(offset).take(maxSpans))
+        {
+          'id': id,
+          'paragraph': span.paragraph,
+          'run': span.run,
+          'text': span.text,
+        },
     ],
   };
 
@@ -103,7 +108,7 @@ final class StudioFormattedText {
     if (arguments.length != 1 ||
         changes is! List<Object?> ||
         changes.isEmpty ||
-        changes.length > _spans.length) {
+        changes.length > maxSpans) {
       throw invalid;
     }
     final textById = <int, String>{};
@@ -150,9 +155,11 @@ final class StudioFormattedText {
       for (var id = _spans.length - 1; id >= 0; id--)
         if (textById[id] case final text? when text != _spans[id].text)
           OfficeMacroStep(
-            tool: 'docx.replaceText',
+            tool: 'docx.replaceRunText',
             arguments: {
               'paragraph': _spans[id].paragraph,
+              'run': _spans[id].run,
+              'expectText': _spans[id].text,
               'start': _spans[id].start,
               'end': _spans[id].end,
               'text': text,

@@ -35,12 +35,28 @@ Map<String, Object?> studioDocumentFormatting(
   final paragraphs = document.controller.document.paragraphs;
   if (index < 0 || index >= paragraphs.length) return invalid;
   final paragraph = paragraphs.elementAt(index);
-  final text = paragraph.text;
   final first = selection?.startParagraph == index ? selection!.startOffset : 0;
   final end = selection?.endParagraph == index
       ? selection!.endOffset
-      : text.length;
-  final start = requestedOffset as int? ?? first;
+      : paragraph.text.length;
+  return _formatParagraph(
+    paragraph,
+    index,
+    requestedOffset as int? ?? first,
+    first,
+    end,
+  );
+}
+
+Map<String, Object?> _formatParagraph(
+  WmlParagraph paragraph,
+  int index,
+  int start,
+  int first,
+  int end,
+) {
+  const invalid = {'error': 'Choose an offset within the shared paragraph.'};
+  final text = paragraph.text;
   bool splitsSurrogate(int offset) =>
       offset > 0 &&
       offset < text.length &&
@@ -67,6 +83,13 @@ Map<String, Object?> studioDocumentFormatting(
         'run': runIndex,
         'start': from,
         'end': to,
+        'runStart': from - offset,
+        'runEnd': to - offset,
+        'runLength': run.text.length,
+        'note': ?run.noteRefId,
+        if (run.noteRefId != null) 'endnote': run.noteRefEndnote,
+        if (run.commentIds.isNotEmpty) 'comments': run.commentIds,
+        if (run.fieldInstruction != null) 'fieldResult': true,
         'text': text.substring(from, to),
         'characterStyle': ?props.styleId,
         'bold': props.bold,
@@ -161,5 +184,129 @@ Map<String, Object?> studioDocumentStyles(
     'total': styles.length,
     'styles': styles.values.skip(offset).take(24).toList(),
     if (end < styles.length) 'nextOffset': end,
+  };
+}
+
+typedef StudioDocumentPart = ({
+  Map<String, Object?> selector,
+  Iterable<WmlParagraph> paragraphs,
+});
+
+Iterable<StudioDocumentPart> studioDocumentParts(WmlDocument document) sync* {
+  yield (selector: const {'story': 'body'}, paragraphs: document.paragraphs);
+  for (final (index, section) in document.sections.indexed) {
+    final stories = {
+      'header': section.header,
+      'footer': section.footer,
+      'firstHeader': section.firstHeader,
+      'firstFooter': section.firstFooter,
+      'evenHeader': section.evenHeader,
+      'evenFooter': section.evenFooter,
+    };
+    for (final entry in stories.entries) {
+      if (entry.value.isEmpty ||
+          section.preservedStories.containsKey(entry.key)) {
+        continue;
+      }
+      yield (
+        selector: {'story': entry.key, 'section': index},
+        paragraphs: entry.value,
+      );
+    }
+  }
+  for (final (story, notes) in [
+    ('footnote', document.footnotes),
+    ('endnote', document.endnotes),
+  ]) {
+    for (final note in notes) {
+      if (note.id <= 0) continue;
+      yield (
+        selector: {'story': story, 'note': note.id},
+        paragraphs: note.allParagraphs,
+      );
+    }
+  }
+  for (final comment in document.comments) {
+    yield (
+      selector: {'story': 'comment', 'comment': comment.id},
+      paragraphs: comment.paragraphs,
+    );
+  }
+}
+
+Map<String, Object?> studioListDocumentParts(
+  WmlDocument document,
+  Map<String, Object?> arguments,
+) {
+  final offset = arguments['offset'] ?? 0;
+  if (offset is! int ||
+      offset < 0 ||
+      arguments.keys.any((key) => key != 'offset')) {
+    return {'error': 'Use a nonnegative part list offset.'};
+  }
+  final parts = studioDocumentParts(document).skip(offset).take(25).toList();
+  return {
+    'parts': [
+      for (final (index, part) in parts.take(24).indexed)
+        {
+          'part': offset + index,
+          ...part.selector,
+          'paragraphCount': part.paragraphs.length,
+        },
+    ],
+    if (parts.length > 24) 'nextOffset': offset + 24,
+  };
+}
+
+Map<String, Object?> studioReadDocumentPart(
+  WmlDocument document,
+  Map<String, Object?> arguments,
+) {
+  const invalid = {
+    'error': 'Use a listed part and valid paragraph index and offset.',
+  };
+  final id = arguments['part'];
+  final index = arguments['paragraph'];
+  final start = arguments['start'] ?? 0;
+  final sourceRun = arguments['sourceRun'];
+  if (id is! int ||
+      id < 0 ||
+      index is! int ||
+      index < 0 ||
+      start is! int ||
+      start < 0 ||
+      (sourceRun != null && (sourceRun is! int || sourceRun < 0)) ||
+      arguments.keys.any(
+        (key) =>
+            !const {'part', 'paragraph', 'start', 'sourceRun'}.contains(key),
+      )) {
+    return invalid;
+  }
+  final part = studioDocumentParts(document).skip(id).firstOrNull;
+  final paragraph = part?.paragraphs.skip(index).firstOrNull;
+  if (part == null || paragraph == null) return invalid;
+  if (sourceRun is int) {
+    final run = paragraph.inlines
+        .whereType<WmlRun>()
+        .skip(sourceRun)
+        .firstOrNull;
+    if (run == null) return {'error': 'Choose an existing native run index.'};
+    final pPr = paragraph.properties.sourcePropertiesXml;
+    final rPr = run.properties.sourcePropertiesXml;
+    return {
+      'part': id,
+      ...part.selector,
+      'paragraph': index,
+      'run': sourceRun,
+      if (pPr != null && pPr.length <= 4096) 'sourceParagraphProperties': pPr,
+      if (rPr != null && rPr.length <= 4096) 'sourceRunProperties': rPr,
+      if ((pPr?.length ?? 0) > 4096 || (rPr?.length ?? 0) > 4096)
+        'sourcePropertiesTooLarge': true,
+    };
+  }
+  return {
+    'part': id,
+    ...part.selector,
+    ..._formatParagraph(paragraph, index, start, 0, paragraph.text.length),
   };
 }

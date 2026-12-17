@@ -34,12 +34,30 @@ Reserve paragraph_range for targeted edits. A whole replacement is reviewed
 as a new brief, with the original recoverable through Undo.
 Use insertion for new material at the captured cursor or after the selection.
 A proposal is never an applied edit. The user reviews it first.
-For translation that preserves formatting, use propose_formatted_text with the
-span IDs in formattedText. Translate the spans in context and send one literal
-line per replacement. Keep numbering and document structure. The editor keeps
+For translation that preserves formatting, translate the complete paragraph
+before assigning character styles. When propose_document_plan is offered, use
+docx.replaceStyledParagraph for ordinary paragraphs when target-language word
+order moves formatted words. Provide the exact original paragraph as expectText
+and the entire translation as ordered segments. Each segment carries a source
+run index whose formatting it should inherit. Include spaces in segment text.
+Use exact run edits around links, anchors, fields, tabs, or inline objects.
+For the in-place span workflow, use propose_formatted_text with the
+span IDs in formattedText. Translate each paragraph as a whole in context,
+then assign its translated phrases to the spans that carry the corresponding
+meaning and formatting. Submit one literal line per replacement. Keep numbering and document structure. The editor keeps
 each span's existing format and leaves fields and links in place. If the
 formatting-preserving tool is unavailable, ask for a smaller shared selection.
-Use read_formatted_text to obtain span IDs when they were not supplied.
+Use read_formatted_text to obtain span IDs and follow nextOffset for more.
+When list_document_parts is available, use it for headers, footers, footnotes,
+endnotes and comments. Use read_document_part to read a part paragraph and its
+native runs, then pass the returned story selector to propose_document_plan.
+Use docx.replaceRunText for exact text replacements that retain the run's
+formatting and link. Its start and end are relative to the run (runStart and
+runEnd), in UTF-16 units. Pass expectText with the exact source substring.
+For several edits inside one run, list the highest offset first. Use
+docx.runFormat and docx.characterStyle with paragraph-relative UTF-16
+ranges for character formatting, and docx.paragraphStyle or
+docx.paragraphFormat for paragraph formatting.
 Use read_document_formatting for paragraph properties and character runs,
 and read_document_styles for named styles. For direct character changes,
 discover docx.runFormat. Use docx.characterStyle with a character range to
@@ -93,7 +111,29 @@ List<Map<String, Object?>> studioDocumentFunctions({
   bool canReplaceFormattedText = false,
   bool canReadFormatting = false,
   bool canFindDocumentText = false,
+  bool canReadParts = false,
 }) => [
+  if (canReadParts) ...[
+    _function(
+      'list_document_parts',
+      'List shared body, header and footer variants, notes and comments with native selectors.',
+      {
+        'offset': {'type': 'integer', 'minimum': 0},
+      },
+      const [],
+    ),
+    _function(
+      'read_document_part',
+      'Read one paragraph of a listed part with native runs. Follow nextStart to continue. Pass sourceRun for the imported paragraph and run property markup of that run.',
+      {
+        'part': {'type': 'integer', 'minimum': 0},
+        'paragraph': {'type': 'integer', 'minimum': 0},
+        'start': {'type': 'integer', 'minimum': 0},
+        'sourceRun': {'type': 'integer', 'minimum': 0},
+      },
+      ['part', 'paragraph'],
+    ),
+  ],
   if (canReadFormatting)
     _function(
       'read_document_formatting',
@@ -116,8 +156,10 @@ List<Map<String, Object?>> studioDocumentFunctions({
   if (canReplaceFormattedText)
     _function(
       'read_formatted_text',
-      'Get editable text spans and their IDs in the shared selection or document.',
-      const {},
+      'Get editable text spans and their IDs in the shared selection or document. Follow nextOffset to continue.',
+      {
+        'offset': {'type': 'integer', 'minimum': 0},
+      },
       const [],
     ),
   if (canReplaceFormattedText)
@@ -261,6 +303,27 @@ List<Map<String, Object?>> studioDocumentFunctions({
 
 typedef StudioParagraphRange = ({int start, int end});
 
+const _studioAuxiliaryStories = {
+  'header',
+  'footer',
+  'firstHeader',
+  'firstFooter',
+  'evenHeader',
+  'evenFooter',
+  'footnote',
+  'endnote',
+  'comment',
+};
+
+const studioPartOperations = {
+  'docx.replaceRunText',
+  'docx.replaceStyledParagraph',
+  'docx.runFormat',
+  'docx.characterStyle',
+  'docx.paragraphFormat',
+  'docx.paragraphStyle',
+};
+
 const studioSelectionRangeOperations = {'runFormat', 'characterStyle'};
 
 const studioSelectionParagraphOperations = {
@@ -274,7 +337,11 @@ const studioSelectionParagraphOperations = {
 final class StudioDocumentPlan {
   const StudioDocumentPlan(this.macro, this.parameters);
 
-  factory StudioDocumentPlan.parse(Map<String, Object?> arguments) {
+  factory StudioDocumentPlan.parse(
+    Map<String, Object?> arguments, {
+    bool allowParts = false,
+    bool preserveFormatting = false,
+  }) {
     final plan = arguments['plan'];
     final parameters = arguments['parameters'];
     if (arguments.keys.any((key) => key != 'plan' && key != 'parameters') ||
@@ -294,7 +361,15 @@ final class StudioDocumentPlan {
               step.tool == 'docx.protection' ||
               step.tool == 'docx.recordAiOrigin' ||
               (step.arguments['story'] != null &&
-                  step.arguments['story'] != 'body') ||
+                  step.arguments['story'] != 'body' &&
+                  (!allowParts ||
+                      !_studioAuxiliaryStories.contains(
+                        step.arguments['story'],
+                      ) ||
+                      !studioPartOperations.contains(step.tool))) ||
+              (preserveFormatting &&
+                  step.tool != 'docx.replaceRunText' &&
+                  step.tool != 'docx.replaceStyledParagraph') ||
               (step.arguments['scope'] != null &&
                   step.arguments['scope'] != 'body'),
         )) {

@@ -87,6 +87,7 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
   late DocAssistantScope _scope = widget.controller.caret.isCollapsed
       ? DocAssistantScope.document
       : DocAssistantScope.selection;
+  bool _shareDocumentParts = false;
   _WritingTask _task = _WritingTask.ask;
   bool _loading = true;
   bool _busy = false;
@@ -122,6 +123,7 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
       _turns.clear();
       _prompt.clear();
       _error = null;
+      _shareDocumentParts = false;
       _scope = widget.controller.caret.isCollapsed
           ? DocAssistantScope.document
           : DocAssistantScope.selection;
@@ -251,6 +253,9 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
     _promptFocus.requestFocus();
   }
 
+  String get _documentPartsLabel =>
+      _t('Document and parts', 'Dokument und Bestandteile', 'المستند وأجزاؤه');
+
   String _scopeLabel(DocAssistantScope scope) => switch (scope) {
     DocAssistantScope.selection => _t(
       'Selected text',
@@ -317,15 +322,16 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
         canInspect &&
         document.context.scope == DocAssistantScope.document &&
         !document.context.truncated;
+    final canReadParts = canReadStructure && _shareDocumentParts;
     final selectedScope = document.context.scope == DocAssistantScope.selection;
     final canPlan =
-        !preserveFormatting &&
         settings.documentTools &&
         widget.canMutate &&
         document.canInsert &&
         document.controller.canApplyAutomationDocument &&
         (targets.contains('paragraph_range') ||
             (selectedScope &&
+                !preserveFormatting &&
                 document.hasSelection &&
                 !document.context.truncated &&
                 !document.context.selectionTruncated));
@@ -346,6 +352,7 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
       canPlan: canPlan,
       canReplaceFormattedText: formattedText != null,
       canReadFormatting: canInspect,
+      canReadParts: canReadParts,
       canFindDocumentText: canReadStructure,
     );
     if (canInspect) {
@@ -353,6 +360,7 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
       final input =
           jsonDecode(request['content']! as String) as Map<String, Object?>;
       input['editTargets'] = editTargets.toList();
+      if (canReadParts) input['documentPartsShared'] = true;
       if (preserveFormatting && formattedText != null) {
         input['formattedText'] = formattedText.toInferenceJson();
       } else if (preserveFormatting) {
@@ -366,14 +374,33 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
       }
       messages.add({...request, 'content': jsonEncode(input)});
     }
+    Future<WmlDocument>? partSnapshot;
+    Future<Map<String, Object?>> readParts(
+      Map<String, Object?> Function(WmlDocument) read,
+    ) async {
+      if (!document.isCurrent(documentId: widget.documentId)) {
+        return {'error': 'The shared document changed.'};
+      }
+      // Plans edit a reopened DOCX. Use that same representation for part
+      // coordinates, including prefixes materialized when a new note is saved.
+      final source = await (partSnapshot ??= OfficeIsolateSave.word(
+        document.controller.document,
+      ).then(OfficeIsolateOpen.wordDocument));
+      cancellation.throwIfCancelled();
+      if (!document.isCurrent(documentId: widget.documentId)) {
+        return {'error': 'The shared document changed.'};
+      }
+      return read(source);
+    }
+
     var repairRequested = false;
     var repairing = false;
-    for (var round = 0; round < 4; round++) {
+    for (var round = 0; round < 6; round++) {
       final response = await _client.complete(
         settings: settings,
         apiKey: key,
         messages: messages,
-        tools: round == 3 && !repairing ? const [] : tools,
+        tools: round == 5 && !repairing ? const [] : tools,
         cancellation: cancellation,
       );
       repairing = false;
@@ -428,7 +455,7 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
             );
           }
         } on AssistantException catch (error) {
-          if (repairRequested || round == 3) rethrow;
+          if (repairRequested || round == 5) rethrow;
           repairRequested = repairing = true;
           messages.addAll([
             response.toMessage(),
@@ -449,7 +476,11 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
       if (calls.length == 1 &&
           calls.single.name == 'propose_document_plan' &&
           canPlan) {
-        final plan = StudioDocumentPlan.parse(calls.single.arguments);
+        final plan = StudioDocumentPlan.parse(
+          calls.single.arguments,
+          allowParts: canReadParts,
+          preserveFormatting: preserveFormatting,
+        );
         plan.validateSelection(document);
         final count = plan.macro.steps.length;
         return (
@@ -494,16 +525,25 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
             result = _documentOperations(
               call.arguments,
               selectedScope: selectedScope,
+              preserveFormatting: preserveFormatting,
             );
           case 'read_formatted_text' when formattedText != null:
+            final offset = call.arguments['offset'] ?? 0;
             result =
-                call.arguments.isEmpty &&
+                offset is int &&
+                    offset >= 0 &&
+                    call.arguments.keys.every((key) => key == 'offset') &&
                     document.isCurrent(documentId: widget.documentId)
-                ? formattedText.toInferenceJson()
-                : {
-                    'error':
-                        'Use the captured shared document without arguments.',
-                  };
+                ? formattedText.toInferenceJson(offset: offset)
+                : {'error': 'Use a valid offset in the current document.'};
+          case 'list_document_parts' when canReadParts:
+            result = await readParts(
+              (source) => studioListDocumentParts(source, call.arguments),
+            );
+          case 'read_document_part' when canReadParts:
+            result = await readParts(
+              (source) => studioReadDocumentPart(source, call.arguments),
+            );
           case 'read_document_formatting' when canInspect:
             result = document.isCurrent(documentId: widget.documentId)
                 ? studioDocumentFormatting(document, call.arguments)
@@ -603,9 +643,16 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
   Map<String, Object?> _documentOperations(
     Map<String, Object?> arguments, {
     required bool selectedScope,
+    required bool preserveFormatting,
   }) {
     const format = OfficeMacroFormat.docx;
     final names = OfficeOperationCatalog.fields(format).keys
+        .where(
+          (name) =>
+              !preserveFormatting ||
+              name == 'replaceRunText' ||
+              name == 'replaceStyledParagraph',
+        )
         .where(
           (name) => selectedScope
               ? studioSelectionRangeOperations.contains(name) ||
@@ -891,7 +938,25 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(_scopeLabel(_scope)),
+                Text(
+                  _shareDocumentParts
+                      ? _documentPartsLabel
+                      : _scopeLabel(_scope),
+                ),
+                if (_shareDocumentParts)
+                  for (final part in studioDocumentParts(
+                    widget.controller.document,
+                  ).skip(1).take(100))
+                    ExpansionTile(
+                      title: Text(part.selector.values.join(' ')),
+                      children: [
+                        SelectableText(
+                          part.paragraphs
+                              .map((paragraph) => paragraph.text)
+                              .join('\n'),
+                        ),
+                      ],
+                    ),
                 if (_settings.model.isNotEmpty)
                   SelectableText(_settings.effectiveBaseUri.origin),
                 const SizedBox(height: 8),
@@ -1063,27 +1128,52 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
     Object after,
   ) async {
     if (!mounted || after is! StudioMacroPreview) return false;
-    final paragraphs = turn.document.controller.document.paragraphs.toList();
+    final document = turn.document.controller.document;
     const encoder = JsonEncoder.withIndent('  ');
     String? source(OfficeMacroStep step) {
-      final index = step.arguments['paragraph'];
-      final start = step.arguments['start'];
-      final end = step.arguments['end'];
-      if (index is! int ||
-          index < 0 ||
-          index >= paragraphs.length ||
-          start is! int ||
-          end is! int) {
+      final args = step.arguments;
+      final expected = args['expectText'];
+      if (step.tool == 'docx.replaceRunText' && expected is String) {
+        return expected.length <= 90 ? expected : expected.substring(0, 90);
+      }
+      final index = args['paragraph'];
+      if (index is! int || index < 0) return null;
+      final story = args['story'] ?? 'body';
+      final part = studioDocumentParts(document)
+          .where(
+            (part) =>
+                part.selector['story'] == story &&
+                part.selector.entries.every(
+                  (entry) =>
+                      entry.key == 'story' || args[entry.key] == entry.value,
+                ),
+          )
+          .firstOrNull;
+      final paragraph = part?.paragraphs.skip(index).firstOrNull;
+      if (paragraph == null) return null;
+      final run = args['run'];
+      final text = run is int && run >= 0
+          ? paragraph.inlines.whereType<WmlRun>().skip(run).firstOrNull?.text
+          : paragraph.text;
+      if (text == null) return null;
+      final start = args['start'] ?? 0;
+      final end = args['end'] ?? text.length;
+      if (start is! int ||
+          end is! int ||
+          start < 0 ||
+          end < start ||
+          end > text.length) {
         return null;
       }
-      final body = paragraphs[index].text;
-      if (start < 0 || end < start || end > body.length) return null;
-      return body.substring(start, end);
+      final excerptEnd = (start + 90).clamp(start, end);
+      return text.substring(start, excerptEnd);
     }
 
     String operationTitle(int index, OfficeMacroStep step) {
       final text = source(step);
-      return '${index + 1}. ${step.tool}${text == null ? '' : ' · $text'}';
+      final story = step.arguments['story'];
+      final part = story == null || story == 'body' ? '' : ' ($story)';
+      return '${index + 1}. ${step.tool}$part${text == null ? '' : ' · $text'}';
     }
 
     return await showDialog<bool>(
@@ -1103,6 +1193,14 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
                     ExpansionTile(
                       title: Text(operationTitle(index, step)),
                       children: [
+                        if (step.arguments['segments']
+                            case final List<Object?> segments)
+                          SelectableText(
+                            segments
+                                .whereType<Map<String, Object?>>()
+                                .map((segment) => segment['text'])
+                                .join(),
+                          ),
                         SelectableText(encoder.convert(step.arguments)),
                       ],
                     ),
@@ -1781,26 +1879,38 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
             'السياق المُرسل',
           ),
           child: DropdownButtonHideUnderline(
-            child: DropdownButton<DocAssistantScope>(
+            child: DropdownButton<({DocAssistantScope scope, bool parts})>(
               key: ValueKey('assistant-context-${_scope.name}'),
-              value: _scope,
+              value: (scope: _scope, parts: _shareDocumentParts),
               isExpanded: true,
               items: [
                 for (final scope in DocAssistantScope.values)
                   DropdownMenuItem(
-                    value: scope,
+                    value: (scope: scope, parts: false),
                     child: Text(
                       _scopeLabel(scope),
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
+                DropdownMenuItem(
+                  value: (scope: DocAssistantScope.document, parts: true),
+                  child: Text(
+                    _documentPartsLabel,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
               ],
               onChanged: _busy
                   ? null
-                  : (scope) {
-                      if (scope == null || scope == _scope) return;
+                  : (choice) {
+                      if (choice == null ||
+                          (choice.scope == _scope &&
+                              choice.parts == _shareDocumentParts)) {
+                        return;
+                      }
                       setState(() {
-                        _scope = scope;
+                        _scope = choice.scope;
+                        _shareDocumentParts = choice.parts;
                         _turns.clear();
                         _error = null;
                         _notice = null;
