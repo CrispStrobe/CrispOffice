@@ -87,13 +87,15 @@ def inspect():
     versions = listing(f"/v1/apps/{app}/appStoreVersions",
                        {"fields[appStoreVersions]": "platform,versionString,appStoreState,appVersionState,releaseType"})
     show("Store versions", versions, ["platform", "versionString", "appVersionState", "appStoreState", "releaseType"])
+    for version in versions:
+        inspect_review_metadata(version)
     for platform in ("IOS", "MAC_OS"):
         builds = listing("/v1/builds", {"filter[app]": app, "filter[preReleaseVersion.platform]": platform,
                                          "fields[builds]": "version,processingState,uploadedDate",
                                          "sort": "-uploadedDate", "limit": 10})
         show(f"{platform} builds", builds[:10], ["version", "processingState", "uploadedDate"])
     for route, fields, label in [
-        ("betaGroups", ["isInternalGroup", "hasAccessToAllBuilds"], "TestFlight groups"),
+        ("betaGroups", ["isInternalGroup", "hasAccessToAllBuilds", "publicLinkEnabled"], "TestFlight groups"),
         ("reviewSubmissions", ["platform", "state"], "App Review submissions"),
     ]:
         try:
@@ -110,6 +112,29 @@ def inspect():
              ["profileState", "expirationDate"])
     except RuntimeError as error:
         print(error)
+
+
+def inspect_review_metadata(version):
+    base = f"/v1/appStoreVersions/{version['id']}"
+    platform = version["attributes"]["platform"]
+    try:
+        detail = request(base + "/appStoreReviewDetail", {
+            "fields[appStoreReviewDetails]": "contactFirstName,contactLastName,contactPhone,contactEmail,demoAccountRequired,notes",
+        })["data"]["attributes"]
+        missing = [k for k in ("contactFirstName", "contactLastName", "contactPhone", "contactEmail") if not detail.get(k)]
+        print(f"{platform} review contact missing fields: {missing}; reviewer notes present: {bool(detail.get('notes'))}")
+    except RuntimeError as error:
+        print(f"{platform} review detail: {error}")
+    for local in listing(base + "/appStoreVersionLocalizations",
+                         {"fields[appStoreVersionLocalizations]": "locale,description,keywords,supportUrl"}):
+        a = local["attributes"]
+        missing = [k for k in ("description", "keywords", "supportUrl") if not a.get(k)]
+        shots = listing(f"/v1/appStoreVersionLocalizations/{local['id']}/appScreenshotSets",
+                        {"fields[appScreenshotSets]": "screenshotDisplayType", "include": "appScreenshots"})
+        print(f"{platform} {a['locale']} missing listing fields: {missing}")
+        for shot in shots:
+            data = shot.get("relationships", {}).get("appScreenshots", {}).get("data", [])
+            print(f"  {shot['attributes']['screenshotDisplayType']}: {len(data)} screenshots")
 
 
 def ios_profile(destination):
