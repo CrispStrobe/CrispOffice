@@ -5854,40 +5854,44 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     if (widget.onClose != null) {
       return Column(
         children: [
-          StudioRibbonStyle(
-            compact: false,
-            showCommandLabels: false,
-            showGroupLabels: true,
-            child: SizedBox(
-              height: StudioRibbonStrip.preferredHeight(
-                context,
-                compact: false,
-                showCommandLabels: false,
-                showGroupLabels: true,
-              ),
-              child: StudioRibbonStrip(
-                groups: [
-                  if (!widget.inboxTab)
+          StudioRibbonSurface(
+            child: StudioRibbonStyle(
+              compact: true,
+              showCommandLabels: false,
+              showGroupLabels: false,
+              child: SizedBox(
+                height: StudioRibbonStrip.preferredHeight(
+                  context,
+                  compact: true,
+                  showCommandLabels: false,
+                  showGroupLabels: false,
+                ),
+                child: StudioRibbonStrip(
+                  showDividers: false,
+                  groups: [
+                    if (!widget.inboxTab)
+                      StudioRibbonGroup(
+                        id: 'provider-navigation',
+                        title: widget.strings.productivity('Accounts'),
+                        children: [
+                          IconButton(
+                            key: const ValueKey('studio-mail-provider-back'),
+                            tooltip: widget.strings.mailBackToPreviousAccount,
+                            icon: const Icon(Icons.arrow_back),
+                            onPressed:
+                                _dialogOpen || _navigating || _routeRetired
+                                ? null
+                                : _requestClose,
+                          ),
+                        ],
+                      ),
                     StudioRibbonGroup(
-                      id: 'provider-navigation',
-                      title: widget.strings.productivity('Accounts'),
-                      children: [
-                        IconButton(
-                          key: const ValueKey('studio-mail-provider-back'),
-                          tooltip: widget.strings.mailBackToPreviousAccount,
-                          icon: const Icon(Icons.arrow_back),
-                          onPressed: _dialogOpen || _navigating || _routeRetired
-                              ? null
-                              : _requestClose,
-                        ),
-                      ],
+                      id: 'provider-actions',
+                      title: widget.strings.mail,
+                      children: actions,
                     ),
-                  StudioRibbonGroup(
-                    id: 'provider-actions',
-                    title: widget.strings.mail,
-                    children: actions,
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),

@@ -1487,80 +1487,70 @@ final class _StudioTasksPageState extends State<StudioTasksPage>
           foreground: scheme.onSurface,
           onPressed: action,
         );
-    return Material(
-      color: scheme.surface,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          StudioRibbonStyle(
+    return StudioRibbonSurface(
+      child: StudioRibbonStyle(
+        compact: widget.compactRibbon,
+        showCommandLabels: widget.showCommandLabels,
+        showGroupLabels: widget.showGroupLabels,
+        child: SizedBox(
+          height: StudioRibbonStrip.preferredHeight(
+            context,
             compact: widget.compactRibbon,
             showCommandLabels: widget.showCommandLabels,
             showGroupLabels: widget.showGroupLabels,
-            child: SizedBox(
-              height: StudioRibbonStrip.preferredHeight(
-                context,
-                compact: widget.compactRibbon,
-                showCommandLabels: widget.showCommandLabels,
-                showGroupLabels: widget.showGroupLabels,
-              ),
-              child: StudioRibbonStrip(
-                groups: [
-                  StudioRibbonGroup(
-                    id: 'task-actions',
-                    title: _label('Tasks'),
-                    children: [
-                      command(
-                        Icons.add_task,
-                        'Add task',
-                        !ready || _selection.list.readOnly
-                            ? null
-                            : () => _edit(null),
-                      ),
-                      _listSelector(busy),
-                      command(
-                        Icons.file_download_outlined,
-                        studioProductivityExportLabel,
-                        export,
-                      ),
-                      live,
-                    ],
+          ),
+          child: StudioRibbonStrip(
+            showDividers: false,
+            groups: [
+              StudioRibbonGroup(
+                id: 'task-actions',
+                title: _label('Tasks'),
+                children: [
+                  command(
+                    Icons.add_task,
+                    'Add task',
+                    !ready || _selection.list.readOnly
+                        ? null
+                        : () => _edit(null),
                   ),
-                  StudioRibbonGroup(
-                    id: 'task-connection',
-                    title: _label('Accounts'),
-                    children: [
-                      if (widget.openConnections case final open?)
-                        command(Icons.settings_outlined, 'Connections', open),
-                      if (_taskAccounts.isNotEmpty) _accountSelector(busy),
-                      if (connected &&
-                          !_mailExchange.containsKey(_syncLease?.account))
-                        command(
-                          Icons.link_off,
-                          'Disconnect',
-                          busy ? null : _disconnect,
-                        ),
-                      command(
-                        Icons.person_add_alt,
-                        connected ? 'Add account' : 'Connect account',
-                        !ready || busy ? null : _connect,
-                      ),
-                      command(
-                        Icons.sync,
-                        'Sync now',
-                        busy || !connected ? null : () => _refresh(),
-                      ),
-                    ],
+                  _listSelector(busy),
+                  command(
+                    Icons.file_download_outlined,
+                    studioProductivityExportLabel,
+                    export,
+                  ),
+                  live,
+                ],
+              ),
+              StudioRibbonGroup(
+                id: 'task-connection',
+                title: _label('Accounts'),
+                children: [
+                  if (widget.openConnections case final open?)
+                    command(Icons.settings_outlined, 'Connections', open),
+                  if (_taskAccounts.isNotEmpty) _accountSelector(busy),
+                  if (connected &&
+                      !_mailExchange.containsKey(_syncLease?.account))
+                    command(
+                      Icons.link_off,
+                      'Disconnect',
+                      busy ? null : _disconnect,
+                    ),
+                  command(
+                    Icons.person_add_alt,
+                    connected ? 'Add account' : 'Connect account',
+                    !ready || busy ? null : _connect,
+                  ),
+                  command(
+                    Icons.sync,
+                    'Sync now',
+                    busy || !connected ? null : () => _refresh(),
                   ),
                 ],
               ),
-            ),
+            ],
           ),
-          Divider(
-            height: 2,
-            thickness: 2,
-            color: scheme.primary.withValues(alpha: 0.35),
-          ),
-        ],
+        ),
       ),
     );
   }

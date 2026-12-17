@@ -109,60 +109,96 @@ void main() {
   });
 
   testWidgets(
-    'tablet File ribbon exposes the desktop actions in every editor',
+    'blank space before the title-bar buttons drags a wide Windows window',
     (tester) async {
-      final picker = _Picker();
-      FilePicker.platform = picker;
-      await _studio(tester, size: const Size(760, 960));
-      var expectedPickers = 0;
-      for (final (label, icon) in [
-        ('Documents', Icons.description_outlined),
-        ('Spreadsheets', Icons.grid_on_outlined),
-        ('Presentations', Icons.slideshow_outlined),
-        ('PDF', Icons.picture_as_pdf_outlined),
-      ]) {
-        final switcher = find.byWidgetPredicate(
-          (widget) => widget is StudioAppSwitcher && widget.icon == icon,
-        );
-        await tester.ensureVisible(switcher);
-        await tester.tap(switcher);
-        await _frames(tester);
-        await tester.tap(find.byKey(const ValueKey('ribbon-tab-file')));
-        await _frames(tester);
-        final native = tester.widget<StudioNativeMenus>(
-          find.byType(StudioNativeMenus),
-        );
-        final actions = native.fileGroups.expand((group) => group);
-        for (final action in actions) {
-          final command = find.byKey(ValueKey('ribbon-file-${action.id}'));
-          expect(command, findsOneWidget, reason: '$label ${action.id}');
-          expect(
-            tester.widget<StudioCmd>(command).onPressed != null,
-            action.onSelected != null,
-            reason: '$label ${action.id} availability',
-          );
-        }
-        final saveAs = find.byKey(const ValueKey('ribbon-file-save-as'));
-        await tester.ensureVisible(saveAs);
-        expectedPickers++;
-        await tester.runAsync(() async {
-          await tester.tap(saveAs);
-          for (
-            var index = 0;
-            index < 160 && picker.saves < expectedPickers;
-            index++
-          ) {
-            await Future<void>.delayed(const Duration(milliseconds: 25));
-            await tester.pump();
-          }
-        });
-        await _frames(tester);
-        expect(picker.saves, expectedPickers, reason: label);
-      }
-      expect(tester.takeException(), isNull);
+      StudioWindow.supported = true;
+      const channel = MethodChannel('window_manager');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final windowCalls = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        windowCalls.add(call.method);
+        if (call.method == 'isFullScreen') return false;
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await _studio(tester, size: const Size(1600, 1000));
+
+      final commands = tester.getRect(
+        find.byKey(const ValueKey('studio-title-actions-scroll')),
+      );
+      final settings = tester.getRect(find.byTooltip('Settings').first);
+      expect(settings.left - commands.right, greaterThan(40));
+      await tester.dragFrom(
+        Offset(settings.left - 20, commands.center.dy),
+        const Offset(-25, 30),
+      );
+      await _frames(tester);
+      expect(
+        windowCalls.where((method) => method == 'startDragging'),
+        hasLength(1),
+      );
     },
-    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
   );
+
+  testWidgets('editor-specific ribbon tabs expose the desktop file actions', (
+    tester,
+  ) async {
+    final picker = _Picker();
+    FilePicker.platform = picker;
+    await _studio(tester, size: const Size(760, 960));
+    var expectedPickers = 0;
+    for (final (label, icon) in [
+      ('Document', Icons.description_outlined),
+      ('Workbook', Icons.grid_on_outlined),
+      ('Presentation', Icons.slideshow_outlined),
+      ('PDF', Icons.picture_as_pdf_outlined),
+    ]) {
+      final switcher = find.byWidgetPredicate(
+        (widget) => widget is StudioAppSwitcher && widget.icon == icon,
+      );
+      await tester.ensureVisible(switcher);
+      await tester.tap(switcher);
+      await _frames(tester);
+      final tab = find.byKey(const ValueKey('ribbon-tab-file'));
+      expect(
+        find.descendant(of: tab, matching: find.text(label)),
+        findsOneWidget,
+      );
+      await tester.tap(tab);
+      await _frames(tester);
+      final native = tester.widget<StudioNativeMenus>(
+        find.byType(StudioNativeMenus),
+      );
+      final actions = native.fileGroups.expand((group) => group);
+      for (final action in actions) {
+        final command = find.byKey(ValueKey('ribbon-file-${action.id}'));
+        expect(command, findsOneWidget, reason: '$label ${action.id}');
+        expect(
+          tester.widget<StudioCmd>(command).onPressed != null,
+          action.onSelected != null,
+          reason: '$label ${action.id} availability',
+        );
+      }
+      final saveAs = find.byKey(const ValueKey('ribbon-file-save-as'));
+      await tester.ensureVisible(saveAs);
+      expectedPickers++;
+      await tester.runAsync(() async {
+        await tester.tap(saveAs);
+        for (
+          var index = 0;
+          index < 160 && picker.saves < expectedPickers;
+          index++
+        ) {
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+          await tester.pump();
+        }
+      });
+      await _frames(tester);
+      expect(picker.saves, expectedPickers, reason: label);
+    }
+    expect(tester.takeException(), isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
   testWidgets('the Windows File menu owns Print in the window', (tester) async {
     await _studio(tester);

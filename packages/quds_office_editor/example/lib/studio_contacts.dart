@@ -631,54 +631,52 @@ class _StudioContactsPageState extends State<StudioContactsPage> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           widget.chromeBuilder(context),
-          StudioRibbonStyle(
-            compact: widget.compactRibbon,
-            showCommandLabels: widget.showCommandLabels,
-            showGroupLabels: widget.showGroupLabels,
-            child: SizedBox(
-              height: StudioRibbonStrip.preferredHeight(
-                context,
-                compact: widget.compactRibbon,
-                showCommandLabels: widget.showCommandLabels,
-                showGroupLabels: widget.showGroupLabels,
-              ),
-              child: StudioRibbonStrip(
-                groups: [
-                  StudioRibbonGroup(
-                    id: 'contacts-contacts',
-                    title: strings.contactsTitle,
-                    children: [
-                      command(
-                        Icons.person_add_alt_outlined,
-                        strings.contactsNew,
-                        canCreate ? _edit : null,
-                      ),
-                    ],
-                  ),
-                  StudioRibbonGroup(
-                    id: 'contacts-connection',
-                    title: strings.contactsAccounts,
-                    children: [
-                      command(
-                        Icons.sync,
-                        strings.contactsRefresh,
-                        _busy ? null : _connect,
-                      ),
-                      command(
-                        Icons.settings_outlined,
-                        strings.contactsConnections,
-                        widget.openConnections,
-                      ),
-                    ],
-                  ),
-                ],
+          StudioRibbonSurface(
+            child: StudioRibbonStyle(
+              compact: widget.compactRibbon,
+              showCommandLabels: widget.showCommandLabels,
+              showGroupLabels: widget.showGroupLabels,
+              child: SizedBox(
+                height: StudioRibbonStrip.preferredHeight(
+                  context,
+                  compact: widget.compactRibbon,
+                  showCommandLabels: widget.showCommandLabels,
+                  showGroupLabels: widget.showGroupLabels,
+                ),
+                child: StudioRibbonStrip(
+                  showDividers: false,
+                  groups: [
+                    StudioRibbonGroup(
+                      id: 'contacts-contacts',
+                      title: strings.contactsTitle,
+                      children: [
+                        command(
+                          Icons.person_add_alt_outlined,
+                          strings.contactsNew,
+                          canCreate ? _edit : null,
+                        ),
+                      ],
+                    ),
+                    StudioRibbonGroup(
+                      id: 'contacts-connection',
+                      title: strings.contactsAccounts,
+                      children: [
+                        command(
+                          Icons.sync,
+                          strings.contactsRefresh,
+                          _busy ? null : _connect,
+                        ),
+                        command(
+                          Icons.settings_outlined,
+                          strings.contactsConnections,
+                          widget.openConnections,
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ),
-          ),
-          Divider(
-            height: 2,
-            thickness: 2,
-            color: colors.primary.withValues(alpha: 0.35),
           ),
           if (_busy || _searching)
             StudioSyncProgress(

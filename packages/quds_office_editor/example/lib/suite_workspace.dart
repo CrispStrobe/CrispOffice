@@ -971,7 +971,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                                         _documentTabs(dark),
                                       if (_hasActiveFile || _opening) ...[
                                         _tabStrip(dark),
-                                        _ribbon(dark),
+                                        _ribbon(),
                                         if (_showPasteOptions)
                                           _pasteOptionsBar(dark),
                                         Expanded(
@@ -1003,8 +1003,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                                       compactRibbon: _ribbonPreferences.compact,
                                       showCommandLabels:
                                           _ribbonPreferences.showCommandLabels,
-                                      showGroupLabels:
-                                          _ribbonPreferences.showGroupLabels,
+                                      showGroupLabels: false,
                                     )
                                   else
                                     const SizedBox.shrink(),
@@ -1020,8 +1019,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                                       compactRibbon: _ribbonPreferences.compact,
                                       showCommandLabels:
                                           _ribbonPreferences.showCommandLabels,
-                                      showGroupLabels:
-                                          _ribbonPreferences.showGroupLabels,
+                                      showGroupLabels: false,
                                     )
                                   else
                                     const SizedBox.shrink(),
@@ -1037,8 +1035,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                                       compactRibbon: _ribbonPreferences.compact,
                                       showCommandLabels:
                                           _ribbonPreferences.showCommandLabels,
-                                      showGroupLabels:
-                                          _ribbonPreferences.showGroupLabels,
+                                      showGroupLabels: false,
                                     )
                                   else
                                     const SizedBox.shrink(),
@@ -2557,119 +2554,129 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                       width: 80,
                     ),
                   Expanded(
-                    child: SingleChildScrollView(
-                      key: const ValueKey('studio-title-actions-scroll'),
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: <Widget>[
-                          Padding(
-                            padding: const EdgeInsets.only(left: 10, right: 4),
-                            child: Row(
-                              children: <Widget>[
-                                Icon(
-                                  Icons.auto_awesome_mosaic,
-                                  color: Colors.white,
-                                  size: 16,
-                                ),
-                                SizedBox(width: 8),
-                                Text(
-                                  _strings.appTitle,
-                                  style: TextStyle(
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: SingleChildScrollView(
+                        key: const ValueKey('studio-title-actions-scroll'),
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: <Widget>[
+                            Padding(
+                              padding: const EdgeInsets.only(
+                                left: 10,
+                                right: 4,
+                              ),
+                              child: Row(
+                                children: <Widget>[
+                                  Icon(
+                                    Icons.auto_awesome_mosaic,
                                     color: Colors.white,
-                                    fontWeight: FontWeight.w600,
-                                    fontSize: 12,
-                                    letterSpacing: 0.2,
+                                    size: 16,
                                   ),
+                                  SizedBox(width: 8),
+                                  Text(
+                                    _strings.appTitle,
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.w600,
+                                      fontSize: 12,
+                                      letterSpacing: 0.2,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (document && _hasTitleFileMenu)
+                              StudioFileMenu(
+                                label: _t('File', 'Datei', 'ملف'),
+                                groups: _fileMenuGroups,
+                              ),
+                            if (document && _hasActiveFile) _titleQuickAccess(),
+                            Row(
+                              children: <Widget>[
+                                StudioAppSwitcher(
+                                  label: _strings.documents,
+                                  icon: Icons.description_outlined,
+                                  selected: document && _app == SuiteApp.word,
+                                  onTap: () => switchWorkspace(SuiteApp.word),
                                 ),
+                                StudioAppSwitcher(
+                                  label: _strings.spreadsheets,
+                                  icon: Icons.grid_on_outlined,
+                                  selected: document && _app == SuiteApp.excel,
+                                  onTap: () => switchWorkspace(SuiteApp.excel),
+                                ),
+                                StudioAppSwitcher(
+                                  label: _strings.presentations,
+                                  icon: Icons.slideshow_outlined,
+                                  selected:
+                                      document && _app == SuiteApp.powerpoint,
+                                  onTap: () =>
+                                      switchWorkspace(SuiteApp.powerpoint),
+                                ),
+                                StudioAppSwitcher(
+                                  label: _strings.pdf,
+                                  icon: Icons.picture_as_pdf_outlined,
+                                  selected: document && _app == SuiteApp.pdf,
+                                  onTap: () => switchWorkspace(SuiteApp.pdf),
+                                ),
+                                if (kIsWeb)
+                                  StudioAppSwitcher(
+                                    label: _strings.mail,
+                                    icon: Icons.mail_outline,
+                                    selected: mailContext != null,
+                                    onTap: _openMail,
+                                  )
+                                else
+                                  _organizerSwitcher(
+                                    mail: mailContext != null,
+                                    tasks: tasks,
+                                    calendar: calendar,
+                                    contacts: contacts,
+                                  ),
                               ],
                             ),
-                          ),
-                          if (document && _hasTitleFileMenu)
-                            StudioFileMenu(
-                              label: _t('File', 'Datei', 'ملف'),
-                              groups: _fileMenuGroups,
-                            ),
-                          if (document && _hasActiveFile) _titleQuickAccess(),
-                          Row(
-                            children: <Widget>[
-                              StudioAppSwitcher(
-                                label: _strings.documents,
-                                icon: Icons.description_outlined,
-                                selected: document && _app == SuiteApp.word,
-                                onTap: () => switchWorkspace(SuiteApp.word),
-                              ),
-                              StudioAppSwitcher(
-                                label: _strings.spreadsheets,
-                                icon: Icons.grid_on_outlined,
-                                selected: document && _app == SuiteApp.excel,
-                                onTap: () => switchWorkspace(SuiteApp.excel),
-                              ),
-                              StudioAppSwitcher(
-                                label: _strings.presentations,
-                                icon: Icons.slideshow_outlined,
-                                selected:
-                                    document && _app == SuiteApp.powerpoint,
-                                onTap: () =>
-                                    switchWorkspace(SuiteApp.powerpoint),
-                              ),
-                              StudioAppSwitcher(
-                                label: _strings.pdf,
-                                icon: Icons.picture_as_pdf_outlined,
-                                selected: document && _app == SuiteApp.pdf,
-                                onTap: () => switchWorkspace(SuiteApp.pdf),
-                              ),
-                              if (kIsWeb)
-                                StudioAppSwitcher(
-                                  label: _strings.mail,
-                                  icon: Icons.mail_outline,
-                                  selected: mailContext != null,
-                                  onTap: _openMail,
-                                )
-                              else
-                                _organizerSwitcher(
-                                  mail: mailContext != null,
-                                  tasks: tasks,
-                                  calendar: calendar,
-                                  contacts: contacts,
-                                ),
-                            ],
-                          ),
-                          SizedBox(
-                            width: 280,
-                            child: StudioDragRegion(
-                              onDoubleTap: StudioWindow.toggleMaximize,
-                              child: Align(
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                  ),
-                                  child: Text(
-                                    contacts
-                                        ? _contactsTitle
-                                        : calendar
-                                        ? _t('Calendar', 'Kalender', 'التقويم')
-                                        : tasks
-                                        ? _t('Tasks', 'Aufgaben', 'المهام')
-                                        : document
-                                        ? _chromeTitle
-                                        : _strings.mailTitle,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(
-                                      color: Colors.white.withValues(
-                                        alpha: 0.94,
+                            SizedBox(
+                              width: 280,
+                              child: StudioDragRegion(
+                                onDoubleTap: StudioWindow.toggleMaximize,
+                                child: Align(
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                    ),
+                                    child: Text(
+                                      contacts
+                                          ? _contactsTitle
+                                          : calendar
+                                          ? _t(
+                                              'Calendar',
+                                              'Kalender',
+                                              'التقويم',
+                                            )
+                                          : tasks
+                                          ? _t('Tasks', 'Aufgaben', 'المهام')
+                                          : document
+                                          ? _chromeTitle
+                                          : _strings.mailTitle,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        color: Colors.white.withValues(
+                                          alpha: 0.94,
+                                        ),
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
                                       ),
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w600,
                                     ),
                                   ),
                                 ),
                               ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -3639,7 +3646,16 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   };
 
   String _tabLabel(_RibbonTab tab) => switch (tab) {
-    _RibbonTab.file => _t('File', StudioStrings.de('File'), 'ملف'),
+    _RibbonTab.file => switch (_app) {
+      SuiteApp.word => _t('Document', 'Dokument', 'المستند'),
+      SuiteApp.excel => _t('Workbook', 'Arbeitsmappe', 'المصنف'),
+      SuiteApp.powerpoint => _t(
+        'Presentation',
+        'Präsentation',
+        'العرض التقديمي',
+      ),
+      SuiteApp.pdf => 'PDF',
+    },
     _RibbonTab.home => _t('Home', StudioStrings.de('Home'), 'الرئيسية'),
     _RibbonTab.insert =>
       _app == SuiteApp.pdf
@@ -3977,43 +3993,33 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     _navigationRevision.value++;
   }
 
-  Widget _ribbon(bool dark) {
+  Widget _ribbon() {
     if (_ribbonPreferences.collapsed) return const SizedBox.shrink();
     return StudioRibbonStyle(
       compact: _ribbonPreferences.compact,
       showCommandLabels: _ribbonPreferences.showCommandLabels,
       showGroupLabels: _ribbonPreferences.showGroupLabels,
-      child: Material(
-        color: dark ? const Color(0xFF2A2A2A) : Colors.white,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            border: Border(
-              bottom: BorderSide(
-                color: _accent.withValues(alpha: 0.35),
-                width: 2,
-              ),
-            ),
+      child: StudioRibbonSurface(
+        accent: _accent,
+        child: SizedBox(
+          height: StudioRibbonStrip.preferredHeight(
+            context,
+            compact: _ribbonPreferences.compact,
+            showCommandLabels: _ribbonPreferences.showCommandLabels,
+            showGroupLabels: _ribbonPreferences.showGroupLabels,
           ),
-          child: SizedBox(
-            height: StudioRibbonStrip.preferredHeight(
-              context,
-              compact: _ribbonPreferences.compact,
-              showCommandLabels: _ribbonPreferences.showCommandLabels,
-              showGroupLabels: _ribbonPreferences.showGroupLabels,
+          child: StudioRibbonStrip(
+            key: ValueKey('ribbon-strip-${_app.name}-${_tab.name}'),
+            groups: _ribbonGroups(),
+            previousTooltip: _t(
+              'Previous commands',
+              'Vorherige Befehle',
+              'الأوامر السابقة',
             ),
-            child: StudioRibbonStrip(
-              key: ValueKey('ribbon-strip-${_app.name}-${_tab.name}'),
-              groups: _ribbonGroups(),
-              previousTooltip: _t(
-                'Previous commands',
-                'Vorherige Befehle',
-                'الأوامر السابقة',
-              ),
-              nextTooltip: _t(
-                'More commands',
-                'Weitere Befehle',
-                'المزيد من الأوامر',
-              ),
+            nextTooltip: _t(
+              'More commands',
+              'Weitere Befehle',
+              'المزيد من الأوامر',
             ),
           ),
         ),
@@ -5919,7 +5925,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   List<StudioRibbonGroup> _fileGroups() => [
     StudioRibbonGroup(
       id: 'file',
-      title: _t('File', StudioStrings.de('File'), 'ملف'),
+      title: _t('File actions', 'Dateiaktionen', 'إجراءات الملف'),
       children: [
         for (final group in _fileCommandGroups)
           for (final action in group)

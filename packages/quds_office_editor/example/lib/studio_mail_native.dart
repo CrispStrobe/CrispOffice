@@ -7894,25 +7894,16 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         ],
       ),
     ];
-    return StudioRibbonStyle(
-      compact: false,
-      showCommandLabels: false,
-      showGroupLabels: true,
-      child: Material(
-        color: theme.colorScheme.surface,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            SizedBox(
-              height: StudioRibbonStrip.preferredHeight(
-                context,
-                compact: false,
-                showCommandLabels: false,
-                showGroupLabels: true,
-              ),
-              child: StudioRibbonStrip(groups: groups),
-            ),
-          ],
+    return StudioRibbonSurface(
+      child: StudioRibbonStyle(
+        compact: true,
+        showCommandLabels: false,
+        child: SizedBox(
+          height: StudioRibbonStrip.preferredHeight(
+            context,
+            showCommandLabels: false,
+          ),
+          child: StudioRibbonStrip(groups: groups, showDividers: false),
         ),
       ),
     );
