@@ -254,6 +254,25 @@ def configure_testflight(app, build):
     print(f"TestFlight internal: {detail['internalBuildState']}; external: {detail['externalBuildState']}")
 
 
+def inspect_beta(platform):
+    app, _, build = release_records(platform)
+    identifier = build["id"]
+    checks = [
+        ("Build", f"/v1/builds/{identifier}", {"fields[builds]": "buildAudienceType,expired,processingState,usesNonExemptEncryption"}),
+        ("Beta readiness", f"/v1/builds/{identifier}/buildBetaDetail", None),
+        ("Beta groups holding the build", "/v1/betaGroups", {"filter[builds]": identifier,
+                                                          "fields[betaGroups]": "isInternalGroup,hasAccessToAllBuilds"}),
+        ("App beta groups", f"/v1/apps/{app}/betaGroups", {"fields[betaGroups]": "isInternalGroup,hasAccessToAllBuilds"}),
+    ]
+    for label, path, query in checks:
+        try:
+            data = request(path, query).get("data")
+            records = data if isinstance(data, list) else [data] if data else []
+            print(label, [item.get("attributes", {}) for item in records])
+        except RuntimeError as error:
+            print(label, error)
+
+
 def mac_review_notes(version_id):
     detail = request(f"/v1/appStoreVersions/{version_id}/appStoreReviewDetail")["data"]
     current_notes = detail["attributes"].get("notes") or ""
@@ -461,6 +480,8 @@ if __name__ == "__main__":
             print("false")
     elif operation == "prepare-ios":
         prepare_ios(app_id())
+    elif operation == "inspect-beta":
+        inspect_beta(sys.argv[2])
     elif operation == "screenshots":
         upload_screenshots(sys.argv[2])
     elif operation in ("testflight", "submit", "stage-ios", "wait-testflight", "wait-submit", "wait-stage-mac"):

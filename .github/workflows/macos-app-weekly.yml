@@ -95,7 +95,7 @@ jobs:
         run: bash .github/apple_release.sh "${{ matrix.platform }}"
 
   distribute:
-    if: github.ref == 'refs/heads/ci/apple-store-20261217' && (inputs.sign == 'testflight' || inputs.sign == 'submit' || inputs.sign == 'stage-ios' || inputs.sign == 'prepare-ios' || inputs.sign == 'screenshots' || inputs.sign == 'wait-testflight' || inputs.sign == 'wait-submit' || inputs.sign == 'wait-stage-mac')
+    if: github.ref == 'refs/heads/ci/apple-store-20261217' && (inputs.sign == 'testflight' || inputs.sign == 'inspect-beta' || inputs.sign == 'submit' || inputs.sign == 'stage-ios' || inputs.sign == 'prepare-ios' || inputs.sign == 'screenshots' || inputs.sign == 'wait-testflight' || inputs.sign == 'wait-submit' || inputs.sign == 'wait-stage-mac')
     runs-on: ubuntu-latest
     timeout-minutes: 130
     env:
@@ -123,6 +123,7 @@ jobs:
           trap 'rm -f "$ASC_KEY_PATH"' EXIT
           printf '%s' "$ASC_KEY_P8_BASE64" | base64 --decode > "$ASC_KEY_PATH"
           unset ASC_KEY_P8_BASE64
+          if [[ "$OPERATION" == inspect-beta ]]; then sleep 300; fi
           if [[ "$OPERATION" == screenshots ]]; then
             python3 .github/apple_release.py screenshots release-screenshots
           else
