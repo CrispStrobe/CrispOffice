@@ -197,10 +197,7 @@ def attributes(path, kind, identifier, values):
 
 def release_records(platform):
     app = app_id()
-    versions = listing(f"/v1/apps/{app}/appStoreVersions", {"filter[platform]": platform})
-    versions = [item for item in versions if item["attributes"]["versionString"] in ("1.0", "1.0.0")]
-    if len(versions) != 1:
-        raise ValueError(f"Expected one {platform} CrispOffice 1.0 version")
+    version = version_by_platform(app, platform)
     builds = listing("/v1/builds", {
         "filter[app]": app, "filter[version]": "54", "filter[preReleaseVersion.platform]": platform,
         "include": "preReleaseVersion",
@@ -208,14 +205,27 @@ def release_records(platform):
     if len(builds) != 1 or builds[0]["attributes"]["processingState"] != "VALID":
         state = [item["attributes"]["processingState"] for item in builds]
         raise ValueError(f"{platform} build 54 is not VALID: {state}")
-    return app, versions[0], builds[0]
+    return app, version, builds[0]
+
+
+def await_release(platform):
+    for attempt in range(120):
+        try:
+            return release_records(platform)
+        except ValueError as error:
+            if "is not VALID" not in str(error) or "FAILED" in str(error) or "INVALID" in str(error):
+                raise
+            if attempt % 5 == 0:
+                print(error, flush=True)
+            time.sleep(60)
+    raise TimeoutError(f"{platform} build 54 did not reach VALID")
 
 
 def configure_testflight(app, build):
     identifier = build["id"]
     if build["attributes"].get("usesNonExemptEncryption") is None:
         attributes(f"/v1/builds/{identifier}", "builds", identifier, {"usesNonExemptEncryption": False})
-    internal_groups = listing(f"/v1/apps/{app}/betaGroups", {"filter[isInternalGroup]": "true"})
+    internal_groups = listing(f"/v1/apps/{app}/betaGroups")
     internal_groups = [item for item in internal_groups if item["attributes"]["isInternalGroup"]]
     if len(internal_groups) != 1:
         raise ValueError("Expected a single existing internal TestFlight group")
@@ -248,8 +258,7 @@ def configure_review_contact(platform, app, version_id):
     record = request(f"/v1/appStoreVersions/{version_id}/appStoreReviewDetail")["data"]
     contact_fields = ("contactFirstName", "contactLastName", "contactPhone", "contactEmail")
     if not record and platform == "IOS":
-        mac_versions = listing(f"/v1/apps/{app}/appStoreVersions", {"filter[platform]": "MAC_OS"})
-        mac_version = next(item for item in mac_versions if item["attributes"]["versionString"] == "1.0")
+        mac_version = version_by_platform(app, "MAC_OS")
         mac_detail = request(f"/v1/appStoreVersions/{mac_version['id']}/appStoreReviewDetail")["data"]
         if mac_detail and all(mac_detail["attributes"].get(field) for field in contact_fields):
             contact = {field: mac_detail["attributes"][field] for field in contact_fields}
@@ -264,8 +273,12 @@ def configure_review_contact(platform, app, version_id):
 
 
 def version_by_platform(app, platform):
-    versions = listing(f"/v1/apps/{app}/appStoreVersions", {"filter[platform]": platform})
-    return next(version for version in versions if version["attributes"]["versionString"] in ("1.0", "1.0.0"))
+    versions = listing(f"/v1/apps/{app}/appStoreVersions")
+    matches = [item for item in versions if item["attributes"]["platform"] == platform
+               and item["attributes"]["versionString"] in ("1.0", "1.0.0")]
+    if len(matches) != 1:
+        raise ValueError(f"Expected one {platform} CrispOffice 1.0 version")
+    return matches[0]
 
 
 def prepare_ios(app):
@@ -360,7 +373,7 @@ def upload_screenshots(directory):
 
 def submit_store(platform, app, version, build):
     version_id = version["id"]
-    submissions = listing(f"/v1/apps/{app}/reviewSubmissions", {"filter[platform]": platform})
+    submissions = listing(f"/v1/apps/{app}/reviewSubmissions")
     submissions = [item for item in submissions if item["attributes"]["platform"] == platform]
     platform_state = version["attributes"].get("appVersionState")
     if platform_state in {"WAITING_FOR_REVIEW", "IN_REVIEW", "ACCEPTED", "PENDING_DEVELOPER_RELEASE"}:
@@ -424,10 +437,11 @@ if __name__ == "__main__":
         prepare_ios(app_id())
     elif operation == "screenshots":
         upload_screenshots(sys.argv[2])
-    elif operation in ("testflight", "submit"):
+    elif operation in ("testflight", "submit", "wait-testflight"):
         platform = sys.argv[2]
-        app, version, build = release_records(platform)
-        if operation == "testflight":
+        app, version, build = (await_release(platform) if operation == "wait-testflight"
+                               else release_records(platform))
+        if operation in ("testflight", "wait-testflight"):
             configure_testflight(app, build)
         else:
             submit_store(platform, app, version, build)
