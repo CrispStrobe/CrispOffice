@@ -81,6 +81,21 @@ class StudioAssistantSettingsStore {
   Future<String?> loadSearchKey() =>
       _withCredentials((storage) => storage.read(_searchKey));
 
+  /// A disabled search setting never opens the credential store. Surface a
+  /// missing key instead of quietly advertising fewer tools than the user
+  /// enabled in settings.
+  Future<String?> loadEnabledSearchKey(AssistantSettings settings) async {
+    if (!settings.webSearch) return null;
+    final key = await loadSearchKey();
+    if (key == null || key.isEmpty) {
+      throw const AssistantException(
+        AssistantErrorCode.configuration,
+        'Web search is enabled. Add a Tavily API key in Assistant settings.',
+      );
+    }
+    return key;
+  }
+
   Future<void> saveSearchKey(String apiKey) {
     final value = validateAssistantApiKey(
       const AssistantSettings(useApiKey: true),

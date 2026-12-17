@@ -252,10 +252,8 @@ class _ToolDialogState extends State<_ToolDialog> {
       final key = settings.usesApiKey
           ? await _store.loadApiKey(settings) ?? ''
           : '';
-      final searchKey = settings.webSearch
-          ? await _store.loadSearchKey()
-          : null;
-      final canSearch = searchKey?.isNotEmpty == true;
+      final searchKey = await _store.loadEnabledSearchKey(settings);
+      final canSearch = searchKey != null;
       final functions = [
         ...widget.tools.functions,
         if (canSearch)
@@ -335,7 +333,7 @@ class _ToolDialogState extends State<_ToolDialog> {
             }
             result = await _client.searchWeb(
               query: query,
-              apiKey: searchKey!,
+              apiKey: searchKey,
               cancellation: request,
             );
           } else {

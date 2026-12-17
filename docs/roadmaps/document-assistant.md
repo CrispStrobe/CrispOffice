@@ -29,6 +29,17 @@ project's GPL implementation.
    edit** commits it as one undoable command, with native title, heading, and
    list styles where requested.
 
+With **Document text** as context, a request such as “Expand the Overview”
+can target that section without a selection. The model reads the heading
+boundaries and proposes an inclusive paragraph range. The preview shows the
+original paragraphs, and Studio rechecks the captured document before applying.
+
+The writing panel can also stage a native document macro. For a request such
+as “Italicize every occurrence of CrispOffice,” it discovers `docx.runFormat`
+through `document_operations`, finds exact text ranges with
+`find_document_text`, and stages the operations with `propose_document_plan`.
+The macro review shows the proposed operations and matched text before Apply.
+
 The info button shows guidance, the selected model, and the actual endpoint.
 The Send tooltip and context preview also identify the endpoint. The key is
 obscured in settings. A stop action cancels a pending request.
@@ -44,6 +55,11 @@ or copy. The edit action requires an explicit, validated proposal.
 key. Studio shows each query before sending it to Tavily and passes bounded
 results to the model. The tool assistant also prompts before sharing those
 results. Search and model API keys have separate credential slots.
+Studio can handle several read or search calls in one response. It asks for
+one edit proposal after any supporting tool results are available.
+
+New configurations default to **8,192 output tokens**. A truncated reply is
+discarded before review.
 
 ## Providers and keys
 

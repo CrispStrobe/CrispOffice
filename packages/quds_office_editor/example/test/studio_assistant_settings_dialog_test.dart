@@ -91,6 +91,59 @@ class _DelayedWriteStorage extends InMemorySecureStorage {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  testWidgets('a saved Tavily key is recognized and reused when left blank', (
+    tester,
+  ) async {
+    final storage = InMemorySecureStorage();
+    final preferences = MemoryStudioSettingsBackend();
+    StudioAssistantSettingsStore openStore() => StudioAssistantSettingsStore(
+      settingsBackend: preferences,
+      credentials: () async => storage,
+    );
+    final client = StudioAssistantClient(
+      createClient: () =>
+          MockClient((_) => throw StateError('Settings stayed offline')),
+    );
+    addTearDown(client.dispose);
+    const initial = AssistantSettings(
+      providerId: 'ollama',
+      model: 'text-model',
+    );
+    final store = openStore();
+    await _openSettings(tester, store: store, client: client, initial: initial);
+    final web = find.byKey(const ValueKey('assistant-web-search'));
+    await tester.ensureVisible(web);
+    await tester.tap(web);
+    await tester.pumpAndSettle();
+    await _enter(tester, 'assistant-search-key', 'private-test-search-key');
+    await tester.tap(find.byKey(const ValueKey('assistant-save-settings')));
+    await tester.pumpAndSettle();
+
+    final reopened = openStore();
+    final saved = await reopened.load();
+    expect(saved.webSearch, isTrue);
+    expect(
+      await reopened.loadEnabledSearchKey(saved),
+      'private-test-search-key',
+    );
+    await _openSettings(
+      tester,
+      store: reopened,
+      client: client,
+      initial: saved,
+    );
+    final field = find.byKey(const ValueKey('assistant-search-key'));
+    await tester.ensureVisible(field);
+    expect(find.text('Tavily API key saved'), findsOneWidget);
+    expect(_value(tester, 'assistant-search-key'), isEmpty);
+    await tester.tap(find.byKey(const ValueKey('assistant-save-settings')));
+    await tester.pumpAndSettle();
+    expect(
+      await reopened.loadEnabledSearchKey(await reopened.load()),
+      'private-test-search-key',
+    );
+  });
+
   testWidgets(
     'opening settings stays offline and model discovery is explicit',
     (tester) async {

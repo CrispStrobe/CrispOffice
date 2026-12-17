@@ -65,6 +65,7 @@ class _StudioAssistantSettingsDialogState
   final _webKey = TextEditingController();
   late bool _documentTools = widget.initial.documentTools;
   late bool _webSearch = widget.initial.webSearch;
+  Future<bool?>? _savedSearchKey;
   List<String> _models = const [];
   AssistantCancellationToken? _cancellation;
   int _keyLoad = 0;
@@ -95,7 +96,21 @@ class _StudioAssistantSettingsDialogState
   void initState() {
     super.initState();
     if (widget.initial.usesApiKey) unawaited(_loadKey());
+    if (_webSearch) _savedSearchKey = _searchKeyStatus();
   }
+
+  Future<bool?> _searchKeyStatus() async {
+    try {
+      return (await widget.store.loadSearchKey())?.isNotEmpty == true;
+    } on AssistantException {
+      return null;
+    }
+  }
+
+  void _setWebSearch(bool enabled) => setState(() {
+    _webSearch = enabled;
+    _savedSearchKey = enabled ? _searchKeyStatus() : null;
+  });
 
   @override
   void dispose() {
@@ -225,17 +240,12 @@ class _StudioAssistantSettingsDialogState
           ),
         );
       }
-      if (settings.usesApiKey) await widget.store.saveApiKey(settings, key);
-      if (settings.webSearch) {
-        if (_webKey.text.trim().isNotEmpty) {
-          await widget.store.saveSearchKey(_webKey.text);
-        } else if ((await widget.store.loadSearchKey())?.isNotEmpty != true) {
-          throw const AssistantException(
-            AssistantErrorCode.configuration,
-            'Enter a Tavily key to enable web search.',
-          );
-        }
+      final searchKey = _webKey.text.trim();
+      if (settings.webSearch && searchKey.isEmpty) {
+        await widget.store.loadEnabledSearchKey(settings);
       }
+      if (settings.usesApiKey) await widget.store.saveApiKey(settings, key);
+      if (searchKey.isNotEmpty) await widget.store.saveSearchKey(searchKey);
       await widget.store.save(settings);
       if (mounted) {
         setState(() => _persisting = false);
@@ -292,7 +302,10 @@ class _StudioAssistantSettingsDialogState
         context,
         language: widget.language,
       );
-      if (mounted) await _loadKey();
+      if (mounted) {
+        if (_webSearch) setState(() => _savedSearchKey = _searchKeyStatus());
+        await _loadKey();
+      }
     } on Object catch (error) {
       if (mounted) setState(() => _error = _message(error));
     }
@@ -560,6 +573,7 @@ class _StudioAssistantSettingsDialogState
                     : (value) => setState(() => _documentTools = value),
               ),
               SwitchListTile(
+                key: const ValueKey('assistant-web-search'),
                 title: Text(_t('Web search', 'Websuche', 'البحث على الويب')),
                 subtitle: Text(
                   _t(
@@ -569,28 +583,37 @@ class _StudioAssistantSettingsDialogState
                   ),
                 ),
                 value: _webSearch,
-                onChanged: _busy
-                    ? null
-                    : (value) => setState(() => _webSearch = value),
+                onChanged: _busy ? null : _setWebSearch,
               ),
               if (_webSearch)
-                TextField(
-                  key: const ValueKey('assistant-search-key'),
-                  controller: _webKey,
-                  enabled: !_busy,
-                  obscureText: true,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  decoration: InputDecoration(
-                    labelText: _t(
-                      'Tavily API key',
-                      'Tavily-API-Schlüssel',
-                      'مفتاح Tavily API',
-                    ),
-                    hintText: _t(
-                      'Uses a saved key if blank',
-                      'Leer für gespeicherten Schlüssel',
-                      'يستخدم المفتاح المحفوظ إذا تُرك فارغًا',
+                FutureBuilder<bool?>(
+                  future: _savedSearchKey,
+                  builder: (context, snapshot) => TextField(
+                    key: const ValueKey('assistant-search-key'),
+                    controller: _webKey,
+                    enabled: !_busy,
+                    obscureText: true,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    decoration: InputDecoration(
+                      labelText: snapshot.data == true
+                          ? _t(
+                              'Tavily API key saved',
+                              'Tavily-API-Schlüssel gespeichert',
+                              'مفتاح Tavily API محفوظ',
+                            )
+                          : _t(
+                              'Tavily API key',
+                              'Tavily-API-Schlüssel',
+                              'مفتاح Tavily API',
+                            ),
+                      hintText: snapshot.data == true
+                          ? _t(
+                              'Enter a new key to replace it',
+                              'Neuen Schlüssel zum Ersetzen eingeben',
+                              'أدخل مفتاحًا جديدًا لاستبداله',
+                            )
+                          : null,
                     ),
                   ),
                 ),

@@ -54,7 +54,7 @@ void main() {
           final body = jsonDecode(request.body) as Map<String, Object?>;
           expect(body['model'], 'account/text-model');
           expect(body['messages'], _messages);
-          expect(body['max_tokens'], 2048);
+          expect(body['max_tokens'], 8192);
           expect(body['stream'], isFalse);
           expect(body, isNot(contains('tools')));
           expect(body, isNot(contains('apiKey')));

@@ -1,3 +1,5 @@
+import 'package:quds_office_engine/quds_office_automation.dart';
+
 import 'studio_assistant_client.dart';
 import 'studio_assistant_document.dart';
 
@@ -18,13 +20,27 @@ paragraph, bullet and numbered blocks. Each block contains one line of
 literal text. Leave Markdown formatting, list markers, preambles,
 explanations and follow-up questions out of the blocks.
 
-Use selection to replace the user's selected text. Use document only if the
-user explicitly wants the entire document rewritten and it is an available
-target. Use insertion for new material at the captured cursor or after the
-selection. A proposal is never an applied edit. The user reviews it first.
-Use inspect_document for the available targets when uncertain. Use
-read_document_structure for headings and paragraph positions when advertised.
-Request one function at a time.
+Use selection to replace the user's selected text. To revise an existing
+section or paragraph by name, use the paragraph_range target when offered.
+Call read_document_structure, then propose an edit with that target and a range containing startParagraph
+and endParagraph. These are zero-based, inclusive paragraph indexes. Use the
+smallest range that covers the requested change. Leave the existing heading
+in place when only its body needs editing. Never ask the user to select text
+when the requested target can be resolved through this range tool.
+Use document only when the user explicitly requests a full rewrite.
+Use insertion for new material at the captured cursor or after the selection.
+A proposal is never an applied edit. The user reviews it first.
+Use inspect_document for available targets when uncertain. You may request
+independent reads and searches together. Submit one edit proposal in a
+separate response after receiving any results it depends on.
+
+For formatting existing content or using other native Word operations, use
+document_operations to discover the operation names and argument schemas.
+Use find_document_text to locate exact occurrences in the shared body.
+For example, to italicize every occurrence of a term, search for it, then use
+propose_document_plan with a docx plan containing one docx.runFormat step per
+match. Pass its paragraph, start and end values and set italic to true. Use
+the native plan tools when available instead of rewriting surrounding text.
 
 Use web_search only if offered and appropriate for the request. Search
 queries go to a separate service after approval. Keep private document text
@@ -55,6 +71,7 @@ List<Map<String, Object?>> studioDocumentFunctions({
   required bool webSearch,
   required bool canInspect,
   bool canReadStructure = false,
+  bool canPlan = false,
 }) => [
   if (canInspect)
     _function(
@@ -66,18 +83,73 @@ List<Map<String, Object?>> studioDocumentFunctions({
   if (canReadStructure)
     _function(
       'read_document_structure',
-      'Read up to 24 paragraph indexes and their native styles from the shared document.',
+      'Read up to 24 zero-based paragraph indexes, styles, and section boundaries from the shared document.',
       {
         'offset': {'type': 'integer', 'minimum': 0},
       },
       ['offset'],
     ),
+  if (canPlan) ...[
+    _function(
+      'document_operations',
+      'List native docx operation names, or get the full argument schema for one operation.',
+      {
+        'operation': {
+          'type': 'string',
+          'description': 'Optional operation name, for example runFormat.',
+        },
+      },
+      const [],
+    ),
+    _function(
+      'find_document_text',
+      'Find literal text in the shared body. Returns zero-based paragraph '
+          'indexes and UTF-16 offsets for native operation arguments.',
+      {
+        'text': {'type': 'string', 'minLength': 1, 'maxLength': 256},
+        'matchCase': {'type': 'boolean'},
+        'wholeWord': {'type': 'boolean'},
+      },
+      ['text'],
+    ),
+    _function(
+      'propose_document_plan',
+      'Stage a native docx macro plan for review. Use one operation per '
+          'step and at most 48 steps. Discover argument schemas first.',
+      {
+        'plan': {
+          'type': 'object',
+          'description':
+              'Native JSON with version 1, name, format docx, and '
+              'steps containing a namespaced tool and its arguments.',
+        },
+        'parameters': {
+          'type': 'object',
+          'description': 'Named values used by the plan.',
+        },
+      },
+      ['plan'],
+    ),
+  ],
   if (editTargets.isNotEmpty)
     _function(
       'propose_document_edit',
-      'Stage an insertion or a replacement for the user to review.',
+      'Stage an insertion or a replacement for review. Use paragraph_range '
+          'with inclusive zero-based indexes for a named section or existing paragraph.',
       {
         'target': {'type': 'string', 'enum': editTargets.toList()},
+        if (editTargets.contains('paragraph_range'))
+          'range': {
+            'type': 'object',
+            'description':
+                'Required only for paragraph_range. Both indexes are zero-based and inclusive.',
+            'additionalProperties': false,
+            'properties': {
+              'startParagraph': {'type': 'integer', 'minimum': 0},
+              'endParagraph': {'type': 'integer', 'minimum': 0},
+            },
+            'required': ['startParagraph', 'endParagraph'],
+          },
         'blocks': {
           'type': 'array',
           'minItems': 1,
@@ -111,8 +183,52 @@ List<Map<String, Object?>> studioDocumentFunctions({
     ),
 ];
 
+typedef StudioParagraphRange = ({int start, int end});
+
+final class StudioDocumentPlan {
+  const StudioDocumentPlan(this.macro, this.parameters);
+
+  factory StudioDocumentPlan.parse(Map<String, Object?> arguments) {
+    final plan = arguments['plan'];
+    final parameters = arguments['parameters'];
+    if (arguments.keys.any((key) => key != 'plan' && key != 'parameters') ||
+        plan is! Map<String, Object?> ||
+        (parameters != null && parameters is! Map<String, Object?>)) {
+      throw const AssistantException(
+        AssistantErrorCode.invalidResponse,
+        'The model returned an invalid document plan.',
+      );
+    }
+    final macro = OfficeMacro.fromJson(plan);
+    if (macro.format != OfficeMacroFormat.docx ||
+        macro.steps.isEmpty ||
+        macro.steps.length > 48 ||
+        macro.steps.any(
+          (step) =>
+              step.tool == 'docx.protection' ||
+              step.tool == 'docx.recordAiOrigin' ||
+              (step.arguments['story'] != null &&
+                  step.arguments['story'] != 'body') ||
+              (step.arguments['scope'] != null &&
+                  step.arguments['scope'] != 'body'),
+        )) {
+      throw const AssistantException(
+        AssistantErrorCode.invalidResponse,
+        'Use 1–48 native operations on the shared document body.',
+      );
+    }
+    return StudioDocumentPlan(
+      macro,
+      parameters as Map<String, Object?>? ?? const {},
+    );
+  }
+
+  final OfficeMacro macro;
+  final Map<String, Object?> parameters;
+}
+
 final class StudioDocumentDraft {
-  StudioDocumentDraft._(this.target, this.text, this.kinds);
+  StudioDocumentDraft._(this.target, this.text, this.kinds, this.range);
 
   factory StudioDocumentDraft.parse(
     Map<String, Object?> arguments,
@@ -124,12 +240,32 @@ final class StudioDocumentDraft {
     );
     final target = arguments['target'];
     final blocks = arguments['blocks'];
-    if (arguments.length != 2 ||
-        target is! String ||
+    if (target is! String ||
         !editTargets.contains(target) ||
         blocks is! List<Object?> ||
         blocks.isEmpty ||
         blocks.length > 96) {
+      throw invalid;
+    }
+    StudioParagraphRange? range;
+    if (target == 'paragraph_range') {
+      final value = arguments['range'];
+      if (arguments.length != 3 ||
+          value is! Map<String, Object?> ||
+          value.length != 2 ||
+          value['startParagraph'] is! int ||
+          value['endParagraph'] is! int) {
+        throw invalid;
+      }
+      final start = value['startParagraph']! as int;
+      final end = value['endParagraph']! as int;
+      if (start < 0 ||
+          end < start ||
+          end - start >= docAssistantOutputParagraphs) {
+        throw invalid;
+      }
+      range = (start: start, end: end);
+    } else if (arguments.length != 2) {
       throw invalid;
     }
     final kinds = <DocAssistantBlockKind>[];
@@ -156,12 +292,13 @@ final class StudioDocumentDraft {
     }
     final text = lines.join('\n');
     if (text.length > docAssistantOutputChars) throw invalid;
-    return StudioDocumentDraft._(target, text, List.unmodifiable(kinds));
+    return StudioDocumentDraft._(target, text, List.unmodifiable(kinds), range);
   }
 
   final String target;
   final String text;
   final List<DocAssistantBlockKind> kinds;
+  final StudioParagraphRange? range;
   DocAssistantEditMode get mode => target == 'insertion'
       ? DocAssistantEditMode.insert
       : DocAssistantEditMode.replaceSelection;

@@ -38,6 +38,9 @@ http.Response _answer(String text, {String? reportedModel}) => http.Response(
 );
 
 http.Response _toolAnswer(String name, Map<String, Object?> arguments) =>
+    _toolAnswers([(name, arguments)]);
+
+http.Response _toolAnswers(List<(String, Map<String, Object?>)> calls) =>
     http.Response(
       jsonEncode({
         'choices': [
@@ -46,14 +49,15 @@ http.Response _toolAnswer(String name, Map<String, Object?> arguments) =>
               'role': 'assistant',
               'content': 'This chat commentary must stay out of the document.',
               'tool_calls': [
-                {
-                  'id': 'tool-1',
-                  'type': 'function',
-                  'function': {
-                    'name': name,
-                    'arguments': jsonEncode(arguments),
+                for (final (index, (name, arguments)) in calls.indexed)
+                  {
+                    'id': 'tool-${index + 1}',
+                    'type': 'function',
+                    'function': {
+                      'name': name,
+                      'arguments': jsonEncode(arguments),
+                    },
                   },
-                },
               ],
             },
             'finish_reason': 'tool_calls',
@@ -336,7 +340,10 @@ void main() {
     await tester.pumpAndSettle();
     await _send(tester, 'Rewrite the entire document as a product brief.');
     final tools = _payload(fixture.requests.single)['tools'];
-    expect(jsonEncode(tools), contains('"enum":["insertion","document"]'));
+    expect(
+      jsonEncode(tools),
+      contains('"enum":["insertion","document","paragraph_range"]'),
+    );
     expect(find.byKey(const ValueKey('assistant-error')), findsNothing);
     await _tap(tester, 'assistant-replace-0');
     expect(find.text('Original document'), findsOneWidget);
@@ -362,6 +369,182 @@ void main() {
     expect(controller.document.paragraphs.last.properties.numId, isNotNull);
   });
 
+  testWidgets('a named section can be edited without selecting it', (
+    tester,
+  ) async {
+    final controller = WordEditorController(
+      document: CrispOfficeSample.build(),
+    );
+    controller.caret
+      ..paragraphIndex = 0
+      ..logicalIndex = 0
+      ..selectionAnchorParagraph = 0
+      ..selectionAnchor = 0;
+    addTearDown(controller.dispose);
+    final original = _text(controller);
+    var calls = 0;
+    final fixture = await _fixture(tester, (request) async {
+      if (++calls == 1) {
+        expect(
+          jsonEncode(_payload(request)['tools']),
+          contains('paragraph_range'),
+        );
+        expect(_payload(request)['max_tokens'], 8192);
+        return _toolAnswers([
+          ('inspect_document', {}),
+          ('read_document_structure', {'offset': 0}),
+          ('propose_document_edit', {}),
+        ]);
+      }
+      final results = _messages(
+        request,
+      ).where((message) => message['role'] == 'tool').toList();
+      expect(results.map((entry) => entry['tool_call_id']), [
+        'tool-1',
+        'tool-2',
+        'tool-3',
+      ]);
+      final structure = jsonDecode(results[1]['content']! as String) as Map;
+      final overview = (structure['paragraphs'] as List)[2] as Map;
+      expect(overview['text'], 'Overview');
+      expect(overview['sectionEndParagraph'], 3);
+      expect(results[2]['content'], contains('review_not_started'));
+      return _toolAnswer('propose_document_edit', {
+        'target': 'paragraph_range',
+        'range': {'startParagraph': 3, 'endParagraph': 3},
+        'blocks': [
+          {
+            'kind': 'paragraph',
+            'text': 'CrispOffice edits OOXML files locally.',
+          },
+          {
+            'kind': 'paragraph',
+            'text': 'A shared ribbon spans all three editors.',
+          },
+        ],
+      });
+    });
+    await tester.pumpWidget(fixture.app(activeController: controller));
+    await tester.pumpAndSettle();
+    await _send(tester, 'Expand the Overview section.');
+    expect(calls, 2);
+    expect(_text(controller), original);
+    await _tap(tester, 'assistant-replace-0');
+    expect(find.text('Original paragraphs (4)'), findsOneWidget);
+    expect(find.text(original[3]), findsOneWidget);
+    expect(_text(controller), original);
+    await _tap(tester, 'assistant-apply-edit');
+    expect(_text(controller), [
+      ...original.take(3),
+      'CrispOffice edits OOXML files locally.',
+      'A shared ribbon spans all three editors.',
+      ...original.skip(4),
+    ]);
+    controller.undo();
+    expect(_text(controller), original);
+  });
+
+  testWidgets('a macro italicizes every search match without replacing text', (
+    tester,
+  ) async {
+    final controller = WordEditorController(
+      document: CrispOfficeSample.build(),
+    );
+    controller.caret
+      ..paragraphIndex = 0
+      ..logicalIndex = 0
+      ..selectionAnchorParagraph = 0
+      ..selectionAnchor = 0;
+    addTearDown(controller.dispose);
+    final original = _text(controller);
+    final occurrences = 'CrispOffice'.allMatches(original.join('\n')).length;
+    var calls = 0;
+    final fixture = await _fixture(tester, (request) async {
+      if (++calls == 1) {
+        expect(
+          jsonEncode(_payload(request)['tools']),
+          contains('propose_document_plan'),
+        );
+        return _toolAnswers([
+          ('document_operations', {'operation': 'runFormat'}),
+          ('find_document_text', {'text': 'CrispOffice', 'wholeWord': true}),
+        ]);
+      }
+      final outputs = _messages(
+        request,
+      ).where((message) => message['role'] == 'tool').toList();
+      expect(outputs[0]['content'], contains('italic'));
+      final search =
+          jsonDecode(outputs[1]['content']! as String) as Map<String, Object?>;
+      final matches = (search['matches']! as List).cast<Map<String, Object?>>();
+      expect(matches, hasLength(occurrences));
+      return _toolAnswer('propose_document_plan', {
+        'plan': {
+          'version': 1,
+          'name': 'Italicize CrispOffice',
+          'format': 'docx',
+          'steps': [
+            for (final match in matches)
+              {
+                'tool': 'docx.runFormat',
+                'arguments': {
+                  'paragraph': match['paragraph'],
+                  'start': match['start'],
+                  'end': match['end'],
+                  'italic': true,
+                },
+              },
+          ],
+        },
+      });
+    });
+    Iterable<WmlRun> italics() => controller.document.paragraphs
+        .expand((paragraph) => paragraph.inlines.whereType<WmlRun>())
+        .where((run) => run.properties.italic == true);
+    await tester.pumpWidget(fixture.app(activeController: controller));
+    await tester.pumpAndSettle();
+    await _send(tester, 'Format every occurrence of CrispOffice in italics.');
+    expect(calls, 2);
+    expect(italics(), isEmpty);
+    final preview = find.byKey(const ValueKey('assistant-plan-preview'));
+    await tester.runAsync(() async {
+      await tester.tap(find.byKey(const ValueKey('assistant-plan-0')));
+      for (var attempt = 0; attempt < 120; attempt++) {
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+        await tester.pump();
+        if (preview.evaluate().isNotEmpty ||
+            find
+                .byKey(const ValueKey('assistant-error'))
+                .evaluate()
+                .isNotEmpty) {
+          break;
+        }
+      }
+    });
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('assistant-error')), findsNothing);
+    expect(preview, findsOneWidget);
+    expect(italics(), isEmpty);
+    await tester.runAsync(() async {
+      await tester.tap(find.byKey(const ValueKey('assistant-apply-plan')));
+      for (var attempt = 0; attempt < 120 && !controller.canUndo; attempt++) {
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+        await tester.pump();
+      }
+    });
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('assistant-error')), findsNothing);
+    expect(controller.canUndo, isTrue);
+    expect(_text(controller), original);
+    expect(
+      italics().map((run) => run.text),
+      List.filled(occurrences, 'CrispOffice'),
+    );
+    controller.undo();
+    expect(italics(), isEmpty);
+    expect(_text(controller), original);
+  });
+
   testWidgets('web search waits for approval and uses a separate key', (
     tester,
   ) async {
@@ -371,7 +554,14 @@ void main() {
       (request) async {
         calls++;
         if (calls == 1) {
-          return _toolAnswer('web_search', {'query': 'CrispOffice updates'});
+          expect(
+            jsonEncode(_payload(request)['tools']),
+            contains('web_search'),
+          );
+          return _toolAnswers([
+            ('inspect_document', {}),
+            ('web_search', {'query': 'CrispOffice updates'}),
+          ]);
         }
         if (request.url.host == 'api.tavily.com') {
           expect(request.headers['authorization'], 'Bearer test-search-key');
@@ -382,6 +572,10 @@ void main() {
           );
         }
         expect(request.body, contains('https://example.com/'));
+        expect(
+          _messages(request).where((entry) => entry['role'] == 'tool'),
+          hasLength(2),
+        );
         expect(request.body, isNot(contains('test-search-key')));
         return _answer('Found a result.');
       },

@@ -144,7 +144,7 @@ class AssistantSettings {
     this.providerId = 'nebius',
     this.baseUrl = '',
     this.model = '',
-    this.maxOutputTokens = 2048,
+    this.maxOutputTokens = 8192,
     this.useApiKey,
     this.documentTools = true,
     this.webSearch = false,

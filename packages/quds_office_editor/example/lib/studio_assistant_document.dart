@@ -73,6 +73,11 @@ final class StudioAssistantDocument {
   bool get hasSelection =>
       context.selection != null && !context.selection!.isCollapsed;
 
+  bool get canTargetParagraphRange =>
+      canInsert &&
+      context.scope == DocAssistantScope.document &&
+      !context.truncated;
+
   bool isCurrent({required Object documentId}) =>
       identical(this.documentId, documentId) &&
       !controller.isDisposed &&
@@ -82,6 +87,51 @@ final class StudioAssistantDocument {
         controller.document,
         revision: controller.contentRevision,
       );
+
+  StudioAssistantDocument paragraphRange(
+    int start,
+    int end, {
+    required Object documentId,
+  }) {
+    if (!isCurrent(documentId: documentId)) {
+      throw const DocException(
+        DocErrorCode.revisionMismatch,
+        'The document or selection changed. Generate a new suggestion before applying it.',
+      );
+    }
+    final paragraphs = controller.document.paragraphs;
+    if (!canTargetParagraphRange ||
+        start < 0 ||
+        end < start ||
+        end >= paragraphs.length ||
+        end - start >= docAssistantOutputParagraphs) {
+      throw const DocException(
+        DocErrorCode.invalidArgument,
+        'The proposed paragraph range is outside the shared document.',
+      );
+    }
+    final target = DocAssistantCapture.capture(
+      controller.document,
+      documentId: context.documentId,
+      documentName: context.documentName,
+      revision: context.hostRevision,
+      selection: DocAssistantSelection(
+        startParagraph: start,
+        startOffset: 0,
+        endParagraph: end,
+        endOffset: paragraphs.elementAt(end).text.length,
+      ),
+      allowMutation: controller.config.allowsMutation,
+    );
+    if (!target.canReplace) {
+      throw DocException(
+        DocErrorCode.operationInvalid,
+        target.replaceUnavailableReason ??
+            'The paragraph range cannot be replaced.',
+      );
+    }
+    return StudioAssistantDocument._(controller, documentId, target, _caret);
+  }
 
   DocAssistantProposal proposal(
     String text, {

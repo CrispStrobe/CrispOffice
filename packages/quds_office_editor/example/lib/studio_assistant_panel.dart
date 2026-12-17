@@ -4,7 +4,9 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
+import 'package:quds_office_engine/quds_office_automation.dart';
 
+import 'studio_active_assistant.dart';
 import 'studio_assistant_client.dart';
 import 'studio_assistant_document.dart';
 import 'studio_assistant_settings.dart';
@@ -22,6 +24,7 @@ final class _AssistantTurn {
     required this.task,
     required this.origin,
     this.draft,
+    this.plan,
   });
 
   final String prompt;
@@ -30,7 +33,9 @@ final class _AssistantTurn {
   final _WritingTask task;
   final OfficeAiOrigin origin;
   final StudioDocumentDraft? draft;
+  final StudioDocumentPlan? plan;
   bool applied = false;
+  bool reviewing = false;
 }
 
 /// Document-local conversation chrome. Only explicit Send/Load models actions
@@ -147,6 +152,7 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
   String _message(Object error) => switch (error) {
     AssistantException() => error.message,
     DocException() => error.message,
+    OfficeMacroException() => error.message,
     _ => _t(
       'The assistant could not complete this action. Check the settings and try again.',
       'Der Assistent konnte diese Aktion nicht abschließen. Prüfen Sie die Einstellungen und versuchen Sie es erneut.',
@@ -290,7 +296,8 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
     ];
   }
 
-  Future<(AssistantResponse, StudioDocumentDraft?)> _completeWriting(
+  Future<(AssistantResponse, StudioDocumentDraft?, StudioDocumentPlan?)>
+  _completeWriting(
     AssistantSettings settings,
     String key,
     List<Map<String, Object?>> messages,
@@ -305,13 +312,17 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
         canInspect &&
         document.context.scope == DocAssistantScope.document &&
         !document.context.truncated;
-    final searchKey = settings.webSearch ? await _store.loadSearchKey() : null;
-    final canSearch = searchKey?.isNotEmpty == true;
+    final canPlan =
+        targets.contains('paragraph_range') &&
+        document.controller.canApplyAutomationDocument;
+    final searchKey = await _store.loadEnabledSearchKey(settings);
+    final canSearch = searchKey != null;
     final tools = studioDocumentFunctions(
       editTargets: targets,
       webSearch: canSearch,
       canInspect: canInspect,
       canReadStructure: canReadStructure,
+      canPlan: canPlan,
     );
     for (var round = 0; round < 4; round++) {
       final response = await _client.complete(
@@ -322,104 +333,231 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
         cancellation: cancellation,
       );
       cancellation.throwIfCancelled();
-      if (response.toolCalls.isEmpty) return (response, null);
-      if (response.toolCalls.length != 1) {
+      if (response.toolCalls.isEmpty) return (response, null, null);
+      final calls = response.toolCalls;
+      if (calls.length > 4 ||
+          calls.map((call) => call.id).toSet().length != calls.length) {
         throw const AssistantException(
           AssistantErrorCode.invalidResponse,
-          'Use one document tool per turn. Request a new suggestion.',
+          'The model returned too many tool calls or repeated a call ID.',
         );
       }
-      final call = response.toolCalls.single;
-      final Map<String, Object?> result;
-      switch (call.name) {
-        case 'propose_document_edit' when targets.isNotEmpty:
-          final draft = StudioDocumentDraft.parse(call.arguments, targets);
-          return (
-            AssistantResponse(
-              text: draft.text,
-              usage: response.usage,
-              reportedModel: response.reportedModel,
+      if (calls.length == 1 &&
+          calls.single.name == 'propose_document_edit' &&
+          targets.isNotEmpty) {
+        final draft = StudioDocumentDraft.parse(
+          calls.single.arguments,
+          targets,
+        );
+        return (
+          AssistantResponse(
+            text: draft.text,
+            usage: response.usage,
+            reportedModel: response.reportedModel,
+          ),
+          draft,
+          null,
+        );
+      }
+      if (calls.length == 1 &&
+          calls.single.name == 'propose_document_plan' &&
+          canPlan) {
+        final plan = StudioDocumentPlan.parse(calls.single.arguments);
+        final count = plan.macro.steps.length;
+        return (
+          AssistantResponse(
+            text: _t(
+              '$count proposed document operations.',
+              '$count vorgeschlagene Dokumentoperationen.',
+              '$count عمليات مقترحة على المستند.',
             ),
-            draft,
-          );
-        case 'inspect_document' when canInspect && call.arguments.isEmpty:
-          final captured = document.context;
-          result = {
-            'scope': captured.scope.name,
-            'hasSelection': document.hasSelection,
-            'truncated': captured.truncated || captured.selectionTruncated,
-            'paragraphCount': captured.paragraphCount,
-            'editTargets': targets.toList(),
-          };
-        case 'read_document_structure' when canReadStructure:
-          final offset = call.arguments['offset'];
-          final paragraphs = document.controller.document.paragraphs;
-          if (call.arguments.length != 1 ||
-              offset is! int ||
-              offset < 0 ||
-              offset > paragraphs.length ||
-              !document.isCurrent(documentId: widget.documentId)) {
-            result = {'error': 'Use a valid offset in the current document.'};
-          } else {
+            usage: response.usage,
+            reportedModel: response.reportedModel,
+          ),
+          null,
+          plan,
+        );
+      }
+      messages.add(response.toMessage());
+      for (final call in calls) {
+        cancellation.throwIfCancelled();
+        final Map<String, Object?> result;
+        switch (call.name) {
+          case 'propose_document_edit' when targets.isNotEmpty:
+          case 'propose_document_plan' when canPlan:
             result = {
-              'total': paragraphs.length,
-              'paragraphs': [
-                for (final (index, paragraph)
-                    in paragraphs.skip(offset).take(24).indexed)
-                  {
-                    'index': offset + index,
-                    'style': paragraph.properties.styleId ?? 'Normal',
-                    'headingLevel': ?paragraph.properties.headingLevel,
-                    'text': String.fromCharCodes(
-                      paragraph.text.runes.take(180),
-                    ),
-                  },
-              ],
+              'status': 'review_not_started',
+              'message':
+                  'Use the tool results and submit one document edit proposal in a separate response.',
             };
-          }
-        case 'web_search' when canSearch:
-          final query = call.arguments['query'];
-          if (call.arguments.length != 1 ||
-              query is! String ||
-              query.trim().isEmpty ||
-              query.length > 300) {
+          case 'inspect_document' when canInspect && call.arguments.isEmpty:
+            final captured = document.context;
+            result = {
+              'scope': captured.scope.name,
+              'hasSelection': document.hasSelection,
+              'truncated': captured.truncated || captured.selectionTruncated,
+              'paragraphCount': captured.paragraphCount,
+              'editTargets': targets.toList(),
+              'webSearch': canSearch,
+            };
+          case 'document_operations' when canPlan:
+            result = _documentOperations(call.arguments);
+          case 'find_document_text' when canPlan:
+            result = _findDocumentText(document, call.arguments);
+          case 'read_document_structure' when canReadStructure:
+            final offset = call.arguments['offset'];
+            final paragraphs = document.controller.document.paragraphs.toList();
+            if (call.arguments.length != 1 ||
+                offset is! int ||
+                offset < 0 ||
+                offset > paragraphs.length ||
+                !document.isCurrent(documentId: widget.documentId)) {
+              result = {'error': 'Use a valid offset in the current document.'};
+            } else {
+              result = {
+                'total': paragraphs.length,
+                'indexBase': 0,
+                'paragraphs': [
+                  for (final (index, paragraph)
+                      in paragraphs.skip(offset).take(24).indexed)
+                    {
+                      'index': offset + index,
+                      'style': paragraph.properties.styleId ?? 'Normal',
+                      'headingLevel': ?paragraph.properties.headingLevel,
+                      if (paragraph.properties.headingLevel case final level?)
+                        'sectionEndParagraph': _sectionEnd(
+                          paragraphs,
+                          offset + index,
+                          level,
+                        ),
+                      'text': String.fromCharCodes(
+                        paragraph.text.runes.take(180),
+                      ),
+                    },
+                ],
+              };
+            }
+          case 'web_search' when canSearch:
+            final query = call.arguments['query'];
+            if (call.arguments.length != 1 ||
+                query is! String ||
+                query.trim().isEmpty ||
+                query.length > 300) {
+              throw const AssistantException(
+                AssistantErrorCode.invalidResponse,
+                'The assistant returned an invalid web search query.',
+              );
+            }
+            if (!mounted) {
+              cancellation.cancel();
+              cancellation.throwIfCancelled();
+            }
+            final approved = await _approveSearch(query);
+            cancellation.throwIfCancelled();
+            result = approved
+                ? await _client.searchWeb(
+                    query: query,
+                    apiKey: searchKey,
+                    cancellation: cancellation,
+                  )
+                : {'error': 'The user declined this web query.'};
+          default:
             throw const AssistantException(
               AssistantErrorCode.invalidResponse,
-              'The assistant returned an invalid web search query.',
+              'The assistant requested a tool outside the current scope.',
             );
-          }
-          if (!mounted) {
-            cancellation.cancel();
-            cancellation.throwIfCancelled();
-          }
-          final approved = await _approveSearch(query);
-          cancellation.throwIfCancelled();
-          result = approved
-              ? await _client.searchWeb(
-                  query: query,
-                  apiKey: searchKey!,
-                  cancellation: cancellation,
-                )
-              : {'error': 'The user declined this web query.'};
-        default:
-          throw const AssistantException(
-            AssistantErrorCode.invalidResponse,
-            'The assistant requested a tool outside the current scope.',
-          );
-      }
-      messages.addAll([
-        response.toMessage(),
-        {
+        }
+        messages.add({
           'role': 'tool',
           'tool_call_id': call.id,
           'content': jsonEncode(result),
-        },
-      ]);
+        });
+      }
     }
     throw const AssistantException(
       AssistantErrorCode.invalidResponse,
       'The assistant exceeded the document tool limit.',
     );
+  }
+
+  Map<String, Object?> _documentOperations(Map<String, Object?> arguments) {
+    const format = OfficeMacroFormat.docx;
+    final names = OfficeOperationCatalog.fields(format).keys
+        .where((name) => name != 'protection' && name != 'recordAiOrigin')
+        .toList();
+    final operation = arguments['operation'];
+    if (arguments.isEmpty) return {'operations': names};
+    if (arguments.length == 1 &&
+        operation is String &&
+        names.contains(operation)) {
+      return operationSchema(format, operation);
+    }
+    return {'error': 'Choose an available operation by name.'};
+  }
+
+  Map<String, Object?> _findDocumentText(
+    StudioAssistantDocument document,
+    Map<String, Object?> arguments,
+  ) {
+    final text = arguments['text'];
+    final matchCase = arguments['matchCase'];
+    final wholeWord = arguments['wholeWord'];
+    if (!document.isCurrent(documentId: widget.documentId) ||
+        text is! String ||
+        text.trim().isEmpty ||
+        text.length > 256 ||
+        (matchCase != null && matchCase is! bool) ||
+        (wholeWord != null && wholeWord is! bool) ||
+        arguments.keys.any(
+          (key) => !const {'text', 'matchCase', 'wholeWord'}.contains(key),
+        )) {
+      return {'error': 'Provide literal text and use the current document.'};
+    }
+    final matches = WordFind.find(
+      document.controller.document,
+      WordFindQuery(
+        find: text,
+        matchCase: matchCase as bool? ?? false,
+        wholeWord: wholeWord as bool? ?? false,
+      ),
+      limit: 49,
+    );
+    return {
+      'matches': [for (final match in matches.take(48)) match.toJson()],
+      'truncated': matches.length > 48,
+    };
+  }
+
+  static int _sectionEnd(
+    List<WmlParagraph> paragraphs,
+    int heading,
+    int level,
+  ) {
+    final next = paragraphs.indexWhere(
+      (paragraph) => (paragraph.properties.headingLevel ?? 10) <= level,
+      heading + 1,
+    );
+    return next < 0 ? paragraphs.length - 1 : next - 1;
+  }
+
+  String _replacementSource(StudioDocumentDraft draft) {
+    if (draft.range case final range?) {
+      final first = range.start + 1;
+      final last = range.end + 1;
+      final numbers = first == last ? '$first' : '$first–$last';
+      return _t(
+        'Original paragraphs ($numbers)',
+        'Ursprüngliche Absätze ($numbers)',
+        'الفقرات الأصلية ($numbers)',
+      );
+    }
+    return draft.target == 'document'
+        ? _t('Original document', 'Ursprüngliches Dokument', 'المستند الأصلي')
+        : _t(
+            'Original selection',
+            'Ursprüngliche Auswahl',
+            'النص المحدد الأصلي',
+          );
   }
 
   Future<bool> _approveSearch(String query) async =>
@@ -507,9 +645,10 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
           if (document.canReplace && !document.context.selectionTruncated)
             'selection',
           if (wholeBody?.canReplace == true) 'document',
+          if (document.canTargetParagraphRange) 'paragraph_range',
         ],
       };
-      final (response, draft) = await _completeWriting(
+      final (response, draft, plan) = await _completeWriting(
         settings,
         key,
         messages,
@@ -541,15 +680,26 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
         recordedAtUtc: DateTime.now().toUtc(),
         task: task.name,
       );
+      final range = draft?.range;
+      final editDocument = range != null
+          ? document.paragraphRange(
+              range.start,
+              range.end,
+              documentId: identity,
+            )
+          : draft?.target == 'document'
+          ? wholeBody!
+          : document;
       setState(() {
         _turns.add(
           _AssistantTurn(
             prompt: prompt,
             response: response,
-            document: draft?.target == 'document' ? wholeBody! : document,
+            document: editDocument,
             task: task,
             origin: origin,
             draft: draft,
+            plan: plan,
           ),
         );
         if (_turns.length > 12) _turns.removeAt(0);
@@ -733,6 +883,139 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
     'السياق المُرسل محدود بـ24,000 حرف. تم استبعاد بعض النص؛ حدد مقطعًا أقصر لمراجعته بالكامل.',
   );
 
+  Future<void> _reviewPlan(_AssistantTurn turn) async {
+    final plan = turn.plan;
+    if (plan == null ||
+        !widget.canMutate ||
+        _busy ||
+        turn.applied ||
+        turn.reviewing) {
+      return;
+    }
+    bool current() =>
+        mounted &&
+        turn.document.isCurrent(documentId: widget.documentId) &&
+        widget.canMutate &&
+        _turns.contains(turn);
+    if (!current()) return;
+    setState(() => turn.reviewing = true);
+    try {
+      final tools = studioActiveAssistant(
+        controller: turn.document.controller,
+        isCurrent: current,
+        canEdit: true,
+        review: (before, after) => _showPlanPreview(turn, before, after),
+      );
+      final result = await tools.call('studio_preview_plan', {
+        'plan': plan.macro.toJson(),
+        'parameters': plan.parameters,
+        'expectRevision': turn.document.context.hostRevision,
+      });
+      if (mounted) {
+        setState(() {
+          if (result['applied'] == true) {
+            turn.applied = true;
+          } else if (result['isError'] == true) {
+            final error = result['error'];
+            _error = error is Map
+                ? error['message'] as String?
+                : error as String?;
+          }
+        });
+      }
+    } on Object catch (error) {
+      if (mounted) setState(() => _error = _message(error));
+    } finally {
+      if (mounted) setState(() => turn.reviewing = false);
+    }
+  }
+
+  Future<bool> _showPlanPreview(
+    _AssistantTurn turn,
+    Object before,
+    Object after,
+  ) async {
+    if (!mounted || after is! StudioMacroPreview) return false;
+    final paragraphs = turn.document.controller.document.paragraphs.toList();
+    const encoder = JsonEncoder.withIndent('  ');
+    String? source(OfficeMacroStep step) {
+      final index = step.arguments['paragraph'];
+      final start = step.arguments['start'];
+      final end = step.arguments['end'];
+      if (index is! int ||
+          index < 0 ||
+          index >= paragraphs.length ||
+          start is! int ||
+          end is! int) {
+        return null;
+      }
+      final body = paragraphs[index].text;
+      if (start < 0 || end < start || end > body.length) return null;
+      return body.substring(start, end);
+    }
+
+    String operationTitle(int index, OfficeMacroStep step) {
+      final text = source(step);
+      return '${index + 1}. ${step.tool}${text == null ? '' : ' · $text'}';
+    }
+
+    return await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            key: const ValueKey('assistant-plan-preview'),
+            title: Text(
+              _t('Review changes', 'Änderungen prüfen', 'مراجعة التغييرات'),
+            ),
+            scrollable: true,
+            content: SizedBox(
+              width: 540,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final (index, step) in after.steps.indexed)
+                    ExpansionTile(
+                      title: Text(operationTitle(index, step)),
+                      children: [
+                        SelectableText(encoder.convert(step.arguments)),
+                      ],
+                    ),
+                  ExpansionTile(
+                    title: Text(
+                      _t('Before and after', 'Vorher und nachher', 'قبل وبعد'),
+                    ),
+                    children: [
+                      SelectableText(encoder.convert(before)),
+                      const Divider(),
+                      SelectableText(encoder.convert(after.view)),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: Text(
+                  MaterialLocalizations.of(context).cancelButtonLabel,
+                ),
+              ),
+              FilledButton(
+                key: const ValueKey('assistant-apply-plan'),
+                onPressed: () => Navigator.pop(context, true),
+                child: Text(
+                  _t(
+                    'Apply changes',
+                    'Änderungen übernehmen',
+                    'تطبيق التغييرات',
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ) ==
+        true;
+  }
+
   Future<void> _review(_AssistantTurn turn, DocAssistantEditMode mode) async {
     final draft = turn.draft;
     if (!widget.canMutate || _busy || turn.applied || draft?.mode != mode) {
@@ -764,17 +1047,7 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
               children: [
                 if (mode == DocAssistantEditMode.replaceSelection) ...[
                   Text(
-                    _t(
-                      draft.target == 'document'
-                          ? 'Original document'
-                          : 'Original selection',
-                      draft.target == 'document'
-                          ? 'Ursprüngliches Dokument'
-                          : 'Ursprüngliche Auswahl',
-                      draft.target == 'document'
-                          ? 'المستند الأصلي'
-                          : 'النص المحدد الأصلي',
-                    ),
+                    _replacementSource(draft),
                     style: Theme.of(context).textTheme.titleSmall,
                   ),
                   const SizedBox(height: 8),
@@ -1270,7 +1543,27 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
           ),
           icon: const Icon(Icons.info_outline, size: 18),
         ),
-        if (draft != null)
+        if (turn.plan != null)
+          Flexible(
+            child: OutlinedButton(
+              key: ValueKey('assistant-plan-$index'),
+              onPressed: canApply && !turn.reviewing
+                  ? () => _reviewPlan(turn)
+                  : null,
+              child: Text(
+                turn.applied
+                    ? _t('Applied', 'Übernommen', 'تم التطبيق')
+                    : _t(
+                        'Review changes',
+                        'Änderungen prüfen',
+                        'مراجعة التغييرات',
+                      ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          )
+        else if (draft != null)
           Flexible(
             child: OutlinedButton(
               key: ValueKey(
