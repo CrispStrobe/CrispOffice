@@ -10,7 +10,9 @@ const _domain = 'com.crispstrobe.crispoffice';
 bool aiAndMcpRestricted() {
   try {
     if (Platform.isWindows) return _windows();
-    if (Platform.isMacOS) return _macos();
+    if (Platform.isMacOS || Platform.isIOS) {
+      return _apple(useManagedAppConfiguration: Platform.isIOS);
+    }
     if (Platform.isLinux) {
       final file = File('/etc/crispoffice/policy.json');
       try {
@@ -67,20 +69,17 @@ bool _windows() {
   });
 }
 
-bool _macos() {
-  final cf = DynamicLibrary.open(
-    '/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation',
-  );
+bool _apple({required bool useManagedAppConfiguration}) {
+  final cf = useManagedAppConfiguration
+      ? DynamicLibrary.process()
+      : DynamicLibrary.open(
+          '/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation',
+        );
   final string = cf
       .lookupFunction<
         Pointer<Void> Function(Pointer<Void>, Pointer<Utf8>, Uint32),
         Pointer<Void> Function(Pointer<Void>, Pointer<Utf8>, int)
       >('CFStringCreateWithCString');
-  final forced = cf
-      .lookupFunction<
-        Uint8 Function(Pointer<Void>, Pointer<Void>),
-        int Function(Pointer<Void>, Pointer<Void>)
-      >('CFPreferencesAppValueIsForced');
   final read = cf
       .lookupFunction<
         Pointer<Void> Function(Pointer<Void>, Pointer<Void>),
@@ -118,13 +117,52 @@ bool _macos() {
     );
     try {
       if (key == nullptr || domain == nullptr) return true;
-      if (forced(key, domain) == 0) return false;
-      final value = read(key, domain);
-      if (value == nullptr) return true;
+      if (!useManagedAppConfiguration) {
+        final forced = cf
+            .lookupFunction<
+              Uint8 Function(Pointer<Void>, Pointer<Void>),
+              int Function(Pointer<Void>, Pointer<Void>)
+            >('CFPreferencesAppValueIsForced');
+        if (forced(key, domain) == 0) return false;
+        final value = read(key, domain);
+        if (value == nullptr) return true;
+        try {
+          return type(value) != booleanType() || boolean(value) != 0;
+        } finally {
+          release(value);
+        }
+      }
+
+      final managedKey = string(
+        nullptr,
+        'com.apple.configuration.managed'.toNativeUtf8(allocator: arena),
+        utf8Encoding,
+      );
+      if (managedKey == nullptr) return true;
+      final Pointer<Void> configuration;
       try {
+        configuration = read(managedKey, domain);
+      } finally {
+        release(managedKey);
+      }
+      if (configuration == nullptr) return false;
+      try {
+        final dictionaryType = cf
+            .lookupFunction<UintPtr Function(), int Function()>(
+              'CFDictionaryGetTypeID',
+            );
+        if (type(configuration) != dictionaryType()) return true;
+        final get = cf
+            .lookupFunction<
+              Pointer<Void> Function(Pointer<Void>, Pointer<Void>),
+              Pointer<Void> Function(Pointer<Void>, Pointer<Void>)
+            >('CFDictionaryGetValue');
+        // The returned value is owned by configuration. Read it before release.
+        final value = get(configuration, key);
+        if (value == nullptr) return false;
         return type(value) != booleanType() || boolean(value) != 0;
       } finally {
-        release(value);
+        release(configuration);
       }
     } finally {
       if (key != nullptr) release(key);

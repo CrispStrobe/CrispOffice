@@ -149,6 +149,48 @@ executables and browser destinations with OS parental controls or device
 management. Ordinary versions of connected mail, calendar and other services
 have separate access controls.
 
+### iPhone and iPad
+
+For a school or organization, use MDM to install CrispOffice as a managed app
+and send this **legacy managed app configuration** for bundle
+**com.crispstrobe.crispoffice**:
+
+    {"DisableAiAndMcp":true}
+
+For a console that accepts a property-list payload, send the equivalent
+dictionary:
+
+    <dict>
+      <key>DisableAiAndMcp</key>
+      <true/>
+    </dict>
+
+Set the value's type to **Boolean** in the MDM console. On iOS and iPadOS
+CrispOffice reads the system's **com.apple.configuration.managed** dictionary
+each time it checks the restriction. Use the vendor's app configuration
+screen for an installed managed app. For declarative MDM that uses an
+**AppManaged** declaration, deliver this payload using
+**LegacyAppConfigAssetReference**. [Apple's managed app configuration
+documentation](https://developer.apple.com/documentation/devicemanagement/configuring-managed-apps-and-extensions)
+explains the legacy path and the newer ManagedApp framework.
+
+Test on an enrolled iPhone and iPad before rollout. Confirm that local editing
+still works, the AI assistant cannot send any requests and Live MCP cannot
+issue a grant. For a strict rollout, supervise the devices and control app
+installation and unenrollment. Keep the approved app installed as a managed
+app and restart it after applying the policy if any sessions were already
+open.
+
+For a family without MDM, Apple Screen Time can restrict the app as a whole,
+its schedule or its installation. CrispOffice has no linked parent account
+that can switch individual in-app features remotely. A signed restricted
+build with **CRISPOFFICE_RESTRICT_AI_AND_MCP=true** is an available deployment
+option. A consumer family control would need a separate parent-authorized
+policy, default-off cloud AI for minors, and age-appropriate service settings.
+Apple's Declared Age Range can inform eligibility on supported devices.
+It is an age-range signal. The policy that enables AI and any consent to
+send data are separate decisions.
+
 ## Zotero in the Documents assistant
 
 The assistant can read active citation and bibliography fields with
