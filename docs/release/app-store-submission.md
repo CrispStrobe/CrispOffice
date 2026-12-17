@@ -2,7 +2,8 @@
 
 App Store Connect app id 6837406661, bundle id `com.crispstrobe.crispoffice`,
 recorded category Productivity. Draft prepared 20 November 2026; updated
-16 December 2026 for the optional BYOK writing assistant. Items marked
+16 December 2026 for the optional BYOK writing assistant, with a
+17 December resubmission review. Items marked
 **owner** need a decision or information only the owner has. Code blocks are
 proposed listing and policy text, subject to release review.
 
@@ -11,9 +12,31 @@ flow facts underlying the earlier submission. Before submitting a build that
 includes it, the owner must review the current App Store Connect questionnaires,
 category, age rating, territories, App Privacy declarations and encryption
 answers against the shipped build and the platform's current requirements.
-Historical answers below are not approvals for the new release. The linked
-English and German public privacy policies also need a separate website update
-before release; this draft does not publish those changes.
+Historical answers below are not approvals for the new release. The English
+and German privacy policy updates were published and verified on
+17 December 2026 in the website deployment for commit b21e40f.
+
+## Assistant-enabled resubmission
+
+- Check the current version, build and unresolved review submission in App
+  Store Connect. Keep the existing review conversation open until the owner
+  replies with the draft in section 9.
+- The English and German privacy policies are published. Reconcile the
+  App Privacy and age-rating answers with the shipped features, including
+  third-party inference, granted tool results and Tavily.
+- Verify explicit permission before sharing personal data with third-party AI,
+  as required by [App Review guideline
+  5.1.2(i)](https://developer.apple.com/app-store/review/guidelines/#data-use-and-sharing).
+  Studio now asks for permission before the first external model request in
+  the Documents and tools assistants. The prompt names the destination and
+  describes the data scope. Retest cancellation, scope changes and Tavily
+  disclosure in the signed Mac build. Local tool access and edit approval
+  govern different actions.
+- Provide App Review a way to exercise AI and the account-dependent features
+  it needs to inspect. Use a dedicated demo account or demo route if needed.
+  Keep production credentials and private documents out of review materials.
+- Verify the signed package's ICU-symbol check and loopback entitlements
+  before uploading a higher build number for the replacement.
 
 ## 1. Availability and China compliance
 
@@ -64,8 +87,8 @@ PROOFING, OFFLINE
 
 OPTIONAL AI WRITING ASSISTANT
 • Draft, rewrite, shorten, translate or summarize text using your chosen provider and model, with your own API key when required.
-• Choose selected text, document text or no document context, and inspect the shared text before sending.
-• Send passes your message, chosen context and recent conversation directly to the configured endpoint. Load models separately requests its model catalog. Neither happens automatically on startup or while typing.
+• Preview shared text and choose selected text, document text, document and parts, or no document context.
+• Send shares your request, chosen text and recent conversation with the configured provider. Optional web search uses a separately configured Tavily key.
 • Review an insertion or replacement before applying it as one undoable edit. AI answers can contain errors; check them before use.
 • Provider charges, processing locations and data policies depend on the service and account you choose.
 
@@ -108,12 +131,10 @@ include German and Arabic localizations?).
   (German: `https://www.crispstro.be/de/crispoffice-datenschutz/`). The app's
   About dialog links it (guideline 5.1.1), alongside the provider and contact
   details that every CrispStrobe app shows there.
-- **Release prerequisite — separate website work:** revise and review both
-  public policies before releasing the assistant. The pre-assistant claims
-  that documents always stay on the Mac and that no personal data is shared
-  do not describe an explicit request to an external AI provider. Section 6
-  supplies proposed replacement text, including an optional-AI paragraph for
-  the German policy. Neither public page has been changed by this document.
+- **Published privacy policies:** both pages now describe optional inference,
+  shared document parts, granted tool data, and Tavily search. The policy links
+  above are the live text. The reference wording in section 6 documents the
+  underlying data flows.
 - Copyright: **owner** (e.g. `2026 Christian Ströbele`).
 - Review contact name, phone and email: entered in App Store Connect only.
 
@@ -129,14 +150,24 @@ its definitions and the actual release configuration. Relevant code facts:
   Microsoft Graph and the Gmail API), Hugging Face for chosen language packs,
   Zotero, and the user-configured AI inference endpoint. Assistant requests
   go directly to that endpoint; CrispOffice supplies no shared inference proxy.
-- Explicit **Send** transmits the prompt, chosen document context and bounded
-  recent conversation. Included document context contains the chosen text,
-  scope and truncation flags; filenames, document IDs, revision counters and
-  selection coordinates stay local. **No document context** omits that document
-  payload, but the prompt
-  and recent conversation are still sent. **Load models** sends a separate
-  authenticated catalog request when authentication is configured; it does not
-  send document text. Opening the app or typing does not start model requests.
+- **Send** transmits the prompt, chosen context and bounded recent
+  conversation. **Document and parts** also authorizes on-demand reads of
+  headers, footers, footnotes, endnotes and comments, including paragraph and
+  run formatting. **No document context** still sends the prompt and recent
+  conversation. Model discovery can run when configured settings open with no
+  cached list. It sends an authenticated catalog request when applicable
+  without sending document text.
+- Both assistants ask on the first Send before transmitting to a configured
+  inference endpoint. The permission is held for the panel session and reset
+  when the provider or sharing scope changes. Changing the open document
+  also resets document consent.
+- The separate tools assistant can share results within a granted editor,
+  directory or mail/calendar/task view. Results can include content, relative
+  filenames, form values, mail text, calendar events and tasks. A session opt-in
+  can allow eligible read operations and their results without individual review.
+- Web search requires enabling it and configuring a Tavily key. Queries go to
+  Tavily, and results can go to the inference provider. Turning off confirmation
+  allows model-generated queries to be sent during an active request.
 - Native keys use the selected credential backend: OS storage, a chosen macOS
   keychain, an encrypted vault or session memory. Browser assistant keys use
   session memory by default. Non-secret preferences are stored separately.
@@ -158,7 +189,7 @@ platform definitions and any applicable exceptions. BYOK, direct connections
 and an optional feature do not by themselves determine those answers. Revisit
 them when providers, telemetry, sync, relays or other data flows change.
 
-## 6. Privacy policy (draft, host publicly)
+## 6. Privacy policy reference wording
 
 ```
 CrispOffice Privacy Policy
@@ -169,7 +200,11 @@ Document editing and the installed spelling and grammar checks run on your Mac. 
 
 When you add a mail account, CrispOffice connects directly from your Mac to that mail provider. Mail, addresses and attachments are processed by that provider and stored in the app's local mail data.
 
-The optional AI writing assistant uses the provider, model and API endpoint you select. When you choose Send, your prompt, chosen document context and a bounded portion of the recent conversation are sent directly to that endpoint. Included document context contains the selected or bounded document text, its scope and truncation flags. Filenames, local document identifiers, revision counters and selection coordinates are not sent as context metadata. You can inspect the shared text, choose No document context, or leave the assistant unused. No document context still sends your prompt and recent conversation. Load models separately requests the endpoint's model catalog, with your API key if configured, but sends no document text. The app does not make model requests automatically on startup, when you open a document or while you type. CrispOffice supplies no shared inference proxy. The selected provider receives these requests and ordinary network metadata; its terms and your account settings determine processing, retention, training use, onward processing and location. Review them before sending confidential or personal information. Provider charges may apply. You decide whether to apply an answer, and accepted edits can be undone. Accepted text can store self-declared AI-origin information in DOCX/ODT metadata: the chosen endpoint origin, requested and optional provider-reported model names, task, observation time and content hashes. That metadata contains no keys, prompts, filenames or source-document text, but recipients of the document can inspect it. Copy with AI information explicitly includes the answer and its record in a JSON bundle; ordinary text copying omits that record. These unsigned records do not authenticate the provider or establish legal compliance.
+The optional AI writing assistant uses the provider, model and API endpoint you select. When you choose Send, your prompt, chosen document context and part of the recent conversation are sent directly to that endpoint. You can preview the shared text. Document and parts also lets the provider request headers, footers, footnotes, endnotes, comments and their formatting. When you choose No document context, your prompt and recent conversation are still sent. Model discovery can run when you open settings for a configured connection with no cached list. The catalog request can use your API key and carries no document text.
+
+If you enable web search and configure a Tavily key, the assistant sends search queries to Tavily. Results can be forwarded to the inference provider to answer the request. You can require confirmation of each query in Assistant settings. The separate tools assistant can share results such as document contents, relative filenames, form values, mail text or calendar and task information within the access you grant. Eligible reads and results can be shared automatically during a session if you explicitly enable that option.
+
+The selected provider receives your requests and ordinary network metadata. Its terms and your account settings determine processing, retention, training use, onward processing and location. Provider charges may apply. You decide whether to apply an edit and can undo it. Accepted text can store self-declared AI-origin information in DOCX or ODT, including the endpoint origin, model names, task, observation time and content hashes. Recipients can inspect this record. Copy with AI information includes the answer and its record in a portable JSON bundle. The record is unsigned.
 
 API keys, passwords and tokens use your selected native credential backend: the system credential store, a chosen macOS keychain, an encrypted vault or session memory. The browser assistant uses session memory for API keys by default. API keys authenticate requests to the configured endpoint; they are not included in document files or conversation text. Non-secret provider and model preferences are stored separately. You can remove a saved assistant key in its settings. Assistant conversation is held in panel memory and cleared when you clear or close the panel or change the open document. This does not delete requests or outputs already retained by the provider.
 
@@ -183,17 +218,20 @@ Contact: <support address>
 ```
 
 Proposed optional-AI paragraph for the German public policy; the rest of that
-policy must also be reconciled with the English draft before publication:
+policy is published in German at the URL in section 4:
 
 ```
-Der optionale KI-Schreibassistent verwendet den von Ihnen gewählten Anbieter, das Modell und den API-Endpunkt. Erst wenn Sie „Senden“ wählen, übermittelt die App Ihre Nachricht, den gewählten Dokumentkontext und einen begrenzten Teil des bisherigen Gesprächs direkt an diesen Endpunkt. Der Dokumentkontext kann ausgewählten oder begrenzten Dokumenttext sowie Dokumentmetadaten enthalten. Sie können den freigegebenen Text prüfen, „Kein Dokumentkontext“ wählen oder den Assistenten ungenutzt lassen. Ohne Dokumentkontext werden weiterhin Ihre Nachricht und die letzten Gesprächsbeiträge übertragen. „Modelle laden“ ruft den Modellkatalog ab, gegebenenfalls mit Ihrem API-Schlüssel, und sendet keinen Dokumenttext. Beim App-Start, Öffnen eines Dokuments oder Tippen werden keine Modellanfragen automatisch ausgelöst. CrispOffice betreibt keinen gemeinsamen Inferenz-Proxy. Der gewählte Anbieter erhält die Anfragen und übliche Netzwerkmetadaten. Seine Bedingungen und Ihre Kontoeinstellungen bestimmen Verarbeitung, Speicherung, Nutzung zum Modelltraining, Weiterverarbeitung und Verarbeitungsort. Prüfen Sie diese vor der Übermittlung vertraulicher oder personenbezogener Inhalte. Es können Kosten beim Anbieter entstehen. Änderungen am Dokument übernehmen Sie erst nach Ihrer Prüfung und können sie rückgängig machen. API-Schlüssel nutzen in der nativen App den von Ihnen gewählten Zugangsdaten-Speicher; im Browser hält der Assistent sie standardmäßig nur im Arbeitsspeicher der Browsersitzung. Das Löschen des lokalen Gesprächs entfernt keine bereits beim Anbieter gespeicherten Daten.
+Der optionale KI-Schreibassistent verwendet den von Ihnen gewählten Anbieter, das Modell und den API-Endpunkt. Erst wenn Sie „Senden“ wählen, übermittelt die App Ihre Nachricht, den gewählten Dokumentkontext und einen begrenzten Teil des bisherigen Gesprächs direkt an diesen Endpunkt. Der Dokumentkontext kann ausgewählten oder begrenzten Dokumenttext sowie Angaben zu Struktur und Formatierung enthalten. Mit „Dokument und Bestandteile“ kann das Modell auch Kopf- und Fußzeilen, Fuß- und Endnoten, Kommentare und Formatierungsangaben abrufen. Sie können den freigegebenen Text prüfen, „Kein Dokumentkontext“ wählen oder den Assistenten ungenutzt lassen. Ohne Dokumentkontext werden weiterhin Ihre Nachricht und die letzten Gesprächsbeiträge übertragen. Beim Öffnen der Einstellungen einer eingerichteten Verbindung ohne gespeicherte Modellliste kann die App den Modellkatalog automatisch abrufen. Diese Anfrage sendet gegebenenfalls Ihren API-Schlüssel, aber keinen Dokumenttext. Beim App-Start, Öffnen eines Dokuments oder Tippen werden keine Modellanfragen automatisch ausgelöst. CrispOffice betreibt keinen gemeinsamen Inferenz-Proxy. Der gewählte Anbieter erhält die Anfragen und übliche Netzwerkmetadaten. Seine Bedingungen und Ihre Kontoeinstellungen bestimmen Verarbeitung, Speicherung, Nutzung zum Modelltraining, Weiterverarbeitung und Verarbeitungsort. Prüfen Sie diese vor der Übermittlung vertraulicher oder personenbezogener Inhalte. Es können Kosten beim Anbieter entstehen. Änderungen am Dokument übernehmen Sie erst nach Ihrer Prüfung und können sie rückgängig machen. API-Schlüssel nutzen in der nativen App den von Ihnen gewählten Zugangsdaten-Speicher; im Browser hält der Assistent sie standardmäßig nur im Arbeitsspeicher der Browsersitzung. Das Löschen des lokalen Gesprächs entfernt keine bereits beim Anbieter gespeicherten Daten.
+
+Wenn Sie die Websuche mit einem Tavily-Schlüssel aktivieren, sendet der Assistent Suchanfragen an Tavily. Die Ergebnisse können an den gewählten Modellanbieter weitergeleitet werden. In den Einstellungen können Sie jede Suchanfrage bestätigen lassen. Der separate Werkzeugassistent kann im Rahmen Ihrer Freigabe Ergebnisse aus Editoren, Ordnern, E-Mails, Kalendern oder Aufgaben an den Modellanbieter senden. Einmalig für eine Sitzung erlaubte Lesevorgänge und ihre Ergebnisse können automatisch weitergegeben werden.
 ```
 
 ## 7. Age rating (as submitted 20 November 2026)
 
 **Historical record, not the rating for an assistant-enabled release. Owner**:
 rerun the current questionnaire, including its treatment of AI-generated text,
-chat capabilities and content, against the shipped configuration. Review the
+chat capabilities, optional web search and content, against the shipped
+configuration. Review the
 resulting age rating, category and any available controls; do not assume the
 previous 4+ result still applies.
 
@@ -218,6 +256,14 @@ AI-generated answers; it must be reassessed for the assistant.
 
 Recorded result: **4+** calculated; age category **Not Applicable** (not Made
 for Kids), no override, no age suitability URL.
+
+The sharing confirmation does not verify age or parental authority. The model
+and search services are optional and can return material unsuitable for
+children. A child-directed release would need enforceable restrictions on
+external AI, search and tool grants, a review of every permitted service and
+the applicable parental controls and consent requirements. Tavily's platform
+terms prohibit sending children's personal data covered by child-privacy
+rules.
 
 ## 8. Export compliance (encryption)
 
@@ -255,7 +301,7 @@ To try proofing: open the Downloads manager (toolbar), install "English (US)" sp
 
 Mail requires the reviewer's own IMAP/SMTP account. Local document editing and proofing do not require a mail account.
 
-To inspect the assistant: open Documents, choose AI Assistant beside the ribbon tabs, then Connect provider. Choose a compatible endpoint and text model, and supply your own API key if that endpoint requires one. The assistant does not bundle an LLM or provide a shared service account. Load models requests the catalog; Send transmits the prompt, chosen document context and recent conversation directly to that endpoint. No model request occurs automatically on startup or while typing. The user can inspect or omit document context and must review an insertion or replacement before applying it. Local editing and proofing work without configuring AI.
+To inspect the assistant: open Documents, choose AI Assistant beside the ribbon tabs and open its settings. Choose a compatible endpoint and text model, and supply an API key if that endpoint requires one. Model discovery requests the catalog. Send shares the request, chosen document context and recent conversation with that endpoint. On first Send, confirm the provider and data scope in the sharing dialog. Use Review shared text to inspect the scope. Document and parts also allows reads of headers, footers, notes and comments. The user reviews an edit before applying it. Web search is optional and uses Tavily. Local editing and proofing work without configuring AI.
 
 The separate AI Assistant tools dialog is available in Documents, Sheets,
 Slides, and PDF. Native Studio can use a directory selected by the user for
@@ -263,7 +309,9 @@ file tools. In Mail, Calendar, and Tasks the assistant uses a time-limited
 view grant. Sending a prompt shares it with the configured provider, along
 with the available tool names and argument schemas. Studio presents individual
 tool requests for review before executing them. Studio separately presents
-the tool result and provider endpoint before forwarding the result. Approved
+the tool result and provider endpoint before forwarding the result. Users can
+also explicitly enable eligible automatic reads and result sharing for a
+session. Approved
 results can include relative filenames, document content, form values, mail
 subjects or plain text, or calendar and task data within the grant. Account
 credentials and the live grant ticket stay in the local host.

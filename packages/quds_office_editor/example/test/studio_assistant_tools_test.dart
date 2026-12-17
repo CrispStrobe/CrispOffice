@@ -242,6 +242,14 @@ void main() {
       }
       await tester.enterText(find.byType(TextField), 'inspect the sample');
       await tester.tap(find.text('Send'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(requests, isEmpty);
+      expect(
+        find.byKey(const ValueKey('assistant-sharing-consent')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey('assistant-allow-sharing')));
       await tester.pump(const Duration(milliseconds: 300));
       await tester.pump(const Duration(milliseconds: 300));
       if (!automaticReads || toolName == 'office_create') {

@@ -8,6 +8,7 @@ import 'package:quds_office_engine/quds_office_automation.dart';
 
 import 'studio_active_assistant.dart';
 import 'studio_assistant_client.dart';
+import 'studio_assistant_consent.dart';
 import 'studio_assistant_document.dart';
 import 'studio_assistant_settings.dart';
 import 'studio_assistant_settings_dialog.dart';
@@ -88,6 +89,7 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
       ? DocAssistantScope.document
       : DocAssistantScope.selection;
   bool _shareDocumentParts = false;
+  bool _sharingAllowed = false;
   _WritingTask _task = _WritingTask.ask;
   bool _loading = true;
   bool _busy = false;
@@ -124,6 +126,7 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
       _prompt.clear();
       _error = null;
       _shareDocumentParts = false;
+      _sharingAllowed = false;
       _scope = widget.controller.caret.isCollapsed
           ? DocAssistantScope.document
           : DocAssistantScope.selection;
@@ -185,6 +188,7 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
         // document content is silently forwarded to the newly selected route.
         if (jsonEncode(next.toJson()) != jsonEncode(_settings.toJson())) {
           _turns.clear();
+          _sharingAllowed = false;
         }
         _settings = next;
         _error = null;
@@ -819,6 +823,28 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
             'حدد نصًا أو اختر نص المستند كسياق.',
           ),
         );
+      }
+      if (!_sharingAllowed) {
+        final scope = _shareDocumentParts
+            ? _documentPartsLabel
+            : _scopeLabel(_scope);
+        final allowed = await confirmStudioAiSharing(
+          context,
+          language: widget.language,
+          settings: settings,
+          dataDescription: _t(
+            'Studio sends your prompt, recent conversation and the context set below. Parts can include headers, footers, notes and comments.\n\nContext: $scope',
+            'Studio sendet Ihre Nachricht, den bisherigen Gesprächsverlauf und den unten gewählten Kontext. Bestandteile können Kopf- und Fußzeilen, Noten und Kommentare enthalten.\n\nKontext: $scope',
+            'يرسل Studio رسالتك والمحادثة الأخيرة والسياق المحدد. قد تشمل الأجزاء الرؤوس والتذييلات والملاحظات والتعليقات.\n\nالسياق: $scope',
+          ),
+        );
+        if (!allowed ||
+            !mounted ||
+            request != _request ||
+            !document.isCurrent(documentId: widget.documentId)) {
+          return;
+        }
+        _sharingAllowed = true;
       }
       final messages = _messages(prompt, document);
       final key = settings.usesApiKey
@@ -1936,6 +1962,7 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
                       setState(() {
                         _scope = choice.scope;
                         _shareDocumentParts = choice.parts;
+                        _sharingAllowed = false;
                         _turns.clear();
                         _error = null;
                         _notice = null;

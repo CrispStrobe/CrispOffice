@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'studio_assistant_client.dart';
+import 'studio_assistant_consent.dart';
 import 'studio_assistant_settings.dart';
 import 'studio_assistant_settings_dialog.dart';
 import 'studio_document_assistant_prompt.dart' show studioDocumentFunctions;
@@ -132,6 +133,7 @@ class _ToolDialogState extends State<_ToolDialog> {
   AssistantCancellationToken? _request;
   bool _loading = true;
   bool _automaticReads = false;
+  bool _sharingAllowed = false;
   String _answer = '';
   OfficeAiOrigin? _answerOrigin;
   String? _handoff;
@@ -178,6 +180,7 @@ class _ToolDialogState extends State<_ToolDialog> {
       setState(() {
         _settings = settings;
         _automaticReads = false;
+        _sharingAllowed = false;
         _answer = '';
         _answerOrigin = null;
         _handoff = null;
@@ -252,10 +255,26 @@ class _ToolDialogState extends State<_ToolDialog> {
     setState(() {
       _request = request;
       _error = null;
-      _answer = '';
-      _answerOrigin = null;
     });
     try {
+      if (!_sharingAllowed) {
+        final allowed = await confirmStudioAiSharing(
+          context,
+          language: widget.language,
+          settings: settings,
+          dataDescription: _t(
+            'Studio sends your prompt, any pasted context and the names of the available tools. Tool results may include documents, mail, calendar events or tasks within the access you grant.',
+            'Studio sendet Ihre Nachricht, eingefügten Kontext und die Namen der verfügbaren Werkzeuge. Ergebnisse können Dokumente, E-Mails, Termine oder Aufgaben innerhalb Ihrer Freigabe enthalten.',
+            'يرسل Studio رسالتك والسياق الملصق وأسماء الأدوات. قد تشمل النتائج المستندات والبريد والتقويم والمهام ضمن الإذن الممنوح.',
+          ),
+        );
+        if (!allowed || !_current(request)) return;
+        _sharingAllowed = true;
+      }
+      setState(() {
+        _answer = '';
+        _answerOrigin = null;
+      });
       final key = settings.usesApiKey
           ? await _store.loadApiKey(settings) ?? ''
           : '';

@@ -194,12 +194,22 @@ Future<void> _send(
   );
   await tester.pump();
   await tester.tap(find.byKey(const ValueKey('assistant-send')));
+  await _approveSharing(tester);
   if (pending) {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 1));
   } else {
     await tester.pumpAndSettle();
   }
+}
+
+Future<void> _approveSharing(WidgetTester tester) async {
+  await tester.pump();
+  final allow = find.byKey(const ValueKey('assistant-allow-sharing'));
+  if (allow.evaluate().isEmpty) return;
+  await tester.pump(const Duration(milliseconds: 300));
+  await tester.tap(allow);
+  await tester.pump(const Duration(milliseconds: 300));
 }
 
 Future<void> _conversationEnd(WidgetTester tester) async {
@@ -1146,6 +1156,56 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets(
+    'external sharing needs permission and is reset for a wider scope',
+    (tester) async {
+      final fixture = await _fixture(tester, (_) async => _answer('Done.'));
+      await tester.pumpWidget(fixture.app());
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('assistant-prompt')),
+        'Review the selection.',
+      );
+      final send = find.byKey(const ValueKey('assistant-send'));
+      final consent = find.byKey(const ValueKey('assistant-sharing-consent'));
+      await tester.pump();
+      await tester.tap(send);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(consent, findsOneWidget);
+      expect(fixture.requests, isEmpty);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(consent, findsNothing);
+      expect(fixture.requests, isEmpty);
+
+      await _send(tester, 'Review the selection.');
+      expect(fixture.requests, hasLength(1));
+      await _send(tester, 'Continue.');
+      expect(fixture.requests, hasLength(2));
+
+      await tester.tap(
+        find.byKey(const ValueKey('assistant-context-selection')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Document text').last);
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('assistant-prompt')),
+        'Review the document.',
+      );
+      await tester.pump();
+      await tester.tap(send);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(consent, findsOneWidget);
+      expect(fixture.requests, hasLength(2));
+      await tester.tap(find.byKey(const ValueKey('assistant-allow-sharing')));
+      await tester.pumpAndSettle();
+      expect(fixture.requests, hasLength(3));
+    },
+  );
+
   testWidgets('a selection rewrite is previewed before one undoable edit', (
     tester,
   ) async {
@@ -1156,6 +1216,7 @@ void main() {
     await _tap(tester, 'assistant-writing-action');
     await _tap(tester, 'assistant-task-improve');
     await tester.tap(find.byKey(const ValueKey('assistant-send')));
+    await _approveSharing(tester);
     await tester.pumpAndSettle();
 
     expect(fixture.requests, hasLength(1));
