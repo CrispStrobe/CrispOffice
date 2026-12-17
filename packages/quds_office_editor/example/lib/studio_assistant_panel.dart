@@ -450,6 +450,8 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(_scopeLabel(_scope)),
+                if (_settings.model.isNotEmpty)
+                  SelectableText(_settings.effectiveBaseUri.origin),
                 const SizedBox(height: 8),
                 if (_scope == DocAssistantScope.document &&
                     capture.context.selectedText.isNotEmpty) ...[
@@ -499,6 +501,64 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
       if (mounted) setState(() => _error = _message(error));
     }
   }
+
+  Future<void> _showAssistantInfo() => showDialog<void>(
+    context: context,
+    builder: (context) => AlertDialog(
+      key: const ValueKey('assistant-info-dialog'),
+      scrollable: true,
+      title: Text(
+        _t(
+          'About the AI Assistant',
+          'Über den KI-Assistenten',
+          'حول مساعد الذكاء الاصطناعي',
+        ),
+      ),
+      content: SizedBox(
+        width: 440,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              _t(
+                'This AI model can give wrong facts or invented references. Check answers before applying or sharing.',
+                'Dieses KI-Modell kann falsche Fakten oder erfundene Quellen liefern. Prüfen Sie Antworten vor dem Übernehmen oder Teilen.',
+                'قد يعطي نموذج الذكاء الاصطناعي هذا معلومات خاطئة أو مراجع مختلقة. تحقق من الإجابات قبل تطبيقها أو مشاركتها.',
+              ),
+              key: const ValueKey('assistant-ai-notice'),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              _t(
+                'Select a passage to rewrite it. Review suggested edits before applying them.',
+                'Markieren Sie eine Passage zum Umschreiben. Prüfen Sie vorgeschlagene Änderungen vor dem Übernehmen.',
+                'حدد مقطعًا لإعادة صياغته. راجع التعديلات المقترحة قبل تطبيقها.',
+              ),
+            ),
+            if (_settings.model.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Text('${_settings.provider.label} · ${_settings.model}'),
+              SelectableText(
+                _t(
+                  'Your message, context, and recent conversation go to ${_settings.effectiveBaseUri.origin}.',
+                  'Nachricht, Kontext und letzte Gesprächsbeiträge gehen an ${_settings.effectiveBaseUri.origin}.',
+                  'تُرسل رسالتك والسياق والمحادثة الأخيرة إلى ${_settings.effectiveBaseUri.origin}.',
+                ),
+                key: const ValueKey('assistant-recipient'),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(MaterialLocalizations.of(context).closeButtonLabel),
+        ),
+      ],
+    ),
+  );
 
   String get _truncationLabel => _t(
     'Shared document context is limited to 24,000 characters. Some text was left out; select a smaller passage for a complete review.',
@@ -885,6 +945,20 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
                 keyPrefix: 'assistant-ai',
                 taskLabel: _taskLabel(turn.task),
               ),
+              if (turn.response.usage case final usage?)
+                _aiInformationField(
+                  _t(
+                    'Tokens reported by provider',
+                    'Vom Anbieter gemeldete Tokens',
+                    'الرموز التي أبلغ عنها المزوّد',
+                  ),
+                  '${usage.totalTokens}',
+                ),
+              if (turn.document.context.truncated)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Text(_truncationLabel),
+                ),
               const SizedBox(height: 16),
               Text(
                 _t(
@@ -940,11 +1014,6 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
           ),
           child: SelectableText(turn.prompt),
         ),
-        Text(
-          _taskLabel(turn.task),
-          style: Theme.of(context).textTheme.labelLarge,
-        ),
-        const SizedBox(height: 8),
         SelectableText(
           turn.response.text,
           key: ValueKey('assistant-response-$index'),
@@ -953,7 +1022,11 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
           Padding(
             padding: const EdgeInsets.only(top: 8),
             child: Text(
-              _truncationLabel,
+              _t(
+                'Shared context was truncated.',
+                'Kontext wurde gekürzt.',
+                'تم اختصار السياق المُرسل.',
+              ),
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ),
@@ -1033,15 +1106,127 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
                 : turn.document.replaceUnavailableReason ?? '',
             style: Theme.of(context).textTheme.bodySmall,
           ),
-        if (turn.response.usage case final usage?)
-          Text(
-            '${usage.totalTokens} ${_t('tokens reported by provider', 'vom Anbieter gemeldete Tokens', 'رمزًا وفقًا للمزود')}',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
         const Divider(height: 28),
       ],
     );
   }
+
+  static const _toolbarButtonStyle = ButtonStyle(
+    minimumSize: WidgetStatePropertyAll(Size(40, 40)),
+    padding: WidgetStatePropertyAll(EdgeInsets.zero),
+    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+  );
+
+  Widget _composerToolbar() => Row(
+    key: const ValueKey('assistant-composer-toolbar'),
+    children: [
+      Expanded(
+        child: Semantics(
+          label: _t(
+            'Context to share',
+            'Freigegebener Kontext',
+            'السياق المُرسل',
+          ),
+          child: DropdownButtonHideUnderline(
+            child: DropdownButton<DocAssistantScope>(
+              key: ValueKey('assistant-context-${_scope.name}'),
+              value: _scope,
+              isExpanded: true,
+              items: [
+                for (final scope in DocAssistantScope.values)
+                  DropdownMenuItem(
+                    value: scope,
+                    child: Text(
+                      _scopeLabel(scope),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+              ],
+              onChanged: _busy
+                  ? null
+                  : (scope) {
+                      if (scope == null || scope == _scope) return;
+                      setState(() {
+                        _scope = scope;
+                        _turns.clear();
+                        _error = null;
+                        _notice = null;
+                      });
+                    },
+            ),
+          ),
+        ),
+      ),
+      IconButton(
+        key: const ValueKey('assistant-review-context'),
+        style: _toolbarButtonStyle,
+        onPressed: _busy ? null : _showContext,
+        tooltip: _t(
+          'Review shared text',
+          'Freigegebenen Text prüfen',
+          'مراجعة النص المُرسل',
+        ),
+        icon: const Icon(Icons.visibility_outlined, size: 20),
+      ),
+      PopupMenuButton<_WritingTask>(
+        key: const ValueKey('assistant-writing-action'),
+        enabled: !_busy && !_loading && !_configuring,
+        tooltip:
+            '${_t('Writing action', 'Schreibaktion', 'إجراء الكتابة')} · ${_taskLabel(_task)}',
+        style: _toolbarButtonStyle,
+        initialValue: _task,
+        onSelected: _chooseTask,
+        icon: const Icon(Icons.edit_note, size: 20),
+        itemBuilder: (_) => [
+          for (final task in _WritingTask.values)
+            CheckedPopupMenuItem(
+              key: ValueKey('assistant-task-${task.name}'),
+              value: task,
+              checked: task == _task,
+              child: Text(_taskLabel(task)),
+            ),
+        ],
+      ),
+      IconButton(
+        key: const ValueKey('assistant-clear'),
+        style: _toolbarButtonStyle,
+        tooltip: _t('New conversation', 'Neue Unterhaltung', 'محادثة جديدة'),
+        onPressed: _busy
+            ? null
+            : () => setState(() {
+                _turns.clear();
+                _error = null;
+                _notice = null;
+                _task = _WritingTask.ask;
+              }),
+        icon: const Icon(Icons.add_comment_outlined, size: 20),
+      ),
+      if (_busy)
+        IconButton.outlined(
+          key: const ValueKey('assistant-stop'),
+          style: _toolbarButtonStyle,
+          tooltip: _t('Stop', 'Stopp', 'إيقاف'),
+          onPressed: () => setState(_cancel),
+          icon: const Icon(Icons.stop, size: 18),
+        )
+      else
+        IconButton.filled(
+          key: const ValueKey('assistant-send'),
+          style: _toolbarButtonStyle,
+          tooltip: _settings.model.isEmpty
+              ? _t('Choose a model', 'Modell wählen', 'اختر نموذجًا')
+              : _t(
+                  'Send to ${_settings.effectiveBaseUri.origin}',
+                  'Senden an ${_settings.effectiveBaseUri.origin}',
+                  'إرسال إلى ${_settings.effectiveBaseUri.origin}',
+                ),
+          onPressed: _loading || _configuring || _prompt.text.trim().isEmpty
+              ? null
+              : _send,
+          icon: const Icon(Icons.arrow_upward, size: 18),
+        ),
+    ],
+  );
 
   @override
   Widget build(BuildContext context) => Material(
@@ -1074,7 +1259,19 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
                     ),
                   ),
                   IconButton(
+                    key: const ValueKey('assistant-info'),
+                    style: _toolbarButtonStyle,
+                    onPressed: _showAssistantInfo,
+                    tooltip: _t(
+                      'About the AI Assistant',
+                      'Über den KI-Assistenten',
+                      'حول مساعد الذكاء الاصطناعي',
+                    ),
+                    icon: const Icon(Icons.info_outline, size: 20),
+                  ),
+                  IconButton(
                     key: const ValueKey('assistant-document-ai-info'),
+                    style: _toolbarButtonStyle,
                     onPressed: _showDocumentAiInformation,
                     tooltip: _t(
                       'Document AI information',
@@ -1085,6 +1282,7 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
                   ),
                   IconButton(
                     key: const ValueKey('assistant-settings'),
+                    style: _toolbarButtonStyle,
                     onPressed: _busy || _loading || _configuring
                         ? null
                         : _configure,
@@ -1097,6 +1295,7 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
                   ),
                   IconButton(
                     key: const ValueKey('assistant-close'),
+                    style: _toolbarButtonStyle,
                     onPressed: widget.onClose,
                     tooltip: _t(
                       'Close assistant',
@@ -1108,105 +1307,20 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
                 ],
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Text(
-                _settings.model.isEmpty
-                    ? _t(
-                        'Connect your own model to start.',
-                        'Verbinden Sie Ihr eigenes Modell.',
-                        'اربط نموذجك للبدء.',
-                      )
-                    : '${_settings.provider.label} · ${_settings.model}',
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ),
-            const Divider(height: 16),
+            const Divider(height: 1),
             Expanded(
               child: ListView(
                 key: const ValueKey('assistant-conversation'),
                 controller: _scroll,
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
                 children: [
-                  Text(
-                    _t(
-                      'This AI model can give wrong facts or invented references. Check answers before applying or sharing.',
-                      'Dieses KI-Modell kann falsche Fakten oder erfundene Quellen liefern. Prüfen Sie Antworten vor dem Übernehmen oder Teilen.',
-                      'قد يقدم نموذج الذكاء الاصطناعي هذا معلومات خاطئة أو مراجع مختلقة. تحقق من الإجابات قبل تطبيقها أو مشاركتها.',
-                    ),
-                    key: const ValueKey('assistant-ai-notice'),
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                  const SizedBox(height: 12),
                   if (_loading) const LinearProgressIndicator(),
-                  if (_turns.isEmpty && !_busy) ...[
-                    Text(
-                      _t(
-                        'Write, revise, or ask about this document.',
-                        'Schreiben, überarbeiten oder Fragen zum Dokument stellen.',
-                        'اكتب أو راجع أو اسأل عن هذا المستند.',
-                      ),
-                      style: Theme.of(context).textTheme.titleSmall,
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      _t(
-                        'Select a passage to rewrite it. Every edit is shown for review before it is applied.',
-                        'Markieren Sie eine Passage, um sie umzuformulieren. Jede Änderung wird vor dem Übernehmen zur Prüfung angezeigt.',
-                        'حدد مقطعًا لإعادة صياغته. تُعرض كل التعديلات للمراجعة قبل تطبيقها.',
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 4,
-                      children: [
-                        for (final task in _WritingTask.values.where(
-                          (value) => value != _WritingTask.ask,
-                        ))
-                          ActionChip(
-                            key: ValueKey('assistant-task-${task.name}'),
-                            label: Text(_taskLabel(task)),
-                            onPressed: _loading
-                                ? null
-                                : () => _chooseTask(task),
-                          ),
-                      ],
-                    ),
-                    if (_settings.model.isEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 12),
-                        child: FilledButton.tonal(
-                          onPressed: _loading || _configuring
-                              ? null
-                              : _configure,
-                          child: Text(
-                            _t(
-                              'Connect provider',
-                              'Anbieter verbinden',
-                              'ربط المزود',
-                            ),
-                          ),
-                        ),
-                      ),
-                    const SizedBox(height: 16),
-                  ],
                   for (final (index, turn) in _turns.indexed)
                     _turn(turn, index),
                   if (_pendingPrompt != null) ...[
                     Text(_pendingPrompt!),
                     const SizedBox(height: 12),
                     const LinearProgressIndicator(),
-                    const SizedBox(height: 8),
-                    Text(
-                      _t(
-                        'Preparing an answer…',
-                        'Antwort wird erstellt…',
-                        'جارٍ إعداد الإجابة…',
-                      ),
-                    ),
                   ],
                   if (_notice != null)
                     Text(_notice!, key: const ValueKey('assistant-notice')),
@@ -1223,108 +1337,16 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
             ),
             const Divider(height: 1),
             Padding(
-              padding: const EdgeInsets.all(12),
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  DropdownButtonFormField<DocAssistantScope>(
-                    key: ValueKey('assistant-context-${_scope.name}'),
-                    initialValue: _scope,
-                    isExpanded: true,
-                    isDense: true,
-                    decoration: InputDecoration(
-                      labelText: _t(
-                        'Context to share',
-                        'Freigegebener Kontext',
-                        'السياق المُرسل',
-                      ),
-                      isDense: true,
-                    ),
-                    items: [
-                      for (final scope in DocAssistantScope.values)
-                        DropdownMenuItem(
-                          value: scope,
-                          child: Text(
-                            _scopeLabel(scope),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                    ],
-                    onChanged: _busy
-                        ? null
-                        : (scope) {
-                            if (scope == null || scope == _scope) return;
-                            setState(() {
-                              _scope = scope;
-                              _turns.clear();
-                              _error = null;
-                              _notice = _t(
-                                'Context changed; started a new conversation.',
-                                'Kontext geändert; neue Unterhaltung begonnen.',
-                                'تغير السياق؛ بدأت محادثة جديدة.',
-                              );
-                            });
-                          },
-                  ),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextButton(
-                          onPressed: _busy ? null : _showContext,
-                          child: Text(
-                            _t(
-                              'Review shared text',
-                              'Freigegebenen Text prüfen',
-                              'مراجعة النص المُرسل',
-                            ),
-                          ),
-                        ),
-                      ),
-                      PopupMenuButton<_WritingTask>(
-                        key: const ValueKey('assistant-writing-action'),
-                        enabled: !_busy,
-                        tooltip: _t(
-                          'Writing action',
-                          'Schreibaktion',
-                          'إجراء الكتابة',
-                        ),
-                        initialValue: _task,
-                        onSelected: _chooseTask,
-                        icon: const Icon(Icons.edit_note, size: 20),
-                        itemBuilder: (_) => [
-                          for (final task in _WritingTask.values)
-                            CheckedPopupMenuItem(
-                              value: task,
-                              checked: task == _task,
-                              child: Text(_taskLabel(task)),
-                            ),
-                        ],
-                      ),
-                      IconButton(
-                        key: const ValueKey('assistant-clear'),
-                        tooltip: _t(
-                          'New conversation',
-                          'Neue Unterhaltung',
-                          'محادثة جديدة',
-                        ),
-                        onPressed: _busy
-                            ? null
-                            : () => setState(() {
-                                _turns.clear();
-                                _error = null;
-                                _notice = null;
-                                _task = _WritingTask.ask;
-                              }),
-                        icon: const Icon(Icons.add_comment_outlined, size: 20),
-                      ),
-                    ],
-                  ),
                   TextField(
                     key: const ValueKey('assistant-prompt'),
                     controller: _prompt,
                     focusNode: _promptFocus,
                     enabled: !_busy && !_loading && !_configuring,
-                    minLines: 2,
+                    minLines: 1,
                     maxLines: 4,
                     maxLength: 6000,
                     decoration: InputDecoration(
@@ -1334,52 +1356,13 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
                         'اسأل أو صف ما تريد كتابته…',
                       ),
                       border: const OutlineInputBorder(),
+                      isDense: true,
                       counterText: '',
                     ),
                     onChanged: (_) => setState(() {}),
                   ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Tooltip(
-                          message: _t(
-                            'Uses the API path configured in Assistant settings.',
-                            'Verwendet den API-Pfad aus den Assistenten-Einstellungen.',
-                            'يُستخدم مسار واجهة API المحدد في إعدادات المساعد.',
-                          ),
-                          child: Text(
-                            _t(
-                              'Your message, context, and recent conversation go to ${_settings.effectiveBaseUri.origin}.',
-                              'Nachricht, Kontext und letzte Gesprächsbeiträge gehen an ${_settings.effectiveBaseUri.origin}.',
-                              'تُرسل رسالتك والسياق والمحادثة الأخيرة إلى ${_settings.effectiveBaseUri.origin}.',
-                            ),
-                            key: const ValueKey('assistant-recipient'),
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      if (_busy)
-                        OutlinedButton(
-                          key: const ValueKey('assistant-stop'),
-                          onPressed: () => setState(_cancel),
-                          child: Text(_t('Stop', 'Stopp', 'إيقاف')),
-                        )
-                      else
-                        FilledButton.icon(
-                          key: const ValueKey('assistant-send'),
-                          onPressed:
-                              _loading ||
-                                  _configuring ||
-                                  _prompt.text.trim().isEmpty
-                              ? null
-                              : _send,
-                          icon: const Icon(Icons.arrow_upward, size: 18),
-                          label: Text(_t('Send', 'Senden', 'إرسال')),
-                        ),
-                    ],
-                  ),
+                  const SizedBox(height: 4),
+                  _composerToolbar(),
                 ],
               ),
             ),

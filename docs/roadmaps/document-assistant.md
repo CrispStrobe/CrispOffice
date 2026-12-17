@@ -11,24 +11,25 @@ project's GPL implementation.
 1. Open a document and choose **AI Assistant**, the sparkle button beside the
    ribbon tabs. On a wide window the assistant sits beside the page; on a
    narrow window it opens over the document and can be closed from its header.
-2. Choose **Connect provider**, select a provider, and enter the API key or
-   inference token. The base URL is editable for project-specific or custom
-   endpoints. **Load models** reads the provider's model catalog; a model ID can
-   also be entered manually. Choose a text/chat model.
+2. Open **Assistant settings** with the gear, select a provider, and use its
+   saved key or enter a new one. The base URL is editable for project-specific
+   or custom endpoints. **Load models** reads the provider's model catalog.
+   Choose a text/chat model or enter its ID manually.
 3. Select **Selected text**, **Document text**, or **No document context**.
    **Review shared text** previews what the document contributes. A selected
    passage is the default context when the panel opens with a selection;
    otherwise the default is document text.
-4. Choose **Draft**, **Improve writing**, **Summarize**, **Shorten**, or
-   **Translate**, or type a question. Quick actions fill the prompt for editing.
-   The writing-action menu beside the context preview switches tasks later.
+4. Open **Writing action** to choose **Draft**, **Improve writing**,
+   **Summarize**, **Shorten**, or **Translate**, or type a question. The menu
+   fills the prompt for editing.
    Click **Send**, or press Ctrl+Enter / Cmd+Enter in the assistant panel.
 5. Read or copy the answer. **Review replacement** and **Review insertion**
    open an explicit before/after preview. **Apply edit** commits the accepted
    literal text as one undoable command. Native Undo/Redo remains available.
 
-Settings, provider names and connection status remain visible in the panel.
-The key is obscured in settings. A stop action cancels a pending request.
+The info button shows guidance, the selected model, and the actual endpoint.
+The Send tooltip and context preview also identify the endpoint. The key is
+obscured in settings. A stop action cancels a pending request.
 English, German and Arabic chrome follows the workspace language.
 
 ## Providers and keys

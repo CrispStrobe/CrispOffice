@@ -190,7 +190,7 @@ List<String> _text(WordEditorController controller) => [
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('discloses the actual endpoint and AI limitations before sending', (
+  testWidgets('keeps the AI label visible and details available before sending', (
     tester,
   ) async {
     final fixture = await _fixture(
@@ -206,6 +206,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(fixture.requests, isEmpty);
+    expect(find.text('AI Assistant').hitTestable(), findsOneWidget);
+    expect(find.byKey(const ValueKey('assistant-ai-notice')), findsNothing);
+    expect(find.byKey(const ValueKey('assistant-recipient')), findsNothing);
+    await _tap(tester, 'assistant-info');
     expect(
       find
           .text(
@@ -224,6 +228,13 @@ void main() {
     );
     expect(find.textContaining('widget-test-secret'), findsNothing);
     expect(find.textContaining('go to Nebius'), findsNothing);
+    await tester.tap(find.widgetWithText(TextButton, 'Close'));
+    await tester.pumpAndSettle();
+    await _tap(tester, 'assistant-review-context');
+    expect(find.text('https://gateway.example:8443'), findsOneWidget);
+    expect(fixture.requests, isEmpty);
+    await tester.tap(find.widgetWithText(TextButton, 'Close'));
+    await tester.pumpAndSettle();
 
     await _send(tester, 'Write one sentence.');
 
@@ -233,6 +244,58 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'uses one action row and opens the saved provider from settings',
+    (tester) async {
+      final fixture = await _fixture(
+        tester,
+        (_) async =>
+            throw StateError('Settings should not contact the provider'),
+        settings: const AssistantSettings(),
+      );
+      await tester.pumpWidget(fixture.app(width: 320));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Connect provider'), findsNothing);
+      expect(find.text('Connect your own model to start.'), findsNothing);
+      expect(find.text('Draft'), findsNothing);
+      final toolbar = find.byKey(const ValueKey('assistant-composer-toolbar'));
+      final centers = [
+        for (final name in [
+          'assistant-context-selection',
+          'assistant-review-context',
+          'assistant-writing-action',
+          'assistant-clear',
+          'assistant-send',
+        ])
+          tester
+              .getCenter(
+                find.descendant(
+                  of: toolbar,
+                  matching: find.byKey(ValueKey(name)),
+                ),
+              )
+              .dy,
+      ];
+      for (final y in centers) {
+        expect(y, closeTo(centers.first, 0.1));
+      }
+
+      await _tap(tester, 'assistant-writing-action');
+      expect(find.text('Draft'), findsOneWidget);
+      expect(find.text('Translate'), findsOneWidget);
+      await _tap(tester, 'assistant-task-draft');
+      expect(fixture.requests, isEmpty);
+      await _tap(tester, 'assistant-settings');
+      final key = tester.widget<TextField>(
+        find.byKey(const ValueKey('assistant-api-key')),
+      );
+      expect(key.controller?.text, 'widget-test-secret');
+      expect(key.obscureText, isTrue);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('document AI inspection is local and checks current stored records', (
     tester,
@@ -353,6 +416,7 @@ void main() {
     await tester.pumpWidget(fixture.app());
     await tester.pumpAndSettle();
     expect(fixture.requests, isEmpty);
+    await _tap(tester, 'assistant-writing-action');
     await _tap(tester, 'assistant-task-improve');
     await tester.tap(find.byKey(const ValueKey('assistant-send')));
     await tester.pumpAndSettle();

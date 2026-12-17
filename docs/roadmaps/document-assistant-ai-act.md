@@ -45,8 +45,8 @@ and [Article 111(4)](https://ai-act-service-desk.ec.europa.eu/en/ai-act/article-
 
 | Area | Finding | Action |
 | --- | --- | --- |
-| AI interaction identification | The panel is labelled AI Assistant before use. Localised guidance now identifies the AI model and explains inaccurate facts/invented references. | Keep this readable and accessible in narrow layouts and before the first request. |
-| Recipient disclosure | Preset names alone were inaccurate after a URL override. | The panel now identifies the actual endpoint origin. Full path remains inspectable in settings; provider names are not residency guarantees. |
+| AI interaction identification | The panel is visibly labelled AI Assistant before use. Localised guidance on model limitations is available from the info button. | Keep the label readable and the guidance accessible in narrow layouts and before the first request. |
+| Recipient disclosure | The Send tooltip, context preview, and info dialog identify the actual endpoint origin. | The full path remains inspectable in settings. The provider name alone makes no residency guarantee. |
 | User control | Context preview, explicit Send, cancellation, reviewed edits and one-step Undo/Redo are implemented. | Retain these controls; they protect the workflow but do not certify legal editorial review. |
 | Output marking | Typed self-declared records now bind response text and accepted fragments; DOCX/ODT storage and a portable JSON copy have a local verifier. The records are unsigned and do not provide a verified marking/detection guarantee across outputs/providers. | Foundation implemented. The adequate marking solution, authenticated provenance and unsupported output paths remain open release work. |
 | Provider evidence | Presets establish endpoint compatibility, not marking, residency or retention guarantees. | Assess each supported configuration and arbitrary custom endpoints explicitly. |
