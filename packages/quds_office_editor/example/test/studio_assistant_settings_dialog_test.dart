@@ -53,8 +53,14 @@ Future<void> _openSettings(
   }
 }
 
-String _value(WidgetTester tester, String key) =>
-    tester.widget<TextField>(find.byKey(ValueKey(key))).controller!.text;
+String _value(WidgetTester tester, String key) {
+  final field = tester.widget(find.byKey(ValueKey(key)));
+  return switch (field) {
+    DropdownMenu<String> menu => menu.controller!.text,
+    TextField field => field.controller!.text,
+    _ => throw StateError('Expected an editable field for $key'),
+  };
+}
 
 Future<void> _enter(WidgetTester tester, String key, String value) async {
   final finder = find.byKey(ValueKey(key));
@@ -115,6 +121,11 @@ void main() {
     await tester.ensureVisible(web);
     await tester.tap(web);
     await tester.pumpAndSettle();
+    final confirm = find.byKey(const ValueKey('assistant-confirm-web-search'));
+    expect(tester.widget<SwitchListTile>(confirm).value, isTrue);
+    await tester.ensureVisible(confirm);
+    await tester.tap(confirm);
+    await tester.pumpAndSettle();
     await _enter(tester, 'assistant-search-key', 'private-test-search-key');
     await tester.tap(find.byKey(const ValueKey('assistant-save-settings')));
     await tester.pumpAndSettle();
@@ -122,6 +133,7 @@ void main() {
     final reopened = openStore();
     final saved = await reopened.load();
     expect(saved.webSearch, isTrue);
+    expect(saved.confirmWebSearch, isFalse);
     expect(
       await reopened.loadEnabledSearchKey(saved),
       'private-test-search-key',
@@ -135,6 +147,7 @@ void main() {
     final field = find.byKey(const ValueKey('assistant-search-key'));
     await tester.ensureVisible(field);
     expect(find.text('Tavily API key saved'), findsOneWidget);
+    expect(tester.widget<SwitchListTile>(confirm).value, isFalse);
     expect(_value(tester, 'assistant-search-key'), isEmpty);
     await tester.tap(find.byKey(const ValueKey('assistant-save-settings')));
     await tester.pumpAndSettle();
@@ -200,6 +213,17 @@ void main() {
         findsOneWidget,
       );
       expect(_value(tester, 'assistant-model'), 'text-model');
+      final model = find.byKey(const ValueKey('assistant-model'));
+      expect(tester.widget<DropdownMenu<String>>(model).enableFilter, isTrue);
+      await _enter(tester, 'assistant-model', 'second');
+      await tester.pumpAndSettle();
+      expect(find.text('text-model').hitTestable(), findsNothing);
+      final filtered = find.text('second-model').hitTestable();
+      expect(filtered, findsOneWidget);
+      await tester.tap(filtered);
+      await tester.pumpAndSettle();
+      expect(_value(tester, 'assistant-model'), 'second-model');
+      expect(requests, hasLength(1));
     },
   );
 

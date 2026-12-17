@@ -187,14 +187,12 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
     }
   }
 
-  StudioAssistantDocument _capture({bool wholeBody = false}) =>
-      StudioAssistantDocument.capture(
-        controller: widget.controller,
-        documentId: widget.documentId,
-        documentName: widget.documentName,
-        scope: _scope,
-        wholeBodyTarget: wholeBody,
-      );
+  StudioAssistantDocument _capture() => StudioAssistantDocument.capture(
+    controller: widget.controller,
+    documentId: widget.documentId,
+    documentName: widget.documentName,
+    scope: _scope,
+  );
 
   String _taskLabel(_WritingTask task) => switch (task) {
     _WritingTask.ask => _t('Ask', 'Fragen', 'سؤال'),
@@ -452,7 +450,8 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
               cancellation.cancel();
               cancellation.throwIfCancelled();
             }
-            final approved = await _approveSearch(query);
+            final approved =
+                !settings.confirmWebSearch || await _approveSearch(query);
             cancellation.throwIfCancelled();
             result = approved
                 ? await _client.searchWeb(
@@ -630,21 +629,12 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
         return;
       }
       cancellation.throwIfCancelled();
-      final wholeBody =
-          settings.documentTools &&
-              widget.canMutate &&
-              _scope == DocAssistantScope.document &&
-              !document.hasSelection &&
-              !document.context.truncated &&
-              widget.controller.document.paragraphs.isNotEmpty
-          ? _capture(wholeBody: true)
-          : null;
       final targets = <String>{
         if (settings.documentTools && widget.canMutate) ...[
           if (document.canInsert) 'insertion',
           if (document.canReplace && !document.context.selectionTruncated)
             'selection',
-          if (wholeBody?.canReplace == true) 'document',
+          if (document.canReplaceDocument) 'document',
           if (document.canTargetParagraphRange) 'paragraph_range',
         ],
       };
@@ -687,8 +677,6 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
               range.end,
               documentId: identity,
             )
-          : draft?.target == 'document'
-          ? wholeBody!
           : document;
       setState(() {
         _turns.add(
@@ -1028,12 +1016,23 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
           'The document or selection changed. Generate a new suggestion before applying it.',
         );
       }
-      final proposal = turn.document.proposal(
-        draft!.text,
-        mode: mode,
-        origin: turn.origin,
-        blockKinds: draft.kinds,
-      );
+      final wholeDocument = draft!.target == 'document';
+      final replacement = wholeDocument
+          ? turn.document.prepareDocumentReplacement(
+              draft.text,
+              draft.kinds,
+              origin: turn.origin,
+              documentId: widget.documentId,
+            )
+          : null;
+      final proposal = wholeDocument
+          ? null
+          : turn.document.proposal(
+              draft.text,
+              mode: mode,
+              origin: turn.origin,
+              blockKinds: draft.kinds,
+            );
       final accepted = await showDialog<bool>(
         context: context,
         builder: (dialogContext) => AlertDialog(
@@ -1051,9 +1050,25 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
                     style: Theme.of(context).textTheme.titleSmall,
                   ),
                   const SizedBox(height: 8),
-                  SelectableText(proposal.sourceText),
+                  SelectableText(
+                    proposal?.sourceText ?? turn.document.context.text,
+                  ),
                   const Divider(height: 24),
                 ],
+                if (wholeDocument)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Text(
+                      _t(
+                        'Replacing the entire document removes its existing comments, links, notes, headers, footers, and other content. Undo restores the original.',
+                        'Beim Ersetzen des gesamten Dokuments werden vorhandene Kommentare, Links, Notizen, Kopf- und Fußzeilen sowie andere Inhalte entfernt. Rückgängig stellt das Original wieder her.',
+                        'يؤدي استبدال المستند بالكامل إلى إزالة التعليقات والروابط والملاحظات والرؤوس والتذييلات والمحتوى الآخر. يعيد التراجع المستند الأصلي.',
+                      ),
+                      key: const ValueKey(
+                        'assistant-document-replacement-notice',
+                      ),
+                    ),
+                  ),
                 Text(
                   mode == DocAssistantEditMode.replaceSelection
                       ? _t('Replacement', 'Ersetzung', 'النص البديل')
@@ -1078,7 +1093,13 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
               key: const ValueKey('assistant-apply-edit'),
               onPressed: () => Navigator.pop(dialogContext, true),
               child: Text(
-                _t('Apply edit', 'Änderung übernehmen', 'تطبيق التعديل'),
+                wholeDocument
+                    ? _t(
+                        'Replace document',
+                        'Dokument ersetzen',
+                        'استبدال المستند',
+                      )
+                    : _t('Apply edit', 'Änderung übernehmen', 'تطبيق التعديل'),
               ),
             ),
           ],
@@ -1087,7 +1108,14 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
       if (!mounted || accepted != true || !widget.canMutate) return;
       // Revalidate after the modal too: native menus or a host may have edited
       // or replaced the document while the preview was open.
-      turn.document.apply(proposal, documentId: widget.documentId);
+      if (replacement != null) {
+        turn.document.applyDocumentReplacement(
+          replacement,
+          documentId: widget.documentId,
+        );
+      } else {
+        turn.document.apply(proposal!, documentId: widget.documentId);
+      }
       setState(() {
         turn.applied = true;
         _error = null;

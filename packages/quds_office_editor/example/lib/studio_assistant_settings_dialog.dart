@@ -65,6 +65,7 @@ class _StudioAssistantSettingsDialogState
   final _webKey = TextEditingController();
   late bool _documentTools = widget.initial.documentTools;
   late bool _webSearch = widget.initial.webSearch;
+  late bool _confirmWebSearch = widget.initial.confirmWebSearch;
   Future<bool?>? _savedSearchKey;
   List<String> _models = const [];
   AssistantCancellationToken? _cancellation;
@@ -90,6 +91,7 @@ class _StudioAssistantSettingsDialogState
     useApiKey: _useApiKey,
     documentTools: _documentTools,
     webSearch: _webSearch,
+    confirmWebSearch: _confirmWebSearch,
   );
 
   @override
@@ -499,55 +501,47 @@ class _StudioAssistantSettingsDialogState
                   ),
                 ),
               const SizedBox(height: 12),
-              TextField(
-                key: const ValueKey('assistant-model'),
-                controller: _model,
-                enabled: !_busy,
-                autocorrect: false,
-                textDirection: TextDirection.ltr,
-                decoration: InputDecoration(
-                  labelText: _t('Model ID', 'Modell-ID', 'معرّف النموذج'),
-                ),
-              ),
-              const SizedBox(height: 8),
-              Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: OutlinedButton.icon(
-                  key: const ValueKey('assistant-discover-models'),
-                  onPressed: _busy || _loadingKey ? null : _discover,
-                  icon: const Icon(Icons.refresh, size: 18),
-                  label: Text(
-                    _t('Load models', 'Modelle laden', 'تحميل النماذج'),
-                  ),
-                ),
-              ),
-              if (_models.isNotEmpty)
-                DropdownButtonFormField<String>(
-                  key: ValueKey('assistant-discovered-${_models.hashCode}'),
-                  isExpanded: true,
-                  menuMaxHeight: 280,
-                  decoration: InputDecoration(
-                    labelText: _t(
-                      'Available models',
-                      'Verfügbare Modelle',
-                      'النماذج المتاحة',
+              Row(
+                children: [
+                  Expanded(
+                    child: Directionality(
+                      textDirection: TextDirection.ltr,
+                      child: DropdownMenu<String>(
+                        key: const ValueKey('assistant-model'),
+                        controller: _model,
+                        enabled: !_busy,
+                        expandedInsets: EdgeInsets.zero,
+                        menuHeight: 280,
+                        requestFocusOnTap: true,
+                        enableFilter: true,
+                        label: Text(_t('Model', 'Modell', 'النموذج')),
+                        dropdownMenuEntries: [
+                          for (final model in _models)
+                            DropdownMenuEntry(
+                              value: model,
+                              label: model,
+                              labelWidget: Text(
+                                model,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
                   ),
-                  items: [
-                    for (final model in _models)
-                      DropdownMenuItem(
-                        value: model,
-                        child: Text(model, overflow: TextOverflow.ellipsis),
-                      ),
-                  ],
-                  onChanged: _busy
-                      ? null
-                      : (value) {
-                          if (value != null) {
-                            setState(() => _model.text = value);
-                          }
-                        },
-                ),
+                  const SizedBox(width: 6),
+                  IconButton.outlined(
+                    key: const ValueKey('assistant-discover-models'),
+                    onPressed: _busy || _loadingKey ? null : _discover,
+                    tooltip: _t(
+                      'Load models',
+                      'Modelle laden',
+                      'تحميل النماذج',
+                    ),
+                    icon: const Icon(Icons.refresh, size: 20),
+                  ),
+                ],
+              ),
               const SizedBox(height: 12),
               TextField(
                 key: const ValueKey('assistant-output-limit'),
@@ -575,16 +569,33 @@ class _StudioAssistantSettingsDialogState
               SwitchListTile(
                 key: const ValueKey('assistant-web-search'),
                 title: Text(_t('Web search', 'Websuche', 'البحث على الويب')),
-                subtitle: Text(
-                  _t(
-                    'Approve each query sent to Tavily.',
-                    'Jede Suchanfrage an Tavily bestätigen.',
-                    'وافق على كل استعلام يُرسل إلى Tavily.',
-                  ),
-                ),
                 value: _webSearch,
                 onChanged: _busy ? null : _setWebSearch,
               ),
+              if (_webSearch)
+                SwitchListTile(
+                  key: const ValueKey('assistant-confirm-web-search'),
+                  title: Text(
+                    _t(
+                      'Confirm each web search',
+                      'Jede Suchanfrage bestätigen',
+                      'تأكيد كل بحث على الويب',
+                    ),
+                  ),
+                  subtitle: _confirmWebSearch
+                      ? null
+                      : Text(
+                          _t(
+                            'Queries are sent to Tavily automatically.',
+                            'Suchanfragen werden automatisch an Tavily gesendet.',
+                            'تُرسل استعلامات البحث إلى Tavily تلقائيًا.',
+                          ),
+                        ),
+                  value: _confirmWebSearch,
+                  onChanged: _busy
+                      ? null
+                      : (value) => setState(() => _confirmWebSearch = value),
+                ),
               if (_webSearch)
                 FutureBuilder<bool?>(
                   future: _savedSearchKey,

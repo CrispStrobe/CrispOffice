@@ -148,6 +148,7 @@ class AssistantSettings {
     this.useApiKey,
     this.documentTools = true,
     this.webSearch = false,
+    this.confirmWebSearch = true,
   });
 
   final String providerId;
@@ -164,6 +165,7 @@ class AssistantSettings {
   final bool? useApiKey;
   final bool documentTools;
   final bool webSearch;
+  final bool confirmWebSearch;
 
   bool get usesApiKey => provider.requiresKey || (useApiKey ?? false);
 
@@ -252,6 +254,7 @@ class AssistantSettings {
     bool? useApiKey,
     bool? documentTools,
     bool? webSearch,
+    bool? confirmWebSearch,
   }) => AssistantSettings(
     providerId: providerId ?? this.providerId,
     baseUrl: baseUrl ?? this.baseUrl,
@@ -260,6 +263,7 @@ class AssistantSettings {
     useApiKey: useApiKey ?? this.useApiKey,
     documentTools: documentTools ?? this.documentTools,
     webSearch: webSearch ?? this.webSearch,
+    confirmWebSearch: confirmWebSearch ?? this.confirmWebSearch,
   );
 
   Map<String, Object?> toJson() => {
@@ -271,6 +275,7 @@ class AssistantSettings {
     'useApiKey': usesApiKey,
     'documentTools': documentTools,
     'webSearch': webSearch,
+    'confirmWebSearch': confirmWebSearch,
   };
 
   factory AssistantSettings.fromJson(Map<String, Object?> value) {
@@ -281,6 +286,8 @@ class AssistantSettings {
         value['maxOutputTokens'] is! int ||
         (value['documentTools'] != null && value['documentTools'] is! bool) ||
         (value['webSearch'] != null && value['webSearch'] is! bool) ||
+        (value['confirmWebSearch'] != null &&
+            value['confirmWebSearch'] is! bool) ||
         (value['useApiKey'] != null && value['useApiKey'] is! bool)) {
       throw const AssistantException(
         AssistantErrorCode.storage,
@@ -295,6 +302,7 @@ class AssistantSettings {
       useApiKey: value['useApiKey'] as bool?,
       documentTools: value['documentTools'] as bool? ?? true,
       webSearch: value['webSearch'] as bool? ?? false,
+      confirmWebSearch: value['confirmWebSearch'] as bool? ?? true,
     );
     result.validate(requireModel: false);
     return result;

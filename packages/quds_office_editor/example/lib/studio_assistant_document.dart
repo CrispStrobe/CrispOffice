@@ -22,7 +22,6 @@ final class StudioAssistantDocument {
     required String documentName,
     DocAssistantScope scope = DocAssistantScope.selection,
     int maxChars = docAssistantContextChars,
-    bool wholeBodyTarget = false,
   }) {
     // Capturing does not commit or discard an IME/draft, nor move the caret.
     final reason = _targetUnavailable(controller);
@@ -33,17 +32,7 @@ final class StudioAssistantDocument {
       documentId: 'editor-${identityHashCode(documentId).toRadixString(16)}',
       documentName: documentName,
       revision: controller.contentRevision,
-      selection:
-          wholeBodyTarget &&
-              reason == null &&
-              controller.document.paragraphs.isNotEmpty
-          ? DocAssistantSelection(
-              startParagraph: 0,
-              startOffset: 0,
-              endParagraph: controller.document.paragraphs.length - 1,
-              endOffset: controller.document.paragraphs.last.text.length,
-            )
-          : range == null
+      selection: range == null
           ? null
           : DocAssistantSelection(
               startParagraph: range.startPara,
@@ -77,6 +66,9 @@ final class StudioAssistantDocument {
       canInsert &&
       context.scope == DocAssistantScope.document &&
       !context.truncated;
+
+  bool get canReplaceDocument =>
+      canTargetParagraphRange && controller.canApplyAutomationDocument;
 
   bool isCurrent({required Object documentId}) =>
       identical(this.documentId, documentId) &&
@@ -144,6 +136,89 @@ final class StudioAssistantDocument {
     origin: origin,
     blockKinds: blockKinds,
   );
+
+  /// Prepare an explicit full replacement independently of the original
+  /// paragraphs. Attached objects in the original remain reachable via Undo.
+  WmlDocument prepareDocumentReplacement(
+    String text,
+    List<DocAssistantBlockKind> blockKinds, {
+    required OfficeAiOrigin origin,
+    required Object documentId,
+  }) {
+    _checkDocumentReplacement(documentId);
+    final source = controller.document;
+    final first = source.sections.firstOrNull;
+    final replacement = WmlDocument(
+      sections: [
+        WmlSection(
+          pageSize: first?.pageSize ?? const WmlPageSize(),
+          margins: first?.margins ?? const WmlPageMargins(),
+          blocks: [WmlParagraph()],
+        ),
+      ],
+      properties: source.properties.copy(),
+      proofingLanguage: source.proofingLanguage,
+      sourceFileName: source.sourceFileName,
+    );
+    final capture = DocAssistantCapture.capture(
+      replacement,
+      documentId: context.documentId,
+      documentName: context.documentName,
+      revision: context.hostRevision,
+      selection: const DocAssistantSelection(
+        startParagraph: 0,
+        startOffset: 0,
+        endParagraph: 0,
+        endOffset: 0,
+      ),
+      scope: DocAssistantScope.none,
+    );
+    capture.apply(
+      capture.proposal(
+        text,
+        mode: DocAssistantEditMode.insert,
+        origin: origin,
+        blockKinds: blockKinds,
+      ),
+      replacement,
+      revision: context.hostRevision,
+    );
+    return replacement;
+  }
+
+  void applyDocumentReplacement(
+    WmlDocument replacement, {
+    required Object documentId,
+  }) {
+    _checkDocumentReplacement(documentId);
+    if (!controller.applyAutomationDocument(
+      replacement,
+      revision: context.hostRevision,
+    )) {
+      throw const DocException(
+        DocErrorCode.operationInvalid,
+        'The document could not be replaced. Generate a new suggestion.',
+      );
+    }
+    controller.requestEditingFocus();
+  }
+
+  void _checkDocumentReplacement(Object documentId) {
+    if (!isCurrent(documentId: documentId)) {
+      throw const DocException(
+        DocErrorCode.revisionMismatch,
+        'The document or selection changed. Generate a new suggestion before replacing it.',
+      );
+    }
+    _capture.ensureCanMutate(controller.document);
+    if (!canReplaceDocument) {
+      throw DocException(
+        DocErrorCode.permissionDenied,
+        unavailableReason ??
+            'Choose complete Document text as context for a full replacement.',
+      );
+    }
+  }
 
   /// Applies only after an explicit click on the proposal's insert/replace action.
   /// All text changes, layout, and selection are restored in one undo unit.

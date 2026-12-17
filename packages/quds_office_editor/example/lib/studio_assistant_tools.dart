@@ -314,6 +314,7 @@ class _ToolDialogState extends State<_ToolDialog> {
               _automaticReads && widget.tools.canAutomaticallyRead(call.name);
           final approved =
               automatic ||
+              (web && !settings.confirmWebSearch) ||
               await _review(
                 _t(
                   'Review tool request',

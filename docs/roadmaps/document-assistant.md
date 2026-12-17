@@ -13,8 +13,8 @@ project's GPL implementation.
    narrow window it opens over the document and can be closed from its header.
 2. Open **Assistant settings** with the gear, select a provider, and use its
    saved key or enter a new one. The base URL is editable for project-specific
-   or custom endpoints. **Load models** reads the provider's model catalog.
-   Choose a text/chat model or enter its ID manually.
+   or custom endpoints. The refresh icon beside **Model** reads the provider's
+   model catalog. Type to filter the dropdown or enter a custom model ID.
 3. Select **Selected text**, **Document text**, or **No document context**.
    **Review shared text** previews what the document contributes. A selected
    passage is the default context when the panel opens with a selection;
@@ -33,6 +33,9 @@ With **Document text** as context, a request such as “Expand the Overview”
 can target that section without a selection. The model reads the heading
 boundaries and proposes an inclusive paragraph range. The preview shows the
 original paragraphs, and Studio rechecks the captured document before applying.
+An explicit whole-document rewrite can replace a document with comments,
+links, or other attached content. The review explains what the replacement
+removes. One Undo restores the original document and its attachments.
 
 The writing panel can also stage a native document macro. For a request such
 as “Italicize every occurrence of CrispOffice,” it discovers `docx.runFormat`
@@ -52,8 +55,9 @@ settings for models that only support chat. A chat answer is available to read
 or copy. The edit action requires an explicit, validated proposal.
 
 **Web search** is off by default. Enable it in Assistant settings with a Tavily
-key. Studio shows each query before sending it to Tavily and passes bounded
-results to the model. The tool assistant also prompts before sharing those
+key. **Confirm each web search** is on by default and shows each query before
+sending it to Tavily. Turn it off to send queries automatically when the
+assistant calls web search. The tool assistant still prompts before sharing
 results. Search and model API keys have separate credential slots.
 Studio can handle several read or search calls in one response. It asks for
 one edit proposal after any supporting tool results are available.

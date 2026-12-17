@@ -296,50 +296,83 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('a product brief is replaced by native formatted blocks', (
+  testWidgets('research can replace a document with links and comments', (
     tester,
   ) async {
-    final controller = WordEditorController(
-      document: CrispOfficeSample.build(),
+    final source = CrispOfficeSample.build();
+    const url = 'https://example.test/old';
+    (source.paragraphs.elementAt(3).inlines.single as WmlRun).hyperlink =
+        const WmlHyperlink(url: url);
+    source.comments.add(WmlComment(id: 1, text: 'Original comment'));
+    source.sections.single.header.add(
+      WmlParagraph(inlines: [WmlRun(text: 'Original header')]),
     );
+    final controller = WordEditorController(document: source);
     controller.caret
       ..paragraphIndex = 0
       ..logicalIndex = 0
       ..selectionAnchorParagraph = 0
       ..selectionAnchor = 0;
     addTearDown(controller.dispose);
+    final documentId = Object();
     final editableBody = StudioAssistantDocument.capture(
       controller: controller,
-      documentId: Object(),
+      documentId: documentId,
       documentName: 'Sample',
       scope: DocAssistantScope.document,
-      wholeBodyTarget: true,
     );
+    expect(editableBody.canReplaceDocument, isTrue);
     expect(
-      editableBody.canReplace,
-      isTrue,
-      reason: editableBody.replaceUnavailableReason,
+      () => editableBody.paragraphRange(2, 3, documentId: documentId),
+      throwsA(isA<DocException>()),
     );
     final original = _text(controller);
+    var calls = 0;
     final fixture = await _fixture(
       tester,
-      (_) async => _draft(
-        'CrispOffice\nOverview\nEdit OOXML files locally.\nWorkflow\nOpen a file.\nSave or export.',
-        target: 'document',
-        kinds: [
-          'title',
-          'heading',
-          'paragraph',
-          'heading',
-          'numbered',
-          'numbered',
-        ],
+      (request) async {
+        calls++;
+        if (calls == 1) {
+          return _toolAnswer('web_search', {
+            'query': 'CrispOffice capabilities',
+          });
+        }
+        if (request.url.host == 'api.tavily.com') {
+          return http.Response(
+            '{"results":[{"title":"Website","url":"https://example.com/","content":"Edit OOXML files locally."}]}',
+            200,
+          );
+        }
+        expect(request.body, contains('https://example.com/'));
+        return _draft(
+          'CrispOffice\nOverview\nEdit OOXML files locally.\nWorkflow\nOpen a file.\nSave or export.',
+          target: 'document',
+          kinds: [
+            'title',
+            'heading',
+            'paragraph',
+            'heading',
+            'numbered',
+            'numbered',
+          ],
+        );
+      },
+      settings: const AssistantSettings(
+        model: 'test-writing-model',
+        webSearch: true,
+        confirmWebSearch: false,
       ),
     );
+    await fixture.store.saveSearchKey('test-search-key');
     await tester.pumpWidget(fixture.app(activeController: controller));
     await tester.pumpAndSettle();
-    await _send(tester, 'Rewrite the entire document as a product brief.');
-    final tools = _payload(fixture.requests.single)['tools'];
+    await _send(
+      tester,
+      'Research what CrispOffice can do and replace the document by a better brief.',
+    );
+    expect(calls, 3);
+    expect(find.text('Send search to Tavily?'), findsNothing);
+    final tools = _payload(fixture.requests.first)['tools'];
     expect(
       jsonEncode(tools),
       contains('"enum":["insertion","document","paragraph_range"]'),
@@ -347,7 +380,9 @@ void main() {
     expect(find.byKey(const ValueKey('assistant-error')), findsNothing);
     await _tap(tester, 'assistant-replace-0');
     expect(find.text('Original document'), findsOneWidget);
+    expect(find.textContaining('Undo restores the original.'), findsOneWidget);
     expect(_text(controller), original);
+    expect(controller.document.comments, hasLength(1));
     await _tap(tester, 'assistant-apply-edit');
     expect(_text(controller), [
       'CrispOffice',
@@ -363,8 +398,21 @@ void main() {
     expect(paragraphs[4].properties.numId, isNotNull);
     expect(paragraphs[5].properties.numId, paragraphs[4].properties.numId);
     expect(controller.document.aiOrigin, isNotNull);
+    expect(controller.document.comments, isEmpty);
+    expect(controller.document.sections.single.header, isEmpty);
     controller.undo();
     expect(_text(controller), original);
+    expect(controller.document.comments.single.id, 1);
+    expect(
+      controller.document.sections.single.header.single.text,
+      'Original header',
+    );
+    expect(
+      (controller.document.paragraphs.elementAt(3).inlines.single as WmlRun)
+          .hyperlink
+          ?.url,
+      url,
+    );
     controller.redo();
     expect(controller.document.paragraphs.last.properties.numId, isNotNull);
   });

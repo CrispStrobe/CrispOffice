@@ -573,6 +573,14 @@ final class DocAssistantCapture {
     );
   }
 
+  /// Rechecks the document's mutation policy immediately before applying an edit.
+  void ensureCanMutate(WmlDocument document) {
+    final reason = unavailableReason ?? _mutationReason(document);
+    if (reason != null) {
+      throw DocException(DocErrorCode.permissionDenied, reason);
+    }
+  }
+
   /// Atomically applies a reviewed plan through the shared CLI/MCP dispatcher.
   /// The returned snapshot is intended for a single editor undo command.
   DocAssistantAppliedEdit apply(
@@ -587,13 +595,7 @@ final class DocAssistantCapture {
         'The document changed. Generate a new suggestion before applying it.',
       );
     }
-    final reason = _mutationReason(document);
-    if (unavailableReason != null || reason != null) {
-      throw DocException(
-        DocErrorCode.permissionDenied,
-        unavailableReason ?? reason!,
-      );
-    }
+    ensureCanMutate(document);
     if (proposal.mode == DocAssistantEditMode.replaceSelection && !canReplace) {
       throw DocException(
         DocErrorCode.operationInvalid,
