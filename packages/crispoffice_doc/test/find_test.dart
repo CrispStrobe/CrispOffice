@@ -37,6 +37,11 @@ void main() {
     final match = (italic['matches']! as List).single as Map;
     expect(match['text'], 'paragraph');
     expect(match['context'], 'Closing paragraph.');
+    final stylesOnly = (await docFind(docx, match: {'italic': true})).result;
+    expect(
+      (stylesOnly['matches']! as List).single,
+      containsPair('text', 'Closing paragraph.'),
+    );
     final formats = (await docFind(docx)).result['formats']! as List;
     expect(formats.any((f) => (f as Map)['italic'] == true), isTrue);
   });

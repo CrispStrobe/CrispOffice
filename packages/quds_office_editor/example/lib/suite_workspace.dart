@@ -13908,6 +13908,9 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     client: _assistantClient ??=
         widget.assistantClientFactory?.call() ?? StudioAssistantClient(),
     settingsStore: _assistantSettings,
+    onZoteroAction: _canRunZoteroCommand && studioZoteroDesktopAvailable
+        ? (command) => _openZotero(command: command)
+        : null,
     onOpenEditorTools: () => unawaited(_openAssistantTools(false)),
     onOpenFileTools: kIsWeb ? null : () => unawaited(_openAssistantTools(true)),
     onClose: () {

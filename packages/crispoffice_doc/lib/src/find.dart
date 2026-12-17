@@ -56,7 +56,7 @@ Future<DocOutcome> docFind(
       );
     }
     final document = await wordDocumentOf(bytes, detection);
-    if (find == null) {
+    if (find == null && match.isEmpty) {
       return DocOutcome({
         'kind': detection.kind.name,
         'formats': _formatsInUse(document),
@@ -65,7 +65,7 @@ Future<DocOutcome> docFind(
     final WordFindQuery query;
     try {
       query = WordFindQuery(
-        find: find,
+        find: find ?? '',
         regex: regex,
         matchCase: matchCase,
         wholeWord: wholeWord,

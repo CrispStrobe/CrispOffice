@@ -78,6 +78,13 @@ propose a smaller font size when needed. The fit depends on page layout.
 Use find_document_text when the target range needs locating and
 document_operations when you need an unfamiliar operation or field.
 
+Use read_document_citations to distinguish active Zotero fields from plain-text
+references. For changing a live citation style or refreshing the bibliography,
+use propose_zotero_action when offered. Zotero processes the document's
+citations together. Keep active fields linked and do not rewrite their visible
+text or invent missing source details. A plain-text reference requires a
+verified source match before a citation-style conversion.
+
 Use web_search when offered and the user explicitly requests research.
 Use the results before proposing the replacement and cite the returned URLs
 for sourced claims. If search is unavailable or declined, explain that
@@ -114,7 +121,30 @@ List<Map<String, Object?>> studioDocumentFunctions({
   bool canReadFormatting = false,
   bool canFindDocumentText = false,
   bool canReadParts = false,
+  bool canReadCitations = false,
+  bool canProposeZotero = false,
 }) => [
+  if (canReadCitations)
+    _function(
+      'read_document_citations',
+      'List active Zotero citations and bibliographies in the shared scope with their field indexes and visible results. Follow nextOffset to continue.',
+      {
+        'offset': {'type': 'integer', 'minimum': 0},
+      },
+      const [],
+    ),
+  if (canProposeZotero)
+    _function(
+      'propose_zotero_action',
+      'Offer a reviewed handoff to Zotero Desktop to change the document style or refresh live citations and the bibliography. The user chooses the style in Zotero.',
+      {
+        'action': {
+          'type': 'string',
+          'enum': ['change_style', 'refresh'],
+        },
+      },
+      ['action'],
+    ),
   if (canReadParts) ...[
     _function(
       'list_document_parts',
@@ -208,6 +238,47 @@ List<Map<String, Object?>> studioDocumentFunctions({
       },
       ['offset'],
     ),
+  if (canFindDocumentText)
+    _function(
+      'find_document_text',
+      'Find text or formatted runs and return native ranges, optionally filtered by '
+          'formatting or by story when Document and parts is shared.',
+      {
+        'text': {'type': 'string', 'minLength': 1, 'maxLength': 256},
+        'matchCase': {'type': 'boolean'},
+        'wholeWord': {'type': 'boolean'},
+        'scope': {
+          'type': 'string',
+          'enum': canReadParts
+              ? ['body', 'notes', 'headers', 'comments', 'all']
+              : ['body'],
+        },
+        'match': {
+          'type': 'object',
+          'additionalProperties': false,
+          'properties': {
+            for (final name in ['bold', 'italic', 'underline', 'strike'])
+              name: {'type': 'boolean'},
+            for (final name in [
+              'font',
+              'color',
+              'highlight',
+              'style',
+              'paragraphStyle',
+            ])
+              name: {'type': 'string'},
+            'size': {'type': 'number'},
+            'heading': {
+              'anyOf': [
+                {'type': 'boolean'},
+                {'type': 'integer', 'minimum': 1, 'maximum': 9},
+              ],
+            },
+          },
+        },
+      },
+      const [],
+    ),
   if (canPlan) ...[
     _function(
       'document_operations',
@@ -220,18 +291,6 @@ List<Map<String, Object?>> studioDocumentFunctions({
       },
       const [],
     ),
-    if (canFindDocumentText)
-      _function(
-        'find_document_text',
-        'Find literal text in the shared body. Returns zero-based paragraph '
-            'indexes and UTF-16 offsets for native operation arguments.',
-        {
-          'text': {'type': 'string', 'minLength': 1, 'maxLength': 256},
-          'matchCase': {'type': 'boolean'},
-          'wholeWord': {'type': 'boolean'},
-        },
-        ['text'],
-      ),
     _function(
       'propose_document_plan',
       'Stage a native docx macro plan for review. Use one operation per '

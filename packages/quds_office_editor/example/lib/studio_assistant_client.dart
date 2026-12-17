@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:crispoffice_doc/crispoffice_device_policy.dart';
 import 'package:http/http.dart' as http;
 
 import 'studio_assistant_providers.dart';
@@ -285,6 +286,12 @@ class StudioAssistantClient {
     AssistantCancellationToken? cancellation,
     Duration? modelTimeout,
   }) async {
+    if (crispOfficeAiAndMcpRestricted) {
+      throw const AssistantException(
+        AssistantErrorCode.configuration,
+        'AI and MCP are disabled by your device administrator.',
+      );
+    }
     if (_disposed) throw _cancelledException;
     cancellation?.throwIfCancelled();
     final timeout = _requestTimeoutOverride ?? modelTimeout ?? requestTimeout;

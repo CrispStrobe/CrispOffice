@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:args/args.dart';
 import 'package:args/command_runner.dart';
+import 'package:crispoffice_doc/crispoffice_device_policy.dart';
 import 'package:crispoffice_doc/crispoffice_doc.dart';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
@@ -86,6 +87,7 @@ Future<int> runCrispOffice(
         ..addCommand(
           _Group('doc', 'Read, edit and convert office documents and PDFs.', [
             _DocVersion(context),
+            _DocPolicy(context),
             _DocInfo(context),
             _DocOrigin(context),
             _DocPdfPage(context),

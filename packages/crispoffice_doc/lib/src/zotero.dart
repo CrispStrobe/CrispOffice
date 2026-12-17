@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../crispoffice_device_policy.dart';
 import 'contract.dart';
 
 /// Most items one lookup fetches.
@@ -69,6 +70,12 @@ Future<DocOutcome> docZoteroLookup(
   String? label,
   Duration timeout = const Duration(seconds: 20),
 }) async {
+  if (crispOfficeAiAndMcpRestricted) {
+    throw const DocException(
+      DocErrorCode.permissionDenied,
+      'Zotero network lookup is disabled by your device administrator.',
+    );
+  }
   final unique = <String>{
     for (final key in keys.map((k) => k.trim().toUpperCase()))
       if (key.isNotEmpty) key,

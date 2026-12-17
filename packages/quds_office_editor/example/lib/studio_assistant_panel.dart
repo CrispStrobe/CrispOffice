@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:crispoffice_doc/crispoffice_device_policy.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
@@ -28,6 +29,7 @@ final class _AssistantTurn {
     required this.origin,
     this.draft,
     this.plan,
+    this.zoteroAction,
   });
 
   final String prompt;
@@ -37,6 +39,7 @@ final class _AssistantTurn {
   final OfficeAiOrigin origin;
   final StudioDocumentDraft? draft;
   final StudioDocumentPlan? plan;
+  final ZoteroCitingCommand? zoteroAction;
   bool applied = false;
   bool reviewing = false;
 }
@@ -57,6 +60,7 @@ class StudioAssistantPanel extends StatefulWidget {
     this.settingsStore,
     this.onOpenEditorTools,
     this.onOpenFileTools,
+    this.onZoteroAction,
   });
 
   final WordEditorController controller;
@@ -71,6 +75,7 @@ class StudioAssistantPanel extends StatefulWidget {
   final StudioAssistantSettingsStore? settingsStore;
   final VoidCallback? onOpenEditorTools;
   final VoidCallback? onOpenFileTools;
+  final Future<void> Function(ZoteroCitingCommand)? onZoteroAction;
 
   @override
   State<StudioAssistantPanel> createState() => _StudioAssistantPanelState();
@@ -309,7 +314,14 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
     ];
   }
 
-  Future<(AssistantResponse, StudioDocumentDraft?, StudioDocumentPlan?)>
+  Future<
+    (
+      AssistantResponse,
+      StudioDocumentDraft?,
+      StudioDocumentPlan?,
+      ZoteroCitingCommand?,
+    )
+  >
   _completeWriting(
     AssistantSettings settings,
     String key,
@@ -346,6 +358,12 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
             document.isCurrent(documentId: widget.documentId)
         ? StudioFormattedText.capture(document)
         : null;
+    final canProposeZotero =
+        canReadStructure &&
+        !preserveFormatting &&
+        widget.canMutate &&
+        document.canInsert &&
+        widget.onZoteroAction != null;
     final editTargets = preserveFormatting ? const <String>{} : targets;
     final searchKey = await _store.loadEnabledSearchKey(settings);
     final canSearch = searchKey != null;
@@ -358,6 +376,8 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
       canReplaceFormattedText: formattedText != null,
       canReadFormatting: canInspect,
       canReadParts: canReadParts,
+      canReadCitations: canReadStructure,
+      canProposeZotero: canProposeZotero,
       canFindDocumentText: canReadStructure,
     );
     if (canInspect) {
@@ -433,13 +453,41 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
       );
       repairing = false;
       cancellation.throwIfCancelled();
-      if (response.toolCalls.isEmpty) return (response, null, null);
+      if (response.toolCalls.isEmpty) return (response, null, null, null);
       final calls = response.toolCalls;
       if (calls.length > 4 ||
           calls.map((call) => call.id).toSet().length != calls.length) {
         throw const AssistantException(
           AssistantErrorCode.invalidResponse,
           'The model returned too many tool calls or repeated a call ID.',
+        );
+      }
+      if (canProposeZotero &&
+          calls.length == 1 &&
+          calls.single.name == 'propose_zotero_action') {
+        final args = calls.single.arguments;
+        final command = switch (args['action']) {
+          'change_style' => ZoteroCitingCommand.setDocPrefs,
+          'refresh' => ZoteroCitingCommand.refresh,
+          _ => null,
+        };
+        if (command == null || args.length != 1) {
+          throw const AssistantException(
+            AssistantErrorCode.invalidResponse,
+            'Choose a supported Zotero action.',
+          );
+        }
+        return (
+          AssistantResponse(
+            text: command == ZoteroCitingCommand.setDocPrefs
+                ? 'Choose the citation style in Zotero. Zotero will update the active citations and bibliography together.'
+                : 'Refresh the active citations and bibliography with Zotero.',
+            usage: response.usage,
+            reportedModel: response.reportedModel,
+          ),
+          null,
+          null,
+          command,
         );
       }
       if (calls.length == 1) {
@@ -459,6 +507,7 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
               ),
               null,
               plan,
+              null,
             );
           }
           if (call.name == 'propose_document_edit' && editTargets.isNotEmpty) {
@@ -473,6 +522,7 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
                 reportedModel: response.reportedModel,
               ),
               draft,
+              null,
               null,
             );
           }
@@ -523,6 +573,7 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
           ),
           null,
           plan,
+          null,
         );
       }
       messages.add(response.toMessage());
@@ -534,6 +585,7 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
               when editTargets.isNotEmpty || formattedText != null:
           case 'propose_formatted_text' when formattedText != null:
           case 'propose_document_plan' when canPlan:
+          case 'propose_zotero_action' when canProposeZotero:
             result = {
               'status': 'review_not_started',
               'message':
@@ -576,6 +628,22 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
             result = document.isCurrent(documentId: widget.documentId)
                 ? studioDocumentFormatting(document, call.arguments)
                 : {'error': 'The shared document changed.'};
+          case 'read_document_citations' when canReadStructure:
+            result = canReadParts
+                ? await readParts(
+                    (source) => studioDocumentCitations(
+                      source,
+                      call.arguments,
+                      includeParts: true,
+                    ),
+                  )
+                : document.isCurrent(documentId: widget.documentId)
+                ? studioDocumentCitations(
+                    document.controller.document,
+                    call.arguments,
+                    includeParts: false,
+                  )
+                : {'error': 'The shared document changed.'};
           case 'read_document_styles' when canReadStructure:
             result = document.isCurrent(documentId: widget.documentId)
                 ? studioDocumentStyles(
@@ -583,8 +651,23 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
                     call.arguments,
                   )
                 : {'error': 'The shared document changed.'};
-          case 'find_document_text' when canPlan && canReadStructure:
-            result = _findDocumentText(document, call.arguments);
+          case 'find_document_text' when canReadStructure:
+            if (canReadParts && (call.arguments['scope'] ?? 'body') != 'body') {
+              result = await readParts(
+                (source) => _findDocumentText(
+                  document,
+                  call.arguments,
+                  includeParts: true,
+                  source: source,
+                ),
+              );
+            } else {
+              result = _findDocumentText(
+                document,
+                call.arguments,
+                includeParts: false,
+              );
+            }
           case 'read_document_structure' when canReadStructure:
             final offset = call.arguments['offset'];
             final paragraphs = document.controller.document.paragraphs.toList();
@@ -700,35 +783,58 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
 
   Map<String, Object?> _findDocumentText(
     StudioAssistantDocument document,
-    Map<String, Object?> arguments,
-  ) {
+    Map<String, Object?> arguments, {
+    required bool includeParts,
+    WmlDocument? source,
+  }) {
     final text = arguments['text'];
     final matchCase = arguments['matchCase'];
     final wholeWord = arguments['wholeWord'];
+    final scope = arguments['scope'] ?? 'body';
+    final format = arguments['match'] ?? const <String, Object?>{};
     if (!document.isCurrent(documentId: widget.documentId) ||
-        text is! String ||
-        text.trim().isEmpty ||
-        text.length > 256 ||
+        (text != null &&
+            (text is! String || text.trim().isEmpty || text.length > 256)) ||
         (matchCase != null && matchCase is! bool) ||
         (wholeWord != null && wholeWord is! bool) ||
+        (scope != 'body' && !includeParts) ||
+        format is! Map<String, Object?> ||
         arguments.keys.any(
-          (key) => !const {'text', 'matchCase', 'wholeWord'}.contains(key),
+          (key) => !const {
+            'text',
+            'matchCase',
+            'wholeWord',
+            'scope',
+            'match',
+          }.contains(key),
         )) {
-      return {'error': 'Provide literal text and use the current document.'};
+      return {
+        'error':
+            'Use literal text or formatting filters in a shared search scope.',
+      };
     }
-    final matches = WordFind.find(
-      document.controller.document,
-      WordFindQuery(
-        find: text,
+    try {
+      final query = WordFindQuery(
+        find: text as String? ?? '',
         matchCase: matchCase as bool? ?? false,
         wholeWord: wholeWord as bool? ?? false,
-      ),
-      limit: 49,
-    );
-    return {
-      'matches': [for (final match in matches.take(48)) match.toJson()],
-      'truncated': matches.length > 48,
-    };
+        scope: WordFindScope.values.byName('$scope'),
+        match: format,
+      );
+      final matches = WordFind.find(
+        source ?? document.controller.document,
+        query,
+        limit: 49,
+      );
+      return {
+        'matches': [for (final match in matches.take(48)) match.toJson()],
+        'truncated': matches.length > 48,
+      };
+    } on ArgumentError {
+      return {
+        'error': 'Use a listed story scope and supported formatting values.',
+      };
+    }
   }
 
   static int _sectionEnd(
@@ -792,6 +898,12 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
 
   Future<void> _send() async {
     if (_busy || _loading || _configuring) return;
+    if (crispOfficeAiAndMcpRestricted) {
+      setState(
+        () => _error = 'AI and MCP are disabled by your device administrator.',
+      );
+      return;
+    }
     final prompt = _prompt.text.trim();
     if (prompt.isEmpty) return;
     if (_settings.model.isEmpty) {
@@ -865,7 +977,7 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
           if (document.canTargetParagraphRange) 'paragraph_range',
         ],
       };
-      final (response, draft, plan) = await _completeWriting(
+      final (response, draft, plan, zoteroAction) = await _completeWriting(
         settings,
         key,
         prompt,
@@ -923,6 +1035,7 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
             origin: origin,
             draft: draft,
             plan: plan,
+            zoteroAction: zoteroAction,
           ),
         );
         if (_turns.length > 12) _turns.removeAt(0);
@@ -1861,7 +1974,23 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
           ),
           icon: const Icon(Icons.info_outline, size: 18),
         ),
-        if (turn.plan != null)
+        if (turn.zoteroAction case final action?)
+          Flexible(
+            child: OutlinedButton(
+              key: ValueKey('assistant-zotero-$index'),
+              onPressed: canApply && widget.onZoteroAction != null
+                  ? () async {
+                      if (turn.document.isCurrent(
+                        documentId: widget.documentId,
+                      )) {
+                        await widget.onZoteroAction?.call(action);
+                      }
+                    }
+                  : null,
+              child: Text(_t('Open Zotero', 'Zotero öffnen', 'فتح Zotero')),
+            ),
+          )
+        else if (turn.plan != null)
           Flexible(
             child: OutlinedButton(
               key: ValueKey('assistant-plan-$index'),

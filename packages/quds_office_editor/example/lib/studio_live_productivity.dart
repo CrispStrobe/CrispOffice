@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:crispoffice_doc/crispoffice_device_policy.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
@@ -86,6 +87,7 @@ final class _StudioLiveProductivityButtonState
   }
 
   Future<void> _manage({bool assistant = false}) async {
+    if (crispOfficeAiAndMcpRestricted) return;
     if (_grant case final grant? when grant.isActive && !assistant) {
       await _showTicket(grant);
       return;
@@ -94,7 +96,11 @@ final class _StudioLiveProductivityButtonState
     final scope = widget.scope;
     final key = widget.scopeKey;
     final scopeIsCurrent = widget.scopeIsCurrent;
-    bool isCurrent() => mounted && key == widget.scopeKey && scopeIsCurrent();
+    bool isCurrent() =>
+        mounted &&
+        !crispOfficeAiAndMcpRestricted &&
+        key == widget.scopeKey &&
+        scopeIsCurrent();
     final message = widget.openedMail?.call();
     var includeText = false;
     var allowProposals = false;
@@ -448,7 +454,8 @@ final class _StudioLiveProductivityButtonState
   @override
   Widget build(BuildContext context) {
     final active = _grant?.isActive == true;
-    final enabled = widget.enabled && widget.scopeKey != null;
+    final restricted = crispOfficeAiAndMcpRestricted;
+    final enabled = !restricted && widget.enabled && widget.scopeKey != null;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -460,9 +467,13 @@ final class _StudioLiveProductivityButtonState
               : () => _manage(assistant: true),
         ),
         IconButton(
-          tooltip: studioLiveProductivityLabel,
+          tooltip: restricted
+              ? 'Live MCP access is disabled by your device administrator'
+              : studioLiveProductivityLabel,
           icon: Icon(active ? Icons.lock_open_outlined : Icons.lock_outline),
-          onPressed: _opening || (!active && !enabled) ? null : _manage,
+          onPressed: restricted || _opening || (!active && !enabled)
+              ? null
+              : _manage,
         ),
       ],
     );

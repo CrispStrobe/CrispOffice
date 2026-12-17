@@ -8,6 +8,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
+import 'package:quds_office_engine/quds_office_automation.dart'
+    show OfficeOperationCatalog;
 import 'package:quds_office_studio/crisp_office_sample.dart';
 import 'package:quds_office_studio/studio_assistant_client.dart';
 import 'package:quds_office_studio/studio_assistant_document.dart';
@@ -109,6 +111,7 @@ class _PanelFixture {
     Object? activeDocumentId,
     bool canMutate = true,
     StudioLanguage language = StudioLanguage.en,
+    Future<void> Function(ZoteroCitingCommand)? onZoteroAction,
     double width = 400,
   }) => MaterialApp(
     home: Scaffold(
@@ -124,6 +127,7 @@ class _PanelFixture {
             language: language,
             client: client,
             settingsStore: store,
+            onZoteroAction: onZoteroAction,
             onClose: () {},
           ),
         ),
@@ -724,6 +728,98 @@ void main() {
     expect(fixture.requests, hasLength(1));
     expect(find.byKey(const ValueKey('assistant-plan-0')), findsOneWidget);
     expect(_text(controller), [title]);
+  });
+
+  testWidgets(
+    'Zotero inventory respects scope and changing style needs a click',
+    (tester) async {
+      final document = WmlDocument.empty(text: 'Book ');
+      final body = document.paragraphs.single;
+      final note = WmlNote(id: 1, endnote: false);
+      document.footnotes.add(note);
+      for (final (id, paragraph, title) in [
+        ('body-item', body, '(Smith, 2024)'),
+        ('private-note-id', note.paragraphs.single, 'Private note citation'),
+      ]) {
+        WordZotero.insertCitation(
+          paragraph,
+          ZoteroCitation(
+            citationId: id,
+            plainCitation: title,
+            items: [
+              ZoteroCitationItem.fromJson({
+                'id': id,
+                'itemData': {'title': 'Unshared embedded metadata'},
+              }),
+            ],
+          ),
+          index: paragraph.text.length,
+        );
+      }
+      final inventory =
+          OfficeOperationCatalog.inspect(document)['citations'] as List;
+      expect(inventory.last, containsPair('story', 'footnote'));
+      expect(inventory.last, containsPair('note', 1));
+      expect(inventory.last, containsPair('paragraph', 0));
+      final controller = WordEditorController(document: document);
+      addTearDown(controller.dispose);
+      final actions = <ZoteroCitingCommand>[];
+      var requests = 0;
+      final fixture = await _fixture(tester, (request) async {
+        if (++requests == 1) return _toolAnswer('read_document_citations', {});
+        final messages = _messages(request);
+        final result = jsonDecode(messages.last['content'] as String) as Map;
+        final fields = result['fields'] as List;
+        expect(fields, hasLength(1));
+        expect(fields.single, containsPair('text', '(Smith, 2024)'));
+        expect(request.body, isNot(contains('Private note citation')));
+        expect(request.body, isNot(contains('Unshared embedded metadata')));
+        return _toolAnswer('propose_zotero_action', {'action': 'change_style'});
+      });
+      await tester.pumpWidget(
+        fixture.app(
+          activeController: controller,
+          onZoteroAction: (action) async {
+            actions.add(action);
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+      await _send(tester, 'Change the active Zotero citations to Chicago.');
+      expect(actions, isEmpty);
+      await tester.tap(find.byKey(const ValueKey('assistant-zotero-0')));
+      await tester.pumpAndSettle();
+      expect(actions, [ZoteroCitingCommand.setDocPrefs]);
+    },
+  );
+
+  testWidgets('assistant finds formatted text without a supplied literal', (
+    tester,
+  ) async {
+    final document = WmlDocument.empty(text: 'Title');
+    document.paragraphs.single.inlines = [
+      WmlRun(text: 'Title', properties: WmlRunProps(bold: true)),
+      WmlRun(text: ' body'),
+    ];
+    final controller = WordEditorController(document: document);
+    addTearDown(controller.dispose);
+    var requests = 0;
+    final fixture = await _fixture(tester, (request) async {
+      if (++requests == 1) {
+        return _toolAnswer('find_document_text', {
+          'match': {'bold': true},
+        });
+      }
+      final message = _messages(request).last;
+      final data = jsonDecode(message['content'] as String) as Map;
+      expect((data['matches'] as List).single, containsPair('text', 'Title'));
+      return _answer('Found one bold run.');
+    });
+    await tester.pumpWidget(fixture.app(activeController: controller));
+    await tester.pumpAndSettle();
+    await _send(tester, 'Find every bold passage.');
+    expect(fixture.requests, hasLength(2));
+    expect(find.text('Found one bold run.'), findsOneWidget);
   });
 
   testWidgets('a named section can be edited without selecting it', (

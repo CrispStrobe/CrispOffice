@@ -310,3 +310,60 @@ Map<String, Object?> studioReadDocumentPart(
     ..._formatParagraph(paragraph, index, start, 0, paragraph.text.length),
   };
 }
+
+/// Inspect native citation fields and their visible results without sending
+/// library credentials, item URIs, raw field instructions, or item metadata.
+Map<String, Object?> studioDocumentCitations(
+  WmlDocument document,
+  Map<String, Object?> arguments, {
+  required bool includeParts,
+}) {
+  final offset = arguments['offset'] ?? 0;
+  if (offset is! int ||
+      offset < 0 ||
+      arguments.keys.any((key) => key != 'offset')) {
+    return {'error': 'Use a nonnegative citation list offset.'};
+  }
+  final locations = <WmlParagraph, Map<String, Object?>>{
+    for (final part in studioDocumentParts(document))
+      if (includeParts || part.selector['story'] == 'body')
+        for (final (index, paragraph) in part.paragraphs.indexed)
+          paragraph: {...part.selector, 'paragraph': index},
+  };
+  final matches = <Map<String, Object?>>[];
+  final counts = <ZoteroFieldKind, int>{};
+  var sharedIndex = 0;
+  var hasNext = false;
+  for (final field in WordZotero.fields(document)) {
+    final index = counts.update(
+      field.kind,
+      (value) => value + 1,
+      ifAbsent: () => 0,
+    );
+    final location = locations[field.paragraph];
+    if (location == null || !field.paragraphs.every(locations.containsKey)) {
+      continue;
+    }
+    if (sharedIndex++ < offset) continue;
+    if (matches.length == 16) {
+      hasNext = true;
+      break;
+    }
+    matches.add({
+      ...location,
+      'kind': field.kind.name,
+      'index': index,
+      'start': field.start,
+      'end': field.end,
+      'endParagraph': locations[field.paragraphs.last]?['paragraph'],
+      'text': String.fromCharCodes(field.cachedText.runes.take(400)),
+      'valid': field.isValid,
+      'editable': field.canEdit,
+      'paragraphCount': field.paragraphs.length,
+    });
+  }
+  return {
+    'fields': matches,
+    if (hasNext) 'nextOffset': offset + matches.length,
+  };
+}

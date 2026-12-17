@@ -119,6 +119,52 @@ formatting-transplant operations through equivalent reviewed workflows.
 Typed story access covers the editor model. Add byte-preserving OPC part
 operations separately, with explicit sharing and a package diff for review.
 
+## Device-managed AI and MCP access
+
+Use a standard user account for the person whose access you want to limit.
+An administrator sets **DisableAiAndMcp** through the device's protected
+configuration. On Windows set a machine-wide policy DWORD:
+
+    reg add "HKLM\SOFTWARE\Policies\CrispStrobe\CrispOffice" /v DisableAiAndMcp /t REG_DWORD /d 1 /f /reg:64
+
+Run that command in an elevated administrator session. On macOS deploy a
+forced boolean preference named **DisableAiAndMcp** under
+**com.crispstrobe.crispoffice** using device management. On Linux install
+the following file at **/etc/crispoffice/policy.json** with root ownership and
+permissions that prevent ordinary users from changing the file or directory:
+
+    {"DisableAiAndMcp":true}
+
+A managed offline distribution can also compile with the boolean Dart
+definition **CRISPOFFICE_RESTRICT_AI_AND_MCP=true**. Verify the policy for the
+restricted account with **crispoffice --json doc policy**. Restart the app
+after deploying the policy to end requests that were already in flight.
+The policy covers CrispOffice Studio AI and Tavily requests, connected
+Zotero requests, file MCP and Studio Live MCP grants. Local document
+editing and local CLI document commands remain available.
+
+This is a product access control for CrispOffice. If a parent or school
+needs to prevent access outside CrispOffice, restrict other apps, alternate
+executables and browser destinations with OS parental controls or device
+management. Ordinary versions of connected mail, calendar and other services
+have separate access controls.
+
+## Zotero in the Documents assistant
+
+The assistant can read active citation and bibliography fields with
+**read_document_citations**. The result includes a visible excerpt, native
+field index, story and offsets. Notes require **Document and parts**. CLI
+inspection and file MCP inspection also return note IDs and field offsets.
+For a citation-style change or a refresh, **propose_zotero_action** offers
+an **Open Zotero** button. That opens the existing native document-style or
+refresh workflow after the user acts. Zotero processes active fields and
+the bibliography together and Studio reviews the resulting edit. Plain-text
+references require source identification before conversion.
+
+The Assistant, CLI and file MCP can find literal text or formatted runs by
+paragraph style, character style, heading level and direct formatting. Note, header and
+comment searches are available with **Document and parts** selected.
+
 ## Providers and keys
 
 All providers use OpenAI-compatible Chat Completions and model discovery.

@@ -125,6 +125,28 @@ final class _DocVersion extends _DocCommand {
   }
 }
 
+final class _DocPolicy extends _DocCommand {
+  _DocPolicy(super.context);
+  @override
+  final name = 'policy';
+  @override
+  final description = 'Show whether the device restricts AI and MCP access.';
+
+  @override
+  Future<DocOutcome> execute() async =>
+      DocOutcome({'aiAndMcpRestricted': crispOfficeAiAndMcpRestricted});
+
+  @override
+  void describe(DocOutcome outcome) {
+    final restricted = outcome.result['aiAndMcpRestricted'] == true;
+    context.out.writeln(
+      restricted
+          ? 'AI and MCP are restricted on this device.'
+          : 'No device restriction on AI and MCP is active.',
+    );
+  }
+}
+
 final class _DocInfo extends _DocCommand {
   _DocInfo(super.context) {
     addLimits();
@@ -751,7 +773,7 @@ final class _DocFind extends _DocCommand {
   final name = 'find';
   @override
   final description =
-      'Find text, optionally by formatting; without --find, list the formats in use.';
+      'Find text or styled ranges. Omit --find and --match to list formats in use.';
   @override
   String get invocation => 'crispoffice doc find IN [--find TEXT]';
 

@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import '../crispoffice_device_policy.dart';
+
 import 'package:path/path.dart' as p;
 import 'package:quds_office_engine/quds_office_automation.dart';
 
@@ -77,6 +79,12 @@ final class DocMcpServer {
     List<DocMcpTool> extraTools = const [],
   }) : limits = limits ?? DocLimits.defaults(),
        root = _canonicalRoot(root) {
+    if (crispOfficeAiAndMcpRestricted) {
+      throw const DocException(
+        DocErrorCode.permissionDenied,
+        'MCP is disabled by your device administrator.',
+      );
+    }
     _tools = [
       for (final tool in _builtIn())
         if (allowNetwork || !_networkTools.contains(tool.name)) tool,
@@ -215,6 +223,12 @@ final class DocMcpServer {
       );
     }
     try {
+      if (crispOfficeAiAndMcpRestricted) {
+        throw const DocException(
+          DocErrorCode.permissionDenied,
+          'MCP is disabled by your device administrator.',
+        );
+      }
       final outcome = await tool.handler(arguments);
       return _success(outcome);
     } on DocException catch (error) {
@@ -497,7 +511,7 @@ final class DocMcpServer {
           'words, and for Word only where it has given formatting (bold, '
           'italic, font, color, highlight, style, heading). Matches carry the '
           'paragraph and offsets that replaceText and runFormat take. Without '
-          '"find", lists the formats in use in a Word document.',
+          '"find", returns ranges if match is set or lists the formats in use.',
       _object(
         {
           'path': _pathSchema,
