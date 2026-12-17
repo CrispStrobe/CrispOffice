@@ -8,6 +8,10 @@ on:
         type: choice
         options: [macos-15, macos-26, macos-26-intel]
         default: macos-15
+      only_iphone:
+        description: Capture the iPhone set only
+        type: boolean
+        default: false
   push:
     branches: ['feat/crispoffice-ipad-screenshots']
     paths:
@@ -25,21 +29,16 @@ concurrency:
 jobs:
   screenshots:
     runs-on: ${{ inputs.runner || 'macos-15' }}
-    timeout-minutes: 45
+    timeout-minutes: 70
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - device: ipad
-            model: 'iPad Pro.*13-inch.*M4'
-            width: 2064
-            height: 2752
-          - device: iphone
-            model: 'iPhone 16 Pro Max'
-            width: 1320
-            height: 2868
+        device: ${{ fromJSON(inputs.only_iphone && '["iphone"]' || '["ipad","iphone"]') }}
     env:
       COCOAPODS_DISABLE_STATS: 'true'
+      DEVICE_MODEL: ${{ matrix.device == 'ipad' && 'iPad Pro.*13-inch.*M4' || 'iPhone 16 Pro Max' }}
+      SCREENSHOT_WIDTH: ${{ matrix.device == 'ipad' && 2064 || 1320 }}
+      SCREENSHOT_HEIGHT: ${{ matrix.device == 'ipad' && 2752 || 2868 }}
     steps:
       - uses: actions/checkout@v5
       - uses: subosito/flutter-action@v2
@@ -51,8 +50,6 @@ jobs:
         with:
           python-version: '3.12'
       - name: Boot the screenshot simulator
-        env:
-          DEVICE_MODEL: ${{ matrix.model }}
         run: |
           set -euo pipefail
           device_type="$(xcrun simctl list devicetypes -j | jq -er --arg model "$DEVICE_MODEL" '
@@ -75,15 +72,13 @@ jobs:
         working-directory: packages/quds_office_editor/example
         run: |
           set -o pipefail
+          flutter config --no-enable-swift-package-manager
           flutter drive -d "$APP_SIMULATOR" --no-pub \
-            --dart-define=SCREENSHOT_WIDTH=${{ matrix.width }} \
-            --dart-define=SCREENSHOT_HEIGHT=${{ matrix.height }} \
+            --dart-define=SCREENSHOT_WIDTH="$SCREENSHOT_WIDTH" \
+            --dart-define=SCREENSHOT_HEIGHT="$SCREENSHOT_HEIGHT" \
             --driver=test_driver/app_store_ipad_driver.dart \
             --target=integration_test/app_store_ipad_gate.dart 2>&1 | tee "$RUNNER_TEMP/mobile-screenshots.log"
       - name: Verify the three opaque Apple-size screenshots
-        env:
-          SCREENSHOT_WIDTH: ${{ matrix.width }}
-          SCREENSHOT_HEIGHT: ${{ matrix.height }}
         run: |
           set -euo pipefail
           python -m pip install Pillow==12.2.0
