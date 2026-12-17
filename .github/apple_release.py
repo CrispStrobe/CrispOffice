@@ -86,10 +86,10 @@ def inspect():
     app = app_id()
     try:
         uploads = listing(f"/v1/apps/{app}/buildUploads", {
-            "filter[cfBundleVersion]": "54",
+            "filter[cfBundleVersion]": "54,55",
             "fields[buildUploads]": "cfBundleShortVersionString,cfBundleVersion,uploadedDate,state,platform",
         })
-        show("Build 54 delivery status", uploads,
+        show("Build 54 and 55 delivery status", uploads,
              ["platform", "cfBundleShortVersionString", "cfBundleVersion", "uploadedDate", "state"])
     except RuntimeError as error:
         print(error)
@@ -210,13 +210,17 @@ def release_records(platform):
     builds = matching_builds(app, platform)
     if len(builds) != 1 or builds[0]["attributes"]["processingState"] != "VALID":
         state = [item["attributes"]["processingState"] for item in builds]
-        raise ValueError(f"{platform} build 54 is not VALID: {state}")
+        raise ValueError(f"{platform} build {build_number(platform)} is not VALID: {state}")
     return app, version, builds[0]
+
+
+def build_number(platform):
+    return "55" if platform == "IOS" else "54"
 
 
 def matching_builds(app, platform):
     builds = listing("/v1/builds", {
-        "filter[app]": app, "filter[version]": "54", "filter[preReleaseVersion.platform]": platform,
+        "filter[app]": app, "filter[version]": build_number(platform), "filter[preReleaseVersion.platform]": platform,
     })
     return builds
 
@@ -231,7 +235,7 @@ def await_release(platform):
             if attempt % 5 == 0:
                 print(error, flush=True)
             time.sleep(60)
-    raise TimeoutError(f"{platform} build 54 did not reach VALID")
+    raise TimeoutError(f"{platform} build {build_number(platform)} did not reach VALID")
 
 
 def configure_testflight(app, build):

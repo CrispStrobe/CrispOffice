@@ -5,6 +5,7 @@ platform="$1"
 bundle=com.crispstrobe.crispoffice
 version=1.0.0
 build_number=54
+if [[ "$platform" == ios ]]; then build_number=55; fi
 studio="$GITHUB_WORKSPACE/packages/quds_office_editor/example"
 scratch="$(mktemp -d "$RUNNER_TEMP/crispoffice-store.XXXXXX")"
 keychain="$scratch/signing.keychain-db"
