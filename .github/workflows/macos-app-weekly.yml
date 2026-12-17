@@ -120,3 +120,47 @@ jobs:
           else
             python3 .github/apple_release.py "$OPERATION" "$PLATFORM"
           fi
+
+  ios-review:
+    if: github.ref == 'refs/heads/ci/apple-store-20261217' && inputs.sign == 'wait-ios-review'
+    runs-on: ubuntu-latest
+    timeout-minutes: 130
+    env:
+      ASC_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_APP_ID: ${{ secrets.ASC_APP_ID }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Wait for both verified simulator screenshot artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SCREENSHOT_RUN: ${{ inputs.screenshot_run }}
+        run: |
+          set -euo pipefail
+          for attempt in {1..120}; do
+            result="$(gh run view "$SCREENSHOT_RUN" --json status,conclusion --jq '.status + ":" + .conclusion')"
+            case "$result" in
+              completed:success) exit 0 ;;
+              completed:*) echo "Screenshot job ended: $result"; exit 1 ;;
+            esac
+            sleep 60
+          done
+          echo "Screenshot job did not finish in time"
+          exit 1
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: crisp-office-*-app-store-screenshots
+          path: release-screenshots
+          run-id: ${{ inputs.screenshot_run }}
+          github-token: ${{ github.token }}
+      - name: Upload screenshots and submit the processed iOS build for review
+        run: |
+          set -euo pipefail
+          umask 077
+          export ASC_KEY_PATH="$RUNNER_TEMP/asc.p8"
+          trap 'rm -f "$ASC_KEY_PATH"' EXIT
+          printf '%s' "$ASC_KEY_P8_BASE64" | base64 --decode > "$ASC_KEY_PATH"
+          unset ASC_KEY_P8_BASE64
+          python3 .github/apple_release.py screenshots release-screenshots
+          python3 .github/apple_release.py wait-submit IOS

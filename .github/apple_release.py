@@ -437,9 +437,9 @@ if __name__ == "__main__":
         prepare_ios(app_id())
     elif operation == "screenshots":
         upload_screenshots(sys.argv[2])
-    elif operation in ("testflight", "submit", "wait-testflight"):
+    elif operation in ("testflight", "submit", "wait-testflight", "wait-submit"):
         platform = sys.argv[2]
-        app, version, build = (await_release(platform) if operation == "wait-testflight"
+        app, version, build = (await_release(platform) if operation.startswith("wait-")
                                else release_records(platform))
         if operation in ("testflight", "wait-testflight"):
             configure_testflight(app, build)
