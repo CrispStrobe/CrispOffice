@@ -60,6 +60,84 @@ final class _WordPicker extends FilePicker {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  testWidgets('Windows canvas routes images and DOCX drops by file type', (
+    tester,
+  ) async {
+    final directory = Directory.systemTemp.createTempSync('crisp-win-drop-');
+    final image = File(paths.join(directory.path, 'image.png'))
+      ..writeAsBytesSync(PngBytes.studioCard(width: 40, height: 20));
+    final docx = File(paths.join(directory.path, 'Dropped.DOCX'))
+      ..writeAsBytesSync(
+        WordSerializer().writeBytes(WmlDocument.empty(text: 'Dropped report')),
+      );
+    final preferences = StudioRibbonPreferences(persist: false);
+    await tester.binding.setSurfaceSize(const Size(1440, 1000));
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      preferences.dispose();
+      await tester.binding.setSurfaceSize(null);
+      directory.deleteSync(recursive: true);
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SuiteWorkspace(
+          initialWord: (name: 'Draft.docx', document: WmlDocument.empty()),
+          settingsStore: StudioSettingsStore(
+            backend: MemoryStudioSettingsBackend(),
+          ),
+          ribbonPreferences: preferences,
+          recentFiles: StudioRecentFiles(MemoryStudioSettingsBackend()),
+        ),
+      ),
+    );
+    await tester.pump();
+    final editor = find.byType(QudsWordEditor);
+    WordEditorController word() =>
+        tester.widget<QudsWordEditor>(editor).controller;
+    word().proofing.enabled = false;
+    final canvas = find.descendant(
+      of: editor,
+      matching: find.byType(DropTarget),
+    );
+    final workspace = find.ancestor(
+      of: editor,
+      matching: find.byType(DropTarget),
+    );
+    Future<void> drop(File file, bool Function() ready) async {
+      final point = tester.getCenter(canvas);
+      final details = DropDoneDetails(
+        files: [DropItemFile(file.path, name: paths.basename(file.path))],
+        localPosition: tester.getSize(canvas).center(Offset.zero),
+        globalPosition: point,
+      );
+      final targets = [
+        tester.widget<DropTarget>(workspace),
+        tester.widget<DropTarget>(canvas),
+      ];
+      await tester.runAsync(() async {
+        for (final target in targets) {
+          target.onDragDone!(details);
+        }
+        final elapsed = Stopwatch()..start();
+        while (!ready() && elapsed.elapsed < const Duration(seconds: 10)) {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+          await tester.pump(const Duration(milliseconds: 20));
+        }
+      });
+      expect(ready(), isTrue);
+      expect(find.textContaining('Some images could not'), findsNothing);
+      expect(find.textContaining('Drop a supported document'), findsNothing);
+    }
+
+    await drop(image, () => word().document.inlineVisuals.isNotEmpty);
+    await drop(
+      docx,
+      () => word().document.paragraphs.first.text == 'Dropped report',
+    );
+    expect(find.text('Dropped.DOCX'), findsWidgets);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
   test('replacement invalidates callbacks from the previous untitled file', () {
     final session = StudioDocumentSession<Object>('Document1.docx');
     final original = session.documentId;

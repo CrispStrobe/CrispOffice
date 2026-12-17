@@ -328,6 +328,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   var _opening = false;
   var _handlingPickedFile = false;
   var _documentDropActive = false;
+  final _wordFileDropKey = GlobalKey();
   WordEditorController? _wordOpenPreview;
   var _openHeavy = false;
   var _openProgress = 0.0;
@@ -14121,9 +14122,10 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                     showReviewStatus: false,
                     enableImageDrop:
                         !_opening &&
-                        (kIsWeb ||
+                        (StudioWindow.isDesktop ||
+                            kIsWeb ||
                             !Platform.environment.containsKey('FLUTTER_TEST')),
-                    fileDropBuilder: !kIsWeb && Platform.isMacOS
+                    fileDropBuilder: StudioWindow.isDesktop
                         ? _wordDesktopDropTarget
                         : null,
                     onViewportChanged: _wordViewportChanged,
@@ -14241,14 +14243,20 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     Widget canvas,
     Future<void> Function(Offset, List<WordDroppedFile>) importFiles,
   ) {
-    // desktop_drop owns the macOS view registered for Finder file drags.
+    // Keep native file drops in one plugin. The workspace target opens
+    // documents, while this canvas target imports image files.
     return desktop.DropTarget(
-      onDragDone: (event) => unawaited(
-        importFiles(event.globalPosition, [
-          for (final file in event.files.whereType<desktop.DropItemFile>())
-            (read) => _readWordDropFile(file, read),
-        ]),
-      ),
+      key: _wordFileDropKey,
+      enable: !_productivityActive,
+      onDragDone: (event) {
+        final files = event.files.whereType<desktop.DropItemFile>().toList();
+        if (files.any(_isDroppedDocument)) return;
+        unawaited(
+          importFiles(event.globalPosition, [
+            for (final file in files) (read) => _readWordDropFile(file, read),
+          ]),
+        );
+      },
       child: canvas,
     );
   }
@@ -14301,7 +14309,17 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       onDragDone: (details) {
         if (!mounted) return;
         setState(() => _documentDropActive = false);
-        unawaited(_openDroppedFiles(details.files));
+        final imageTarget = _wordFileDropKey.currentContext?.findRenderObject();
+        final overWordCanvas =
+            _app == SuiteApp.word &&
+            imageTarget is RenderBox &&
+            imageTarget.hasSize &&
+            imageTarget.paintBounds.contains(
+              imageTarget.globalToLocal(details.globalPosition),
+            );
+        unawaited(
+          _openDroppedFiles(details.files, overWordCanvas: overWordCanvas),
+        );
       },
       child: Stack(
         fit: StackFit.expand,
@@ -14345,19 +14363,27 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     );
   }
 
-  Future<void> _openDroppedFiles(List<desktop.DropItem> items) async {
+  String _droppedFileName(desktop.DropItemFile item) =>
+      item.name.trim().isNotEmpty
+      ? item.name
+      : item.path.split(Platform.pathSeparator).last;
+
+  bool _isDroppedDocument(desktop.DropItemFile item) {
+    final name = _droppedFileName(item).toLowerCase();
+    return StudioFiles.extensions.any(
+      (extension) => name.endsWith('.$extension'),
+    );
+  }
+
+  Future<void> _openDroppedFiles(
+    List<desktop.DropItem> items, {
+    required bool overWordCanvas,
+  }) async {
     if (!_fileActionsAvailable) return;
-    for (final desktop.DropItem item in items) {
-      if (item is! desktop.DropItemFile) continue;
-      final String name = item.name.trim().isNotEmpty
-          ? item.name
-          : item.path.split(Platform.pathSeparator).last;
-      final String lower = name.toLowerCase();
-      if (!StudioFiles.extensions.any(
-        (String extension) => lower.endsWith('.$extension'),
-      )) {
-        continue;
-      }
+    for (final item in items.whereType<desktop.DropItemFile>().where(
+      _isDroppedDocument,
+    )) {
+      final name = _droppedFileName(item);
       final access = await _beginDroppedFileAccess(item, name);
       try {
         if (!mounted || !_fileActionsAvailable) return;
@@ -14391,6 +14417,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         await _releaseUnclaimedFileAccess(access);
       }
     }
+    if (overWordCanvas) return;
     _toast(
       _t(
         'Drop a supported document (Writer, Calc, Impress, PDF).',
