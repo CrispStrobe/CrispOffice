@@ -84,6 +84,15 @@ def show(label, records, keys):
 
 def inspect():
     app = app_id()
+    try:
+        uploads = listing(f"/v1/apps/{app}/buildUploads", {
+            "filter[cfBundleVersion]": "54",
+            "fields[buildUploads]": "cfBundleShortVersionString,cfBundleVersion,uploadedDate,state,platform",
+        })
+        show("Build 54 delivery status", uploads,
+             ["platform", "cfBundleShortVersionString", "cfBundleVersion", "uploadedDate", "state"])
+    except RuntimeError as error:
+        print(error)
     versions = listing(f"/v1/apps/{app}/appStoreVersions",
                        {"fields[appStoreVersions]": "platform,versionString,appStoreState,appVersionState,releaseType"})
     show("Store versions", versions, ["platform", "versionString", "appVersionState", "appStoreState", "releaseType"])
