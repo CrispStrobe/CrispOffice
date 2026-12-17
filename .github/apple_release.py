@@ -9,6 +9,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import unicodedata
 
 
 API = "https://api.appstoreconnect.apple.com"
@@ -278,6 +279,56 @@ def inspect_beta(platform):
             print(label, error)
 
 
+def normalized_name(value):
+    return "".join(character for character in unicodedata.normalize("NFKD", value.casefold())
+                   if not unicodedata.combining(character))
+
+
+def invite_owner():
+    app, _, build = release_records("IOS")
+    groups = listing("/v1/betaGroups", {"filter[builds]": build["id"]})
+    groups = [group for group in groups if group["attributes"]["isInternalGroup"]]
+    if len(groups) != 1:
+        raise ValueError("Expected one internal group already assigned to iOS build 55")
+    group_id = groups[0]["id"]
+    users = listing("/v1/users", {"fields[users]": "username,firstName,lastName,roles"})
+    matches = [
+        item["attributes"] for item in users
+        if normalized_name(item["attributes"].get("firstName", "")) == "christian"
+        and normalized_name(item["attributes"].get("lastName", "")) == "strobele"
+        and "ACCOUNT_HOLDER" in item["attributes"].get("roles", [])
+    ]
+    if len(matches) != 1:
+        raise ValueError("Could not uniquely verify the approved App Store Connect account")
+    owner = matches[0]
+    email = owner["username"]
+    if "@" not in email:
+        raise ValueError("The verified account has no usable TestFlight email")
+    try:
+        group_testers = listing(f"/v1/betaGroups/{group_id}/betaTesters", {"fields[betaTesters]": "email"})
+        if any(t["attributes"].get("email", "").casefold() == email.casefold() for t in group_testers):
+            print("Approved account is already in the internal group")
+            return
+        testers = listing("/v1/betaTesters", {"filter[email]": email, "fields[betaTesters]": "email"})
+        if len(testers) > 1:
+            raise ValueError("More than one beta tester matches the verified account")
+        if testers:
+            request(f"/v1/betaGroups/{group_id}/relationships/betaTesters", method="POST",
+                    data={"data": [resource("betaTesters", testers[0]["id"])]})
+        else:
+            request("/v1/betaTesters", method="POST", data={"data": {
+                "type": "betaTesters",
+                "attributes": {"email": email, "firstName": owner["firstName"], "lastName": owner["lastName"]},
+                "relationships": {"betaGroups": {"data": [resource("betaGroups", group_id)]}},
+            }})
+        group_testers = listing(f"/v1/betaGroups/{group_id}/betaTesters", {"fields[betaTesters]": "email"})
+        if not any(t["attributes"].get("email", "").casefold() == email.casefold() for t in group_testers):
+            raise ValueError("Apple accepted the change and group membership is still processing")
+        print("Verified the approved App Store Connect account in the internal group for iOS build 55")
+    except RuntimeError as error:
+        raise RuntimeError(str(error).replace(email, "[account email]")) from None
+
+
 def mac_review_notes(version_id):
     detail = request(f"/v1/appStoreVersions/{version_id}/appStoreReviewDetail")["data"]
     current_notes = detail["attributes"].get("notes") or ""
@@ -490,6 +541,8 @@ if __name__ == "__main__":
         print("Saved the macOS entitlement explanation in App Review Information")
     elif operation == "inspect-beta":
         inspect_beta(sys.argv[2])
+    elif operation == "invite-ios-owner":
+        invite_owner()
     elif operation == "screenshots":
         upload_screenshots(sys.argv[2])
     elif operation in ("testflight", "submit", "stage-ios", "wait-testflight", "wait-submit", "wait-stage-mac"):
