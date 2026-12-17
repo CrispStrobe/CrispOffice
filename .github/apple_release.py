@@ -104,7 +104,7 @@ def inspect():
             print(error)
     try:
         profiles = listing("/v1/profiles", {"filter[profileType]": "IOS_APP_STORE",
-                                            "fields[profiles]": "profileState,expirationDate", "include": "bundleId"})
+                                            "fields[profiles]": "profileState,expirationDate,bundleId", "include": "bundleId"})
         response = request("/v1/bundleIds", {"filter[identifier]": BUNDLE, "fields[bundleIds]": "identifier"})
         bundle_ids = {item["id"] for item in response["data"]}
         show("Matching iOS signing profiles",
