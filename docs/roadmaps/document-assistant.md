@@ -23,14 +23,27 @@ project's GPL implementation.
    **Summarize**, **Shorten**, or **Translate**, or type a question. The menu
    fills the prompt for editing.
    Click **Send**, or press Ctrl+Enter / Cmd+Enter in the assistant panel.
-5. Read or copy the answer. **Review replacement** and **Review insertion**
-   open an explicit before/after preview. **Apply edit** commits the accepted
-   literal text as one undoable command. Native Undo/Redo remains available.
+5. Read or copy the answer. For an edit, the model calls
+   `propose_document_edit` with a target and typed blocks. **Review
+   replacement** or **Review insertion** previews that proposal. **Apply
+   edit** commits it as one undoable command, with native title, heading, and
+   list styles where requested.
 
 The info button shows guidance, the selected model, and the actual endpoint.
 The Send tooltip and context preview also identify the endpoint. The key is
 obscured in settings. A stop action cancels a pending request.
 English, German and Arabic chrome follows the workspace language.
+
+The [Documents system prompt and tool schemas](../../packages/quds_office_editor/example/lib/studio_document_assistant_prompt.dart)
+define the writing workflow. The app supplies tools according to the current
+context and editor state. **Document tools** can be disabled in Assistant
+settings for models that only support chat. A chat answer is available to read
+or copy. The edit action requires an explicit, validated proposal.
+
+**Web search** is off by default. Enable it in Assistant settings with a Tavily
+key. Studio shows each query before sending it to Tavily and passes bounded
+results to the model. The tool assistant also prompts before sharing those
+results. Search and model API keys have separate credential slots.
 
 ## Providers and keys
 
@@ -102,10 +115,11 @@ are retained in panel memory. Changing context scope or provider/model starts
 a new conversation. Closing the panel or changing the open document clears
 its state and cancels pending work.
 
-The system instruction treats document text as untrusted content, preserves
-the user's requested language and facts, and asks for literal text for writing
-tasks. Provider output is never interpreted as HTML, scripts or executable
-macro JSON. The text workflow does not advertise executable model tools.
+The system instruction treats document text as untrusted, preserves the
+requested language and facts, and separates chat from document proposals.
+The host validates the proposal's target and block kinds against the
+advertised schema. It builds the editing plan locally from those validated
+blocks.
 
 ## Shared API and MCP integration
 
@@ -117,7 +131,7 @@ document contract/error types and these host-facing types:
 | --- | --- |
 | `DocAssistantCapture` | Capture source, revision, selection and bounded context without I/O or mutation. |
 | `DocAssistantContext` | Keep local edit guards in `toJson()`; serialize only the model-facing text/scope in `toInferenceJson()`. |
-| `DocAssistantProposal` | Bind literal proposed text to its captured target and build a canonical `OfficeMacro` plan. |
+| `DocAssistantProposal` | Bind proposed text and optional paragraph roles to a captured target and build a canonical `OfficeMacro` plan. |
 | `DocAssistantAppliedEdit` | Restore identity-preserving before/after states for one Undo/Redo command. |
 | `StudioAssistantDocument` | Bind that core to `WordEditorController`, active document identity, selection, editing mode and undo history. |
 | `OfficeAiOrigin` / `OfficeAiOriginEntry` | Declare a response's configured provider/model and bind its text hash to an exact body fragment. |
@@ -137,9 +151,9 @@ An editor `hostRevision` is distinct from the file-content hash returned by
 version remain compatible. The studio assistant does not open a new listener
 or expose credentials through MCP.
 
-The provider transport also represents explicitly requested tool calls as
-typed data for future hosts. A text request that did not advertise tools
-rejects an unexpected tool response; it never executes model-supplied calls.
+The provider transport represents tool calls as typed data. The host only
+accepts tools advertised for that request and controls previews and network
+approval.
 
 ## AI information, saving and copying
 

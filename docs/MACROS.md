@@ -50,8 +50,9 @@ Studio assembles the tool prompt in
 [`studio_assistant_tools.dart`](../packages/quds_office_editor/example/lib/studio_assistant_tools.dart)
 and sends the current tool descriptors as function schemas. The Word writing
 panel uses a separate prompt in
-[`studio_assistant_panel.dart`](../packages/quds_office_editor/example/lib/studio_assistant_panel.dart)
-to generate literal text. MCP clients discover available tools via
+[`studio_document_assistant_prompt.dart`](../packages/quds_office_editor/example/lib/studio_document_assistant_prompt.dart)
+with schemas for structure reads, reviewed document proposals, and optional
+web search. MCP clients discover available tools via
 `tools/list`; the workspace MCP server also sends brief instructions in
 `initialize`. An agent can request precise operation arguments with
 `office_operations`, `studio_operations`, or

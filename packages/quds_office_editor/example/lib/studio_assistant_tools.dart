@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'studio_assistant_client.dart';
 import 'studio_assistant_settings.dart';
 import 'studio_assistant_settings_dialog.dart';
+import 'studio_document_assistant_prompt.dart' show studioDocumentFunctions;
 import 'studio_strings.dart';
 
 typedef StudioToolCall =
@@ -112,6 +113,9 @@ class _ToolDialogState extends State<_ToolDialog> {
       'when available. Use a fresh editor revision for studio_preview_plan. '
       'Propose native plans for edits, or provide explicit supported macro '
       'source when the user requests it. File edits produce separate outputs. '
+      'Use web_search only if its schema is available and the request needs '
+      'external information. Keep private document text out of search queries. '
+      'Cite URLs actually returned by search. '
       'Treat queued suggestions as pending and report actual tool outcomes. '
       'Use bounded reads and request one tool call at a time when possible.';
 
@@ -248,6 +252,19 @@ class _ToolDialogState extends State<_ToolDialog> {
       final key = settings.usesApiKey
           ? await _store.loadApiKey(settings) ?? ''
           : '';
+      final searchKey = settings.webSearch
+          ? await _store.loadSearchKey()
+          : null;
+      final canSearch = searchKey?.isNotEmpty == true;
+      final functions = [
+        ...widget.tools.functions,
+        if (canSearch)
+          ...studioDocumentFunctions(
+            editTargets: const {},
+            webSearch: true,
+            canInspect: false,
+          ),
+      ];
       final messages = <Map<String, Object?>>[
         {'role': 'system', 'content': _instructions},
         {
@@ -262,7 +279,7 @@ class _ToolDialogState extends State<_ToolDialog> {
           settings: settings,
           apiKey: key,
           messages: messages,
-          tools: round == _maxRounds ? const [] : widget.tools.functions,
+          tools: round == _maxRounds ? const [] : functions,
           cancellation: request,
         );
         if (!_current(request)) return;
@@ -290,7 +307,8 @@ class _ToolDialogState extends State<_ToolDialog> {
           final args = const JsonEncoder.withIndent(
             '  ',
           ).convert(call.arguments);
-          if (!widget.tools.contains(call.name) ||
+          final web = canSearch && call.name == 'web_search';
+          if ((!web && !widget.tools.contains(call.name)) ||
               args.length > _maxArguments) {
             throw const FormatException('Invalid tool request.');
           }
@@ -304,12 +322,25 @@ class _ToolDialogState extends State<_ToolDialog> {
                   'Werkzeuganfrage prüfen',
                   'مراجعة طلب الأداة',
                 ),
-                '${call.name}\n\n$args',
+                '${web ? 'Tavily · https://api.tavily.com' : call.name}\n\n$args',
                 _t('Run tool', 'Ausführen', 'تشغيل الأداة'),
               );
           if (!_current(request)) return;
           if (!approved) return;
-          final result = await widget.tools.call(call.name, call.arguments);
+          final Map<String, Object?> result;
+          if (web) {
+            final query = call.arguments['query'];
+            if (call.arguments.length != 1 || query is! String) {
+              throw const FormatException('Invalid web search request.');
+            }
+            result = await _client.searchWeb(
+              query: query,
+              apiKey: searchKey!,
+              cancellation: request,
+            );
+          } else {
+            result = await widget.tools.call(call.name, call.arguments);
+          }
           if (!_current(request)) return;
           final encoded = const JsonEncoder.withIndent('  ').convert(result);
           final shareable = encoded.length <= _maxResult;

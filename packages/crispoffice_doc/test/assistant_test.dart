@@ -53,6 +53,53 @@ OfficeAiOrigin _origin(String text) => OfficeAiOrigin.create(
 );
 
 void main() {
+  test('formatted insertion separates the draft from existing text', () {
+    final document = _document([_paragraph('Original document')]);
+    final capture = _capture(document, start: 0, end: 0);
+    final proposal = capture.proposal(
+      'New heading\nFirst item',
+      mode: DocAssistantEditMode.insert,
+      blockKinds: const [
+        DocAssistantBlockKind.heading,
+        DocAssistantBlockKind.numbered,
+      ],
+      origin: _origin('New heading\nFirst item'),
+    );
+    final edit = capture.apply(proposal, document, revision: 7);
+    expect(document.paragraphs.map((p) => p.text), [
+      'New heading',
+      'First item',
+      'Original document',
+    ]);
+    expect(document.paragraphs.first.properties.headingLevel, 1);
+    expect(document.paragraphs.elementAt(1).properties.numId, isNotNull);
+    expect(
+      document.aiOrigin!.verify(document.aiOriginBodyText).status,
+      OfficeAiOriginStatus.matching,
+    );
+    edit.undo();
+    expect(document.paragraphs.single.text, 'Original document');
+    expect(document.package, isNull);
+    edit.redo();
+    expect(document.paragraphs.elementAt(1).properties.numId, isNotNull);
+  });
+
+  test('a generated heading bookmark remains protected when referenced', () {
+    final heading = _paragraph('Overview');
+    WordStyles.apply(heading, 'Heading1');
+    final document = _document([
+      heading,
+      _paragraph('Body'),
+      _paragraph('Link'),
+    ]);
+    WordLink.ensureHeadingBookmarks(document);
+    final anchor = heading.properties.bookmarkName!;
+    expect(_capture(document, endParagraph: 1).canReplace, isTrue);
+    (document.paragraphs.last.inlines.single as WmlRun).hyperlink =
+        WmlHyperlink(anchor: anchor);
+    expect(_capture(document, endParagraph: 1).canReplace, isFalse);
+  });
+
   test(
     'origin follows the exact accepted fragment through save and history',
     () {

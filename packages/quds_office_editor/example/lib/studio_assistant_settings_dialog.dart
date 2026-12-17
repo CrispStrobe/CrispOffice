@@ -62,6 +62,9 @@ class _StudioAssistantSettingsDialogState
     text: '${widget.initial.maxOutputTokens}',
   );
   final _key = TextEditingController();
+  final _webKey = TextEditingController();
+  late bool _documentTools = widget.initial.documentTools;
+  late bool _webSearch = widget.initial.webSearch;
   List<String> _models = const [];
   AssistantCancellationToken? _cancellation;
   int _keyLoad = 0;
@@ -84,6 +87,8 @@ class _StudioAssistantSettingsDialogState
     model: _model.text.trim(),
     maxOutputTokens: int.tryParse(_limit.text) ?? 0,
     useApiKey: _useApiKey,
+    documentTools: _documentTools,
+    webSearch: _webSearch,
   );
 
   @override
@@ -100,6 +105,7 @@ class _StudioAssistantSettingsDialogState
     _model.dispose();
     _limit.dispose();
     _key.dispose();
+    _webKey.dispose();
     super.dispose();
   }
 
@@ -220,6 +226,16 @@ class _StudioAssistantSettingsDialogState
         );
       }
       if (settings.usesApiKey) await widget.store.saveApiKey(settings, key);
+      if (settings.webSearch) {
+        if (_webKey.text.trim().isNotEmpty) {
+          await widget.store.saveSearchKey(_webKey.text);
+        } else if ((await widget.store.loadSearchKey())?.isNotEmpty != true) {
+          throw const AssistantException(
+            AssistantErrorCode.configuration,
+            'Enter a Tavily key to enable web search.',
+          );
+        }
+      }
       await widget.store.save(settings);
       if (mounted) {
         setState(() => _persisting = false);
@@ -534,6 +550,50 @@ class _StudioAssistantSettingsDialogState
                   ),
                 ),
               ),
+              SwitchListTile(
+                title: Text(
+                  _t('Document tools', 'Dokumentwerkzeuge', 'أدوات المستند'),
+                ),
+                value: _documentTools,
+                onChanged: _busy
+                    ? null
+                    : (value) => setState(() => _documentTools = value),
+              ),
+              SwitchListTile(
+                title: Text(_t('Web search', 'Websuche', 'البحث على الويب')),
+                subtitle: Text(
+                  _t(
+                    'Approve each query sent to Tavily.',
+                    'Jede Suchanfrage an Tavily bestätigen.',
+                    'وافق على كل استعلام يُرسل إلى Tavily.',
+                  ),
+                ),
+                value: _webSearch,
+                onChanged: _busy
+                    ? null
+                    : (value) => setState(() => _webSearch = value),
+              ),
+              if (_webSearch)
+                TextField(
+                  key: const ValueKey('assistant-search-key'),
+                  controller: _webKey,
+                  enabled: !_busy,
+                  obscureText: true,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  decoration: InputDecoration(
+                    labelText: _t(
+                      'Tavily API key',
+                      'Tavily-API-Schlüssel',
+                      'مفتاح Tavily API',
+                    ),
+                    hintText: _t(
+                      'Uses a saved key if blank',
+                      'Leer für gespeicherten Schlüssel',
+                      'يستخدم المفتاح المحفوظ إذا تُرك فارغًا',
+                    ),
+                  ),
+                ),
               if (_busy || _loadingKey)
                 const Padding(
                   padding: EdgeInsets.only(top: 12),

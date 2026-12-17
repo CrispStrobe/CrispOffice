@@ -146,6 +146,8 @@ class AssistantSettings {
     this.model = '',
     this.maxOutputTokens = 2048,
     this.useApiKey,
+    this.documentTools = true,
+    this.webSearch = false,
   });
 
   final String providerId;
@@ -160,6 +162,8 @@ class AssistantSettings {
   /// providers always authenticate. Keeping this non-secret choice separate
   /// lets a keyless local server work without opening any credential store.
   final bool? useApiKey;
+  final bool documentTools;
+  final bool webSearch;
 
   bool get usesApiKey => provider.requiresKey || (useApiKey ?? false);
 
@@ -246,12 +250,16 @@ class AssistantSettings {
     String? model,
     int? maxOutputTokens,
     bool? useApiKey,
+    bool? documentTools,
+    bool? webSearch,
   }) => AssistantSettings(
     providerId: providerId ?? this.providerId,
     baseUrl: baseUrl ?? this.baseUrl,
     model: model ?? this.model,
     maxOutputTokens: maxOutputTokens ?? this.maxOutputTokens,
     useApiKey: useApiKey ?? this.useApiKey,
+    documentTools: documentTools ?? this.documentTools,
+    webSearch: webSearch ?? this.webSearch,
   );
 
   Map<String, Object?> toJson() => {
@@ -261,6 +269,8 @@ class AssistantSettings {
     'model': model.trim(),
     'maxOutputTokens': maxOutputTokens,
     'useApiKey': usesApiKey,
+    'documentTools': documentTools,
+    'webSearch': webSearch,
   };
 
   factory AssistantSettings.fromJson(Map<String, Object?> value) {
@@ -269,6 +279,8 @@ class AssistantSettings {
         value['baseUrl'] is! String ||
         value['model'] is! String ||
         value['maxOutputTokens'] is! int ||
+        (value['documentTools'] != null && value['documentTools'] is! bool) ||
+        (value['webSearch'] != null && value['webSearch'] is! bool) ||
         (value['useApiKey'] != null && value['useApiKey'] is! bool)) {
       throw const AssistantException(
         AssistantErrorCode.storage,
@@ -281,6 +293,8 @@ class AssistantSettings {
       model: value['model'] as String,
       maxOutputTokens: value['maxOutputTokens'] as int,
       useApiKey: value['useApiKey'] as bool?,
+      documentTools: value['documentTools'] as bool? ?? true,
+      webSearch: value['webSearch'] as bool? ?? false,
     );
     result.validate(requireModel: false);
     return result;

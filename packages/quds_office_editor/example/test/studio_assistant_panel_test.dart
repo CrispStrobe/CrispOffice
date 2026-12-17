@@ -8,7 +8,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
+import 'package:quds_office_studio/crisp_office_sample.dart';
 import 'package:quds_office_studio/studio_assistant_client.dart';
+import 'package:quds_office_studio/studio_assistant_document.dart';
 import 'package:quds_office_studio/studio_assistant_panel.dart';
 import 'package:quds_office_studio/studio_assistant_settings.dart';
 import 'package:quds_office_studio/studio_recent_files.dart';
@@ -34,6 +36,45 @@ http.Response _answer(String text, {String? reportedModel}) => http.Response(
   200,
   headers: {'content-type': 'application/json; charset=utf-8'},
 );
+
+http.Response _toolAnswer(String name, Map<String, Object?> arguments) =>
+    http.Response(
+      jsonEncode({
+        'choices': [
+          {
+            'message': {
+              'role': 'assistant',
+              'content': 'This chat commentary must stay out of the document.',
+              'tool_calls': [
+                {
+                  'id': 'tool-1',
+                  'type': 'function',
+                  'function': {
+                    'name': name,
+                    'arguments': jsonEncode(arguments),
+                  },
+                },
+              ],
+            },
+            'finish_reason': 'tool_calls',
+          },
+        ],
+      }),
+      200,
+      headers: {'content-type': 'application/json; charset=utf-8'},
+    );
+
+http.Response _draft(
+  String text, {
+  String target = 'selection',
+  List<String>? kinds,
+}) => _toolAnswer('propose_document_edit', {
+  'target': target,
+  'blocks': [
+    for (final (index, line) in text.split('\n').indexed)
+      {'kind': kinds?[index] ?? 'paragraph', 'text': line},
+  ],
+});
 
 WordEditorController _controller({bool selected = true}) {
   final document = WmlDocument.empty(text: 'Before old after');
@@ -242,7 +283,123 @@ void main() {
       fixture.requests.single.url,
       Uri.parse('https://gateway.example:8443/project-a/v1/chat/completions'),
     );
+    expect(find.byKey(const ValueKey('assistant-replace-0')), findsNothing);
+    expect(find.byKey(const ValueKey('assistant-insert-0')), findsNothing);
+    expect(
+      jsonEncode(_payload(fixture.requests.single)['tools']),
+      isNot(contains('web_search')),
+    );
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a product brief is replaced by native formatted blocks', (
+    tester,
+  ) async {
+    final controller = WordEditorController(
+      document: CrispOfficeSample.build(),
+    );
+    controller.caret
+      ..paragraphIndex = 0
+      ..logicalIndex = 0
+      ..selectionAnchorParagraph = 0
+      ..selectionAnchor = 0;
+    addTearDown(controller.dispose);
+    final editableBody = StudioAssistantDocument.capture(
+      controller: controller,
+      documentId: Object(),
+      documentName: 'Sample',
+      scope: DocAssistantScope.document,
+      wholeBodyTarget: true,
+    );
+    expect(
+      editableBody.canReplace,
+      isTrue,
+      reason: editableBody.replaceUnavailableReason,
+    );
+    final original = _text(controller);
+    final fixture = await _fixture(
+      tester,
+      (_) async => _draft(
+        'CrispOffice\nOverview\nEdit OOXML files locally.\nWorkflow\nOpen a file.\nSave or export.',
+        target: 'document',
+        kinds: [
+          'title',
+          'heading',
+          'paragraph',
+          'heading',
+          'numbered',
+          'numbered',
+        ],
+      ),
+    );
+    await tester.pumpWidget(fixture.app(activeController: controller));
+    await tester.pumpAndSettle();
+    await _send(tester, 'Rewrite the entire document as a product brief.');
+    final tools = _payload(fixture.requests.single)['tools'];
+    expect(jsonEncode(tools), contains('"enum":["insertion","document"]'));
+    expect(find.byKey(const ValueKey('assistant-error')), findsNothing);
+    await _tap(tester, 'assistant-replace-0');
+    expect(find.text('Original document'), findsOneWidget);
+    expect(_text(controller), original);
+    await _tap(tester, 'assistant-apply-edit');
+    expect(_text(controller), [
+      'CrispOffice',
+      'Overview',
+      'Edit OOXML files locally.',
+      'Workflow',
+      'Open a file.',
+      'Save or export.',
+    ]);
+    final paragraphs = controller.document.paragraphs.toList();
+    expect(paragraphs[0].properties.styleId, 'Title');
+    expect(paragraphs[1].properties.headingLevel, 1);
+    expect(paragraphs[4].properties.numId, isNotNull);
+    expect(paragraphs[5].properties.numId, paragraphs[4].properties.numId);
+    expect(controller.document.aiOrigin, isNotNull);
+    controller.undo();
+    expect(_text(controller), original);
+    controller.redo();
+    expect(controller.document.paragraphs.last.properties.numId, isNotNull);
+  });
+
+  testWidgets('web search waits for approval and uses a separate key', (
+    tester,
+  ) async {
+    var calls = 0;
+    final fixture = await _fixture(
+      tester,
+      (request) async {
+        calls++;
+        if (calls == 1) {
+          return _toolAnswer('web_search', {'query': 'CrispOffice updates'});
+        }
+        if (request.url.host == 'api.tavily.com') {
+          expect(request.headers['authorization'], 'Bearer test-search-key');
+          expect(request.body, isNot(contains('old after')));
+          return http.Response(
+            '{"results":[{"title":"Website","url":"https://example.com/","content":"Found."}]}',
+            200,
+          );
+        }
+        expect(request.body, contains('https://example.com/'));
+        expect(request.body, isNot(contains('test-search-key')));
+        return _answer('Found a result.');
+      },
+      settings: const AssistantSettings(
+        model: 'test-writing-model',
+        webSearch: true,
+      ),
+    );
+    await fixture.store.saveSearchKey('test-search-key');
+    await tester.pumpWidget(fixture.app());
+    await tester.pumpAndSettle();
+    await _send(tester, 'Search for CrispOffice updates', pending: true);
+    expect(find.text('Send search to Tavily?'), findsOneWidget);
+    expect(calls, 1);
+    await tester.tap(find.widgetWithText(FilledButton, 'Search'));
+    await tester.pumpAndSettle();
+    expect(calls, 3);
+    expect(find.text('Found a result.'), findsOneWidget);
   });
 
   testWidgets(
@@ -409,10 +566,7 @@ void main() {
   testWidgets('a selection rewrite is previewed before one undoable edit', (
     tester,
   ) async {
-    final fixture = await _fixture(
-      tester,
-      (_) async => _answer('New\nparagraph'),
-    );
+    final fixture = await _fixture(tester, (_) async => _draft('New'));
     await tester.pumpWidget(fixture.app());
     await tester.pumpAndSettle();
     expect(fixture.requests, isEmpty);
@@ -454,7 +608,7 @@ void main() {
     ]) {
       expect(sharedContext.containsKey(field), isFalse, reason: field);
     }
-    expect(_payload(request).containsKey('tools'), isFalse);
+    expect(_payload(request)['tools'], isNotEmpty);
     expect(request.headers['authorization'], 'Bearer widget-test-secret');
     expect(_text(fixture.controller), [
       'Before old after',
@@ -473,8 +627,7 @@ void main() {
     await _tap(tester, 'assistant-apply-edit');
 
     expect(_text(fixture.controller), [
-      'Before New',
-      'paragraph after',
+      'Before New after',
       'PRIVATE_UNSELECTED_PARAGRAPH',
     ]);
     expect(fixture.controller.isDirty, isTrue);
@@ -490,10 +643,7 @@ void main() {
     fixture.controller.redo();
     await tester.pumpAndSettle();
     expect(fixture.controller.document.aiOrigin, isNotNull);
-    expect(_text(fixture.controller).take(2), [
-      'Before New',
-      'paragraph after',
-    ]);
+    expect(_text(fixture.controller).first, 'Before New after');
     expect(tester.takeException(), isNull);
   });
 
@@ -625,7 +775,7 @@ void main() {
     (tester) async {
       final fixture = await _fixture(
         tester,
-        (_) async => _answer('replacement'),
+        (_) async => _draft('replacement'),
       );
       await tester.pumpWidget(fixture.app());
       await tester.pumpAndSettle();
@@ -649,7 +799,7 @@ void main() {
   ) async {
     final fixture = await _fixture(
       tester,
-      (_) async => _answer('AI replacement'),
+      (_) async => _draft('AI replacement'),
     );
     await tester.pumpWidget(fixture.app());
     await tester.pumpAndSettle();
@@ -752,10 +902,7 @@ void main() {
 
     expect(find.byKey(const ValueKey('assistant-response-0')), findsOneWidget);
     for (final key in ['assistant-replace-0', 'assistant-insert-0']) {
-      expect(
-        tester.widget<OutlinedButton>(find.byKey(ValueKey(key))).onPressed,
-        isNull,
-      );
+      expect(find.byKey(ValueKey(key)), findsNothing);
     }
     expect(_text(fixture.controller).first, 'Before old after');
     expect(fixture.controller.canUndo, isFalse);
@@ -795,7 +942,7 @@ void main() {
     (tester) async {
       final fixture = await _fixture(
         tester,
-        (_) async => _answer(' inserted'),
+        (_) async => _draft(' inserted', target: 'insertion'),
         selected: false,
       );
       await tester.pumpWidget(fixture.app());
@@ -811,14 +958,7 @@ void main() {
       expect(context.containsKey('hostRevision'), isFalse);
       expect(context.containsKey('paragraphCount'), isFalse);
       expect(context.containsKey('selection'), isFalse);
-      expect(
-        tester
-            .widget<OutlinedButton>(
-              find.byKey(const ValueKey('assistant-replace-0')),
-            )
-            .onPressed,
-        isNull,
-      );
+      expect(find.byKey(const ValueKey('assistant-replace-0')), findsNothing);
       await _tap(tester, 'assistant-insert-0');
       expect(_text(fixture.controller).first, 'Before old after');
       await _tap(tester, 'assistant-apply-edit');
@@ -875,7 +1015,7 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       final fixture = await _fixture(
         tester,
-        (_) async => _answer(
+        (_) async => _draft(
           language == StudioLanguage.ar
               ? 'هذه إجابة عربية واضحة.'
               : 'Ein hilfreicher Vorschlag für die Verständigung.',
@@ -898,6 +1038,10 @@ void main() {
         find.byKey(const ValueKey('assistant-replace-0')).hitTestable(),
         findsOneWidget,
       );
+      final actions = find.byKey(
+        const ValueKey('assistant-response-actions-0'),
+      );
+      expect(tester.getSize(actions).height, lessThanOrEqualTo(48));
       expect(tester.takeException(), isNull);
       await _tap(tester, 'assistant-ai-info-0');
       expect(

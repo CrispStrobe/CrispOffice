@@ -9,6 +9,15 @@ enum DocAssistantScope { selection, document, none }
 /// The host, never model-provided tool arguments, chooses the edit action.
 enum DocAssistantEditMode { replaceSelection, insert }
 
+enum DocAssistantBlockKind {
+  paragraph,
+  title,
+  heading,
+  subheading,
+  bullet,
+  numbered,
+}
+
 const docAssistantContextChars = 24000;
 const docAssistantOutputChars = 64000;
 const docAssistantOutputParagraphs = 256;
@@ -279,14 +288,23 @@ final class DocAssistantCapture {
     if (first == null || first.index + count > first.parent.length) {
       return 'The selected paragraphs do not share one editable text container.';
     }
+    final headingBookmarks = <String>{};
     for (var index = 0; index < count; index++) {
       final paragraph = _paragraphs[selection.startParagraph + index];
       if (!identical(first.parent[first.index + index], paragraph)) {
         return 'Select adjacent paragraphs within one section or table cell. '
             'The assistant will not remove intervening tables or other objects.';
       }
+      final bookmark = paragraph.properties.bookmarkName;
+      final level = paragraph.properties.headingLevel;
+      final automaticHeading =
+          bookmark != null &&
+          level != null &&
+          WordBookmarks.generatedName(paragraph) == bookmark &&
+          bookmark == WordLink.headingBookmark(paragraph.text, level);
+      if (automaticHeading) headingBookmarks.add(bookmark);
       if (paragraph.contentControlWrappers.isNotEmpty ||
-          paragraph.properties.bookmarkName != null ||
+          (bookmark != null && !automaticHeading) ||
           paragraph.properties.sourceBookmarkName != null ||
           paragraph.properties.fieldInstruction != null ||
           paragraph.properties.noteId != null ||
@@ -300,6 +318,9 @@ final class DocAssistantCapture {
         return 'Whole-paragraph rewrites require plain paragraphs without '
             'comments, bookmarks, fields, links, notes, pictures, or content controls.';
       }
+    }
+    if (WordBookmarks.mayReferenceAny(_document, headingBookmarks)) {
+      return 'This rewrite would remove a heading used by a link or field.';
     }
     if (_document.indexMarks.isNotEmpty) {
       return 'Paragraphs cannot be removed while the document contains index marks.';
@@ -334,6 +355,7 @@ final class DocAssistantCapture {
     String text, {
     required DocAssistantEditMode mode,
     OfficeAiOrigin? origin,
+    List<DocAssistantBlockKind>? blockKinds,
   }) {
     if (!(mode == DocAssistantEditMode.insert ? canInsert : canReplace)) {
       throw DocException(
@@ -358,24 +380,10 @@ final class DocAssistantCapture {
         'The AI-origin record does not match the proposed text.',
       );
     }
-    final lines = output.split('\n');
-    if (lines.length > docAssistantOutputParagraphs) {
-      throw const DocException(
-        DocErrorCode.tooManySteps,
-        'Insert at most 256 paragraphs from one assistant response.',
-      );
-    }
     final selection = context.selection!;
     final multiple =
         mode == DocAssistantEditMode.replaceSelection &&
         selection.startParagraph != selection.endParagraph;
-    if ((multiple || lines.length > 1) && _document.indexMarks.isNotEmpty) {
-      throw const DocException(
-        DocErrorCode.operationInvalid,
-        'The document contains index marks. Insert a single paragraph or copy '
-        'the response without changing paragraph structure.',
-      );
-    }
     final paragraph = mode == DocAssistantEditMode.insert
         ? selection.endParagraph
         : selection.startParagraph;
@@ -383,6 +391,38 @@ final class DocAssistantCapture {
         ? selection.endOffset
         : selection.startOffset;
     final end = multiple ? _sourceTexts[paragraph].length : selection.endOffset;
+    final blockText = output.split('\n');
+    if (blockKinds != null && blockKinds.length != blockText.length) {
+      throw const DocException(
+        DocErrorCode.invalidArgument,
+        'Each proposed paragraph requires one block kind.',
+      );
+    }
+    final blockEdit =
+        blockKinds != null &&
+        (blockKinds.length > 1 ||
+            blockKinds.single != DocAssistantBlockKind.paragraph);
+    final prefix = blockEdit && start != 0 ? '\n' : '';
+    final suffix =
+        blockEdit &&
+            selection.endOffset != _sourceTexts[selection.endParagraph].length
+        ? '\n'
+        : '';
+    final inserted = '$prefix$output$suffix';
+    final lines = inserted.split('\n');
+    if (lines.length > docAssistantOutputParagraphs) {
+      throw const DocException(
+        DocErrorCode.tooManySteps,
+        'Insert at most 256 paragraphs from one assistant response.',
+      );
+    }
+    if ((multiple || lines.length > 1 || blockEdit) &&
+        _document.indexMarks.isNotEmpty) {
+      throw const DocException(
+        DocErrorCode.operationInvalid,
+        'The document contains index marks. Use a single plain paragraph.',
+      );
+    }
     final referenceReason = _referenceRangeReason(paragraph, start, end);
     if (referenceReason != null) {
       throw DocException(DocErrorCode.operationInvalid, referenceReason);
@@ -428,6 +468,35 @@ final class DocAssistantCapture {
         ),
       );
     }
+    if (blockEdit) {
+      for (final (index, kind) in blockKinds.indexed) {
+        final target = paragraph + index + prefix.length;
+        final style = switch (kind) {
+          DocAssistantBlockKind.title => 'Title',
+          DocAssistantBlockKind.heading => 'Heading1',
+          DocAssistantBlockKind.subheading => 'Heading2',
+          _ => 'Normal',
+        };
+        steps.add(
+          OfficeMacroStep(
+            tool: 'docx.applyStyle',
+            arguments: {'paragraph': target, 'style': style},
+          ),
+        );
+        if (kind == DocAssistantBlockKind.bullet ||
+            kind == DocAssistantBlockKind.numbered) {
+          steps.add(
+            OfficeMacroStep(
+              tool: 'docx.list',
+              arguments: {
+                'paragraph': target,
+                'numbered': kind == DocAssistantBlockKind.numbered,
+              },
+            ),
+          );
+        }
+      }
+    }
     if (origin != null) {
       int bodyOffset(int paragraph, int offset) =>
           _sourceTexts
@@ -448,18 +517,18 @@ final class DocAssistantCapture {
           splitsCrLf(bodyEnd) ||
           (bodyStart > 0 &&
               body.codeUnitAt(bodyStart - 1) == 0x0d &&
-              output.startsWith('\n'))) {
+              inserted.startsWith('\n'))) {
         throw const DocException(
           DocErrorCode.operationInvalid,
           'The AI-origin record cannot distinguish text at this line-ending '
           'boundary. Choose a range on complete line-ending boundaries.',
         );
       }
-      final resultBody = body.replaceRange(bodyStart, bodyEnd, output);
+      final resultBody = body.replaceRange(bodyStart, bodyEnd, inserted);
       final OfficeAiOriginEntry entry;
       try {
         final normalizedStart = normalizeOfficeAiOriginText(
-          resultBody.substring(0, bodyStart),
+          resultBody.substring(0, bodyStart + prefix.length),
         ).length;
         entry = OfficeAiOriginEntry.create(
           origin: origin,
@@ -497,10 +566,10 @@ final class DocAssistantCapture {
       paragraph: paragraph,
       start: start,
       end: end,
-      endParagraph: paragraph + lines.length - 1,
+      endParagraph: paragraph + lines.length - 1 - suffix.length,
       endOffset: lines.length == 1
           ? start + lines.single.length
-          : lines.last.length,
+          : blockText.last.length,
     );
   }
 
@@ -576,6 +645,10 @@ final class DocAssistantCapture {
       _paragraphs.sublist(proposal.paragraph, selectedEnd + 1),
     );
     try {
+      if (document.package case final OpcPackage package
+          when proposal.macro.steps.any((step) => step.tool == 'docx.list')) {
+        document.package = OpcPackage.openBytes(package.save());
+      }
       for (final step in proposal.macro.steps) {
         OfficeOperationCatalog.apply(document, step.tool, step.arguments);
       }
@@ -683,7 +756,8 @@ final class _AssistantEditState {
           paragraph: WmlClone.paragraph(paragraph),
       },
       revisions = WordRevisions.capture(document),
-      aiOrigin = document.aiOrigin;
+      aiOrigin = document.aiOrigin,
+      package = document.package;
 
   final WmlDocument document;
   final List<WmlBlock> parent;
@@ -691,6 +765,7 @@ final class _AssistantEditState {
   final Map<WmlParagraph, WmlParagraph> paragraphs;
   final WmlRevisionSnapshot revisions;
   final OfficeAiOriginData? aiOrigin;
+  final OpcPackage? package;
 
   void restore() {
     parent.clear();
@@ -709,6 +784,7 @@ final class _AssistantEditState {
     }
     revisions.restore(document);
     document.aiOrigin = aiOrigin;
+    document.package = package;
   }
 }
 

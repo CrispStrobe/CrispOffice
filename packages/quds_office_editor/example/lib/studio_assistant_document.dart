@@ -22,6 +22,7 @@ final class StudioAssistantDocument {
     required String documentName,
     DocAssistantScope scope = DocAssistantScope.selection,
     int maxChars = docAssistantContextChars,
+    bool wholeBodyTarget = false,
   }) {
     // Capturing does not commit or discard an IME/draft, nor move the caret.
     final reason = _targetUnavailable(controller);
@@ -32,7 +33,17 @@ final class StudioAssistantDocument {
       documentId: 'editor-${identityHashCode(documentId).toRadixString(16)}',
       documentName: documentName,
       revision: controller.contentRevision,
-      selection: range == null
+      selection:
+          wholeBodyTarget &&
+              reason == null &&
+              controller.document.paragraphs.isNotEmpty
+          ? DocAssistantSelection(
+              startParagraph: 0,
+              startOffset: 0,
+              endParagraph: controller.document.paragraphs.length - 1,
+              endOffset: controller.document.paragraphs.last.text.length,
+            )
+          : range == null
           ? null
           : DocAssistantSelection(
               startParagraph: range.startPara,
@@ -76,7 +87,13 @@ final class StudioAssistantDocument {
     String text, {
     required DocAssistantEditMode mode,
     OfficeAiOrigin? origin,
-  }) => _capture.proposal(text, mode: mode, origin: origin);
+    List<DocAssistantBlockKind>? blockKinds,
+  }) => _capture.proposal(
+    text,
+    mode: mode,
+    origin: origin,
+    blockKinds: blockKinds,
+  );
 
   /// Applies only after an explicit click on the proposal's insert/replace action.
   /// All text changes, layout, and selection are restored in one undo unit.

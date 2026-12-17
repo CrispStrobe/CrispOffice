@@ -137,8 +137,7 @@ class StudioAssistantClient {
 
   /// [messages] use Chat Completions roles and text content. [tools], when
   /// explicitly supplied, use OpenAI function envelopes (`type`, `function`).
-  /// A normal document drafting request needs no tools: its captured context
-  /// can be included as text, with edits previewed and applied by the host.
+  /// The host chooses the schemas for the active security and document scope.
   Future<AssistantResponse> complete({
     required AssistantSettings settings,
     required String apiKey,
@@ -175,6 +174,65 @@ class StudioAssistantClient {
     );
     cancellation?.throwIfCancelled();
     return _parseCompletion(data, allowTools: tools.isNotEmpty);
+  }
+
+  Future<Map<String, Object?>> searchWeb({
+    required String query,
+    required String apiKey,
+    required AssistantCancellationToken cancellation,
+  }) async {
+    final cleanQuery = query.trim();
+    if (cleanQuery.isEmpty || cleanQuery.length > 300) {
+      throw const AssistantException(
+        AssistantErrorCode.configuration,
+        'Use a search query of 1–300 characters.',
+      );
+    }
+    final data = await _send(
+      method: 'POST',
+      uri: Uri.https('api.tavily.com', '/search'),
+      apiKey: validateAssistantApiKey(
+        const AssistantSettings(useApiKey: true),
+        apiKey,
+      ),
+      payload: {
+        'query': cleanQuery,
+        'max_results': 5,
+        'search_depth': 'basic',
+        'include_answer': false,
+        'include_raw_content': false,
+      },
+      cancellation: cancellation,
+    );
+    String clip(Object? value, int limit) =>
+        value is String ? String.fromCharCodes(value.runes.take(limit)) : '';
+    bool publicResultUrl(String url) {
+      if (url.length > 2048) return false;
+      final parsed = Uri.tryParse(url);
+      return parsed != null &&
+          parsed.userInfo.isEmpty &&
+          parsed.host.isNotEmpty &&
+          (parsed.scheme == 'http' || parsed.scheme == 'https');
+    }
+
+    final results = data['results'];
+    if (results is! List<Object?>) {
+      throw const AssistantException(
+        AssistantErrorCode.invalidResponse,
+        'The search service returned an invalid response.',
+      );
+    }
+    return {
+      'results': [
+        for (final item in results.whereType<Map<String, Object?>>().take(5))
+          if (item['url'] case final String url when publicResultUrl(url))
+            {
+              'url': url,
+              'title': clip(item['title'], 200),
+              'content': clip(item['content'], 900),
+            },
+      ],
+    };
   }
 
   /// Model listing authenticates the connection without transmitting any

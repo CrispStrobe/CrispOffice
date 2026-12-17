@@ -76,6 +76,27 @@ class StudioAssistantSettingsStore {
     return _withCredentials((storage) => storage.read(key));
   }
 
+  static const _searchKey = 'crispoffice.assistant.search.tavily.v1';
+
+  Future<String?> loadSearchKey() =>
+      _withCredentials((storage) => storage.read(_searchKey));
+
+  Future<void> saveSearchKey(String apiKey) {
+    final value = validateAssistantApiKey(
+      const AssistantSettings(useApiKey: true),
+      apiKey,
+    );
+    return _withCredentials((storage) async {
+      await storage.write(_searchKey, value);
+      if (await storage.read(_searchKey) != value) {
+        throw const AssistantException(
+          AssistantErrorCode.storage,
+          'The credential store did not confirm the search key.',
+        );
+      }
+    });
+  }
+
   /// A blank key explicitly forgets the key for this endpoint only. Other
   /// provider credentials and mail/calendar credentials remain untouched.
   Future<void> saveApiKey(AssistantSettings settings, String apiKey) {
