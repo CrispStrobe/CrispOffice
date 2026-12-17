@@ -62,7 +62,7 @@ jobs:
           xcrun simctl bootstatus "$app_simulator" -b
           xcrun simctl ui "$app_simulator" appearance light
           xcrun simctl status_bar "$app_simulator" override --time "9:41" \
-            --dataNetwork wifi --wifiMode active --wifiBars 3 --batteryState unplugged --batteryLevel 100
+            --dataNetwork wifi --wifiMode active --wifiBars 3 --batteryLevel 100
       - name: Resolve workspace
         run: flutter pub get
       - name: Capture the workspaces
