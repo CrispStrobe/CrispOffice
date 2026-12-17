@@ -117,11 +117,12 @@ class AssistantResponse {
 class StudioAssistantClient {
   StudioAssistantClient({
     http.Client Function()? createClient,
-    this.requestTimeout = const Duration(seconds: 90),
+    Duration? requestTimeout,
     this.maxRequestBytes = 1024 * 1024,
     this.maxResponseBytes = 4 * 1024 * 1024,
-  }) : _createClient = createClient ?? http.Client.new {
-    if (requestTimeout <= Duration.zero ||
+  }) : _createClient = createClient ?? http.Client.new,
+       _requestTimeoutOverride = requestTimeout {
+    if ((requestTimeout != null && requestTimeout <= Duration.zero) ||
         maxRequestBytes < 1 ||
         maxResponseBytes < 1) {
       throw ArgumentError('Assistant transport limits must be positive.');
@@ -129,7 +130,9 @@ class StudioAssistantClient {
   }
 
   final http.Client Function() _createClient;
-  final Duration requestTimeout;
+  final Duration? _requestTimeoutOverride;
+  Duration get requestTimeout =>
+      _requestTimeoutOverride ?? const Duration(seconds: 90);
   final int maxRequestBytes;
   final int maxResponseBytes;
   final _active = <_AssistantRequest>{};
@@ -171,6 +174,7 @@ class StudioAssistantClient {
       apiKey: key,
       payload: payload,
       cancellation: cancellation,
+      modelTimeout: Duration(seconds: settings.responseTimeoutSeconds),
     );
     cancellation?.throwIfCancelled();
     return _parseCompletion(data, allowTools: tools.isNotEmpty);
@@ -279,9 +283,11 @@ class StudioAssistantClient {
     required String apiKey,
     Map<String, Object?>? payload,
     AssistantCancellationToken? cancellation,
+    Duration? modelTimeout,
   }) async {
     if (_disposed) throw _cancelledException;
     cancellation?.throwIfCancelled();
+    final timeout = _requestTimeoutOverride ?? modelTimeout ?? requestTimeout;
     final bytes = payload == null ? null : _encodeRequest(payload);
     _AssistantRequest? operation;
     void cancel() => operation?.stop(_cancelledException);
@@ -311,11 +317,14 @@ class StudioAssistantClient {
           throw error;
         }),
       ]).timeout(
-        requestTimeout,
+        timeout,
         onTimeout: () {
-          const error = AssistantException(
+          final error = AssistantException(
             AssistantErrorCode.timeout,
-            'The provider did not finish in time. Try a shorter passage or a faster model.',
+            modelTimeout == null
+                ? 'The request timed out. Try again.'
+                : 'Studio stopped waiting after ${timeout.inSeconds} seconds. '
+                      'Choose a faster model or increase Model response timeout in Assistant settings.',
           );
           request.stop(error);
           throw error;
@@ -451,6 +460,10 @@ AssistantException _httpError(int status) {
     402 || 429 => (
       AssistantErrorCode.quota,
       'The provider reported a rate or billing limit. Check your account quota and try again later.',
+    ),
+    408 || 504 => (
+      AssistantErrorCode.timeout,
+      'The provider or its gateway ended the request before Studio received a reply. Try a faster model or a smaller request.',
     ),
     404 => (
       AssistantErrorCode.provider,

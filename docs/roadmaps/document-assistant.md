@@ -96,7 +96,12 @@ Studio can handle several read or search calls in one response. It asks for
 one edit proposal after any supporting tool results are available.
 
 New configurations default to **8,192 output tokens**. A truncated reply is
-discarded before review.
+discarded before review. **Model response timeout (seconds)** defaults to
+180 and accepts 15 to 900 seconds for each model call. Studio distinguishes
+its own deadline from an HTTP timeout reported by the model provider or
+gateway. Stop cancels a pending call. On formatting requests with a quoted
+target in shared body text, Studio supplies matching ranges on the first
+model call so the model can propose the edit directly.
 
 ## DOCX run editing compared to the reference projects
 

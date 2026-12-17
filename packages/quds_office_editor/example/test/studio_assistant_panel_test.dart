@@ -674,6 +674,48 @@ void main() {
     },
   );
 
+  testWidgets('a quoted title can be formatted with one model call', (
+    tester,
+  ) async {
+    const title = 'CrispOffice Produktkurzbeschreibung';
+    final controller = WordEditorController(
+      document: WmlDocument.empty(text: title),
+    );
+    addTearDown(controller.dispose);
+    final fixture = await _fixture(tester, (request) async {
+      final original = _messages(request).last['content'] as String;
+      final input = jsonDecode(original) as Map;
+      final match = (input['quotedTextMatches'] as List).single as Map;
+      expect(match['text'], title);
+      expect(match['paragraph'], 0);
+      expect(input['quotedParagraphFormatting'], containsPair('text', title));
+      return _toolAnswer('propose_document_plan', {
+        'plan': {
+          'version': 1,
+          'format': 'docx',
+          'name': 'Fit the title',
+          'steps': [
+            {
+              'tool': 'docx.runFormat',
+              'arguments': {
+                'paragraph': match['paragraph'],
+                'start': match['start'],
+                'end': match['end'],
+                'size': 10,
+              },
+            },
+          ],
+        },
+      });
+    });
+    await tester.pumpWidget(fixture.app(activeController: controller));
+    await tester.pumpAndSettle();
+    await _send(tester, 'Make "$title" fit 1 line');
+    expect(fixture.requests, hasLength(1));
+    expect(find.byKey(const ValueKey('assistant-plan-0')), findsOneWidget);
+    expect(_text(controller), [title]);
+  });
+
   testWidgets('a named section can be edited without selecting it', (
     tester,
   ) async {

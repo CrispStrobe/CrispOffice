@@ -309,6 +309,7 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
   _completeWriting(
     AssistantSettings settings,
     String key,
+    String prompt,
     List<Map<String, Object?>> messages,
     StudioAssistantDocument document,
     AssistantCancellationToken cancellation, {
@@ -371,6 +372,29 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
       if (canReadStructure &&
           document.isCurrent(documentId: widget.documentId)) {
         input['documentStructure'] = _documentStructure(document, 0);
+        if (canPlan && !preserveFormatting) {
+          final quote = RegExp(
+            r'["\u201c\u201e]([^"\u201c\u201d\r\n]{2,160})["\u201c\u201d]',
+          ).firstMatch(prompt)?.group(1);
+          if (quote != null) {
+            final matches = WordFind.find(
+              document.controller.document,
+              WordFindQuery(find: quote, matchCase: true),
+              limit: 6,
+            );
+            if (matches.isNotEmpty && matches.length < 6) {
+              input['quotedTextMatches'] = matches
+                  .map((match) => match.toJson())
+                  .toList();
+              if (matches.length == 1) {
+                input['quotedParagraphFormatting'] = studioDocumentFormatting(
+                  document,
+                  {'paragraph': matches.single.paragraph},
+                );
+              }
+            }
+          }
+        }
       }
       messages.add({...request, 'content': jsonEncode(input)});
     }
@@ -818,6 +842,7 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
       final (response, draft, plan) = await _completeWriting(
         settings,
         key,
+        prompt,
         messages,
         document,
         cancellation,

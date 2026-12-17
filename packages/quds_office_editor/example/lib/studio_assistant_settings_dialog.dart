@@ -64,6 +64,9 @@ class _StudioAssistantSettingsDialogState
   late final _limit = TextEditingController(
     text: '${widget.initial.maxOutputTokens}',
   );
+  late final _responseTimeout = TextEditingController(
+    text: '${widget.initial.responseTimeoutSeconds}',
+  );
   final _key = TextEditingController();
   final _webKey = TextEditingController();
   late bool _documentTools = widget.initial.documentTools;
@@ -93,6 +96,7 @@ class _StudioAssistantSettingsDialogState
     baseUrl: _baseUrl.text.trim(),
     model: _model.text.trim(),
     maxOutputTokens: int.tryParse(_limit.text) ?? 0,
+    responseTimeoutSeconds: int.tryParse(_responseTimeout.text) ?? 0,
     useApiKey: _useApiKey,
     documentTools: _documentTools,
     webSearch: _webSearch,
@@ -148,6 +152,7 @@ class _StudioAssistantSettingsDialogState
     _baseUrl.dispose();
     _model.dispose();
     _limit.dispose();
+    _responseTimeout.dispose();
     _key.dispose();
     _webKey.dispose();
     _saveFocus.dispose();
@@ -663,6 +668,26 @@ class _StudioAssistantSettingsDialogState
                       'Maximum output tokens',
                       'Maximale Ausgabetokens',
                       'الحد الأقصى لرموز الإخراج',
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              studioSubmitOnEnter(
+                controller: _responseTimeout,
+                submit: _save,
+                child: TextField(
+                  key: const ValueKey('assistant-response-timeout'),
+                  onSubmitted: (_) => unawaited(_save()),
+                  controller: _responseTimeout,
+                  enabled: !_busy,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  decoration: InputDecoration(
+                    labelText: _t(
+                      'Model response timeout (seconds)',
+                      'Zeitlimit pro Modellantwort (Sekunden)',
+                      'مهلة استجابة النموذج (ثوانٍ)',
                     ),
                   ),
                 ),

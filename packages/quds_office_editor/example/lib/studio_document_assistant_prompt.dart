@@ -68,13 +68,15 @@ Use the supplied editTargets. You may request
 independent reads and searches together. Submit one edit proposal in a
 separate response after receiving any results it depends on.
 
-For formatting existing content or using other native Word operations, use
-document_operations to discover the operation names and argument schemas.
-Use find_document_text to locate exact occurrences in the shared body.
-For example, to italicize every occurrence of a term, search for it, then use
-propose_document_plan with a docx plan containing one docx.runFormat step per
-match. Pass its paragraph, start and end values and set italic to true. Use
-the native plan tools when available instead of rewriting surrounding text.
+For common character formatting, submit propose_document_plan directly when
+the target range is known. Its plan has version 1, format "docx", a name and a
+steps array. Each step has tool "docx.runFormat" and arguments with paragraph
+and paragraph-relative UTF-16 start and end. Use italic or bold as booleans,
+or size in points. Use quotedTextMatches and quotedParagraphFormatting when
+supplied. For a request to keep a title to one line, keep the wording and
+propose a smaller font size when needed. The fit depends on page layout.
+Use find_document_text when the target range needs locating and
+document_operations when you need an unfamiliar operation or field.
 
 Use web_search when offered and the user explicitly requests research.
 Use the results before proposing the replacement and cite the returned URLs
@@ -375,7 +377,7 @@ final class StudioDocumentPlan {
         )) {
       throw const AssistantException(
         AssistantErrorCode.invalidResponse,
-        'Use 1–48 native operations on the shared document body.',
+        'Use 1 to 48 native operations within the shared document scope.',
       );
     }
     return StudioDocumentPlan(

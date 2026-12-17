@@ -36,6 +36,14 @@ void main() {
     },
   );
 
+  test('saved preferences without a timeout use the current default', () async {
+    final oldSettings = _settings.toJson()..remove('responseTimeoutSeconds');
+    final backend = MemoryStudioSettingsBackend();
+    await backend.write(jsonEncode(oldSettings));
+    final store = StudioAssistantSettingsStore(settingsBackend: backend);
+    expect((await store.load()).responseTimeoutSeconds, 180);
+  });
+
   test('saving keyless preferences never opens the credential store', () async {
     var credentialOpens = 0;
     final preferences = MemoryStudioSettingsBackend();

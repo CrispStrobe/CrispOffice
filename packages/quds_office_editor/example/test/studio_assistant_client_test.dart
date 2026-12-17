@@ -418,6 +418,8 @@ void main() {
           429: AssistantErrorCode.quota,
           302: AssistantErrorCode.configuration,
           503: AssistantErrorCode.provider,
+          408: AssistantErrorCode.timeout,
+          504: AssistantErrorCode.timeout,
         }.entries) {
           var requests = 0;
           final client = StudioAssistantClient(
@@ -609,6 +611,43 @@ void main() {
       expect(transport.closed, isTrue);
       await body.close();
     });
+
+    for (final (settings, seconds) in [
+      (_settings, 180),
+      (_settings.copyWith(responseTimeoutSeconds: 45), 45),
+    ]) {
+      testWidgets('a model call waits up to $seconds seconds', (tester) async {
+        final pending = Completer<http.StreamedResponse>();
+        final transport = _ControlledClient((_) => pending.future);
+        final client = StudioAssistantClient(createClient: () => transport);
+        addTearDown(client.dispose);
+        final completion = expectLater(
+          client.complete(
+            settings: settings,
+            apiKey: 'key',
+            messages: _messages,
+          ),
+          throwsA(
+            isA<AssistantException>()
+                .having(
+                  (error) => error.code,
+                  'code',
+                  AssistantErrorCode.timeout,
+                )
+                .having(
+                  (error) => error.message,
+                  'message',
+                  contains('$seconds seconds'),
+                ),
+          ),
+        );
+        await tester.pump(Duration(seconds: seconds - 1));
+        expect(transport.closed, isFalse);
+        await tester.pump(const Duration(seconds: 1));
+        await completion;
+        expect(transport.closed, isTrue);
+      });
+    }
 
     test(
       'a deadline closes a request whose transport never completes',

@@ -145,6 +145,7 @@ class AssistantSettings {
     this.baseUrl = '',
     this.model = '',
     this.maxOutputTokens = 8192,
+    this.responseTimeoutSeconds = defaultResponseTimeoutSeconds,
     this.useApiKey,
     this.documentTools = true,
     this.webSearch = false,
@@ -158,6 +159,10 @@ class AssistantSettings {
   final String baseUrl;
   final String model;
   final int maxOutputTokens;
+  static const defaultResponseTimeoutSeconds = 180;
+
+  /// Wall-clock limit for one model completion, including the response body.
+  final int responseTimeoutSeconds;
 
   /// Whether an optional-key endpoint should authenticate. Required-key
   /// providers always authenticate. Keeping this non-secret choice separate
@@ -244,6 +249,12 @@ class AssistantSettings {
         'Set the output limit between 64 and 65,536 tokens.',
       );
     }
+    if (responseTimeoutSeconds < 15 || responseTimeoutSeconds > 900) {
+      throw const AssistantException(
+        AssistantErrorCode.configuration,
+        'Set the model response timeout between 15 and 900 seconds.',
+      );
+    }
   }
 
   AssistantSettings copyWith({
@@ -251,6 +262,7 @@ class AssistantSettings {
     String? baseUrl,
     String? model,
     int? maxOutputTokens,
+    int? responseTimeoutSeconds,
     bool? useApiKey,
     bool? documentTools,
     bool? webSearch,
@@ -260,6 +272,8 @@ class AssistantSettings {
     baseUrl: baseUrl ?? this.baseUrl,
     model: model ?? this.model,
     maxOutputTokens: maxOutputTokens ?? this.maxOutputTokens,
+    responseTimeoutSeconds:
+        responseTimeoutSeconds ?? this.responseTimeoutSeconds,
     useApiKey: useApiKey ?? this.useApiKey,
     documentTools: documentTools ?? this.documentTools,
     webSearch: webSearch ?? this.webSearch,
@@ -272,6 +286,7 @@ class AssistantSettings {
     'baseUrl': baseUrl.trim(),
     'model': model.trim(),
     'maxOutputTokens': maxOutputTokens,
+    'responseTimeoutSeconds': responseTimeoutSeconds,
     'useApiKey': usesApiKey,
     'documentTools': documentTools,
     'webSearch': webSearch,
@@ -284,6 +299,8 @@ class AssistantSettings {
         value['baseUrl'] is! String ||
         value['model'] is! String ||
         value['maxOutputTokens'] is! int ||
+        (value['responseTimeoutSeconds'] != null &&
+            value['responseTimeoutSeconds'] is! int) ||
         (value['documentTools'] != null && value['documentTools'] is! bool) ||
         (value['webSearch'] != null && value['webSearch'] is! bool) ||
         (value['confirmWebSearch'] != null &&
@@ -299,6 +316,9 @@ class AssistantSettings {
       baseUrl: value['baseUrl'] as String,
       model: value['model'] as String,
       maxOutputTokens: value['maxOutputTokens'] as int,
+      responseTimeoutSeconds:
+          value['responseTimeoutSeconds'] as int? ??
+          defaultResponseTimeoutSeconds,
       useApiKey: value['useApiKey'] as bool?,
       documentTools: value['documentTools'] as bool? ?? true,
       webSearch: value['webSearch'] as bool? ?? false,

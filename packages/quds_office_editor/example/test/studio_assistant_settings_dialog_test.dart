@@ -101,6 +101,7 @@ void main() {
   for (final (field, value) in [
     ('assistant-model', 'local/custom'),
     ('assistant-output-limit', '12288'),
+    ('assistant-response-timeout', '300'),
   ]) {
     testWidgets('Enter saves settings from $field', (tester) async {
       final store = StudioAssistantSettingsStore(
@@ -128,12 +129,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(results.single, isNotNull);
       final saved = await store.load();
-      expect(
-        field == 'assistant-model'
-            ? saved.model
-            : saved.maxOutputTokens.toString(),
-        value,
-      );
+      expect(switch (field) {
+        'assistant-model' => saved.model,
+        'assistant-output-limit' => saved.maxOutputTokens.toString(),
+        _ => saved.responseTimeoutSeconds.toString(),
+      }, value);
     });
   }
 
