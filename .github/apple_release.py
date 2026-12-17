@@ -371,7 +371,7 @@ def upload_screenshots(directory):
             raise ValueError(f"{device}: Apple is still processing screenshot assets")
 
 
-def submit_store(platform, app, version, build):
+def submit_store(platform, app, version, build, stage_only=False):
     version_id = version["id"]
     submissions = listing(f"/v1/apps/{app}/reviewSubmissions")
     submissions = [item for item in submissions if item["attributes"]["platform"] == platform]
@@ -386,6 +386,9 @@ def submit_store(platform, app, version, build):
     configure_review_contact(platform, app, version_id)
     if platform == "MAC_OS":
         mac_review_notes(version_id)
+        if stage_only:
+            print("macOS build and replacement review notes staged")
+            return
         unresolved = [item for item in submissions if item["attributes"]["state"] == "UNRESOLVED_ISSUES"]
         if unresolved and os.environ.get("MAC_REVIEW_REPLY_SENT") != "yes":
             raise ValueError("The rejected Mac submission remains open for its App Review reply")
@@ -437,13 +440,13 @@ if __name__ == "__main__":
         prepare_ios(app_id())
     elif operation == "screenshots":
         upload_screenshots(sys.argv[2])
-    elif operation in ("testflight", "submit", "wait-testflight", "wait-submit"):
+    elif operation in ("testflight", "submit", "wait-testflight", "wait-submit", "wait-stage-mac"):
         platform = sys.argv[2]
         app, version, build = (await_release(platform) if operation.startswith("wait-")
                                else release_records(platform))
         if operation in ("testflight", "wait-testflight"):
             configure_testflight(app, build)
         else:
-            submit_store(platform, app, version, build)
+            submit_store(platform, app, version, build, stage_only=operation == "wait-stage-mac")
     else:
         inspect()
