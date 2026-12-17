@@ -226,15 +226,14 @@ def matching_builds(app, platform):
 
 
 def await_release(platform):
-    for attempt in range(120):
+    for attempt in range(24):
         try:
             return release_records(platform)
         except ValueError as error:
             if "is not VALID" not in str(error) or "FAILED" in str(error) or "INVALID" in str(error):
                 raise
-            if attempt % 5 == 0:
-                print(error, flush=True)
-            time.sleep(60)
+            print(error, flush=True)
+            time.sleep(300)
     raise TimeoutError(f"{platform} build {build_number(platform)} did not reach VALID")
 
 
