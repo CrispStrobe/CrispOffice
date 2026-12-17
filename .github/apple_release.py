@@ -1,6 +1,8 @@
 import base64
 import json
 import os
+from pathlib import Path
+import hashlib
 import subprocess
 import sys
 import time
@@ -110,5 +112,50 @@ def inspect():
         print(error)
 
 
+def ios_profile(destination):
+    profile_secret = os.environ.get("IOS_PROFILE_BASE64")
+    if profile_secret:
+        Path(destination).write_bytes(base64.b64decode(profile_secret))
+        return
+    app_id()
+    bundles = listing("/v1/bundleIds", {"filter[identifier]": BUNDLE})
+    if len(bundles) != 1:
+        raise ValueError("Expected one registered CrispOffice bundle ID")
+    bundle = bundles[0]["id"]
+    fingerprint = os.environ["APPLE_SIGN_SHA1"].upper()
+    certificates = listing("/v1/certificates", {"fields[certificates]": "certificateContent,certificateType"})
+    cert_ids = {
+        item["id"] for item in certificates
+        if item["attributes"].get("certificateContent")
+        and hashlib.sha1(base64.b64decode(item["attributes"]["certificateContent"])).hexdigest().upper() == fingerprint
+    }
+    if len(cert_ids) != 1:
+        raise ValueError("Could not match the existing distribution certificate to the Apple account")
+    response = request("/v1/profiles", {
+        "filter[profileType]": "IOS_APP_STORE", "filter[profileState]": "ACTIVE",
+        "include": "bundleId,certificates",
+    })
+    for profile in response["data"]:
+        rel = profile["relationships"]
+        if (rel["bundleId"]["data"]["id"] == bundle
+                and {item["id"] for item in rel["certificates"]["data"]} & cert_ids):
+            profile = request("/v1/profiles/" + profile["id"])["data"]
+            break
+    else:
+        profile = request("/v1/profiles", method="POST", data={"data": {
+            "type": "profiles", "attributes": {"name": "CrispOffice iOS App Store CI",
+                                               "profileType": "IOS_APP_STORE"},
+            "relationships": {
+                "bundleId": {"data": {"type": "bundleIds", "id": bundle}},
+                "certificates": {"data": [{"type": "certificates", "id": next(iter(cert_ids))}]},
+            },
+        }})["data"]
+    Path(destination).write_bytes(base64.b64decode(profile["attributes"]["profileContent"]))
+    print("Selected an iOS App Store profile for the existing Apple Distribution certificate")
+
+
 if __name__ == "__main__":
-    inspect()
+    if len(sys.argv) > 1 and sys.argv[1] == "ios-profile":
+        ios_profile(sys.argv[2])
+    else:
+        inspect()
