@@ -309,9 +309,9 @@ def invite_owner():
         if any(t["attributes"].get("email", "").casefold() == email.casefold() for t in group_testers):
             print("Approved account is already in the internal group")
             return
-        testers = listing(f"/v1/apps/{app}/betaTesters", {"fields[betaTesters]": "email"})
-        testers = [tester for tester in testers
-                   if (tester["attributes"].get("email") or "").casefold() == email.casefold()]
+        testers = listing("/v1/betaTesters", {
+            "filter[apps]": app, "filter[email]": email, "fields[betaTesters]": "email",
+        })
         if len(testers) == 1:
             request(f"/v1/betaGroups/{group_id}/relationships/betaTesters", method="POST",
                     data={"data": [resource("betaTesters", testers[0]["id"])]})
