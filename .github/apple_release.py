@@ -249,8 +249,8 @@ def configure_testflight(app, build):
     group = internal_groups[0]
     existing = listing("/v1/betaGroups", {"filter[builds]": identifier})
     if not any(item["id"] == group["id"] for item in existing):
-        request(f"/v1/betaGroups/{group['id']}/relationships/builds", method="POST",
-                data={"data": [resource("builds", identifier)]})
+        request(f"/v1/builds/{identifier}/relationships/betaGroups", method="POST",
+                data={"data": [resource("betaGroups", group["id"])]})
     detail = request(f"/v1/builds/{identifier}/buildBetaDetail")["data"]["attributes"]
     print(f"TestFlight internal: {detail['internalBuildState']}; external: {detail['externalBuildState']}")
 
@@ -403,9 +403,10 @@ def submit_store(platform, app, version, build, stage_only=False):
     configure_review_contact(platform, app, version_id)
     if platform == "MAC_OS":
         mac_review_notes(version_id)
-        if stage_only:
-            print("macOS build and replacement review notes staged")
-            return
+    if stage_only:
+        print(f"{platform} build staged for App Review")
+        return
+    if platform == "MAC_OS":
         unresolved = [item for item in submissions if item["attributes"]["state"] == "UNRESOLVED_ISSUES"]
         if unresolved and os.environ.get("MAC_REVIEW_REPLY_SENT") != "yes":
             raise ValueError("The rejected Mac submission remains open for its App Review reply")
@@ -463,13 +464,13 @@ if __name__ == "__main__":
         prepare_ios(app_id())
     elif operation == "screenshots":
         upload_screenshots(sys.argv[2])
-    elif operation in ("testflight", "submit", "wait-testflight", "wait-submit", "wait-stage-mac"):
+    elif operation in ("testflight", "submit", "stage-ios", "wait-testflight", "wait-submit", "wait-stage-mac"):
         platform = sys.argv[2]
         app, version, build = (await_release(platform) if operation.startswith("wait-")
                                else release_records(platform))
         if operation in ("testflight", "wait-testflight"):
             configure_testflight(app, build)
         else:
-            submit_store(platform, app, version, build, stage_only=operation == "wait-stage-mac")
+            submit_store(platform, app, version, build, stage_only=operation in ("stage-ios", "wait-stage-mac"))
     else:
         inspect()
