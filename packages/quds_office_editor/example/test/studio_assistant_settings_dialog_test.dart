@@ -254,14 +254,21 @@ void main() {
   });
 
   testWidgets(
-    'opening settings stays offline and model discovery is explicit',
+    'empty model lists load automatically and survive reopening or provider changes',
     (tester) async {
       final storage = InMemorySecureStorage();
-      final store = StudioAssistantSettingsStore(
-        settingsBackend: MemoryStudioSettingsBackend(),
+      final settingsBackend = MemoryStudioSettingsBackend();
+      final catalogBackend = MemoryStudioSettingsBackend();
+      StudioAssistantSettingsStore newStore() => StudioAssistantSettingsStore(
+        settingsBackend: settingsBackend,
+        modelCatalogBackend: catalogBackend,
         credentials: () async => storage,
       );
+      final store = newStore();
       await store.saveApiKey(_initial, 'test-discovery-key');
+      await store.cacheModels(const AssistantSettings(providerId: 'hetzner'), [
+        'stored-hetzner-model',
+      ]);
       final requests = <http.Request>[];
       final client = StudioAssistantClient(
         createClient: () => MockClient((request) async {
@@ -280,7 +287,7 @@ void main() {
       addTearDown(client.dispose);
 
       await _openSettings(tester, store: store, client: client);
-      expect(requests, isEmpty);
+      expect(requests, hasLength(1));
       expect(_value(tester, 'assistant-api-key'), 'test-discovery-key');
       expect(
         tester
@@ -288,12 +295,6 @@ void main() {
             .obscureText,
         isTrue,
       );
-      final discover = find.byKey(const ValueKey('assistant-discover-models'));
-      await tester.ensureVisible(discover);
-      await tester.tap(discover);
-      await tester.pumpAndSettle();
-
-      expect(requests, hasLength(1));
       expect(requests.single.method, 'GET');
       expect(
         requests.single.url.toString(),
@@ -320,6 +321,33 @@ void main() {
       await tester.pumpAndSettle();
       expect(_value(tester, 'assistant-model'), 'second-model');
       expect(requests, hasLength(1));
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+      await tester.pumpAndSettle();
+
+      await _openSettings(tester, store: newStore(), client: client);
+      List<String> options() => tester
+          .widget<DropdownMenu<String>>(model)
+          .dropdownMenuEntries
+          .map((entry) => entry.value)
+          .toList();
+      expect(options(), ['second-model', 'text-model']);
+      final provider = find.byKey(const ValueKey('assistant-provider-nebius'));
+      await tester.ensureVisible(provider);
+      await tester.tap(provider);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Hetzner').last);
+      await tester.pumpAndSettle();
+      expect(options(), ['stored-hetzner-model']);
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+      await tester.pumpAndSettle();
+      await _openSettings(tester, store: newStore(), client: client);
+      expect(options(), ['second-model', 'text-model']);
+      expect(requests, hasLength(1));
+      final discover = find.byKey(const ValueKey('assistant-discover-models'));
+      await tester.ensureVisible(discover);
+      await tester.tap(discover);
+      await tester.pumpAndSettle();
+      expect(requests, hasLength(2));
     },
   );
 
@@ -333,6 +361,10 @@ void main() {
       credentials: () async => storage,
     );
     await store.saveApiKey(_initial, 'original-nebius-key');
+    await store.cacheModels(_initial, ['text-model']);
+    await store.cacheModels(const AssistantSettings(providerId: 'hetzner'), [
+      'saved-hetzner-model',
+    ]);
     var networkCalls = 0;
     final client = StudioAssistantClient(
       createClient: () => MockClient((request) async {

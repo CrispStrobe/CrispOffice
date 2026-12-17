@@ -11,7 +11,9 @@ import 'studio_assistant_client.dart';
 import 'studio_assistant_document.dart';
 import 'studio_assistant_settings.dart';
 import 'studio_assistant_settings_dialog.dart';
+import 'studio_document_formatting.dart';
 import 'studio_document_assistant_prompt.dart';
+import 'studio_formatted_text.dart';
 import 'studio_strings.dart';
 
 enum _WritingTask { ask, draft, improve, summarize, shorten, translate }
@@ -38,9 +40,9 @@ final class _AssistantTurn {
   bool reviewing = false;
 }
 
-/// Document-local conversation chrome. Only explicit Send/Load models actions
-/// contact a provider. Responses stay in memory and never modify the document
-/// until a reviewed proposal is accepted through the shared document contract.
+/// Document-local conversation chrome. Send shares document context with the
+/// configured provider. Responses stay in memory until a reviewed proposal is
+/// accepted through the shared document contract.
 class StudioAssistantPanel extends StatefulWidget {
   const StudioAssistantPanel({
     super.key,
@@ -306,6 +308,7 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
     StudioAssistantDocument document,
     AssistantCancellationToken cancellation, {
     required Set<String> targets,
+    required bool preserveFormatting,
   }) async {
     final canInspect =
         settings.documentTools &&
@@ -314,37 +317,66 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
         canInspect &&
         document.context.scope == DocAssistantScope.document &&
         !document.context.truncated;
+    final selectedScope = document.context.scope == DocAssistantScope.selection;
     final canPlan =
-        targets.contains('paragraph_range') &&
-        document.controller.canApplyAutomationDocument;
+        !preserveFormatting &&
+        settings.documentTools &&
+        widget.canMutate &&
+        document.canInsert &&
+        document.controller.canApplyAutomationDocument &&
+        (targets.contains('paragraph_range') ||
+            (selectedScope &&
+                document.hasSelection &&
+                !document.context.truncated &&
+                !document.context.selectionTruncated));
+    final formattedText =
+        widget.canMutate &&
+            settings.documentTools &&
+            document.isCurrent(documentId: widget.documentId)
+        ? StudioFormattedText.capture(document)
+        : null;
+    final editTargets = preserveFormatting ? const <String>{} : targets;
     final searchKey = await _store.loadEnabledSearchKey(settings);
     final canSearch = searchKey != null;
     final tools = studioDocumentFunctions(
-      editTargets: targets,
+      editTargets: editTargets,
       webSearch: canSearch,
       canInspect: canInspect,
       canReadStructure: canReadStructure,
       canPlan: canPlan,
+      canReplaceFormattedText: formattedText != null,
+      canReadFormatting: canInspect,
+      canFindDocumentText: canReadStructure,
     );
     if (canInspect) {
       final request = messages.removeLast();
       final input =
           jsonDecode(request['content']! as String) as Map<String, Object?>;
-      input['editTargets'] = targets.toList();
+      input['editTargets'] = editTargets.toList();
+      if (preserveFormatting && formattedText != null) {
+        input['formattedText'] = formattedText.toInferenceJson();
+      } else if (preserveFormatting) {
+        input['formattingPreservation'] =
+            'Unavailable for this scope. Suggest sharing a smaller editable '
+            'selection. Do not propose a whole-document rewrite.';
+      }
       if (canReadStructure &&
           document.isCurrent(documentId: widget.documentId)) {
         input['documentStructure'] = _documentStructure(document, 0);
       }
       messages.add({...request, 'content': jsonEncode(input)});
     }
+    var repairRequested = false;
+    var repairing = false;
     for (var round = 0; round < 4; round++) {
       final response = await _client.complete(
         settings: settings,
         apiKey: key,
         messages: messages,
-        tools: round == 3 ? const [] : tools,
+        tools: round == 3 && !repairing ? const [] : tools,
         cancellation: cancellation,
       );
+      repairing = false;
       cancellation.throwIfCancelled();
       if (response.toolCalls.isEmpty) return (response, null, null);
       final calls = response.toolCalls;
@@ -355,27 +387,70 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
           'The model returned too many tool calls or repeated a call ID.',
         );
       }
-      if (calls.length == 1 &&
-          calls.single.name == 'propose_document_edit' &&
-          targets.isNotEmpty) {
-        final draft = StudioDocumentDraft.parse(
-          calls.single.arguments,
-          targets,
-        );
-        return (
-          AssistantResponse(
-            text: draft.text,
-            usage: response.usage,
-            reportedModel: response.reportedModel,
-          ),
-          draft,
-          null,
-        );
+      if (calls.length == 1) {
+        final call = calls.single;
+        try {
+          if (call.name == 'propose_formatted_text' && formattedText != null) {
+            final plan = formattedText.proposal(call.arguments);
+            return (
+              AssistantResponse(
+                text: _t(
+                  'Text changes are ready for review.',
+                  'Die Textänderungen können geprüft werden.',
+                  'تغييرات النص جاهزة للمراجعة.',
+                ),
+                usage: response.usage,
+                reportedModel: response.reportedModel,
+              ),
+              null,
+              plan,
+            );
+          }
+          if (call.name == 'propose_document_edit' && editTargets.isNotEmpty) {
+            final draft = StudioDocumentDraft.parse(
+              call.arguments,
+              editTargets,
+            );
+            return (
+              AssistantResponse(
+                text: draft.text,
+                usage: response.usage,
+                reportedModel: response.reportedModel,
+              ),
+              draft,
+              null,
+            );
+          }
+          if (call.name == 'propose_document_edit' && formattedText != null) {
+            throw const AssistantException(
+              AssistantErrorCode.invalidResponse,
+              'Use propose_formatted_text and the supplied span IDs to keep formatting.',
+            );
+          }
+        } on AssistantException catch (error) {
+          if (repairRequested || round == 3) rethrow;
+          repairRequested = repairing = true;
+          messages.addAll([
+            response.toMessage(),
+            {
+              'role': 'tool',
+              'tool_call_id': call.id,
+              'content': jsonEncode({
+                'status': 'invalid_proposal',
+                'message': error.message,
+                'instruction':
+                    'Submit one corrected proposal using the available tool schema. Use the existing request and context.',
+              }),
+            },
+          ]);
+          continue;
+        }
       }
       if (calls.length == 1 &&
           calls.single.name == 'propose_document_plan' &&
           canPlan) {
         final plan = StudioDocumentPlan.parse(calls.single.arguments);
+        plan.validateSelection(document);
         final count = plan.macro.steps.length;
         return (
           AssistantResponse(
@@ -396,7 +471,9 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
         cancellation.throwIfCancelled();
         final Map<String, Object?> result;
         switch (call.name) {
-          case 'propose_document_edit' when targets.isNotEmpty:
+          case 'propose_document_edit'
+              when editTargets.isNotEmpty || formattedText != null:
+          case 'propose_formatted_text' when formattedText != null:
           case 'propose_document_plan' when canPlan:
             result = {
               'status': 'review_not_started',
@@ -410,12 +487,35 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
               'hasSelection': document.hasSelection,
               'truncated': captured.truncated || captured.selectionTruncated,
               'paragraphCount': captured.paragraphCount,
-              'editTargets': targets.toList(),
+              'editTargets': editTargets.toList(),
               'webSearch': canSearch,
             };
           case 'document_operations' when canPlan:
-            result = _documentOperations(call.arguments);
-          case 'find_document_text' when canPlan:
+            result = _documentOperations(
+              call.arguments,
+              selectedScope: selectedScope,
+            );
+          case 'read_formatted_text' when formattedText != null:
+            result =
+                call.arguments.isEmpty &&
+                    document.isCurrent(documentId: widget.documentId)
+                ? formattedText.toInferenceJson()
+                : {
+                    'error':
+                        'Use the captured shared document without arguments.',
+                  };
+          case 'read_document_formatting' when canInspect:
+            result = document.isCurrent(documentId: widget.documentId)
+                ? studioDocumentFormatting(document, call.arguments)
+                : {'error': 'The shared document changed.'};
+          case 'read_document_styles' when canReadStructure:
+            result = document.isCurrent(documentId: widget.documentId)
+                ? studioDocumentStyles(
+                    document.controller.document,
+                    call.arguments,
+                  )
+                : {'error': 'The shared document changed.'};
+          case 'find_document_text' when canPlan && canReadStructure:
             result = _findDocumentText(document, call.arguments);
           case 'read_document_structure' when canReadStructure:
             final offset = call.arguments['offset'];
@@ -500,10 +600,18 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
     };
   }
 
-  Map<String, Object?> _documentOperations(Map<String, Object?> arguments) {
+  Map<String, Object?> _documentOperations(
+    Map<String, Object?> arguments, {
+    required bool selectedScope,
+  }) {
     const format = OfficeMacroFormat.docx;
     final names = OfficeOperationCatalog.fields(format).keys
-        .where((name) => name != 'protection' && name != 'recordAiOrigin')
+        .where(
+          (name) => selectedScope
+              ? studioSelectionRangeOperations.contains(name) ||
+                    studioSelectionParagraphOperations.contains(name)
+              : name != 'protection' && name != 'recordAiOrigin',
+        )
         .toList();
     final operation = arguments['operation'];
     if (arguments.isEmpty) return {'operations': names};
@@ -667,6 +775,13 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
         document,
         cancellation,
         targets: targets,
+        preserveFormatting:
+            task == _WritingTask.translate ||
+            RegExp(
+              r'\b(?:preserve (?:the |original )?formatting|keep (?:the |original )?formatting|formatierung beibehalten)\b',
+              caseSensitive: false,
+              unicode: true,
+            ).hasMatch(prompt),
       );
       if (!mounted ||
           request != _request ||

@@ -52,6 +52,7 @@ class _StudioAssistantSettingsDialogState
     extends State<StudioAssistantSettingsDialog> {
   final _modelMenu = MenuController();
   final _saveFocus = FocusNode(debugLabel: 'assistant-settings-save');
+  final _modelFocus = FocusNode(debugLabel: 'assistant-model-field');
   late String _providerId = widget.initial.providerId;
   late bool _useApiKey = widget.initial.usesApiKey;
   late final _baseUrl = TextEditingController(
@@ -74,6 +75,8 @@ class _StudioAssistantSettingsDialogState
   int _keyLoad = 0;
   bool _busy = false;
   bool _loadingKey = false;
+  bool _loadingModels = false;
+  bool _automaticDiscoveryAttempted = false;
   bool _persisting = false;
   bool _obscure = true;
   String? _error;
@@ -99,22 +102,30 @@ class _StudioAssistantSettingsDialogState
   @override
   void initState() {
     super.initState();
-    if (widget.initial.usesApiKey) unawaited(_loadInitialKey());
+    _modelFocus.addListener(() {
+      if (_modelFocus.hasFocus && _models.isEmpty) unawaited(_restoreModels());
+    });
+    unawaited(_loadConnection(initial: true));
     if (_webSearch) _savedSearchKey = _searchKeyStatus();
   }
 
-  Future<void> _loadInitialKey() async {
-    await _loadKey();
-    if (!mounted) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted &&
-          !_busy &&
-          !_loadingKey &&
-          ModalRoute.isCurrentOf(context) == true &&
-          FocusScope.of(context).focusedChild == null) {
-        _saveFocus.requestFocus();
-      }
-    });
+  Future<void> _loadConnection({bool initial = false}) async {
+    final provider = _providerId;
+    final baseUrl = _baseUrl.text;
+    if (_settings.usesApiKey) await _loadKey();
+    if (!mounted || provider != _providerId || baseUrl != _baseUrl.text) return;
+    unawaited(_restoreModels());
+    if (initial) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted &&
+            !_busy &&
+            !_loadingKey &&
+            ModalRoute.isCurrentOf(context) == true &&
+            FocusScope.of(context).focusedChild == null) {
+          _saveFocus.requestFocus();
+        }
+      });
+    }
   }
 
   Future<bool?> _searchKeyStatus() async {
@@ -140,6 +151,7 @@ class _StudioAssistantSettingsDialogState
     _key.dispose();
     _webKey.dispose();
     _saveFocus.dispose();
+    _modelFocus.dispose();
     super.dispose();
   }
 
@@ -182,6 +194,8 @@ class _StudioAssistantSettingsDialogState
     _key.clear();
     _useApiKey = assistantProviderById(_providerId)!.requiresKey;
     _loadingKey = false;
+    _loadingModels = false;
+    _automaticDiscoveryAttempted = false;
     _models = const [];
     _error = null;
     _notice = null;
@@ -196,42 +210,75 @@ class _StudioAssistantSettingsDialogState
       _baseUrl.text = assistantProviderById(id)!.defaultBaseUrl;
       _model.clear();
     });
-    if (_baseUrl.text.isNotEmpty && _settings.usesApiKey) {
-      unawaited(_loadKey());
+    if (_baseUrl.text.isNotEmpty) unawaited(_loadConnection());
+  }
+
+  Future<void> _restoreModels() async {
+    if (!mounted || _busy || _loadingKey || _loadingModels) return;
+    final generation = _keyLoad;
+    final settings = _settings;
+    final List<String> cached;
+    try {
+      cached = await widget.store.loadModels(settings);
+    } on AssistantException {
+      return;
     }
+    if (!mounted || generation != _keyLoad || _busy || _loadingModels) return;
+    if (cached.isNotEmpty) {
+      setState(() => _models = cached);
+      return;
+    }
+    if (_automaticDiscoveryAttempted ||
+        (settings.usesApiKey && _key.text.trim().isEmpty)) {
+      return;
+    }
+    _automaticDiscoveryAttempted = true;
+    await _discover();
   }
 
   Future<void> _discover() async {
-    if (_busy || _loadingKey) return;
+    if (_busy || _loadingKey || _loadingModels) return;
     final cancellation = AssistantCancellationToken();
     _cancellation = cancellation;
+    final settings = _settings;
     setState(() {
-      _busy = true;
+      _loadingModels = true;
       _error = null;
       _notice = null;
     });
     try {
       final models = await widget.client.listModels(
-        settings: _settings,
+        settings: settings,
         apiKey: _key.text,
         cancellation: cancellation,
       );
-      if (!mounted || !identical(_cancellation, cancellation)) return;
+      if (!mounted ||
+          cancellation.isCancelled ||
+          !identical(_cancellation, cancellation)) {
+        return;
+      }
       setState(() {
-        _models = models;
+        if (models.isNotEmpty) _models = models;
         _notice = _t(
           'Found ${models.length} models. Choose a text/chat model.',
           '${models.length} Modelle gefunden. Wählen Sie ein Text-/Chatmodell.',
           'تم العثور على ${models.length} نماذج. اختر نموذج محادثة نصية.',
         );
       });
+      try {
+        await widget.store.cacheModels(settings, models);
+      } on Object {
+        // A read-only settings directory can still use the in-memory results.
+      }
     } on Object catch (error) {
-      if (mounted && identical(_cancellation, cancellation)) {
+      if (mounted &&
+          !cancellation.isCancelled &&
+          identical(_cancellation, cancellation)) {
         setState(() => _error = _message(error));
       }
     } finally {
       if (mounted && identical(_cancellation, cancellation)) {
-        setState(() => _busy = false);
+        setState(() => _loadingModels = false);
       }
     }
   }
@@ -239,6 +286,7 @@ class _StudioAssistantSettingsDialogState
   Future<void> _save() async {
     if (_busy || _loadingKey) return;
     _keyLoad++;
+    _cancellation?.cancel();
     setState(() {
       _busy = true;
       _persisting = true;
@@ -445,6 +493,9 @@ class _StudioAssistantSettingsDialogState
                   enableSuggestions: false,
                   textDirection: TextDirection.ltr,
                   onChanged: (_) => setState(() {
+                    _cancellation?.cancel();
+                    _loadingModels = false;
+                    _automaticDiscoveryAttempted = false;
                     _keyLoad++;
                     _loadingKey = false;
                     if (_key.text.isNotEmpty) _useApiKey = true;
@@ -551,6 +602,7 @@ class _StudioAssistantSettingsDialogState
                           key: const ValueKey('assistant-model'),
                           controller: _model,
                           menuController: _modelMenu,
+                          focusNode: _modelFocus,
                           onSelected: (model) {
                             if (model == null) unawaited(_save());
                           },
@@ -578,13 +630,20 @@ class _StudioAssistantSettingsDialogState
                   const SizedBox(width: 6),
                   IconButton.outlined(
                     key: const ValueKey('assistant-discover-models'),
-                    onPressed: _busy || _loadingKey ? null : _discover,
+                    onPressed: _busy || _loadingKey || _loadingModels
+                        ? null
+                        : _discover,
                     tooltip: _t(
                       'Load models',
                       'Modelle laden',
                       'تحميل النماذج',
                     ),
-                    icon: const Icon(Icons.refresh, size: 20),
+                    icon: _loadingModels
+                        ? const SizedBox.square(
+                            dimension: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.refresh, size: 20),
                   ),
                 ],
               ),

@@ -51,7 +51,14 @@ const _wordOperations = <String, List<String>>{
   'applyStyle': ['paragraph', 'style', ..._storyFields],
   'paragraphStyle': ['paragraph', 'name', 'builtin', ..._formatStoryFields],
   'paragraphShading': ['paragraph', 'color', ..._formatStoryFields],
-  'characterStyle': ['paragraph', 'run', 'style', ..._storyFields],
+  'characterStyle': [
+    'paragraph',
+    'run',
+    'start',
+    'end',
+    'style',
+    ..._storyFields,
+  ],
   'tableStyle': ['table', 'style'],
   'styleDefinition': ['style', 'type', 'rPr', 'pPr', 'tblPr', 'tcPr'],
   'tabStop': [
@@ -236,11 +243,25 @@ void applyStep(
     case 'characterStyle':
       final id = s.string('style');
       _sourceStyle(doc, id, 'character');
-      s
-              .item('run', paragraph().inlines.whereType<WmlRun>())
-              .properties
-              .styleId =
-          id;
+      final p = paragraph();
+      if (s.has('run')) {
+        if (s.has('start') || s.has('end')) {
+          throw ArgumentError('Use a run index or a character range.');
+        }
+        s.item('run', p.inlines.whereType<WmlRun>()).properties.styleId = id;
+      } else {
+        if (!s.has('start') || !s.has('end')) {
+          throw ArgumentError('A character range requires start and end.');
+        }
+        final range = _range(p, s);
+        if (range.$1 == range.$2) {
+          throw ArgumentError('Choose a nonempty character range.');
+        }
+        WordContentControls.assertCanEdit(p, range.$1, range.$2);
+        WmlRunEdit.applyRange(p, range.$1, range.$2, (props) {
+          props.styleId = id;
+        });
+      }
       WordDeserializer().refreshStyles(doc);
     case 'tableStyle':
       final id = s.string('style');

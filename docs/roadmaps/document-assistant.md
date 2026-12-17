@@ -13,8 +13,9 @@ project's GPL implementation.
    narrow window it opens over the document and can be closed from its header.
 2. Open **Assistant settings** with the gear, select a provider, and use its
    saved key or enter a new one. The base URL is editable for project-specific
-   or custom endpoints. The refresh icon beside **Model** reads the provider's
-   model catalog. Type to filter the dropdown or enter a custom model ID.
+   or custom endpoints. Studio reuses the saved model list for that endpoint
+   and loads one automatically when a configured connection has no list. The
+   refresh icon reloads it. Type to filter the dropdown or enter a custom model ID.
 3. Select **Selected text**, **Document text**, or **No document context**.
    **Review shared text** previews what the document contributes. A selected
    passage is the default context when the panel opens with a selection;
@@ -43,6 +44,19 @@ as “Italicize every occurrence of CrispOffice,” it discovers `docx.runFormat
 through `document_operations`, finds exact text ranges with
 `find_document_text`, and stages the operations with `propose_document_plan`.
 The macro review shows the proposed operations and matched text before Apply.
+
+For **Translate** or a request such as “Translate it to German, preserve
+formatting,” the assistant proposes text changes inside the existing runs
+using `propose_formatted_text`. Paragraphs, character formatting, and list
+numbering stay in place. Fields and hyperlinks remain outside the editable
+spans. The current edit limit is 48 spans. For a larger document, share a
+smaller selection. Review the translation before applying it as one undoable edit.
+
+`read_document_formatting` returns the shared text with paragraph properties
+and UTF-16 ranges for character runs. `read_document_styles` lists the native
+style IDs. Use `document_operations` to discover range formatting, named
+character styles, and paragraph styles and to get the arguments for a reviewed
+native plan.
 
 The info button shows guidance, the selected model, and the actual endpoint.
 The Send tooltip and context preview also identify the endpoint. The key is

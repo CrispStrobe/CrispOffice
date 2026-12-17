@@ -60,8 +60,9 @@ operations or a file workspace. The other editors open their own assistant.
 | **File workspace** | Select a directory and allow read-only access or explicitly enable new output files using the document CLI/MCP capabilities. |
 | **Mail, Calendar, and Tasks** | Grant access to the relevant live scope and review suggestions through the normal account workflows. Calendar also offers account-scoped tools for searches, appointments, ICS exchange, and holiday batches. |
 
-In **Assistant settings**, choose your provider and enter a model ID or use
-the refresh icon to load the provider’s model list. Presets include Nebius,
+In **Assistant settings**, choose your provider and enter a model ID or pick
+one from its saved model list. Studio loads a missing list automatically for a
+configured endpoint. The refresh icon reloads it. Presets include Nebius,
 Scaleway, Hetzner, Ollama, and other OpenAI-compatible endpoints. The default
 output limit is 8,192 tokens.
 

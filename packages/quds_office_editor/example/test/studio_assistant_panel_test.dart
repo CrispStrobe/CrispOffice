@@ -417,6 +417,118 @@ void main() {
     expect(controller.document.paragraphs.last.properties.numId, isNotNull);
   });
 
+  testWidgets(
+    'translation repairs its proposal and retains native formatting',
+    (tester) async {
+      final title = WmlParagraph(inlines: [WmlRun(text: 'Product brief')]);
+      WordStyles.apply(title, 'Title');
+      final document = WmlDocument(
+        sections: [
+          WmlSection(
+            blocks: [
+              title,
+              WmlParagraph(
+                inlines: [
+                  WmlRun(text: 'Local ', properties: WmlRunProps(bold: true)),
+                  WmlRun(
+                    text: 'editing',
+                    properties: WmlRunProps(italic: true),
+                  ),
+                  WmlRun(
+                    text: ' manual',
+                    hyperlink: const WmlHyperlink(
+                      url: 'https://example.test/guide',
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ],
+      );
+      final controller = WordEditorController(document: document);
+      addTearDown(controller.dispose);
+      var calls = 0;
+      final fixture = await _fixture(tester, (request) async {
+        final messages = _messages(request);
+        final user = messages.firstWhere(
+          (message) => message['role'] == 'user',
+        );
+        final input = jsonDecode(user['content']! as String) as Map;
+        final formatInput = input['formattedText'] as Map;
+        final spans = (formatInput['spans'] as List).cast<Map>();
+        expect(spans.map((span) => span['text']), [
+          'Product brief',
+          'Local',
+          'editing',
+        ]);
+        final tools = jsonEncode(_payload(request)['tools']);
+        expect(tools, contains('propose_formatted_text'));
+        expect(tools, isNot(contains('propose_document_edit')));
+        if (++calls == 1) {
+          return _toolAnswer('propose_document_edit', {
+            'target': 'document',
+            'preserveFormatting': true,
+          });
+        }
+        expect(messages.last['content'], contains('invalid_proposal'));
+        const translations = {
+          'Product brief': 'Produktübersicht',
+          'Local': 'Lokales',
+          'editing': 'Bearbeiten',
+        };
+        return _toolAnswer('propose_formatted_text', {
+          'replacements': [
+            for (final span in spans)
+              {'id': span['id'], 'text': translations[span['text']]},
+          ],
+        });
+      });
+      await tester.pumpWidget(fixture.app(activeController: controller));
+      await tester.pumpAndSettle();
+      await _send(tester, 'translate it to german, preserve formatting');
+      expect(calls, 2);
+      final original = _text(controller);
+      expect(original, ['Product brief', 'Local editing manual']);
+      final preview = find.byKey(const ValueKey('assistant-plan-preview'));
+      await tester.runAsync(() async {
+        await tester.tap(find.byKey(const ValueKey('assistant-plan-0')));
+        for (
+          var attempt = 0;
+          attempt < 120 && preview.evaluate().isEmpty;
+          attempt++
+        ) {
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+          await tester.pump();
+        }
+      });
+      await tester.pumpAndSettle();
+      expect(preview, findsOneWidget);
+      expect(_text(controller), original);
+      await tester.runAsync(() async {
+        await tester.tap(find.byKey(const ValueKey('assistant-apply-plan')));
+        for (var attempt = 0; attempt < 120 && !controller.canUndo; attempt++) {
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+          await tester.pump();
+        }
+      });
+      await tester.pumpAndSettle();
+      expect(_text(controller), [
+        'Produktübersicht',
+        'Lokales Bearbeiten manual',
+      ]);
+      expect(controller.document.paragraphs.first.properties.styleId, 'Title');
+      final runs = controller.document.paragraphs.last.inlines
+          .whereType<WmlRun>()
+          .toList();
+      expect(runs.first.properties.bold, isTrue);
+      expect(runs[1].properties.italic, isTrue);
+      expect(runs.last.hyperlink?.url, 'https://example.test/guide');
+      controller.undo();
+      expect(_text(controller), original);
+    },
+  );
+
   testWidgets('a named section can be edited without selecting it', (
     tester,
   ) async {
@@ -504,12 +616,17 @@ void main() {
         return _toolAnswers([
           ('document_operations', {'operation': 'runFormat'}),
           ('find_document_text', {'text': 'CrispOffice', 'wholeWord': true}),
+          ('read_document_formatting', {'paragraph': 0}),
+          ('read_document_styles', {}),
         ]);
       }
       final outputs = _messages(
         request,
       ).where((message) => message['role'] == 'tool').toList();
       expect(outputs[0]['content'], contains('italic'));
+      expect(outputs[2]['content'], contains('"style":"Title"'));
+      expect(outputs[2]['content'], contains('"bold":true'));
+      expect(outputs[3]['content'], contains('"id":"Title"'));
       final search =
           jsonDecode(outputs[1]['content']! as String) as Map<String, Object?>;
       final matches = (search['matches']! as List).cast<Map<String, Object?>>();
@@ -580,6 +697,55 @@ void main() {
     expect(italics(), isEmpty);
     expect(_text(controller), original);
   });
+
+  for (final inside in [true, false]) {
+    testWidgets('selection formatting stages only in-scope ranges ($inside)', (
+      tester,
+    ) async {
+      var calls = 0;
+      final fixture = await _fixture(tester, (request) async {
+        expect(
+          jsonEncode(_payload(request)['tools']),
+          isNot(contains('find_document_text')),
+        );
+        if (++calls == 1) {
+          return _toolAnswer('read_document_formatting', {'paragraph': 0});
+        }
+        final message = _messages(request).last;
+        final view = jsonDecode(message['content']! as String) as Map;
+        expect(view['text'], 'old');
+        expect(view['start'], 7);
+        return _toolAnswer('propose_document_plan', {
+          'plan': {
+            'version': 1,
+            'name': 'Bold selected word',
+            'format': 'docx',
+            'steps': [
+              {
+                'tool': 'docx.runFormat',
+                'arguments': {
+                  'paragraph': 0,
+                  'start': inside ? 7 : 6,
+                  'end': 10,
+                  'bold': true,
+                },
+              },
+            ],
+          },
+        });
+      });
+      await tester.pumpWidget(fixture.app());
+      await tester.pumpAndSettle();
+      await _send(tester, 'Make the selected word bold.');
+      final proposal = find.byKey(const ValueKey('assistant-plan-0'));
+      expect(proposal, inside ? findsOneWidget : findsNothing);
+      if (!inside) {
+        expect(find.textContaining('inside the selected text'), findsOneWidget);
+      }
+      expect(_text(fixture.controller).first, 'Before old after');
+      expect(fixture.controller.canUndo, isFalse);
+    });
+  }
 
   testWidgets('web search waits for approval and uses a separate key', (
     tester,
@@ -901,7 +1067,8 @@ void main() {
     var answers = 0;
     final fixture = await _fixture(
       tester,
-      (_) async {
+      (request) async {
+        if (request.method == 'GET') return http.Response('{"data":[]}', 200);
         answers++;
         return _answer(
           'Generated answer $answers.',

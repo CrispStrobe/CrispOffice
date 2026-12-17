@@ -20,20 +20,76 @@ export 'studio_assistant_providers.dart';
 class StudioAssistantSettingsStore {
   StudioAssistantSettingsStore({
     StudioSettingsBackend? settingsBackend,
+    StudioSettingsBackend? modelCatalogBackend,
     Future<SecureStorage> Function()? credentials,
   }) : _settingsBackend =
            settingsBackend ??
            createDefaultStudioSettingsBackend(name: 'assistant-settings'),
+       _modelCatalogBackend =
+           modelCatalogBackend ??
+           (settingsBackend == null
+               ? createDefaultStudioSettingsBackend(name: 'assistant-models')
+               : MemoryStudioSettingsBackend()),
        _credentialBackend = credentials;
 
   final StudioSettingsBackend _settingsBackend;
+  final StudioSettingsBackend _modelCatalogBackend;
   final Future<SecureStorage> Function()? _credentialBackend;
 
   // Serialize writes across dialog instances. A later Forget must not be
   // undone by an earlier asynchronous keychain write finishing afterwards.
   static final _credentialOperations = AsyncLock();
   static final _settingsOperations = AsyncLock();
+  static final _catalogOperations = AsyncLock();
   static const _maxSettingsLength = 16 * 1024;
+  static const _maxCatalogLength = 8 * 1024 * 1024;
+
+  /// Model IDs are cached by provider and normalized API root.
+  Future<List<String>> loadModels(AssistantSettings settings) =>
+      _catalogOperations.synchronized(() async {
+        final route = _credentialKey(settings);
+        final catalog = await _readCatalog();
+        return catalog[route] ?? const [];
+      });
+
+  Future<void> cacheModels(AssistantSettings settings, List<String> models) =>
+      _catalogOperations.synchronized(() async {
+        if (models.isEmpty) return;
+        final route = _credentialKey(settings);
+        final catalog = await _readCatalog();
+        catalog
+          ..remove(route)
+          ..[route] = models;
+        var encoded = jsonEncode(catalog);
+        while (encoded.length > _maxCatalogLength && catalog.length > 1) {
+          catalog.remove(catalog.keys.first);
+          encoded = jsonEncode(catalog);
+        }
+        if (encoded.length <= _maxCatalogLength) {
+          await _modelCatalogBackend.write(encoded);
+        }
+      });
+
+  Future<Map<String, List<String>>> _readCatalog() async {
+    try {
+      final raw = await _modelCatalogBackend.read();
+      if (raw == null || raw.length > _maxCatalogLength) return {};
+      final value = jsonDecode(raw);
+      if (value is! Map<String, Object?>) return {};
+      return {
+        for (final entry in value.entries)
+          if (entry.value case final List<Object?> models
+              when models.length <= 20000)
+            entry.key: List.unmodifiable(
+              models.whereType<String>().where(
+                (model) => model.trim().isNotEmpty && model.length <= 1024,
+              ),
+            ),
+      };
+    } on Object {
+      return {};
+    }
+  }
 
   Future<AssistantSettings>
   load() => _settingsOperations.synchronized(() async {

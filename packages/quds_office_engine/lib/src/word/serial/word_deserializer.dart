@@ -5281,6 +5281,34 @@ class WordDeserializer {
     return paragraph.properties;
   }
 
+  /// Names and types of the native named styles in an imported Word file.
+  List<({String id, String name, String type, String? basedOn})> nativeStyles(
+    WmlDocument document,
+  ) {
+    final cascade = _StyleCascade(this, document);
+    if (!cascade._load(includeTheme: false)) return const [];
+    return [
+      for (final entry in cascade.styles.entries)
+        (
+          id: entry.key,
+          name:
+              entry.value
+                  .firstChild('name', namespaceUri: OfficeNamespaces.w)
+                  ?.getAttribute('val', namespaceUri: OfficeNamespaces.w) ??
+              entry.key,
+          type:
+              entry.value.getAttribute(
+                'type',
+                namespaceUri: OfficeNamespaces.w,
+              ) ??
+              'paragraph',
+          basedOn: entry.value
+              .firstChild('basedOn', namespaceUri: OfficeNamespaces.w)
+              ?.getAttribute('val', namespaceUri: OfficeNamespaces.w),
+        ),
+    ];
+  }
+
   /// Recompute effective formatting after editing a source style definition.
   void refreshStyles(WmlDocument document) {
     final OpcPackage? package = document.package;
