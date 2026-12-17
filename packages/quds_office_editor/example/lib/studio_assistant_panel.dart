@@ -818,6 +818,7 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
           ),
           actions: [
             TextButton(
+              autofocus: true,
               onPressed: () => Navigator.pop(context),
               child: Text(_t('Close', 'Schließen', 'إغلاق')),
             ),
@@ -880,6 +881,7 @@ class _StudioAssistantPanelState extends State<StudioAssistantPanel> {
       ),
       actions: [
         TextButton(
+          autofocus: true,
           onPressed: () => Navigator.pop(context),
           child: Text(MaterialLocalizations.of(context).closeButtonLabel),
         ),

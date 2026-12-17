@@ -21,3 +21,28 @@ Future<T?> showStudioKeyboardDialog<T>({
     child: FocusScope(autofocus: true, child: Builder(builder: builder)),
   ),
 );
+
+/// Submits a single-line field on desktop Enter. A composing IME or an open
+/// selection menu gets the key first.
+Widget studioSubmitOnEnter({
+  required TextEditingController controller,
+  required VoidCallback submit,
+  required Widget child,
+  bool Function()? canSubmit,
+}) => Focus(
+  canRequestFocus: false,
+  skipTraversal: true,
+  onKeyEvent: (_, event) {
+    if (event is! KeyDownEvent ||
+        (event.logicalKey != LogicalKeyboardKey.enter &&
+            event.logicalKey != LogicalKeyboardKey.numpadEnter) ||
+        (controller.value.isComposingRangeValid &&
+            !controller.value.composing.isCollapsed) ||
+        canSubmit?.call() == false) {
+      return KeyEventResult.ignored;
+    }
+    submit();
+    return KeyEventResult.handled;
+  },
+  child: child,
+);

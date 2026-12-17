@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:quds_mail_transport/quds_mail_transport.dart';
 
+import 'studio_keyboard_dialog.dart';
 import 'studio_contacts_strings.dart';
 import 'studio_mail_recipients.dart';
 import 'studio_strings.dart';
@@ -137,29 +138,33 @@ class _StudioContactEditorState extends State<StudioContactEditor> {
                 for (final (index, field) in studioContactFields.indexed)
                   Padding(
                     padding: const EdgeInsets.only(top: 8),
-                    child: TextField(
-                      key: ValueKey('studio-contact-${field.name}'),
-                      controller: _controllers[field],
-                      autofocus: index == 0,
-                      enabled: !_saving,
-                      maxLength: 250,
-                      keyboardType: field.isEmail
-                          ? TextInputType.emailAddress
-                          : field.isPhone
-                          ? TextInputType.phone
-                          : TextInputType.text,
-                      onChanged: (_) {
-                        if (_checked) setState(() {});
-                      },
-                      onSubmitted: (_) => _save(),
-                      decoration: InputDecoration(
-                        isDense: true,
-                        counterText: '',
-                        labelText: strings.contactsField(field),
-                        errorText:
-                            _checked && field.isEmail && !_validEmail(field)
-                            ? strings.contactsInvalidEmail
-                            : null,
+                    child: studioSubmitOnEnter(
+                      controller: _controllers[field]!,
+                      submit: _save,
+                      child: TextField(
+                        key: ValueKey('studio-contact-${field.name}'),
+                        controller: _controllers[field],
+                        autofocus: index == 0,
+                        enabled: !_saving,
+                        maxLength: 250,
+                        keyboardType: field.isEmail
+                            ? TextInputType.emailAddress
+                            : field.isPhone
+                            ? TextInputType.phone
+                            : TextInputType.text,
+                        onChanged: (_) {
+                          if (_checked) setState(() {});
+                        },
+                        onSubmitted: (_) => _save(),
+                        decoration: InputDecoration(
+                          isDense: true,
+                          counterText: '',
+                          labelText: strings.contactsField(field),
+                          errorText:
+                              _checked && field.isEmail && !_validEmail(field)
+                              ? strings.contactsInvalidEmail
+                              : null,
+                        ),
                       ),
                     ),
                   ),

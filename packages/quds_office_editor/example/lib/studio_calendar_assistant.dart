@@ -110,6 +110,7 @@ Future<void> showStudioCalendarAssistant(
             child: Text(MaterialLocalizations.of(context).cancelButtonLabel),
           ),
           FilledButton(
+            autofocus: true,
             onPressed: () => Navigator.pop(context, true),
             child: const Text('Open assistant'),
           ),
@@ -140,6 +141,7 @@ Future<void> showStudioCalendarAssistant(
                 ),
                 actions: [
                   TextButton(
+                    autofocus: true,
                     onPressed: () => Navigator.pop(dialog, false),
                     child: Text(
                       MaterialLocalizations.of(dialog).cancelButtonLabel,

@@ -196,14 +196,20 @@ class _StudioVaultUnlockDialogState extends State<StudioVaultUnlockDialog> {
                   ),
                 ),
               const SizedBox(height: 12),
-              TextField(
-                key: const ValueKey('studio-mail-vault-password'),
+              studioSubmitOnEnter(
                 controller: _password,
-                obscureText: true,
-                autofocus: true,
-                enabled: !_busy,
-                onSubmitted: (_) => _unlock(),
-                decoration: const InputDecoration(labelText: 'Master password'),
+                submit: _unlock,
+                child: TextField(
+                  key: const ValueKey('studio-mail-vault-password'),
+                  controller: _password,
+                  obscureText: true,
+                  autofocus: true,
+                  enabled: !_busy,
+                  onSubmitted: (_) => _unlock(),
+                  decoration: const InputDecoration(
+                    labelText: 'Master password',
+                  ),
+                ),
               ),
               if (_offerTouchId)
                 CheckboxListTile(

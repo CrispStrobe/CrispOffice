@@ -50,6 +50,8 @@ class StudioAssistantSettingsDialog extends StatefulWidget {
 
 class _StudioAssistantSettingsDialogState
     extends State<StudioAssistantSettingsDialog> {
+  final _modelMenu = MenuController();
+  final _saveFocus = FocusNode(debugLabel: 'assistant-settings-save');
   late String _providerId = widget.initial.providerId;
   late bool _useApiKey = widget.initial.usesApiKey;
   late final _baseUrl = TextEditingController(
@@ -97,8 +99,22 @@ class _StudioAssistantSettingsDialogState
   @override
   void initState() {
     super.initState();
-    if (widget.initial.usesApiKey) unawaited(_loadKey());
+    if (widget.initial.usesApiKey) unawaited(_loadInitialKey());
     if (_webSearch) _savedSearchKey = _searchKeyStatus();
+  }
+
+  Future<void> _loadInitialKey() async {
+    await _loadKey();
+    if (!mounted) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted &&
+          !_busy &&
+          !_loadingKey &&
+          ModalRoute.isCurrentOf(context) == true &&
+          FocusScope.of(context).focusedChild == null) {
+        _saveFocus.requestFocus();
+      }
+    });
   }
 
   Future<bool?> _searchKeyStatus() async {
@@ -123,6 +139,7 @@ class _StudioAssistantSettingsDialogState
     _limit.dispose();
     _key.dispose();
     _webKey.dispose();
+    _saveFocus.dispose();
     super.dispose();
   }
 
@@ -359,25 +376,30 @@ class _StudioAssistantSettingsDialogState
                 onChanged: _busy ? null : _selectProvider,
               ),
               const SizedBox(height: 12),
-              TextField(
-                key: const ValueKey('assistant-base-url'),
+              studioSubmitOnEnter(
                 controller: _baseUrl,
-                enabled: !_busy,
-                autocorrect: false,
-                keyboardType: TextInputType.url,
-                textDirection: TextDirection.ltr,
-                decoration: InputDecoration(
-                  labelText: _t(
-                    'API base URL',
-                    'API-Basis-URL',
-                    'عنوان API الأساسي',
+                submit: _save,
+                child: TextField(
+                  key: const ValueKey('assistant-base-url'),
+                  onSubmitted: (_) => unawaited(_save()),
+                  controller: _baseUrl,
+                  enabled: !_busy,
+                  autocorrect: false,
+                  keyboardType: TextInputType.url,
+                  textDirection: TextDirection.ltr,
+                  decoration: InputDecoration(
+                    labelText: _t(
+                      'API base URL',
+                      'API-Basis-URL',
+                      'عنوان API الأساسي',
+                    ),
+                    hintText: 'https://your-provider.example/v1',
+                    helperText: _providerId == 'scaleway'
+                        ? 'https://api.scaleway.ai/<PROJECT_ID>/v1'
+                        : null,
                   ),
-                  hintText: 'https://your-provider.example/v1',
-                  helperText: _providerId == 'scaleway'
-                      ? 'https://api.scaleway.ai/<PROJECT_ID>/v1'
-                      : null,
+                  onChanged: (_) => setState(_routeChanged),
                 ),
-                onChanged: (_) => setState(_routeChanged),
               ),
               const SizedBox(height: 12),
               if (!_settings.provider.requiresKey)
@@ -410,38 +432,47 @@ class _StudioAssistantSettingsDialogState
                           if (value && _key.text.isEmpty) unawaited(_loadKey());
                         },
                 ),
-              TextField(
-                key: const ValueKey('assistant-api-key'),
+              studioSubmitOnEnter(
                 controller: _key,
-                enabled: !_busy,
-                obscureText: _obscure,
-                autocorrect: false,
-                enableSuggestions: false,
-                textDirection: TextDirection.ltr,
-                onChanged: (_) => setState(() {
-                  _keyLoad++;
-                  _loadingKey = false;
-                  if (_key.text.isNotEmpty) _useApiKey = true;
-                }),
-                decoration: InputDecoration(
-                  labelText: _t(
-                    'API key / inference token',
-                    'API-Schlüssel / Inferenz-Token',
-                    'مفتاح API / رمز الاستدلال',
-                  ),
-                  suffixIcon: IconButton(
-                    tooltip: _obscure
-                        ? _t('Show key', 'Schlüssel anzeigen', 'إظهار المفتاح')
-                        : _t(
-                            'Hide key',
-                            'Schlüssel verbergen',
-                            'إخفاء المفتاح',
-                          ),
-                    onPressed: () => setState(() => _obscure = !_obscure),
-                    icon: Icon(
-                      _obscure
-                          ? Icons.visibility_outlined
-                          : Icons.visibility_off_outlined,
+                submit: _save,
+                child: TextField(
+                  key: const ValueKey('assistant-api-key'),
+                  onSubmitted: (_) => unawaited(_save()),
+                  controller: _key,
+                  enabled: !_busy,
+                  obscureText: _obscure,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  textDirection: TextDirection.ltr,
+                  onChanged: (_) => setState(() {
+                    _keyLoad++;
+                    _loadingKey = false;
+                    if (_key.text.isNotEmpty) _useApiKey = true;
+                  }),
+                  decoration: InputDecoration(
+                    labelText: _t(
+                      'API key / inference token',
+                      'API-Schlüssel / Inferenz-Token',
+                      'مفتاح API / رمز الاستدلال',
+                    ),
+                    suffixIcon: IconButton(
+                      tooltip: _obscure
+                          ? _t(
+                              'Show key',
+                              'Schlüssel anzeigen',
+                              'إظهار المفتاح',
+                            )
+                          : _t(
+                              'Hide key',
+                              'Schlüssel verbergen',
+                              'إخفاء المفتاح',
+                            ),
+                      onPressed: () => setState(() => _obscure = !_obscure),
+                      icon: Icon(
+                        _obscure
+                            ? Icons.visibility_outlined
+                            : Icons.visibility_off_outlined,
+                      ),
                     ),
                   ),
                 ),
@@ -506,26 +537,41 @@ class _StudioAssistantSettingsDialogState
                   Expanded(
                     child: Directionality(
                       textDirection: TextDirection.ltr,
-                      child: DropdownMenu<String>(
-                        key: const ValueKey('assistant-model'),
+                      child: studioSubmitOnEnter(
                         controller: _model,
-                        enabled: !_busy,
-                        expandedInsets: EdgeInsets.zero,
-                        menuHeight: 280,
-                        requestFocusOnTap: true,
-                        enableFilter: true,
-                        label: Text(_t('Model', 'Modell', 'النموذج')),
-                        dropdownMenuEntries: [
-                          for (final model in _models)
-                            DropdownMenuEntry(
-                              value: model,
-                              label: model,
-                              labelWidget: Text(
-                                model,
-                                overflow: TextOverflow.ellipsis,
+                        submit: _save,
+                        canSubmit: () {
+                          final filter = _model.text.trim().toLowerCase();
+                          return !_modelMenu.isOpen ||
+                              !_models.any(
+                                (model) => model.toLowerCase().contains(filter),
+                              );
+                        },
+                        child: DropdownMenu<String>(
+                          key: const ValueKey('assistant-model'),
+                          controller: _model,
+                          menuController: _modelMenu,
+                          onSelected: (model) {
+                            if (model == null) unawaited(_save());
+                          },
+                          enabled: !_busy,
+                          expandedInsets: EdgeInsets.zero,
+                          menuHeight: 280,
+                          requestFocusOnTap: true,
+                          enableFilter: true,
+                          label: Text(_t('Model', 'Modell', 'النموذج')),
+                          dropdownMenuEntries: [
+                            for (final model in _models)
+                              DropdownMenuEntry(
+                                value: model,
+                                label: model,
+                                labelWidget: Text(
+                                  model,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                               ),
-                            ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -543,17 +589,22 @@ class _StudioAssistantSettingsDialogState
                 ],
               ),
               const SizedBox(height: 12),
-              TextField(
-                key: const ValueKey('assistant-output-limit'),
+              studioSubmitOnEnter(
                 controller: _limit,
-                enabled: !_busy,
-                keyboardType: TextInputType.number,
-                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                decoration: InputDecoration(
-                  labelText: _t(
-                    'Maximum output tokens',
-                    'Maximale Ausgabetokens',
-                    'الحد الأقصى لرموز الإخراج',
+                submit: _save,
+                child: TextField(
+                  key: const ValueKey('assistant-output-limit'),
+                  onSubmitted: (_) => unawaited(_save()),
+                  controller: _limit,
+                  enabled: !_busy,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  decoration: InputDecoration(
+                    labelText: _t(
+                      'Maximum output tokens',
+                      'Maximale Ausgabetokens',
+                      'الحد الأقصى لرموز الإخراج',
+                    ),
                   ),
                 ),
               ),
@@ -599,32 +650,37 @@ class _StudioAssistantSettingsDialogState
               if (_webSearch)
                 FutureBuilder<bool?>(
                   future: _savedSearchKey,
-                  builder: (context, snapshot) => TextField(
-                    key: const ValueKey('assistant-search-key'),
+                  builder: (context, snapshot) => studioSubmitOnEnter(
                     controller: _webKey,
-                    enabled: !_busy,
-                    obscureText: true,
-                    autocorrect: false,
-                    enableSuggestions: false,
-                    decoration: InputDecoration(
-                      labelText: snapshot.data == true
-                          ? _t(
-                              'Tavily API key saved',
-                              'Tavily-API-Schlüssel gespeichert',
-                              'مفتاح Tavily API محفوظ',
-                            )
-                          : _t(
-                              'Tavily API key',
-                              'Tavily-API-Schlüssel',
-                              'مفتاح Tavily API',
-                            ),
-                      hintText: snapshot.data == true
-                          ? _t(
-                              'Enter a new key to replace it',
-                              'Neuen Schlüssel zum Ersetzen eingeben',
-                              'أدخل مفتاحًا جديدًا لاستبداله',
-                            )
-                          : null,
+                    submit: _save,
+                    child: TextField(
+                      key: const ValueKey('assistant-search-key'),
+                      onSubmitted: (_) => unawaited(_save()),
+                      controller: _webKey,
+                      enabled: !_busy,
+                      obscureText: true,
+                      autocorrect: false,
+                      enableSuggestions: false,
+                      decoration: InputDecoration(
+                        labelText: snapshot.data == true
+                            ? _t(
+                                'Tavily API key saved',
+                                'Tavily-API-Schlüssel gespeichert',
+                                'مفتاح Tavily API محفوظ',
+                              )
+                            : _t(
+                                'Tavily API key',
+                                'Tavily-API-Schlüssel',
+                                'مفتاح Tavily API',
+                              ),
+                        hintText: snapshot.data == true
+                            ? _t(
+                                'Enter a new key to replace it',
+                                'Neuen Schlüssel zum Ersetzen eingeben',
+                                'أدخل مفتاحًا جديدًا لاستبداله',
+                              )
+                            : null,
+                      ),
                     ),
                   ),
                 ),
@@ -659,6 +715,7 @@ class _StudioAssistantSettingsDialogState
           ),
           FilledButton(
             key: const ValueKey('assistant-save-settings'),
+            focusNode: _saveFocus,
             autofocus: true,
             onPressed: _busy || _loadingKey ? null : _save,
             child: Text(_t('Save', 'Speichern', 'حفظ')),

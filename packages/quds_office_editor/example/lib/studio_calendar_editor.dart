@@ -5,6 +5,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:quds_tasks_caldav/quds_tasks_caldav.dart';
 import 'package:quds_tasks_core/quds_tasks_core.dart';
 
+import 'studio_keyboard_dialog.dart';
 import 'studio_calendar_categories.dart';
 import 'studio_calendar_grid.dart';
 import 'studio_calendar_strings.dart';
@@ -409,10 +410,16 @@ final class _StudioCalendarEditorState extends State<StudioCalendarEditor> {
                 ),
               ),
             const SizedBox(height: 12),
-            TextField(
+            studioSubmitOnEnter(
               controller: _location,
-              readOnly: _saving,
-              decoration: InputDecoration(labelText: _strings.calendarLocation),
+              submit: _saveIfReady,
+              child: TextField(
+                controller: _location,
+                readOnly: _saving,
+                decoration: InputDecoration(
+                  labelText: _strings.calendarLocation,
+                ),
+              ),
             ),
             const SizedBox(height: 8),
             TextField(

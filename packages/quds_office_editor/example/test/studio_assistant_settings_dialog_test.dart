@@ -98,6 +98,71 @@ class _DelayedWriteStorage extends InMemorySecureStorage {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  for (final (field, value) in [
+    ('assistant-model', 'local/custom'),
+    ('assistant-output-limit', '12288'),
+  ]) {
+    testWidgets('Enter saves settings from $field', (tester) async {
+      final store = StudioAssistantSettingsStore(
+        settingsBackend: MemoryStudioSettingsBackend(),
+        credentials: () async => InMemorySecureStorage(),
+      );
+      final client = StudioAssistantClient(
+        createClient: () =>
+            MockClient((_) => throw StateError('Settings stayed offline')),
+      );
+      addTearDown(client.dispose);
+      final results = <AssistantSettings?>[];
+      await _openSettings(
+        tester,
+        store: store,
+        client: client,
+        initial: const AssistantSettings(
+          providerId: 'ollama',
+          model: 'previous',
+        ),
+        onClosed: results.add,
+      );
+      await _enter(tester, field, value);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(results.single, isNotNull);
+      final saved = await store.load();
+      expect(
+        field == 'assistant-model'
+            ? saved.model
+            : saved.maxOutputTokens.toString(),
+        value,
+      );
+    });
+  }
+
+  testWidgets('Enter affirms settings after the saved key loads', (
+    tester,
+  ) async {
+    final storage = InMemorySecureStorage();
+    final store = StudioAssistantSettingsStore(
+      settingsBackend: MemoryStudioSettingsBackend(),
+      credentials: () async => storage,
+    );
+    await store.saveApiKey(_initial, 'stored-test-key');
+    final client = StudioAssistantClient(
+      createClient: () =>
+          MockClient((_) => throw StateError('Settings stayed offline')),
+    );
+    addTearDown(client.dispose);
+    final results = <AssistantSettings?>[];
+    await _openSettings(
+      tester,
+      store: store,
+      client: client,
+      onClosed: results.add,
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(results.single?.model, _initial.model);
+  });
+
   testWidgets('Escape cancels assistant settings without saving', (
     tester,
   ) async {
