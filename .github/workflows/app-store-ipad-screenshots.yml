@@ -6,7 +6,7 @@ on:
       runner:
         description: macOS GitHub-hosted runner image
         type: choice
-        options: [macos-15, macos-26]
+        options: [macos-15, macos-26, macos-26-intel]
         default: macos-15
   push:
     branches: ['feat/crispoffice-ipad-screenshots']
