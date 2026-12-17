@@ -1084,6 +1084,7 @@ class WordEditorController extends OfficeController {
     LaidOutDocument value, {
     bool sourceParagraphsAreLive = true,
   }) {
+    documentCaret.preferVisualLine(null);
     if (sourceParagraphsAreLive) {
       for (final entry in value.contentFitGrids.entries) {
         final table = entry.key;
@@ -2903,6 +2904,7 @@ class WordEditorController extends OfficeController {
             index,
             end ? stops.last.index : stops.first.index,
             extend,
+            visualLine: current.line,
           );
           return;
         }
@@ -2923,12 +2925,14 @@ class WordEditorController extends OfficeController {
     List<WmlParagraph> paragraphs,
     int paragraphIndex,
     int logicalIndex,
-    bool extend,
-  ) {
+    bool extend, {
+    LaidOutLine? visualLine,
+  }) {
     final paragraph = paragraphs[paragraphIndex];
     caret
       ..paragraphIndex = paragraphIndex
       ..logicalIndex = logicalIndex.clamp(0, paragraph.text.length)
+      ..preferVisualLine(visualLine)
       ..resetBlink();
     if (!extend) caret.collapseSelection();
     selectedVisual = null;
@@ -2986,6 +2990,7 @@ class WordEditorController extends OfficeController {
     if (next != null) {
       caret.paragraphIndex = line.paragraphIndex;
       caret.logicalIndex = next;
+      caret.preferVisualLine(line);
     } else {
       _crossLaidOutLine(
         layout,
@@ -3039,6 +3044,7 @@ class WordEditorController extends OfficeController {
     _stickyCaretX = x;
     caret.paragraphIndex = next.paragraphIndex;
     caret.logicalIndex = _logicalAtX(next, x);
+    caret.preferVisualLine(next);
     if (!extend) {
       caret.collapseSelection();
     }
@@ -10413,6 +10419,7 @@ class WordEditorController extends OfficeController {
       next,
       toRight ? next.x : next.x + next.width,
     );
+    caret.preferVisualLine(next);
     if (!extend) {
       caret.collapseSelection();
     }

@@ -26,6 +26,38 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(OfficeHostFonts.ensureRegistered);
 
+  test('End keeps the upstream line when a wrap shares its logical offset', () {
+    final controller = WordEditorController(
+      document: _document('ab\u00adcd', width: 15),
+      layoutEngine: WordLayoutEngine(
+        font: null,
+        measure: (cp, size, props) => cp == 0x2d ? 3 : 6,
+      ),
+    );
+    addTearDown(controller.dispose);
+    final lines = controller.laidOut.pages
+        .expand((page) => page.lines)
+        .toList();
+    final first = lines.first;
+    final second = lines[1];
+    final boundary = CaretEngine.logicalSpan(first).max;
+    expect(CaretEngine.logicalSpan(second).min, boundary);
+    controller.caret.logicalIndex = 1;
+    controller.caret.collapseSelection();
+
+    controller.moveCaretToBoundary(end: true, line: true);
+    expect(controller.caret.logicalIndex, boundary);
+    expect(controller.caret.isOnLine(first, lastOfParagraph: false), isTrue);
+    expect(controller.caret.isOnLine(second, lastOfParagraph: false), isFalse);
+    controller.moveCaretToBoundary(end: true, line: true);
+    expect(controller.caret.logicalIndex, boundary);
+
+    controller.moveCaretVisual(toRight: true);
+    expect(controller.caret.logicalIndex, boundary);
+    expect(controller.caret.isOnLine(first, lastOfParagraph: false), isFalse);
+    expect(controller.caret.isOnLine(second, lastOfParagraph: false), isTrue);
+  });
+
   test('caret owns the trimmed spaces before a hard line break', () {
     const text = 'Heading 2027 \nDetails';
     final lines = _lines(_document(text, width: 140));

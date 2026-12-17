@@ -11,10 +11,35 @@ class CaretEngine {
   CaretEngine();
 
   /// Index into [WmlDocument.paragraphs].
-  int paragraphIndex = 0;
+  int get paragraphIndex => _paragraphIndex;
+  set paragraphIndex(int value) {
+    if (_paragraphIndex != value) _visualLine = null;
+    _paragraphIndex = value;
+  }
+
+  int _paragraphIndex = 0;
 
   /// logicalIndex API.
-  int logicalIndex = 0;
+  int get logicalIndex => _logicalIndex;
+  set logicalIndex(int value) {
+    if (_logicalIndex != value) _visualLine = null;
+    _logicalIndex = value;
+  }
+
+  int _logicalIndex = 0;
+  LaidOutLine? _visualLine;
+
+  /// Remembers the upstream edge when two visual lines share a source offset.
+  void preferVisualLine(LaidOutLine? line) {
+    _visualLine =
+        line != null &&
+            line.paragraphIndex == paragraphIndex &&
+            line.glyphs.isNotEmpty &&
+            logicalIndex == logicalSpan(line).max &&
+            logicalIndex > (line.sourceCaretEnd ?? logicalIndex - 1)
+        ? line
+        : null;
+  }
 
   /// selectionAnchor API.
   int selectionAnchor = 0;
@@ -721,6 +746,9 @@ class CaretEngine {
   bool isOnLine(LaidOutLine line, {required bool lastOfParagraph}) {
     if (line.paragraphIndex != paragraphIndex) {
       return false;
+    }
+    if (_visualLine case final preferred?) {
+      return identical(line, preferred);
     }
     if (line.glyphs.isEmpty) {
       return line.emptyCaretOffset == null
