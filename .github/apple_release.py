@@ -269,6 +269,11 @@ def inspect_beta(platform):
             data = request(path, query).get("data")
             records = data if isinstance(data, list) else [data] if data else []
             print(label, [item.get("attributes", {}) for item in records])
+            if label == "Beta groups holding the build":
+                for group in records:
+                    if group["attributes"]["isInternalGroup"]:
+                        testers = request(f"/v1/betaGroups/{group['id']}/betaTesters", {"limit": 1})
+                        print("Internal group has testers:", bool(testers["data"]))
         except RuntimeError as error:
             print(label, error)
 
