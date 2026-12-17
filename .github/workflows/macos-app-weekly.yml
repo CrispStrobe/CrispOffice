@@ -95,7 +95,7 @@ jobs:
         run: bash .github/apple_release.sh "${{ matrix.platform }}"
 
   distribute:
-    if: github.ref == 'refs/heads/ci/apple-store-20261217' && (inputs.sign == 'testflight' || inputs.sign == 'inspect-beta' || inputs.sign == 'submit' || inputs.sign == 'stage-ios' || inputs.sign == 'prepare-ios' || inputs.sign == 'screenshots' || inputs.sign == 'wait-testflight' || inputs.sign == 'wait-submit' || inputs.sign == 'wait-stage-mac')
+    if: github.ref == 'refs/heads/ci/apple-store-20261217' && (inputs.sign == 'testflight' || inputs.sign == 'inspect-beta' || inputs.sign == 'submit' || inputs.sign == 'stage-ios' || inputs.sign == 'prepare-ios' || inputs.sign == 'mac-review-notes' || inputs.sign == 'screenshots' || inputs.sign == 'wait-testflight' || inputs.sign == 'wait-submit' || inputs.sign == 'wait-stage-mac')
     runs-on: ubuntu-latest
     timeout-minutes: 130
     env:

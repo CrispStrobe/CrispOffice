@@ -281,14 +281,14 @@ def inspect_beta(platform):
 def mac_review_notes(version_id):
     detail = request(f"/v1/appStoreVersions/{version_id}/appStoreReviewDetail")["data"]
     current_notes = detail["attributes"].get("notes") or ""
-    marker = "Build 54 addresses the automated review of build 53."
+    marker = "Follow-up to the automated macOS review of build 53."
     if marker in current_notes:
         return
     update = f"""{marker} CrispOffice needs com.apple.security.network.server for two short-lived inbound listeners on the loopback interface only. Gmail and Microsoft 365 browser sign-in use a loopback OAuth redirect. Mail, Calendar and Tasks can also grant a local MCP client temporary access on 127.0.0.1. Live MCP is off until the user grants access, expires after ten minutes, and can be revoked.
 
 To reproduce the OAuth listener, open Mail, add a Gmail or Microsoft 365 account, enter a mailbox address and application client ID, and choose Sign in with browser. The app closes the loopback listener after the callback or cancellation.
 
-The replacement app removes the private ubiditransform_open, ubiditransform_transform and ubiditransform_close imports. The macOS App Store packaging script checks for ICU imports."""
+The replacement source uses SheenBidi for the OCR helper. The macOS App Store packaging script checks for private ICU imports, including ubiditransform_open, ubiditransform_transform and ubiditransform_close."""
     identifier = detail["id"]
     attributes(f"/v1/appStoreReviewDetails/{identifier}", "appStoreReviewDetails", identifier,
                {"notes": "\n\n".join(part for part in (current_notes.rstrip(), update) if part)})
@@ -485,6 +485,9 @@ if __name__ == "__main__":
             print("false")
     elif operation == "prepare-ios":
         prepare_ios(app_id())
+    elif operation == "mac-review-notes":
+        mac_review_notes(version_by_platform(app_id(), "MAC_OS")["id"])
+        print("Saved the macOS entitlement explanation in App Review Information")
     elif operation == "inspect-beta":
         inspect_beta(sys.argv[2])
     elif operation == "screenshots":
