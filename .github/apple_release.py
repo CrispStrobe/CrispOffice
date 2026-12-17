@@ -1,0 +1,114 @@
+import base64
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+
+API = "https://api.appstoreconnect.apple.com"
+BUNDLE = "com.crispstrobe.crispoffice"
+
+
+def b64(value):
+    return base64.urlsafe_b64encode(value).rstrip(b"=")
+
+
+def token():
+    now = int(time.time())
+    header = {"alg": "ES256", "kid": os.environ["ASC_KEY_ID"], "typ": "JWT"}
+    claims = {"iss": os.environ["ASC_ISSUER_ID"], "iat": now,
+              "exp": now + 900, "aud": "appstoreconnect-v1"}
+    payload = b".".join(b64(json.dumps(part).encode()) for part in (header, claims))
+    signature = subprocess.run(
+        ["openssl", "dgst", "-sha256", "-sign", os.environ["ASC_KEY_PATH"]],
+        input=payload, stdout=subprocess.PIPE, check=True,
+    ).stdout
+    r_size = signature[3]
+    r = int.from_bytes(signature[4:4 + r_size], "big").to_bytes(32, "big")
+    s = int.from_bytes(signature[6 + r_size:], "big").to_bytes(32, "big")
+    return (payload + b"." + b64(r + s)).decode()
+
+
+def request(path, query=None, method="GET", data=None):
+    url = urllib.parse.urljoin(API, path)
+    if urllib.parse.urlsplit(url).netloc != "api.appstoreconnect.apple.com":
+        raise ValueError("Unexpected App Store Connect API host")
+    if query:
+        url += "?" + urllib.parse.urlencode(query)
+    headers = {"Authorization": f"Bearer {token()}"}
+    body = None
+    if data is not None:
+        headers["Content-Type"] = "application/json"
+        body = json.dumps(data).encode()
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, body, headers, method=method), timeout=40) as response:
+            return json.loads(response.read()) if response.status != 204 else {}
+    except urllib.error.HTTPError as error:
+        try:
+            items = json.loads(error.read()).get("errors", [])
+            message = "; ".join(f"{e.get('code')}: {e.get('detail')}" for e in items)
+        except ValueError:
+            message = error.reason
+        raise RuntimeError(f"{method} {path.split('?')[0]}: {error.code} {message}") from None
+
+
+def listing(path, query=None):
+    results = []
+    while path:
+        response = request(path, query)
+        results.extend(response["data"])
+        path = response.get("links", {}).get("next")
+        query = None
+    return results
+
+
+def app_id():
+    apps = listing("/v1/apps", {"filter[bundleId]": BUNDLE, "fields[apps]": "bundleId"})
+    if len(apps) != 1 or apps[0]["id"] != os.environ["ASC_APP_ID"]:
+        raise ValueError("The configured App Store Connect app does not match CrispOffice")
+    return apps[0]["id"]
+
+
+def show(label, records, keys):
+    print(label)
+    for item in records:
+        a = item["attributes"]
+        print("  " + " ".join(f"{key}={a.get(key)}" for key in keys))
+
+
+def inspect():
+    app = app_id()
+    versions = listing(f"/v1/apps/{app}/appStoreVersions",
+                       {"fields[appStoreVersions]": "platform,versionString,appStoreState,appVersionState,releaseType"})
+    show("Store versions", versions, ["platform", "versionString", "appVersionState", "appStoreState", "releaseType"])
+    for platform in ("IOS", "MAC_OS"):
+        builds = listing("/v1/builds", {"filter[app]": app, "filter[preReleaseVersion.platform]": platform,
+                                         "fields[builds]": "version,processingState,uploadedDate",
+                                         "sort": "-uploadedDate", "limit": 10})
+        show(f"{platform} builds", builds[:10], ["version", "processingState", "uploadedDate"])
+    for route, fields, label in [
+        ("betaGroups", ["isInternalGroup", "hasAccessToAllBuilds"], "TestFlight groups"),
+        ("reviewSubmissions", ["platform", "state"], "App Review submissions"),
+    ]:
+        try:
+            show(label, listing(f"/v1/apps/{app}/{route}", {f"fields[{route}]": ",".join(fields)}), fields)
+        except RuntimeError as error:
+            print(error)
+    try:
+        profiles = listing("/v1/profiles", {"filter[profileType]": "IOS_APP_STORE",
+                                            "fields[profiles]": "profileState,expirationDate", "include": "bundleId"})
+        response = request("/v1/bundleIds", {"filter[identifier]": BUNDLE, "fields[bundleIds]": "identifier"})
+        bundle_ids = {item["id"] for item in response["data"]}
+        show("Matching iOS signing profiles",
+             [item for item in profiles if item.get("relationships", {}).get("bundleId", {}).get("data", {}).get("id") in bundle_ids],
+             ["profileState", "expirationDate"])
+    except RuntimeError as error:
+        print(error)
+
+
+if __name__ == "__main__":
+    inspect()
