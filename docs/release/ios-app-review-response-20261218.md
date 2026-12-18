@@ -22,7 +22,7 @@ and in App Review Information → Notes.
 | --- | --- | --- |
 | 1 | Screen recording on a physical device from launch through the typical flow (accounts, UGC reporting/blocking, paid content if present) | **Blocked — recording required.** No physical iPhone/iPad is connected to this Mac (`iPad (3)` and `iPhoneKE` are offline). A simulator recording from GitHub Actions does not satisfy Apple's explicit physical-device wording. Follow the recording script below on a real device with build 55. |
 | 2 | Purpose, target audience, problem solved, value | Ready in the reply text below. |
-| 3 | Setup and access instructions, demo account or sample files | Ready: no account, no demo credentials; bundled sample DOCX/XLSX/PPTX/PDF open at launch. |
+| 3 | Setup and access instructions, demo account or sample files | Ready: no sign-up, sign-in or demo credentials; bundled sample DOCX/XLSX/PPTX/PDF open at launch. |
 | 4 | External services, tools, platforms | Ready: no CrispOffice backend, analytics, ads or tracking; optional AI, Tavily, Hugging Face, mail/calendar/task providers, Zotero and link-safety lists are listed below. |
 | 5 | Regional differences or confirmation of consistency | Ready: no region-specific features/content; English, German, Arabic UI. |
 | 6 | Regulated industry or third-party protected material | Ready: general productivity app, no regulated service, bundled samples are CrispOffice-generated, open-source licences listed in-app. |
@@ -125,10 +125,10 @@ the actual attached filename if different. The text is kept under Apple's
 Response to Guideline 2.1 - Information Needed (iOS 1.0, build 55)
 
 1. Device screen recording
-Attached: CrispOffice-iOS-1.0-build55-physical-iPhone.mp4, a continuous screen recording made on a physical iPhone or iPad with build 55, starting at app launch from the Home Screen. It shows the complete local workflow below and contains no account, IAP or UGC flow.
+Attached: CrispOffice-iOS-1.0-build55-physical-iPhone.mp4, a continuous screen recording made on a physical iPhone or iPad with build 55, starting at app launch from the Home Screen. It shows the complete local workflow below and contains no sign-in, purchase or UGC flow.
 
 2. Purpose, audience, value
-CrispOffice is a local-first office workspace for iPhone and iPad. Users open, view and edit Word (.docx), Excel (.xlsx), PowerPoint (.pptx) and PDF files and save or export copies, without a CrispOffice account or Microsoft Office. Audience: individuals, students and small teams doing quick reviews and edits on iPhone/iPad. Value: files stay where the user chooses (device or Files); editing and layout run locally; proofing and AI are optional.
+CrispOffice is a local-first document, spreadsheet, presentation and PDF workspace for iPhone and iPad. Users open, view and edit .docx, .xlsx, .pptx and PDF files and save or export copies, with no sign-up or sign-in. Audience: individuals, students and small teams doing quick reviews and edits on iPhone/iPad. Value: files stay where the user chooses (device or Files); editing and layout run locally; proofing and AI are optional.
 
 3. Setup and testing
 No account, registration, login, demo credentials or subscription is needed. At launch the app opens bundled samples: "CrispOffice product brief.docx" (Documents), "Budget.xlsx" (Spreadsheets), "Studio deck.pptx" (Presentations) and a sample PDF. Use the Documents/Spreadsheets/Presentations/PDF buttons in the title bar to switch. The File menu (document icon) has New, Open..., Save, Save As..., Share..., Print..., Export PDF... and, in Word, Export ODT. Open/Save use the iOS Files picker. The gear opens Settings; Settings > Downloads installs optional spelling, grammar, language and OCR packs. The person icon is only "Local account" and About; there is no sign-up, login or account deletion. The sparkle opens the optional AI assistant, inactive until the user configures an OpenAI-compatible endpoint, model and key (or local Ollama). First Send asks permission, naming provider and data scope; edits are reviewed before applying. Web search is off by default and needs a separate Tavily key. Local editing needs no AI.
@@ -137,7 +137,7 @@ No account, registration, login, demo credentials or subscription is needed. At 
 No CrispOffice backend, analytics, advertising or tracking. Network access occurs only on user action or to user-configured services:
 - AI assistant: user-chosen OpenAI-compatible endpoint (presets: Nebius, Scaleway, Hetzner, OpenAI, Mistral, OpenRouter, Groq, Together AI, Cerebras, Google Gemini, Cohere, Hugging Face, Requesty, local Ollama, or custom URL), called directly with the user's key. Optional web search calls Tavily (api.tavily.com).
 - On-demand downloads from Hugging Face (huggingface.co) for spelling, grammar, language and OCR packs; optional link-safety lists from raw.githubusercontent.com (phishdestroy/destroylist) and hole.cert.pl (CERT Polska).
-- Optional Mail, Calendar, Tasks and Contacts: only accounts the user adds with their own providers (IMAP/SMTP, Gmail, Microsoft 365/Exchange or compatible servers), connected directly from the device.
+- Optional Mail, Calendar, Tasks and Contacts: only accounts the user adds with their own providers (IMAP/SMTP, Gmail, Exchange or compatible servers), connected directly from the device.
 - Optional Zotero library access for citations.
 - Links open crispstro.be (support/privacy) or github.com (source).
 No analytics, crash, advertising or social SDKs. System services: Files picker, share sheet, printing, photo picker only when inserting a photo (Info.plist).
@@ -146,7 +146,7 @@ No analytics, crash, advertising or social SDKs. System services: Files picker, 
 None. No region-specific features, content or behavior; the app works the same in every territory where offered. Interface languages: English, German, Arabic.
 
 6. Regulated industry / protected material
-General-purpose productivity app, not a regulated medical, financial, legal or gambling service; gives no regulated advice or credentials. It opens user-supplied files and bundles no third-party copyrighted content or templates; built-in samples are generated by CrispOffice. Open-source components and licences are in Account > About > Open-source licences and the public repository. Microsoft, Word, Excel and PowerPoint are named only for file-format compatibility; CrispOffice is independent and not affiliated with Microsoft.
+General-purpose productivity app, not a regulated medical, financial, legal or gambling service; gives no regulated advice or credentials. It opens user-supplied files and bundles no third-party copyrighted content or templates; built-in samples are generated by CrispOffice. Open-source components and licences are in Account > About > Open-source licences and the public repository. Product names are used only to describe file formats and compatibility.
 
 7. In-app purchases
 None. No in-app purchases, subscriptions, restore purchases or paid content; all features are included with the app download.
