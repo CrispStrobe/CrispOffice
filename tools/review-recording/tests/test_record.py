@@ -49,6 +49,17 @@ class StoryboardTests(unittest.TestCase):
         self.assertNotIn("crispoffice account", payload)
         self.assertNotIn("microsoft office", payload)
 
+    def test_people_demo_storyboard_is_labeled_as_demo_data(self) -> None:
+        name, storyboard = record.load_storyboard("macos_people_demo")
+        self.assertEqual(name, "macos_people_demo")
+        self.assertIs(storyboard["demo_data"], True)
+        steps = storyboard["steps"]
+        checkpoints = {step["name"] for step in steps if step["op"] == "checkpoint"}
+        self.assertTrue({"mail_inbox", "mail_message", "calendar_agenda", "calendar_grid"} <= checkpoints)
+        payload = json.dumps(storyboard).casefold()
+        self.assertNotIn("crispoffice account", payload)
+        self.assertNotIn("microsoft office", payload)
+
     def test_storyboard_rejects_ios_platform_and_bad_points(self) -> None:
         with self.assertRaises(record.RecordingError):
             record.validate_storyboard({"platform": "ios", "window": {}, "steps": [{"op": "wait", "seconds": 1}]})
@@ -57,6 +68,13 @@ class StoryboardTests(unittest.TestCase):
                 "platform": "macos",
                 "window": {"fill": "points", "x": 0, "y": 30, "w": 100, "h": 100},
                 "steps": [{"op": "click", "at": ["bad", 2]}],
+            })
+        with self.assertRaises(record.RecordingError):
+            record.validate_storyboard({
+                "platform": "macos",
+                "window": {"fill": "points", "x": 0, "y": 30, "w": 100, "h": 100},
+                "demo_data": "yes",
+                "steps": [{"op": "wait", "seconds": 1}],
             })
 
 

@@ -236,6 +236,8 @@ def validate_storyboard(storyboard: dict[str, Any], path: Path | None = None) ->
         raise RecordingError(f"{label}: steps must be a non-empty list")
     if "window" not in storyboard:
         raise RecordingError(f"{label}: window placement is required")
+    if "demo_data" in storyboard and not isinstance(storyboard["demo_data"], bool):
+        raise RecordingError(f"{label}: demo_data must be true or false")
     known = {
         "wait", "move", "click", "doubleclick", "rightclick", "drag", "scroll",
         "key", "type", "paste", "checkpoint", "comment",
@@ -411,10 +413,20 @@ def ensure_not_running(driver: Driver, bundle_id: str, replace: bool) -> None:
         driver.request({"op": "quitapp", "bundle": bundle_id, "force": True})
 
 
-def launch_app(driver: Driver, app: Path, bundle_id: str, timeout: float = 25.0) -> dict[str, Any]:
+def launch_app(
+    driver: Driver,
+    app: Path,
+    bundle_id: str,
+    timeout: float = 25.0,
+    env: dict[str, str] | None = None,
+) -> dict[str, Any]:
     if driver.request({"op": "appinfo", "bundle": bundle_id}).get("running"):
         raise RecordingError("CrispOffice is already running before launch")
-    subprocess.run(["open", "-na", str(app)], check=True)
+    command = ["open"]
+    for key, value in (env or {}).items():
+        command.extend(["--env", f"{key}={value}"])
+    command.extend(["-na", str(app)])
+    subprocess.run(command, check=True)
     deadline = time.monotonic() + timeout
     info: dict[str, Any] = {}
     while time.monotonic() < deadline:
@@ -975,7 +987,9 @@ def run_macos(args: argparse.Namespace) -> int:
         isolation.prepare(output)
         recorder: subprocess.Popen[str] | None = None
         try:
-            info = launch_app(driver, app, BUNDLE_ID)
+            demo_data = bool(storyboard.get("demo_data", False))
+            launch_env = {"CRISPOFFICE_DEMO_DATA": "1"} if demo_data else None
+            info = launch_app(driver, app, BUNDLE_ID, env=launch_env)
             bounds = position_window(driver, BUNDLE_ID, target_window)
             actual = {
                 "x": round(bounds["x"]), "y": round(bounds["y"]),
@@ -1027,6 +1041,7 @@ def run_macos(args: argparse.Namespace) -> int:
                     "final_estimate_seconds": round(final_estimate, 3),
                     "planned_seconds": round(planned_duration(storyboard), 3),
                     "actions": result.actions,
+                    "demo_data": demo_data,
                     "checkpoints": checkpoints,
                     "window": actual,
                     "app": metadata,
@@ -1115,6 +1130,7 @@ def run_macos(args: argparse.Namespace) -> int:
                 "storyboard": name,
                 "title": storyboard.get("title", ""),
                 "platform": "macos",
+                "demo_data": demo_data,
                 "created_at": utc_now(),
                 "app": metadata,
                 "window": actual,
@@ -1135,6 +1151,10 @@ def run_macos(args: argparse.Namespace) -> int:
                     "width_target": args.width,
                 },
                 "notes": [
+                    *(
+                        ["Demo data mode: fictional example.com messages and calendar fixture; no real account or network."]
+                        if demo_data else []
+                    ),
                     "macOS app window recording; not a physical iOS device recording.",
                     "No microphone audio is recorded; -an removes all audio streams.",
                     "Screencapture records cursor and click highlights (-C -k).",

@@ -51,6 +51,8 @@ import 'studio_iso_image_dialog.dart';
 import 'studio_linguistic_analysis.dart';
 import 'studio_link_safety.dart';
 import 'studio_mail.dart';
+import 'studio_demo_data_stub.dart'
+    if (dart.library.io) 'studio_demo_data.dart' as demo;
 import 'studio_calendar_unavailable.dart'
     if (dart.library.io) 'studio_calendar.dart';
 import 'studio_contacts_unavailable.dart'
@@ -140,6 +142,7 @@ class SuiteWorkspace extends StatefulWidget {
     this.initialWorkbook,
     this.initialPresentation,
     this.mailBuilder,
+    this.demoData = false,
     this.assistantClientFactory,
     this.assistantSettingsStore,
   });
@@ -168,6 +171,10 @@ class SuiteWorkspace extends StatefulWidget {
   /// tests use it to show Mail without contacting a server.
   final Widget Function(StudioStrings strings, WidgetBuilder chrome)?
   mailBuilder;
+
+  /// Shows clearly fictional demo Mail and Calendar data for recordings and
+  /// walkthroughs. The shipping default is false.
+  final bool demoData;
 
   /// Optional BYOK assistant dependencies. The workspace owns clients returned
   /// by the factory; settings and credentials remain outside document files.
@@ -976,19 +983,43 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                             if (_calendarEverOpened)
                               _organizerPane(
                                 _calendarOpen,
-                                buildStudioCalendar(
-                                  _t('Calendar', 'Kalender', 'التقويم'),
-                                  (_) => _titleBar(calendar: true),
-                                  _openConnections,
-                                  active: _calendarOpen,
-                                  language: _language,
-                                  registerNewItem: (action) =>
-                                      _newCalendarItem = action,
-                                  compactRibbon: _ribbonPreferences.compact,
-                                  showCommandLabels:
-                                      _ribbonPreferences.showCommandLabels,
-                                  showGroupLabels: false,
-                                ),
+                                widget.demoData
+                                    ? demo.buildStudioDemoCalendar(
+                                        _t(
+                                          'Calendar',
+                                          'Kalender',
+                                          'التقويم',
+                                        ),
+                                        (_) => _titleBar(calendar: true),
+                                        _openConnections,
+                                        active: _calendarOpen,
+                                        language: _language,
+                                        registerNewItem: (action) =>
+                                            _newCalendarItem = action,
+                                        compactRibbon:
+                                            _ribbonPreferences.compact,
+                                        showCommandLabels: _ribbonPreferences
+                                            .showCommandLabels,
+                                        showGroupLabels: false,
+                                      )
+                                    : buildStudioCalendar(
+                                        _t(
+                                          'Calendar',
+                                          'Kalender',
+                                          'التقويم',
+                                        ),
+                                        (_) => _titleBar(calendar: true),
+                                        _openConnections,
+                                        active: _calendarOpen,
+                                        language: _language,
+                                        registerNewItem: (action) =>
+                                            _newCalendarItem = action,
+                                        compactRibbon:
+                                            _ribbonPreferences.compact,
+                                        showCommandLabels: _ribbonPreferences
+                                            .showCommandLabels,
+                                        showGroupLabels: false,
+                                      ),
                               )
                             else
                               const SizedBox.shrink(),
@@ -2556,6 +2587,27 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                                       letterSpacing: 0.2,
                                     ),
                                   ),
+                                  if (widget.demoData) ...<Widget>[
+                                    const SizedBox(width: 8),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 6,
+                                        vertical: 2,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFFFD180),
+                                        borderRadius: BorderRadius.circular(4),
+                                      ),
+                                      child: Text(
+                                        demo.studioDemoBadgeLabel,
+                                        style: const TextStyle(
+                                          color: Color(0xFF3E2723),
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ],
                               ),
                             ),
@@ -3524,22 +3576,35 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     builder: (mailContext) {
       Widget chrome() =>
           _titleBar(mailContext: mailContext, onCloseMail: _closeMail);
-      return Theme(
-        data: _mailTheme,
-        child:
-            widget.mailBuilder?.call(_strings, (_) => chrome()) ??
-            StudioMailDialog(
-              strings: _strings,
-              enableInboxTabs: true,
-              onClose: _closeMail,
-              openConnections: _openConnections,
-              registerNewItem: (action) {
-                _newMailItem = action;
-                if (action != null) _startRequestedMail();
-              },
-              chromeBuilder: (_) => chrome(),
-            ),
-      );
+
+      final Widget content;
+      if (widget.mailBuilder case final builder?) {
+        content = builder(_strings, (_) => chrome());
+      } else if (widget.demoData) {
+        content = demo.buildStudioDemoMail(
+          strings: _strings,
+          chromeBuilder: (_) => chrome(),
+          onClose: _closeMail,
+          openConnections: _openConnections,
+          registerNewItem: (action) {
+            _newMailItem = action;
+            if (action != null) _startRequestedMail();
+          },
+        );
+      } else {
+        content = StudioMailDialog(
+          strings: _strings,
+          enableInboxTabs: true,
+          onClose: _closeMail,
+          openConnections: _openConnections,
+          registerNewItem: (action) {
+            _newMailItem = action;
+            if (action != null) _startRequestedMail();
+          },
+          chromeBuilder: (_) => chrome(),
+        );
+      }
+      return Theme(data: _mailTheme, child: content);
     },
   );
 
