@@ -30,6 +30,14 @@ python3 tools/review-recording/record.py run macos_app_review \
     --output ~/Movies/CrispOfficeReviewRecordings/macos-app-review-final \
     --replace-running
 
+# Rehearse and record the Mail + Calendar demo-data companion video.
+python3 tools/review-recording/record.py run macos_people_demo \
+    --output ~/Movies/CrispOfficeReviewRecordings/macos-people-demo-rehearsal \
+    --rehearse --replace-running
+python3 tools/review-recording/record.py run macos_people_demo \
+    --output ~/Movies/CrispOfficeReviewRecordings/macos-people-demo-final \
+    --replace-running
+
 # List storyboards and check physical iOS device availability.
 python3 tools/review-recording/record.py list
 python3 tools/review-recording/record.py ios
@@ -63,6 +71,26 @@ Do not commit generated videos or `.build/`.
 - Only branch `ci/apple-store-20261217` may run Apple release operations. The macOS
   output is not uploaded as the iOS physical-device attachment and should not be
   described as a physical-device recording.
+
+## Mail + Calendar demo data mode
+
+`storyboards/macos_people_demo.json` sets `"demo_data": true`. The runner then launches
+the same Release app with `CRISPOFFICE_DEMO_DATA=1` via `open --env`. The user-facing
+amber badge reads **Demo data** on every screen.
+
+- Mail is the real `StudioMailDialog` with an in-memory client/loader and session-only
+  credential store seeded with fictional `example.com` messages and a generated sample
+  PDF attachment. It does not read the macOS keychain or open a network connection.
+- Calendar is the real `StudioCalendarPage` with a session-only in-memory DAV client and
+  read-only fixture appointments relative to today. It bypasses any real saved
+  credential mode/account directory.
+- The demo flag is off by default in normal launches. `demo_data: true` is recorded in
+  rehearsal/manifest metadata. Use this only for clearly labeled showcase material;
+  never present it as a real connected account.
+
+Example: `CrispOffice-macOS-Mail-Calendar-Demo.mp4` in the local Movies output shows the
+organizer menu, fictional inbox, reading pane with sample PDF, demo calendar agenda,
+and month grid.
 
 ## macOS storyboard format
 

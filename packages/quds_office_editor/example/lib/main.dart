@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:crisp_link_safety_flutter/crisp_link_safety_flutter.dart';
 import 'package:flutter/foundation.dart';
@@ -76,7 +77,11 @@ class _QudsOfficeStudioAppState extends State<QudsOfficeStudioApp> {
       builder: (BuildContext context, Widget? child) {
         return StudioWindow.wrap(child ?? const SizedBox.shrink());
       },
-      home: widget.home ?? const SuiteWorkspace(),
+      home:
+          widget.home ??
+          SuiteWorkspace(
+            demoData: Platform.environment['CRISPOFFICE_DEMO_DATA'] == '1',
+          ),
     );
   }
 }
