@@ -133,7 +133,17 @@ def inspect_review_metadata(version):
         })["data"]
         detail = record["attributes"] if record else {}
         missing = [k for k in ("contactFirstName", "contactLastName", "contactPhone", "contactEmail") if not detail.get(k)]
-        print(f"{platform} review contact missing fields: {missing}; reviewer notes present: {bool(detail.get('notes'))}")
+        notes = detail.get("notes") or ""
+        print(f"{platform} review contact missing fields: {missing}; reviewer notes present: {bool(notes)} ({len(notes.encode())} bytes)")
+        if record:
+            attachments = listing(f"/v1/appStoreReviewDetails/{record['id']}/appStoreReviewAttachments",
+                                 {"fields[appStoreReviewAttachments]": "fileName,fileSize,assetDeliveryState"})
+            print(f"{platform} review attachments: " + (", ".join(
+                f"{item['attributes'].get('fileName')} ({item['attributes'].get('assetDeliveryState', {}).get('state', 'pending')})"
+                for item in attachments) or "none"))
+            if platform == "IOS":
+                print(f"{platform} Guideline 2.1 notes present: {IOS_REVIEW_RESPONSE_MARKER in notes}; "
+                      f"physical-device recording attached: {any(item['attributes'].get('assetDeliveryState', {}).get('state') == 'COMPLETE' for item in attachments)}")
     except RuntimeError as error:
         print(f"{platform} review detail: {error}")
     for local in listing(base + "/appStoreVersionLocalizations",
@@ -363,6 +373,120 @@ def configure_review_contact(platform, app, version_id):
         raise ValueError(f"{platform} App Review contact information is incomplete")
 
 
+IOS_REVIEW_RESPONSE_MARKER = "Response to Guideline 2.1 - Information Needed"
+
+IOS_REVIEW_RESPONSE = """Response to Guideline 2.1 - Information Needed (iOS 1.0, build 55)
+
+1. Device screen recording
+{recording}
+
+2. Purpose, audience, value
+CrispOffice is a local-first office workspace for iPhone and iPad. Users open, view and edit Word (.docx), Excel (.xlsx), PowerPoint (.pptx) and PDF files and save or export copies, without a CrispOffice account or Microsoft Office. Audience: individuals, students and small teams doing quick reviews and edits on iPhone/iPad. Value: files stay where the user chooses (device or Files); editing and layout run locally; proofing and AI are optional.
+
+3. Setup and testing
+No account, registration, login, demo credentials or subscription is needed. At launch the app opens bundled samples: "CrispOffice product brief.docx" (Documents), "Budget.xlsx" (Spreadsheets), "Studio deck.pptx" (Presentations) and a sample PDF. Use the Documents/Spreadsheets/Presentations/PDF buttons in the title bar to switch. The File menu (document icon) has New, Open..., Save, Save As..., Share..., Print..., Export PDF... and, in Word, Export ODT. Open/Save use the iOS Files picker. The gear opens Settings; Settings > Downloads installs optional spelling, grammar, language and OCR packs. The person icon is only "Local account" and About; there is no sign-up, login or account deletion. The sparkle opens the optional AI assistant, inactive until the user configures an OpenAI-compatible endpoint, model and key (or local Ollama). First Send asks permission, naming provider and data scope; edits are reviewed before applying. Web search is off by default and needs a separate Tavily key. Local editing needs no AI.
+
+4. External services/tools/platforms
+No CrispOffice backend, analytics, advertising or tracking. Network access occurs only on user action or to user-configured services:
+- AI assistant: user-chosen OpenAI-compatible endpoint (presets: Nebius, Scaleway, Hetzner, OpenAI, Mistral, OpenRouter, Groq, Together AI, Cerebras, Google Gemini, Cohere, Hugging Face, Requesty, local Ollama, or custom URL), called directly with the user's key. Optional web search calls Tavily (api.tavily.com).
+- On-demand downloads from Hugging Face (huggingface.co) for spelling, grammar, language and OCR packs; optional link-safety lists from raw.githubusercontent.com (phishdestroy/destroylist) and hole.cert.pl (CERT Polska).
+- Optional Mail, Calendar, Tasks and Contacts: only accounts the user adds with their own providers (IMAP/SMTP, Gmail, Microsoft 365/Exchange or compatible servers), connected directly from the device.
+- Optional Zotero library access for citations.
+- Links open crispstro.be (support/privacy) or github.com (source).
+No analytics, crash, advertising or social SDKs. System services: Files picker, share sheet, printing, photo picker only when inserting a photo (Info.plist).
+
+5. Regional differences
+None. No region-specific features, content or behavior; the app works the same in every territory where offered. Interface languages: English, German, Arabic.
+
+6. Regulated industry / protected material
+General-purpose productivity app, not a regulated medical, financial, legal or gambling service; gives no regulated advice or credentials. It opens user-supplied files and bundles no third-party copyrighted content or templates; built-in samples are generated by CrispOffice. Open-source components and licences are in Account > About > Open-source licences and the public repository. Microsoft, Word, Excel and PowerPoint are named only for file-format compatibility; CrispOffice is independent and not affiliated with Microsoft.
+
+7. In-app purchases
+None. No in-app purchases, subscriptions, restore purchases or paid content; all features are included with the app download."""
+
+
+def review_attachments(detail_id):
+    return listing(f"/v1/appStoreReviewDetails/{detail_id}/appStoreReviewAttachments",
+                   {"fields[appStoreReviewAttachments]": "fileName,fileSize,assetDeliveryState"})
+
+
+def ios_review_notes(version_id):
+    record = request(f"/v1/appStoreVersions/{version_id}/appStoreReviewDetail")["data"]
+    if not record:
+        raise ValueError("iOS App Review detail does not exist yet")
+    attachments = review_attachments(record["id"])
+    complete = [item for item in attachments
+                if item["attributes"].get("assetDeliveryState", {}).get("state") == "COMPLETE"]
+    if complete:
+        names = ", ".join(item["attributes"].get("fileName", "attachment") for item in complete[:2])
+        recording = (
+            f"Attached: {names}, a continuous screen recording made on a physical iPhone or iPad with "
+            f"build {build_number('IOS')}, starting at app launch from the Home Screen. It shows the complete "
+            "local workflow below and contains no account, IAP or UGC flow."
+        )
+    else:
+        recording = (
+            f"Not yet attached. A continuous screen recording made on a physical iPhone or iPad with build "
+            f"{build_number('IOS')} will be attached to App Review Information before the reply is sent."
+        )
+    notes = IOS_REVIEW_RESPONSE.replace("{recording}", recording)
+    size = len(notes.encode())
+    if size > 4000:
+        raise ValueError(f"iOS App Review notes exceed Apple's 4000-byte limit ({size} bytes)")
+    attributes(f"/v1/appStoreReviewDetails/{record['id']}", "appStoreReviewDetails", record["id"],
+               {"notes": notes})
+    return size, bool(complete)
+
+
+def attach_review_attachment(version_id, path):
+    file = Path(path)
+    if not file.is_file():
+        raise ValueError(f"Attachment does not exist: {file}")
+    data = file.read_bytes()
+    if not data:
+        raise ValueError("Attachment is empty")
+    record = request(f"/v1/appStoreVersions/{version_id}/appStoreReviewDetail")["data"]
+    if not record:
+        raise ValueError("iOS App Review detail does not exist yet")
+    existing = review_attachments(record["id"])
+    if any(item["attributes"].get("fileName") == file.name
+           and item["attributes"].get("assetDeliveryState", {}).get("state") == "COMPLETE"
+           for item in existing):
+        print(f"Attachment already uploaded: {file.name}")
+        return
+    reserve = request("/v1/appStoreReviewAttachments", method="POST", data={"data": {
+        "type": "appStoreReviewAttachments",
+        "attributes": {"fileName": file.name, "fileSize": len(data)},
+        "relationships": {"appStoreReviewDetail": link("appStoreReviewDetails", record["id"])},
+    }})["data"]
+    asset_id = reserve["id"]
+    operations = reserve["attributes"].get("uploadOperations") or []
+    if not operations:
+        raise ValueError("Apple returned no upload operations for the review attachment")
+    for operation in operations:
+        if urllib.parse.urlsplit(operation["url"]).scheme != "https":
+            raise ValueError("Apple asset upload is not HTTPS")
+        offset, length = operation["offset"], operation["length"]
+        headers = {header["name"]: header["value"] for header in operation.get("requestHeaders", [])}
+        upload = urllib.request.Request(operation["url"], data=data[offset:offset + length], headers=headers,
+                                        method=operation["method"])
+        with urllib.request.urlopen(upload, timeout=300):
+            pass
+    attributes(f"/v1/appStoreReviewAttachments/{asset_id}", "appStoreReviewAttachments", asset_id,
+               {"uploaded": True, "sourceFileChecksum": hashlib.md5(data).hexdigest()})
+    for attempt in range(30):
+        asset = request(f"/v1/appStoreReviewAttachments/{asset_id}",
+                        {"fields[appStoreReviewAttachments]": "fileName,assetDeliveryState"})["data"]
+        state = asset["attributes"].get("assetDeliveryState", {}).get("state")
+        if state == "COMPLETE":
+            print(f"Uploaded review attachment: {file.name} ({len(data)} bytes)")
+            return
+        if state == "FAILED":
+            raise ValueError(f"Apple rejected the review attachment: {file.name}")
+        time.sleep(10)
+    raise ValueError(f"Apple is still processing the review attachment: {file.name}")
+
+
 def version_by_platform(app, platform):
     versions = listing(f"/v1/apps/{app}/appStoreVersions")
     matches = [item for item in versions if item["attributes"]["platform"] == platform
@@ -376,6 +500,8 @@ def prepare_ios(app):
     ios = version_by_platform(app, "IOS")
     mac = version_by_platform(app, "MAC_OS")
     configure_review_contact("IOS", app, ios["id"])
+    notes_size, recording_attached = ios_review_notes(ios["id"])
+    print(f"iOS App Review notes saved ({notes_size} bytes); physical-device recording attached: {recording_attached}")
     if not ios["attributes"].get("copyright") and mac["attributes"].get("copyright"):
         attributes(f"/v1/appStoreVersions/{ios['id']}", "appStoreVersions", ios["id"],
                    {"copyright": mac["attributes"]["copyright"]})
@@ -536,6 +662,15 @@ if __name__ == "__main__":
             print("false")
     elif operation == "prepare-ios":
         prepare_ios(app_id())
+    elif operation == "ios-review-notes":
+        notes_size, recording_attached = ios_review_notes(version_by_platform(app_id(), "IOS")["id"])
+        print(f"Saved iOS Guideline 2.1 notes ({notes_size} bytes); physical-device recording attached: {recording_attached}")
+    elif operation == "attach-review":
+        ios = version_by_platform(app_id(), "IOS")
+        configure_review_contact("IOS", app_id(), ios["id"])
+        attach_review_attachment(ios["id"], sys.argv[2])
+        notes_size, recording_attached = ios_review_notes(ios["id"])
+        print(f"Updated iOS Guideline 2.1 notes ({notes_size} bytes); physical-device recording attached: {recording_attached}")
     elif operation == "mac-review-notes":
         mac_review_notes(version_by_platform(app_id(), "MAC_OS")["id"])
         print("Saved the macOS entitlement explanation in App Review Information")

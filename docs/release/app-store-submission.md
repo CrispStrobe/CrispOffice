@@ -1,5 +1,12 @@
 # CrispOffice — Mac App Store submission package
 
+> **iOS 1.0 (build 55) Guideline 2.1 reply:** see
+> [ios-app-review-response-20261218.md](ios-app-review-response-20261218.md)
+> for the physical-device recording script, the seven-item App Review reply
+> text and the `ci/apple-store-20261217` workflow operations that write the
+> iOS App Review Information notes and upload the recording attachment. The
+> Mac notes below remain the macOS reference.
+
 App Store Connect app id 6837406661, bundle id `com.crispstrobe.crispoffice`,
 recorded category Productivity. Draft prepared 20 November 2026; updated
 16 December 2026 for the optional BYOK writing assistant, with a

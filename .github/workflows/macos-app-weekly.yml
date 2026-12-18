@@ -19,6 +19,12 @@ on:
       screenshot_fallback_run:
         type: string
         default: ''
+      review_attachment_url:
+        type: string
+        default: ''
+      review_attachment_name:
+        type: string
+        default: CrispOffice-iOS-build55-physical-device-recording.mp4
       use_macos_26:
         type: boolean
         default: false
@@ -95,7 +101,7 @@ jobs:
         run: bash .github/apple_release.sh "${{ matrix.platform }}"
 
   distribute:
-    if: github.ref == 'refs/heads/ci/apple-store-20261217' && (inputs.sign == 'testflight' || inputs.sign == 'inspect-beta' || inputs.sign == 'invite-ios-owner' || inputs.sign == 'submit' || inputs.sign == 'stage-ios' || inputs.sign == 'prepare-ios' || inputs.sign == 'mac-review-notes' || inputs.sign == 'screenshots' || inputs.sign == 'wait-testflight' || inputs.sign == 'wait-submit' || inputs.sign == 'wait-stage-mac')
+    if: github.ref == 'refs/heads/ci/apple-store-20261217' && (inputs.sign == 'testflight' || inputs.sign == 'inspect-beta' || inputs.sign == 'invite-ios-owner' || inputs.sign == 'submit' || inputs.sign == 'stage-ios' || inputs.sign == 'prepare-ios' || inputs.sign == 'ios-review-notes' || inputs.sign == 'attach-review' || inputs.sign == 'mac-review-notes' || inputs.sign == 'screenshots' || inputs.sign == 'wait-testflight' || inputs.sign == 'wait-submit' || inputs.sign == 'wait-stage-mac')
     runs-on: ubuntu-latest
     timeout-minutes: 130
     env:
@@ -106,6 +112,8 @@ jobs:
       OPERATION: ${{ inputs.sign }}
       PLATFORM: ${{ inputs.platform }}
       MAC_REVIEW_REPLY_SENT: ${{ inputs.mac_reply_sent && 'yes' || 'no' }}
+      REVIEW_ATTACHMENT_URL: ${{ inputs.review_attachment_url }}
+      REVIEW_ATTACHMENT_NAME: ${{ inputs.review_attachment_name }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v5
@@ -124,7 +132,13 @@ jobs:
           printf '%s' "$ASC_KEY_P8_BASE64" | base64 --decode > "$ASC_KEY_PATH"
           unset ASC_KEY_P8_BASE64
           if [[ "$OPERATION" == inspect-beta ]]; then sleep 300; fi
-          if [[ "$OPERATION" == screenshots ]]; then
+          if [[ "$OPERATION" == attach-review ]]; then
+            test -n "$REVIEW_ATTACHMENT_URL"
+            name="$(basename "${REVIEW_ATTACHMENT_NAME:-CrispOffice-iOS-build55-physical-device-recording.mp4}")"
+            mkdir -p review-attachment
+            curl -fsSL --retry 3 --max-time 1800 -o "review-attachment/$name" "$REVIEW_ATTACHMENT_URL"
+            python3 .github/apple_release.py attach-review "review-attachment/$name"
+          elif [[ "$OPERATION" == screenshots ]]; then
             python3 .github/apple_release.py screenshots release-screenshots
           else
             python3 .github/apple_release.py "$OPERATION" "$PLATFORM"
