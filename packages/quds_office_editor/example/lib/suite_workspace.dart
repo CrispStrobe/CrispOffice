@@ -52,7 +52,8 @@ import 'studio_linguistic_analysis.dart';
 import 'studio_link_safety.dart';
 import 'studio_mail.dart';
 import 'studio_demo_data_stub.dart'
-    if (dart.library.io) 'studio_demo_data.dart' as demo;
+    if (dart.library.io) 'studio_demo_data.dart'
+    as demo;
 import 'studio_calendar_unavailable.dart'
     if (dart.library.io) 'studio_calendar.dart';
 import 'studio_contacts_unavailable.dart'
@@ -985,11 +986,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                                 _calendarOpen,
                                 widget.demoData
                                     ? demo.buildStudioDemoCalendar(
-                                        _t(
-                                          'Calendar',
-                                          'Kalender',
-                                          'التقويم',
-                                        ),
+                                        _t('Calendar', 'Kalender', 'التقويم'),
                                         (_) => _titleBar(calendar: true),
                                         _openConnections,
                                         active: _calendarOpen,
@@ -1003,11 +1000,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                                         showGroupLabels: false,
                                       )
                                     : buildStudioCalendar(
-                                        _t(
-                                          'Calendar',
-                                          'Kalender',
-                                          'التقويم',
-                                        ),
+                                        _t('Calendar', 'Kalender', 'التقويم'),
                                         (_) => _titleBar(calendar: true),
                                         _openConnections,
                                         active: _calendarOpen,

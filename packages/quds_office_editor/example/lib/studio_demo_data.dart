@@ -281,8 +281,7 @@ String _demoReportMessage(String date) {
       '--report-boundary--\r\n';
 }
 
-final class _DemoMailCredentialStore
-    implements StudioMailCredentialStore {
+final class _DemoMailCredentialStore implements StudioMailCredentialStore {
   static const _credentials = StudioMailCredentials(
     email: 'anna@example.com',
     password: 'example-password',
@@ -387,13 +386,13 @@ final class _DemoMailClient implements mail.MailClient {
 
 final class _DemoMailLoader implements StudioMailMessageLoader {
   @override
-  Future<Uint8List> fetch(
-    mail.Mailbox mailbox,
-    mail.MimeMessage header,
-  ) async {
+  Future<Uint8List> fetch(mail.Mailbox mailbox, mail.MimeMessage header) async {
     final uid = header.uid ?? _demoReportUid;
     final inbox = _demoInbox();
-    final entry = inbox.firstWhere((item) => item.$1 == uid, orElse: () => inbox.first);
+    final entry = inbox.firstWhere(
+      (item) => item.$1 == uid,
+      orElse: () => inbox.first,
+    );
     final text = uid == _demoReportUid
         ? _demoReportMessage(entry.$4)
         : _demoPlainMessage(entry);
@@ -401,10 +400,7 @@ final class _DemoMailLoader implements StudioMailMessageLoader {
   }
 
   @override
-  Future<void> markRead(
-    mail.Mailbox mailbox,
-    mail.MimeMessage header,
-  ) async {}
+  Future<void> markRead(mail.Mailbox mailbox, mail.MimeMessage header) async {}
 
   @override
   void cancel() {}
@@ -479,7 +475,13 @@ final class _DemoDraftStore implements StudioMailDraftStore {
 const _demoCalendarCollection = '/calendars/appointments/';
 
 DateTime _atUtc(DateTime base, int daysFromToday, int hour, int minute) {
-  final day = DateTime(base.year, base.month, base.day + daysFromToday, hour, minute);
+  final day = DateTime(
+    base.year,
+    base.month,
+    base.day + daysFromToday,
+    hour,
+    minute,
+  );
   return day.toUtc();
 }
 
@@ -507,7 +509,8 @@ final class _DemoEvent {
   final DateTime end;
   final String location;
 
-  String get ics => 'BEGIN:VCALENDAR\r\n'
+  String get ics =>
+      'BEGIN:VCALENDAR\r\n'
       'VERSION:2.0\r\n'
       'PRODID:-//CrispOffice//Demo Calendar//EN\r\n'
       'BEGIN:VEVENT\r\n'
@@ -582,8 +585,7 @@ final class _DemoDavClient extends http.BaseClient {
   final List<_DemoEvent> events;
 
   String? _resourceId(String path) {
-    if (!path.startsWith(_demoCalendarCollection) ||
-        !path.endsWith('.ics')) {
+    if (!path.startsWith(_demoCalendarCollection) || !path.endsWith('.ics')) {
       return null;
     }
     final name = path.substring(_demoCalendarCollection.length);
@@ -603,7 +605,9 @@ final class _DemoDavClient extends http.BaseClient {
           ),
         ),
         207,
-        headers: <String, String>{'content-type': 'application/xml; charset=utf-8'},
+        headers: <String, String>{
+          'content-type': 'application/xml; charset=utf-8',
+        },
       );
     }
     if (request.method == 'PROPFIND' && path == '/calendars/') {
@@ -612,15 +616,17 @@ final class _DemoDavClient extends http.BaseClient {
           _davRow(
             _demoCalendarCollection,
             '<D:resourcetype><C:calendar/></D:resourcetype>'
-                '<D:displayname>Demo calendar</D:displayname>'
-                '<C:supported-calendar-component-set><C:comp name="VEVENT"/>'
-                '</C:supported-calendar-component-set>'
-                '<D:current-user-privilege-set><D:privilege><D:read/></D:privilege>'
-                '</D:current-user-privilege-set>',
+            '<D:displayname>Demo calendar</D:displayname>'
+            '<C:supported-calendar-component-set><C:comp name="VEVENT"/>'
+            '</C:supported-calendar-component-set>'
+            '<D:current-user-privilege-set><D:privilege><D:read/></D:privilege>'
+            '</D:current-user-privilege-set>',
           ),
         ),
         207,
-        headers: <String, String>{'content-type': 'application/xml; charset=utf-8'},
+        headers: <String, String>{
+          'content-type': 'application/xml; charset=utf-8',
+        },
       );
     }
     if (request.method == 'REPORT' && path == _demoCalendarCollection) {
@@ -631,14 +637,16 @@ final class _DemoDavClient extends http.BaseClient {
           _davRow(
             href,
             '<D:getetag>"${event.id}"</D:getetag>'
-                '<C:calendar-data><![CDATA[${event.ics}]]></C:calendar-data>',
+            '<C:calendar-data><![CDATA[${event.ics}]]></C:calendar-data>',
           ),
         );
       }
       return http.Response(
         _davMulti(rows.toString()),
         207,
-        headers: <String, String>{'content-type': 'application/xml; charset=utf-8'},
+        headers: <String, String>{
+          'content-type': 'application/xml; charset=utf-8',
+        },
       );
     }
     if (request.method == 'GET' && eventId != null) {
@@ -760,9 +768,7 @@ final class _DemoCalendarHostState extends State<_DemoCalendarHost> {
       return ColoredBox(
         color: Colors.white,
         child: Center(
-          child: CircularProgressIndicator(
-            color: Colors.blueGrey.shade700,
-          ),
+          child: CircularProgressIndicator(color: Colors.blueGrey.shade700),
         ),
       );
     }
