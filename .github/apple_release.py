@@ -87,10 +87,10 @@ def inspect():
     app = app_id()
     try:
         uploads = listing(f"/v1/apps/{app}/buildUploads", {
-            "filter[cfBundleVersion]": "54,55",
+            "filter[cfBundleVersion]": "53,55,56",
             "fields[buildUploads]": "cfBundleShortVersionString,cfBundleVersion,uploadedDate,state,platform",
         })
-        show("Build 54 and 55 delivery status", uploads,
+        show("Recent build delivery status", uploads,
              ["platform", "cfBundleShortVersionString", "cfBundleVersion", "uploadedDate", "state"])
     except RuntimeError as error:
         print(error)
@@ -226,7 +226,7 @@ def release_records(platform):
 
 
 def build_number(platform):
-    return "55" if platform == "IOS" else "54"
+    return "56"
 
 
 def matching_builds(app, platform):
@@ -299,7 +299,7 @@ def invite_owner():
     groups = listing("/v1/betaGroups", {"filter[builds]": build["id"]})
     groups = [group for group in groups if group["attributes"]["isInternalGroup"]]
     if len(groups) != 1:
-        raise ValueError("Expected one internal group already assigned to iOS build 55")
+        raise ValueError(f"Expected one internal group already assigned to iOS build {build_number('IOS')}")
     group_id = groups[0]["id"]
     users = listing("/v1/users", {"fields[users]": "username,firstName,lastName,roles"})
     matches = [
@@ -334,7 +334,7 @@ def invite_owner():
         group_testers = listing(f"/v1/betaGroups/{group_id}/betaTesters", {"fields[betaTesters]": "email"})
         if not any(t["attributes"].get("email", "").casefold() == email.casefold() for t in group_testers):
             raise ValueError("Apple accepted the change and group membership is still processing")
-        print("Verified the approved App Store Connect account in the internal group for iOS build 55")
+        print(f"Verified the approved App Store Connect account in the internal group for iOS build {build_number('IOS')}")
     except RuntimeError as error:
         raise RuntimeError(str(error).replace(email, "[account email]")) from None
 
@@ -375,7 +375,7 @@ def configure_review_contact(platform, app, version_id):
 
 IOS_REVIEW_RESPONSE_MARKER = "Response to Guideline 2.1 - Information Needed"
 
-IOS_REVIEW_RESPONSE = """Response to Guideline 2.1 - Information Needed (iOS 1.0, build 55)
+IOS_REVIEW_RESPONSE = """Response to Guideline 2.1 - Information Needed (iOS 1.0, build 56)
 
 1. Device screen recording
 {recording}
