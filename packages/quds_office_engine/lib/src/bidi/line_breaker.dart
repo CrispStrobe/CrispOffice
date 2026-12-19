@@ -13,10 +13,16 @@ class BrokenLine {
     required this.logicalStart,
     required this.logicalEnd,
     required this.justificationRatio,
+    this.trailingGlyphs = const <ShapedGlyph>[],
   });
 
   /// glyphs API.
   final List<ShapedGlyph> glyphs;
+
+  /// Source whitespace trimmed from the painted end of this line. The glyphs
+  /// carry shaped advances and source offsets so the caret can still advance
+  /// visibly through trailing spaces without painting them.
+  final List<ShapedGlyph> trailingGlyphs;
 
   /// width API.
   final double width;
@@ -467,6 +473,9 @@ abstract final class LineBreaker {
           logicalStart: logStart,
           logicalEnd: logEnd,
           justificationRatio: ratio,
+          trailingGlyphs: <ShapedGlyph>[
+            for (var index = to; index < breaks[i + 1]; index++) logical[index],
+          ],
         ),
       );
     }
@@ -1618,6 +1627,13 @@ class PreparedLineBreaker {
         logicalStart: (painted == 0 ? start : logicalStart) + _sourceOffset,
         logicalEnd: logicalEnd + _sourceOffset,
         justificationRatio: ratio,
+        trailingGlyphs: <ShapedGlyph>[
+          for (var index = measured.paintedTo; index < from + consumed; index++)
+            if (_sourceOffset == 0)
+              _logical[index]
+            else
+              _logical[index]._shiftSource(_sourceOffset),
+        ],
       ),
       nextOffset:
           (consumed < chunkLength

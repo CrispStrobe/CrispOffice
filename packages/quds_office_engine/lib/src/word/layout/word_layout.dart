@@ -160,6 +160,7 @@ class LaidOutLine {
   /// LaidOutLine API.
   LaidOutLine({
     required this.glyphs,
+    this.trailingGlyphs = const <LaidOutGlyph>[],
     required this.x,
     required double y,
     required this.width,
@@ -198,6 +199,10 @@ class LaidOutLine {
        _boxX = boxX,
        // ignore: prefer_initializing_formals
        _boxWidth = boxWidth;
+
+  /// Shaped source spaces trimmed from the painted end of the line. They are
+  /// not painted, but give trailing-space carets their real advance.
+  final List<LaidOutGlyph> trailingGlyphs;
 
   /// Exact model paragraph for this layout story, independent of body indexes.
   final WmlParagraph? sourceParagraph;
@@ -4896,10 +4901,56 @@ class WordLayoutEngine {
       return glyphs;
     }
 
+    List<LaidOutGlyph> placeTrailingGlyphs(
+      BrokenLine line,
+      List<LaidOutGlyph> painted,
+      double x,
+      double scale,
+      double baseline,
+    ) {
+      if (line.trailingGlyphs.isEmpty) {
+        return const <LaidOutGlyph>[];
+      }
+      final bool rtl = painted.isNotEmpty && painted.first.glyph.level.isOdd;
+      double startX;
+      if (rtl) {
+        double total = 0;
+        for (final glyph in line.trailingGlyphs) {
+          total += glyph.advance * scale;
+        }
+        startX = (painted.isNotEmpty ? painted.first.x : x) - total;
+      } else {
+        startX = x;
+        for (final glyph in painted) {
+          startX = math.max(startX, glyph.x + glyph.advance);
+        }
+      }
+      return placeGlyphs(
+        BrokenLine(
+          glyphs: line.trailingGlyphs,
+          width: 0,
+          logicalStart: 0,
+          logicalEnd: 0,
+          justificationRatio: 0,
+        ),
+        startX,
+        scale,
+        baseline,
+      );
+    }
+
     LaidOutLine provisionalAnchorLine(BrokenLine line, _WrapBand band) {
       final geometry = horizontalLine(line, band.left, band.width);
+      final painted = placeGlyphs(line, geometry.x, geometry.scale, 0);
       return LaidOutLine(
-        glyphs: placeGlyphs(line, geometry.x, geometry.scale, 0),
+        glyphs: painted,
+        trailingGlyphs: placeTrailingGlyphs(
+          line,
+          painted,
+          geometry.x,
+          geometry.scale,
+          0,
+        ),
         x: geometry.x,
         y: band.y,
         width: geometry.width,
@@ -5053,13 +5104,22 @@ class WordLayoutEngine {
         final band = proposal.band;
         final geometry = horizontalLine(line, band.left, band.width);
         final baseline = lineBaseline(line);
+        final replacementY = band.y + baseline.leading + baseline.ascent;
+        final painted = placeGlyphs(
+          line,
+          geometry.x,
+          geometry.scale,
+          replacementY,
+        );
         replacement.add(
           LaidOutLine(
-            glyphs: placeGlyphs(
+            glyphs: painted,
+            trailingGlyphs: placeTrailingGlyphs(
               line,
+              painted,
               geometry.x,
               geometry.scale,
-              band.y + baseline.leading + baseline.ascent,
+              replacementY,
             ),
             x: geometry.x,
             y: band.y,
@@ -5633,6 +5693,13 @@ class WordLayoutEngine {
       );
       final baseline = cursorY + baselineLeading + baselineAscent;
       final glyphs = placeGlyphs(line, x, scale, baseline);
+      final placedTrailingGlyphs = placeTrailingGlyphs(
+        line,
+        glyphs,
+        x,
+        scale,
+        baseline,
+      );
       final double markerX = listLabel == null
           ? 0
           : (paraRtl ? lineLeft + lineWidth + 2 : lineLeft - markerSlot);
@@ -5645,6 +5712,7 @@ class WordLayoutEngine {
                 : null);
       final LaidOutLine laid = LaidOutLine(
         glyphs: glyphs,
+        trailingGlyphs: placedTrailingGlyphs,
         x: x,
         y: cursorY,
         width: fittedWidth,

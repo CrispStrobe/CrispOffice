@@ -536,6 +536,19 @@ class CaretEngine {
     double? contentRight,
   }) {
     if (line.glyphs.isEmpty) {
+      if (line.trailingGlyphs.isNotEmpty) {
+        double advance = 0;
+        for (final glyph in line.trailingGlyphs) {
+          if (glyph.glyph.logicalIndex < logicalIndex) {
+            advance += glyph.advance;
+          }
+        }
+        if (paragraphRtl) {
+          final double right = contentRight ?? (line.x + line.width);
+          return right - advance;
+        }
+        return line.x + advance;
+      }
       if (line.emptyCaretOffset != null) return line.x;
       if (paragraphRtl) {
         final double right = contentRight ?? (line.x + line.width);
@@ -592,7 +605,15 @@ class CaretEngine {
       }
     }
     if (before != null) {
-      return before.glyph.level.isOdd ? before.x : before.x + before.advance;
+      final bool rtl = before.glyph.level.isOdd;
+      double caret = rtl ? before.x : before.x + before.advance;
+      if (line.trailingGlyphs.isNotEmpty) {
+        for (final glyph in line.trailingGlyphs) {
+          if (glyph.glyph.logicalIndex >= logicalIndex) break;
+          caret += rtl ? -glyph.advance : glyph.advance;
+        }
+      }
+      return caret;
     }
     if (paragraphRtl) {
       final double right = contentRight ?? (line.x + line.width);
@@ -669,6 +690,15 @@ class CaretEngine {
         end = after;
       }
     }
+    for (final LaidOutGlyph glyph in line.trailingGlyphs) {
+      if (glyph.advance <= 0) {
+        continue;
+      }
+      add(glyph.glyph.logicalIndex);
+      if (glyph.logicalEnd > end) {
+        end = glyph.logicalEnd;
+      }
+    }
     add(end);
     stops.sort((({double x, int index}) a, ({double x, int index}) b) {
       final int byX = a.x.compareTo(b.x);
@@ -723,6 +753,12 @@ class CaretEngine {
   /// Inclusive logical range covered by [line] (min index … end after last).
   static ({int min, int max}) logicalSpan(LaidOutLine line) {
     if (line.glyphs.isEmpty) {
+      if (line.trailingGlyphs.isNotEmpty) {
+        return (
+          min: line.trailingGlyphs.first.glyph.logicalIndex,
+          max: line.trailingGlyphs.last.logicalEnd,
+        );
+      }
       final offset = line.emptyCaretOffset ?? 0;
       return (min: offset, max: offset);
     }
@@ -751,6 +787,14 @@ class CaretEngine {
       return identical(line, preferred);
     }
     if (line.glyphs.isEmpty) {
+      if (line.trailingGlyphs.isNotEmpty) {
+        final first = line.trailingGlyphs.first.glyph.logicalIndex;
+        final last = math.max(
+          line.trailingGlyphs.last.logicalEnd,
+          line.sourceCaretEnd ?? 0,
+        );
+        return logicalIndex >= first && logicalIndex <= last;
+      }
       return line.emptyCaretOffset == null
           ? lastOfParagraph
           : line.emptyCaretOffset == logicalIndex;
