@@ -654,7 +654,7 @@ void main() {
   });
 
   testWidgets(
-    'ActiveSync offers the Windows lock only after a policy requirement',
+    'ActiveSync offers the device lock only after a policy requirement',
     (tester) async {
       const channel = MethodChannel('crispoffice/exchange-policy');
       final messenger =
@@ -695,7 +695,13 @@ void main() {
       expect(find.text(_strings.ewsActiveSyncLockReady), findsOneWidget);
       expect(enable, findsNothing);
     },
-    variant: const TargetPlatformVariant({TargetPlatform.windows}),
+    variant: const TargetPlatformVariant({
+      TargetPlatform.windows,
+      TargetPlatform.macOS,
+      TargetPlatform.linux,
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    }),
   );
   testWidgets(
     'Exchange checks at the configured interval and preserves the reader',

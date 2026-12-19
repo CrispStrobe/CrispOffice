@@ -2,26 +2,22 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform, kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart'
     show MethodChannel, MissingPluginException, PlatformException;
 import 'package:quds_mail_core/quds_mail_core.dart';
 
-bool get studioSupportsExchangeDevicePolicies =>
-    !kIsWeb &&
-    (defaultTargetPlatform == TargetPlatform.windows ||
-        defaultTargetPlatform == TargetPlatform.macOS);
+bool get studioSupportsExchangeDevicePolicies => !kIsWeb;
 
 const _exchangePolicy = MethodChannel('crispoffice/exchange-policy');
 
 Future<bool> verifyStudioExchangeInactivityLock(Duration timeout) =>
-    _windowsExchangeLock('checkInactivityLock', timeout);
+    _exchangeDeviceLock('checkInactivityLock', timeout);
 
 Future<bool> applyStudioExchangeInactivityLock(Duration timeout) =>
-    _windowsExchangeLock('applyInactivityLock', timeout);
+    _exchangeDeviceLock('applyInactivityLock', timeout);
 
-Future<bool> _windowsExchangeLock(String method, Duration timeout) async {
+Future<bool> _exchangeDeviceLock(String method, Duration timeout) async {
   if (!studioSupportsExchangeDevicePolicies) return false;
   try {
     return await _exchangePolicy.invokeMethod<bool>(
