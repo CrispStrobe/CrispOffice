@@ -19,7 +19,9 @@ connections remain desktop-only.
 contains automated development prereleases for new `main` revisions. The nightly
 workflow checks daily at 02:17 UTC and skips already-published revisions. Each
 successful nightly includes macOS, Windows x64, Linux x64, Android arm64 and Web
-packages with `SHA256SUMS`; prior nightlies and beta releases remain available.
+packages with `SHA256SUMS`. The five newest published nightlies are retained;
+older nightly releases and their matching tags are removed, while beta and other
+releases are untouched. Temporary nightly build artifacts expire after three days.
 If a build fails, no incomplete prerelease is published. Nightlies are for testing,
 not production or App Store distribution.
 
