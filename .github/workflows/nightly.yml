@@ -53,6 +53,8 @@ jobs:
     needs: check-changes
     if: needs.check-changes.outputs.has_changes == 'true'
     uses: ./.github/workflows/crispoffice-binaries.yml
+    with:
+      artifact_retention_days: 3
 
   publish:
     name: Publish nightly prerelease
@@ -104,7 +106,7 @@ jobs:
           set -euo pipefail
           [[ "$TAG" == "nightly-$GITHUB_SHA" ]]
           # Create a lightweight tag only after all build assets are ready.
-          # Never move existing tags; published nightlies remain intact.
+          # Never move existing tags; retention prunes older nightlies separately.
           actual=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" \
             --jq ".[] | select(.ref == \"refs/tags/$TAG\") | .object.sha")
           if [[ -z "$actual" ]]; then
@@ -145,3 +147,43 @@ jobs:
             release-assets/crispoffice-web.tar.gz \
             release-assets/SHA256SUMS
           gh release edit "$TAG" --draft=false --prerelease --latest=false
+
+  prune:
+    name: Keep the five newest published nightlies
+    needs: [check-changes, publish]
+    # Retry cleanup even if today's revision already has a published nightly.
+    # Never prune when the changed revision failed to build or publish.
+    if: >-
+      always() && !cancelled() && needs.check-changes.result == 'success' &&
+      (needs.publish.result == 'success' || needs.check-changes.outputs.has_changes == 'false')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Delete obsolete nightly prereleases and their tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # Only manage prereleases produced by this workflow. Aggregate all
+          # pages before sorting by publication date (not tag/creation date).
+          obsolete=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -sr '[.[][] | select(.draft == false and .prerelease == true and
+              .published_at != null and (.tag_name | test("^nightly-[0-9a-f]{40}$")) and
+              ((.name // "") | startswith("CrispOffice Nightly (")))] |
+              sort_by([.published_at, .id]) | reverse | .[5:][] | .tag_name')
+          while IFS= read -r tag; do
+            [[ -n "$tag" ]] || continue
+            # Do not delete an unexpectedly repointed tag or its release.
+            actual=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" \
+              --jq ".[] | select(.ref == \"refs/tags/$tag\") | .object.sha")
+            if [[ "$actual" == "${tag#nightly-}" ]]; then
+              gh release delete "$tag" --cleanup-tag --yes
+            elif [[ -z "$actual" ]]; then
+              gh release delete "$tag" --yes
+            else
+              echo "::warning::Skipping unexpectedly repointed nightly tag $tag"
+            fi
+          done <<< "$obsolete"
