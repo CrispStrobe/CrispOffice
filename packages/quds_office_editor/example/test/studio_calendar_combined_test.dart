@@ -57,6 +57,7 @@ final class _ExchangeReader implements EwsCalendarReader {
   var activeReads = 0;
   var reads = 0;
   Completer<void>? pauseAgenda;
+  TaskProblemCode? discoveryFailure;
 
   String? get appointmentRevision => null;
   String get appointmentTitle => 'Exchange appointment';
@@ -70,6 +71,9 @@ final class _ExchangeReader implements EwsCalendarReader {
     final secret = await credentials.load(configuration.credential);
     final record = (secret as MailSuccess<MailCredentialRecord?>).value;
     expectSync(utf8.decode(record!.opaqueData.bytes), 'exchange-secret');
+    if (discoveryFailure case final code?) {
+      return TaskFailure(TaskProblem(code));
+    }
     return TaskSuccess([
       EwsCalendar(
         id: TaskListId('main', account: account),
@@ -184,6 +188,85 @@ final class _ExchangeWriter extends _ExchangeReader
 }
 
 void main() {
+  testWidgets(
+    'matching ActiveSync calendars absorb only the refused EWS duplicate',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final storage = StudioCredentialStorage(
+        systemStorageFactory: () async => InMemorySecureStorage(),
+      );
+      addTearDown(storage.dispose);
+
+      StudioOrganizerExchangeRoute connect(
+        String endpoint,
+        String domain,
+        String username,
+      ) {
+        final identity = StudioMailDraftAccount(
+          provider: 'ews',
+          endpoint: endpoint,
+          login: jsonEncode([domain, username]),
+          sender: 'work@example.test',
+        );
+        final route = StudioOrganizerExchangeRoute(
+          identity,
+          username,
+          domain,
+          MailEwsAuthentication.basic,
+          () async => 'exchange-secret',
+        );
+        addTearDown(registerStudioOrganizerExchange(route));
+        return route;
+      }
+
+      final legacy = connect(
+        'https://exchange.example.test/EWS/Exchange.asmx',
+        'WORK',
+        'user',
+      );
+      final activeSync = connect(
+        'https://exchange.example.test/Microsoft-Server-ActiveSync',
+        '',
+        r'WORK\user',
+      );
+      final readAccounts = <TaskAccountId>{};
+      await tester.pumpWidget(
+        MaterialApp(
+          home: StudioCalendarPage(
+            title: 'Calendar',
+            chromeBuilder: (_) => const SizedBox.shrink(),
+            openConnections: () {},
+            initialDate: DateTime(2026, 11, 25),
+            credentialStorage: storage,
+            openEwsReader: (account, configuration, credentials) {
+              readAccounts.add(account);
+              return _ExchangeReader(account, configuration, credentials)
+                ..discoveryFailure = configuration.usesActiveSync
+                    ? null
+                    : TaskProblemCode.permissionDenied;
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(readAccounts, {legacy.taskId, activeSync.taskId});
+      expect(find.text('Exchange appointment'), findsOneWidget);
+      final warning = find.text('One calendar source could not load');
+      expect(warning, findsNothing);
+
+      final other = connect(
+        'https://other.example.test/EWS/Exchange.asmx',
+        'WORK',
+        'user',
+      );
+      await tester.pumpAndSettle();
+      expect(readAccounts, contains(other.taskId));
+      expect(find.text('Exchange appointment'), findsOneWidget);
+      expect(warning, findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets(
     'a verified Mail Exchange session supplies Calendar without a Tasks record',
     (tester) async {

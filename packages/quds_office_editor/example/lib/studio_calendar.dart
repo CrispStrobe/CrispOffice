@@ -111,6 +111,54 @@ final class StudioCalendarPage extends StatefulWidget {
 enum _EventAction { followUp, edit, delete }
 
 typedef _CalendarKey = ({TaskAccountId account, String id});
+typedef _ExchangeCalendarMailbox = ({
+  String origin,
+  String mailbox,
+  String login,
+});
+
+({bool activeSync, _ExchangeCalendarMailbox mailbox})? _exchangeCalendarRoute(
+  TaskAccountId account,
+  Map<String, Object?> record,
+) {
+  if (account.provider != 'ews' ||
+      record['url'] is! String ||
+      record['login'] is! String ||
+      (record['mailbox'] != null && record['mailbox'] is! String) ||
+      (record['domain'] != null && record['domain'] is! String)) {
+    return null;
+  }
+  final uri = Uri.tryParse(record['url'] as String);
+  if (uri == null ||
+      uri.scheme != 'https' ||
+      uri.host.isEmpty ||
+      uri.userInfo.isNotEmpty ||
+      uri.hasQuery ||
+      uri.hasFragment) {
+    return null;
+  }
+  final activeSync = uri.path.toLowerCase() == '/microsoft-server-activesync';
+  if (!activeSync && uri.path.toLowerCase() != '/ews/exchange.asmx') {
+    return null;
+  }
+  final mailbox = studioExchangeMailbox(record);
+  if (mailbox == null) return null;
+  var login = (record['login'] as String).trim();
+  if (login.isEmpty) return null;
+  final domain = (record['domain'] as String? ?? '').trim();
+  if (domain.isNotEmpty && !login.contains(r'\') && !login.contains('@')) {
+    login = '$domain\\$login';
+  }
+  return (
+    activeSync: activeSync,
+    mailbox: (
+      origin: uri.origin,
+      mailbox: mailbox.toLowerCase(),
+      login: login.toLowerCase(),
+    ),
+  );
+}
+
 typedef _CalendarWrite =
     Future<TaskResult<TaskUnit>> Function(
       CalDavEventFields fields,
@@ -509,6 +557,7 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
           final discoveries = await _loadBatches(accounts, (entry) async {
             final account = entry.key;
             var label = 'Calendar account';
+            final exchangeRoute = _exchangeCalendarRoute(account, entry.value);
             try {
               label = studioTaskAccountLabel(account, entry.value);
               Future<String?> password() async {
@@ -548,10 +597,15 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
                       client!,
                       password,
                     );
-              return (label: label, result: result);
+              return (
+                label: label,
+                exchangeRoute: exchangeRoute,
+                result: result,
+              );
             } on Object {
               return (
                 label: label,
+                exchangeRoute: exchangeRoute,
                 result: const TaskFailure<List<_CalendarSource>>(
                   TaskProblem(TaskProblemCode.invalidInput),
                 ),
@@ -559,6 +613,17 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
             }
           }, current);
           if (!current()) return;
+          final availableActiveSync = <_ExchangeCalendarMailbox>{
+            for (final discovery in discoveries)
+              if (discovery.exchangeRoute case (
+                activeSync: true,
+                :final mailbox,
+              ))
+                if (discovery.result case TaskSuccess(
+                  :final value,
+                ) when value.isNotEmpty)
+                  mailbox,
+          };
           for (final discovery in discoveries) {
             switch (discovery.result) {
               case TaskSuccess(:final value):
@@ -566,6 +631,12 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
                   value.map((source) => MapEntry(source.key, source)),
                 );
               case TaskFailure(:final problem):
+                if (discovery.exchangeRoute
+                    case (activeSync: false, :final mailbox)
+                    when problem.code == TaskProblemCode.permissionDenied &&
+                        availableActiveSync.contains(mailbox)) {
+                  continue;
+                }
                 issues.add('${discovery.label} · ${_problem(problem.code)}');
             }
           }
