@@ -382,14 +382,44 @@ extension StudioMailFeedback on StudioStrings {
     'خادم Exchange ‏(EWS)',
   );
   String get ewsSetupHelp => _mailText(
-    'Connect directly to your organization’s Exchange Server using its EWS address.',
-    'Direkt über die EWS-Adresse mit dem Exchange-Server Ihrer Organisation verbinden.',
-    'اتصل مباشرة بخادم Exchange لمؤسستك باستخدام عنوان EWS.',
+    'Connect directly to your organization’s Exchange Server.',
+    'Direkt mit dem Exchange-Server Ihrer Organisation verbinden.',
+    'اتصل مباشرة بخادم Exchange لمؤسستك.',
   );
   String get ewsEndpoint => _mailText(
-    'EWS address (HTTPS)',
-    'EWS-Adresse (HTTPS)',
-    'عنوان EWS ‏(HTTPS)',
+    'Exchange address (HTTPS)',
+    'Exchange-Adresse (HTTPS)',
+    'عنوان Exchange ‏(HTTPS)',
+  );
+  String get ewsActiveSyncEndpointHelp => _mailText(
+    'Use an EWS URL or an approved /Microsoft-Server-ActiveSync URL for read-only access.',
+    'Eine EWS-URL oder eine freigegebene /Microsoft-Server-ActiveSync-URL für Lesezugriff verwenden.',
+    'استخدم عنوان EWS أو عنوان /Microsoft-Server-ActiveSync معتمدًا للوصول للقراءة فقط.',
+  );
+  String get ewsActiveSyncAccessFailed => _mailText(
+    'Exchange denied ActiveSync access. Ask your Exchange administrator whether this device can enroll under the mailbox policy.',
+    'Exchange hat den ActiveSync-Zugriff verweigert. Fragen Sie Ihre Exchange-Administration, ob dieses Gerät gemäß der Postfachrichtlinie registriert werden kann.',
+    'رفض Exchange الوصول عبر ActiveSync. اسأل مسؤول Exchange عما إذا كان يمكن تسجيل هذا الجهاز وفقًا لسياسة علبة البريد.',
+  );
+  String ewsActiveSyncLockRequired(int seconds) => _mailText(
+    'Exchange requires Windows to lock this device after at most $seconds seconds of inactivity.',
+    'Exchange verlangt, dass Windows dieses Gerät nach spätestens $seconds Sekunden Inaktivität sperrt.',
+    'يتطلب Exchange أن يقفل Windows هذا الجهاز بعد $seconds ثانية من عدم النشاط كحد أقصى.',
+  );
+  String get ewsActiveSyncEnableLock => _mailText(
+    'Enable the Windows inactivity lock',
+    'Windows-Sperre bei Inaktivität aktivieren',
+    'تفعيل قفل Windows عند عدم النشاط',
+  );
+  String get ewsActiveSyncLockReady => _mailText(
+    'Windows verified the inactivity lock. Connect again to finish setting up Exchange.',
+    'Windows hat die Sperre bestätigt. Stelle die Verbindung erneut her, um Exchange einzurichten.',
+    'تحقق Windows من قفل عدم النشاط. اتصل مرة أخرى لإكمال إعداد Exchange.',
+  );
+  String get ewsActiveSyncLockFailed => _mailText(
+    'Windows could not verify the required inactivity lock.',
+    'Windows konnte die erforderliche Sperre bei Inaktivität nicht bestätigen.',
+    'تعذر على Windows التحقق من القفل المطلوب عند عدم النشاط.',
   );
   String get ewsLogin => _mailText(
     'Login (leave blank to use email)',

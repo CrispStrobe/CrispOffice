@@ -25,6 +25,7 @@ import 'studio_live_productivity.dart';
 import 'studio_credential_settings.dart';
 import 'studio_credential_storage.dart';
 import 'studio_credential_vault_unlock.dart';
+import 'studio_ews_credentials.dart';
 import 'studio_chrome.dart';
 import 'studio_productivity_accounts.dart';
 import 'studio_mcp_mail_actions.dart';
@@ -434,6 +435,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
   MailBulkFlagReport? _bulkReport;
   Map<MailRemoteIdentity, String> _bulkSubjects = const {};
   String? _error;
+  ({Uri endpoint, Duration timeout})? _activeSyncLock;
   String? _notice;
   String? _localAccountWarning;
   String? _cacheViewWarning;
@@ -806,6 +808,9 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
   };
 
   String _problem(MailProblem problem, String fallback) {
+    if (problem.requiredDeviceInactivityLock case final timeout?) {
+      return widget.strings.ewsActiveSyncLockRequired(timeout.inSeconds);
+    }
     final delay = problem.retryAfter;
     if (_cloud && delay != null && delay > Duration.zero) {
       return widget.strings.mailCloudRetryAfter(
@@ -820,6 +825,8 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       MailProblemCode.permissionDenied =>
         _cloud
             ? widget.strings.mailCloudAccessFailed
+            : _readerConfiguration?.usesActiveSync == true
+            ? widget.strings.ewsActiveSyncAccessFailed
             : widget.strings.ewsAccessFailed,
       MailProblemCode.unsupported =>
         _cloud
@@ -927,7 +934,11 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     username: _login.text.trim().isEmpty ? identity.sender : _login.text.trim(),
     domain: _domain.text.trim(),
     mailboxAddress: identity.sender,
-    authentication: _expectedAccount?.sharedExchangeId == null
+    verifyActiveSyncInactivityLock: verifyStudioExchangeInactivityLock,
+    authentication:
+        MailEwsConfiguration.isActiveSyncEndpoint(Uri.parse(identity.endpoint))
+        ? MailEwsAuthentication.basic
+        : _expectedAccount?.sharedExchangeId == null
         ? savedAuthentication ?? _authentication
         : MailEwsAuthentication.ntlm,
     credential: MailCredentialReference(
@@ -1110,6 +1121,29 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     }
   }
 
+  Future<void> _enableExchangeInactivityLock() async {
+    final request = _activeSyncLock;
+    if (_blocked ||
+        request == null ||
+        Uri.tryParse(_endpoint.text.trim()) != request.endpoint) {
+      return;
+    }
+    final epoch = _accountEpoch;
+    setState(() => _busy = true);
+    final applied = await applyStudioExchangeInactivityLock(request.timeout);
+    if (!mounted || epoch != _accountEpoch) return;
+    setState(() {
+      _busy = false;
+      if (applied) {
+        _activeSyncLock = null;
+        _error = null;
+        _notice = widget.strings.ewsActiveSyncLockReady;
+      } else {
+        _error = widget.strings.ewsActiveSyncLockFailed;
+      }
+    });
+  }
+
   Future<void> _connect({
     bool useRemembered = false,
     bool quietIfMissing = false,
@@ -1119,6 +1153,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       await _connectCloud();
       return;
     }
+    _activeSyncLock = null;
     final target = _expectedAccount;
     final sharedAccount = _useSavedPassword ? target?.sharedExchangeId : null;
     final sharedStorage = _sharedStorage;
@@ -1180,7 +1215,9 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         if (!current()) return;
         // Directory records identify an exact route but predate storing the
         // authentication choice. Reuse an existing credential's own method.
-        if (lookupSaved && opened.password == null) {
+        if (lookupSaved &&
+            opened.password == null &&
+            !configuration.usesActiveSync) {
           final alternative = authentication == MailEwsAuthentication.basic
               ? MailEwsAuthentication.ntlm
               : MailEwsAuthentication.basic;
@@ -1295,7 +1332,8 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
               contacts(configuration, credentials),
               session,
             );
-      _bodyPrefetchConfiguration = widget.providerFactory == null
+      _bodyPrefetchConfiguration =
+          widget.providerFactory == null && !configuration.usesActiveSync
           ? configuration
           : null;
       _draftIdentity = identity;
@@ -1490,11 +1528,22 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         });
         return;
       }
+      final configuration = _readerConfiguration;
+      final message = error is _EwsUiFailure
+          ? _problem(error.problem, widget.strings.mailConnectionFailed)
+          : widget.strings.mailConnectionFailed;
+      final timeout = error is _EwsUiFailure
+          ? error.problem.requiredDeviceInactivityLock
+          : null;
       _disconnect();
       setState(() {
-        _error = error is _EwsUiFailure
-            ? _problem(error.problem, widget.strings.mailConnectionFailed)
-            : widget.strings.mailConnectionFailed;
+        if (configuration != null && timeout != null) {
+          _activeSyncLock = (
+            endpoint: configuration.endpoint,
+            timeout: timeout,
+          );
+        }
+        _error = message;
       });
     }
   }
@@ -1725,6 +1774,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       _credentials = null;
       _bodyPrefetchConfiguration = null;
       _readerConfiguration = null;
+      _activeSyncLock = null;
       _correspondents = null;
       _contactSuggestions = null;
       _capabilities = const MailCapabilities.none();
@@ -6120,6 +6170,10 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
               hint: 'https://mail.example.com/EWS/Exchange.asmx',
               readOnly: _expectedAccount?.sharedExchangeId != null,
             ),
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(widget.strings.ewsActiveSyncEndpointHelp),
+            ),
             _field(
               _email,
               'ews-mailbox',
@@ -6163,29 +6217,41 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
               ),
             if (_expectedAccount?.sharedExchangeId == null) ...[
               const SizedBox(height: 12),
-              DropdownButtonFormField<MailEwsAuthentication>(
-                initialValue: _authentication,
-                decoration: InputDecoration(
-                  labelText: widget.strings.ewsAuthentication,
-                  border: const OutlineInputBorder(),
-                ),
-                items: [
-                  DropdownMenuItem(
-                    value: MailEwsAuthentication.ntlm,
-                    child: Text(widget.strings.ewsNtlm),
-                  ),
-                  DropdownMenuItem(
-                    value: MailEwsAuthentication.basic,
-                    child: Text(widget.strings.ewsBasic),
-                  ),
-                ],
-                onChanged: _blocked
-                    ? null
-                    : (value) {
-                        if (value != null) {
-                          setState(() => _authentication = value);
-                        }
-                      },
+              ValueListenableBuilder<TextEditingValue>(
+                valueListenable: _endpoint,
+                builder: (context, endpoint, _) {
+                  final uri = Uri.tryParse(endpoint.text.trim());
+                  final activeSync =
+                      uri != null &&
+                      MailEwsConfiguration.isActiveSyncEndpoint(uri);
+                  return DropdownButtonFormField<MailEwsAuthentication>(
+                    key: ValueKey(activeSync),
+                    initialValue: activeSync
+                        ? MailEwsAuthentication.basic
+                        : _authentication,
+                    decoration: InputDecoration(
+                      labelText: widget.strings.ewsAuthentication,
+                      border: const OutlineInputBorder(),
+                    ),
+                    items: [
+                      DropdownMenuItem(
+                        value: MailEwsAuthentication.ntlm,
+                        child: Text(widget.strings.ewsNtlm),
+                      ),
+                      DropdownMenuItem(
+                        value: MailEwsAuthentication.basic,
+                        child: Text(widget.strings.ewsBasic),
+                      ),
+                    ],
+                    onChanged: _blocked || activeSync
+                        ? null
+                        : (value) {
+                            if (value != null) {
+                              setState(() => _authentication = value);
+                            }
+                          },
+                  );
+                },
               ),
             ],
             if (_sharedStorage != null &&
@@ -6210,6 +6276,15 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
                   _error!,
                   style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
+              ),
+            if (_activeSyncLock case final policy?
+                when studioSupportsExchangeDevicePolicies &&
+                    Uri.tryParse(_endpoint.text.trim()) == policy.endpoint)
+              OutlinedButton.icon(
+                key: const ValueKey('ews-enable-device-lock'),
+                onPressed: _blocked ? null : _enableExchangeInactivityLock,
+                icon: const Icon(Icons.lock_outline),
+                label: Text(widget.strings.ewsActiveSyncEnableLock),
               ),
             FilledButton.icon(
               key: const ValueKey('ews-connect'),

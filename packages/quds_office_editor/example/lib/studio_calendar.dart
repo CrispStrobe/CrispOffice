@@ -751,6 +751,7 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
     final configuration =
         route?.configuration(reference) ??
         MailEwsConfiguration(
+          verifyActiveSyncInactivityLock: verifyStudioExchangeInactivityLock,
           account: mail,
           endpoint: Uri.parse(record['url'] as String),
           username: record['login'] as String,

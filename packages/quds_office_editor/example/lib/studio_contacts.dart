@@ -46,12 +46,19 @@ Widget buildStudioContacts(
 
 /// One signed-in mailbox. The connection runs one operation at a time.
 final class _ContactAccount {
-  _ContactAccount(this.id, this.label, this.provider, this.session);
+  _ContactAccount(
+    this.id,
+    this.label,
+    this.provider,
+    this.session, {
+    required this.readOnly,
+  });
 
   final TaskAccountId id;
   final String label;
   final EwsContactProvider provider;
   final MailAccountSession session;
+  final bool readOnly;
   final _queue = AsyncLock();
 
   Future<MailResult<T>> run<T>(
@@ -261,6 +268,7 @@ class _StudioContactsPageState extends State<StudioContactsPage> {
     final configuration =
         route?.configuration(reference) ??
         MailEwsConfiguration(
+          verifyActiveSyncInactivityLock: verifyStudioExchangeInactivityLock,
           account: account,
           endpoint: Uri.parse(record['url'] as String),
           username: record['login'] as String,
@@ -282,6 +290,7 @@ class _StudioContactsPageState extends State<StudioContactsPage> {
         ),
       ),
       session,
+      readOnly: configuration.usesActiveSync,
     );
   }
 
@@ -320,7 +329,9 @@ class _StudioContactsPageState extends State<StudioContactsPage> {
   Future<void> _searchDirectory() async {
     final account = _account;
     final query = _search.text.trim();
-    if (account == null || query.isEmpty || _searching) return;
+    if (account == null || account.readOnly || query.isEmpty || _searching) {
+      return;
+    }
     setState(() {
       _searching = true;
       _error = null;
@@ -363,7 +374,7 @@ class _StudioContactsPageState extends State<StudioContactsPage> {
 
   Future<void> _edit([EwsContact? contact]) async {
     final account = _account;
-    if (account == null) return;
+    if (account == null || account.readOnly) return;
     await showStudioKeyboardDialog<void>(
       context: context,
       builder: (_) => StudioContactEditor(
@@ -391,7 +402,7 @@ class _StudioContactsPageState extends State<StudioContactsPage> {
 
   Future<void> _delete(EwsContact contact) async {
     final account = _account;
-    if (account == null) return;
+    if (account == null || account.readOnly) return;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -464,20 +475,22 @@ class _StudioContactsPageState extends State<StudioContactsPage> {
           ),
         ),
         actions: [
-          if (contact.id == null)
-            TextButton(
-              onPressed: () => close(() => _edit(contact)),
-              child: Text(_strings.contactsAdd),
-            )
-          else ...[
-            TextButton(
-              onPressed: () => close(() => _delete(contact)),
-              child: Text(_strings.contactsDelete),
-            ),
-            TextButton(
-              onPressed: () => close(() => _edit(contact)),
-              child: Text(_strings.contactsChange),
-            ),
+          if (_account?.readOnly == false) ...[
+            if (contact.id == null)
+              TextButton(
+                onPressed: () => close(() => _edit(contact)),
+                child: Text(_strings.contactsAdd),
+              )
+            else ...[
+              TextButton(
+                onPressed: () => close(() => _delete(contact)),
+                child: Text(_strings.contactsDelete),
+              ),
+              TextButton(
+                onPressed: () => close(() => _edit(contact)),
+                child: Text(_strings.contactsChange),
+              ),
+            ],
           ],
           TextButton(
             onPressed: () => Navigator.of(dialog).pop(),
@@ -615,7 +628,7 @@ class _StudioContactsPageState extends State<StudioContactsPage> {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final strings = _strings;
-    final canCreate = _account != null && _contacts != null;
+    final canCreate = _account?.readOnly == false && _contacts != null;
     widget.registerNewItem?.call(canCreate && widget.active ? _edit : null);
     StudioCmd command(IconData icon, String label, VoidCallback? action) =>
         StudioCmd(

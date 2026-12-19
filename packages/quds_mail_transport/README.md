@@ -27,6 +27,21 @@ and the [read-only native probe](example/ews_probe.dart). The provider is a nati
 mail adapter; Calendar, People, Kerberos/Negotiate, automatic Autodiscover, public
 folders and live-server interoperability qualification are separate work.
 
+## Exchange ActiveSync
+
+In CrispOffice, add an Exchange Server account and enter the administrator's
+HTTPS `/Microsoft-Server-ActiveSync` URL. The native connector uses ActiveSync
+16.1 and password authentication over verified TLS. It reads mail, calendar
+items, contacts and tasks. Mail submission, remote edits, offline mail sync,
+directory search and calendar recurrence expansion are outside this connector's
+current scope.
+
+CrispOffice can enroll when the mailbox policy requires no device controls,
+or when Windows verifies the required inactivity lock. Windows offers to
+apply that lock from Exchange account setup. CrispOffice checks compliance
+before acknowledging the policy and again when using the enrollment.
+Policies requiring additional device controls prevent sign-in.
+
 ## IMAP
 
 This is the first M06 native IMAP implementation. It provides manual account

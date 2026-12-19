@@ -30,9 +30,14 @@ final class MailEwsConfiguration {
     this.domain = '',
     this.workstation = '',
     this.mailboxAddress,
-    this.authentication = MailEwsAuthentication.ntlm,
+    this.verifyActiveSyncInactivityLock,
+    MailEwsAuthentication? authentication,
     this.serverVersion = MailEwsServerVersion.exchange2013Sp1,
-  }) {
+  }) : authentication =
+           authentication ??
+           (isActiveSyncEndpoint(endpoint)
+               ? MailEwsAuthentication.basic
+               : MailEwsAuthentication.ntlm) {
     if (endpoint.scheme != 'https' ||
         !endpoint.hasAuthority ||
         endpoint.userInfo.isNotEmpty ||
@@ -47,7 +52,7 @@ final class MailEwsConfiguration {
         credential.account != account ||
         !_validText(credential.key, 1024) ||
         (mailboxAddress != null && !validEwsAddress(mailboxAddress!)) ||
-        (authentication == MailEwsAuthentication.basic &&
+        (this.authentication == MailEwsAuthentication.basic &&
             username.contains(':'))) {
       throw ArgumentError('Invalid account-scoped HTTPS EWS configuration.');
     }
@@ -71,6 +76,18 @@ final class MailEwsConfiguration {
   final String? mailboxAddress;
   final MailEwsAuthentication authentication;
   final MailEwsServerVersion serverVersion;
+
+  /// Asks the host to verify the effective operating-system lock policy.
+  final Future<bool> Function(Duration)? verifyActiveSyncInactivityLock;
+
+  bool get usesActiveSync => isActiveSyncEndpoint(endpoint);
+
+  static bool isActiveSyncEndpoint(Uri endpoint) =>
+      endpoint.pathSegments
+          .where((part) => part.isNotEmpty)
+          .lastOrNull
+          ?.toLowerCase() ==
+      'microsoft-server-activesync';
 }
 
 bool _validText(String value, int maxLength, {bool empty = false}) =>

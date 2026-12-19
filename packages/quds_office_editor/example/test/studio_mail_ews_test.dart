@@ -4,7 +4,8 @@ import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:flutter/services.dart'
+    show LogicalKeyboardKey, MethodCall, MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_mail_mime/quds_mail_mime.dart';
@@ -188,6 +189,7 @@ final class _Provider extends Fake
   Future<MailResult<MailUnit>> Function(MailOperation, MailOperationLease)?
   mutationHandler;
   bool failConnection = false;
+  MailProblem? mailboxProblem;
   int connects = 0;
   int lists = 0;
   int reads = 0;
@@ -288,6 +290,7 @@ final class _Provider extends Fake
   ) async {
     lists++;
     lastLease = lease;
+    if (mailboxProblem case final problem?) return MailFailure(problem);
     return MailSuccess([
       MailMailbox(id: box('inbox'), displayName: 'Inbox'),
       MailMailbox(id: box('archive'), displayName: 'Archive'),
@@ -611,6 +614,50 @@ final _openedRead = [
 ];
 
 void main() {
+  testWidgets(
+    'ActiveSync offers the Windows lock only after a policy requirement',
+    (tester) async {
+      const channel = MethodChannel('crispoffice/exchange-policy');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final calls = <MethodCall>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        return true;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await _show(
+        tester,
+        (configuration, credentials) =>
+            _Provider(configuration, credentials)
+              ..mailboxProblem = const MailProblem(
+                MailProblemCode.permissionDenied,
+                requiredDeviceInactivityLock: Duration(seconds: 900),
+              ),
+      );
+      final enable = _field('ews-enable-device-lock');
+      expect(enable, findsNothing);
+      await _settings(
+        tester,
+        endpoint: 'https://mail.example.test/Microsoft-Server-ActiveSync',
+      );
+      await tester.tap(_field('ews-connect'));
+      await _pump(tester);
+      expect(
+        find.text(_strings.ewsActiveSyncLockRequired(900)),
+        findsOneWidget,
+      );
+      expect(calls, isEmpty);
+      await tester.ensureVisible(enable);
+      await tester.tap(enable);
+      await _pump(tester);
+      expect(calls.single.method, 'applyInactivityLock');
+      expect(calls.single.arguments, 900);
+      expect(find.text(_strings.ewsActiveSyncLockReady), findsOneWidget);
+      expect(enable, findsNothing);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.windows}),
+  );
   testWidgets(
     'Exchange checks at the configured interval and preserves the reader',
     (tester) async {
