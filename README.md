@@ -15,6 +15,14 @@ offline after the first visit. Local document, spreadsheet, presentation and
 PDF work runs in the browser; native integrations such as direct mail account
 connections remain desktop-only.
 
+**Nightly downloads:** [GitHub Releases](https://github.com/CrispStrobe/CrispOffice/releases)
+contains automated development prereleases for new `main` revisions. The nightly
+workflow checks daily at 02:17 UTC and skips already-published revisions. Each
+successful nightly includes macOS, Windows x64, Linux x64, Android arm64 and Web
+packages with `SHA256SUMS`; prior nightlies and beta releases remain available.
+If a build fails, no incomplete prerelease is published. Nightlies are for testing,
+not production or App Store distribution.
+
 ## What you can do
 
 | Area | What you can do |
