@@ -128,6 +128,7 @@ EasElement decodeEas(
     if (next & 0x40 == 0) return EasElement(tag);
     final children = <EasElement>[];
     final content = BytesBuilder(copy: false);
+    var sawOpaque = false;
     while (true) {
       final current = token();
       if (current == 1) {
@@ -135,6 +136,7 @@ EasElement decodeEas(
           tag,
           children,
           content.isEmpty ? null : content.takeBytes(),
+          sawOpaque,
         );
       }
       if (current == 3) {
@@ -142,6 +144,7 @@ EasElement decodeEas(
         while (byte() != 0) {}
         content.add(Uint8List.sublistView(bytes, start, offset - 1));
       } else if (current == 0xc3) {
+        sawOpaque = true;
         final length = integer();
         if (length > bytes.length - offset) throw invalid;
         content.add(Uint8List.sublistView(bytes, offset, offset + length));

@@ -5786,6 +5786,8 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
           : null,
     );
     final theme = Theme.of(context);
+    final viewportWidth = MediaQuery.sizeOf(context).width;
+    final compactAppBarActions = viewportWidth < 700;
     final actions = <Widget>[
       if (widget.openConnections != null &&
           widget.workspaceAccountHeader == null)
@@ -5996,7 +5998,20 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
           backgroundColor: theme.colorScheme.surface,
           appBar: AppBar(
             title: Text(_title, overflow: TextOverflow.ellipsis),
-            actions: actions,
+            actions: compactAppBarActions
+                ? <Widget>[
+                    SizedBox(
+                      width: (viewportWidth - 190).clamp(140.0, 520.0),
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: actions,
+                        ),
+                      ),
+                    ),
+                  ]
+                : actions,
           ),
           body: content,
         ),

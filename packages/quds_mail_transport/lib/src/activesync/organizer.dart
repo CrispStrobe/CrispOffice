@@ -600,6 +600,27 @@ final class ActiveSyncCalendarReader
     });
     return TaskUnit.value;
   });
+
+  /// Sends an ActiveSync MeetingResponse (1 = Accept, 2 = Tentative, 3 = Decline)
+  /// for a meeting invite in [folderId] (e.g. Inbox or Calendar) and returns
+  /// the resulting Calendar item ID when supplied by Exchange.
+  Future<TaskResult<String?>> respondToMeeting({
+    required String folderId,
+    required String requestId,
+    required int userResponse,
+    String? instanceId,
+    required MailOperationLease lease,
+  }) => _tasksResult(
+    () => transport.run(
+      lease,
+      (session) => session.respondToMeeting(
+        folderId: folderId,
+        requestId: requestId,
+        userResponse: userResponse,
+        instanceId: instanceId,
+      ),
+    ),
+  );
 }
 
 final class ActiveSyncContacts implements EwsContactProvider {
@@ -912,14 +933,11 @@ final class ActiveSyncTasks implements EwsTaskProvider {
   List<EasElement> _taskNodes(TaskFields fields) => [
     EasElement.value(0x920, fields.title),
     EasElement.value(0x90a, fields.status == TaskStatus.completed ? '1' : '0'),
-    EasElement.value(
-      0x90e,
-      switch (fields.priority) {
-        TaskPriority.low => '0',
-        TaskPriority.normal => '1',
-        TaskPriority.high => '2',
-      },
-    ),
+    EasElement.value(0x90e, switch (fields.priority) {
+      TaskPriority.low => '0',
+      TaskPriority.normal => '1',
+      TaskPriority.high => '2',
+    }),
     if (fields.start case final start?)
       EasElement.value(0x91f, _formatTaskDate(start)),
     if (fields.due case final due?)
@@ -1075,6 +1093,144 @@ String _formatTaskDate(TaskDateValue value) => switch (value) {
   TaskDateTime(:final localDateTime) => '${localDateTime}Z',
 };
 
+/// One Exchange Notes item synced via ActiveSync code page 23 (Notes).
+typedef ActiveSyncNote = ({
+  String id,
+  String subject,
+  String body,
+  List<String> categories,
+  DateTime? lastModified,
+});
+
+/// ActiveSync Notes folder reader/writer (FolderType 10 default, 17 user).
+final class ActiveSyncNotesReader {
+  ActiveSyncNotesReader(this.account, this.transport);
+
+  final TaskAccountId account;
+  final EasTransport transport;
+
+  Future<TaskResult<List<({TaskListId id, String name})>>> notebooks(
+    MailOperationLease lease,
+  ) => _tasksResult(
+    () => transport.run(
+      lease,
+      (session) async => [
+        for (final folder in await session.folders())
+          if (folder.type == 10 || folder.type == 17)
+            (id: TaskListId(folder.id, account: account), name: folder.name),
+      ],
+    ),
+  );
+
+  Future<TaskResult<List<ActiveSyncNote>>> readNotes(
+    TaskListId notebook,
+    MailOperationLease lease,
+  ) => _tasksResult(() async {
+    if (notebook.account != account) {
+      throw const EasException(MailProblemCode.invalidInput);
+    }
+    return transport.run(lease, (session) async {
+      final items = await session.snapshot(notebook.value);
+      return [
+        for (final entry in items.entries)
+          (
+            id: entry.key,
+            subject: entry.value.text(0x1705) ?? '',
+            body: entry.value.child(0x110a)?.text(0x110b) ?? '',
+            categories: [
+              for (final cat
+                  in entry.value.child(0x1708)?.children ??
+                      const <EasElement>[])
+                if (cat.tag == 0x1709 && cat.content != null)
+                  EasElement(0, [cat]).text(0x1709)!.trim(),
+            ].where((c) => c.isNotEmpty).toList(),
+            lastModified: _date(entry.value.text(0x1707)),
+          ),
+      ];
+    });
+  });
+
+  Future<TaskResult<String?>> createNote(
+    TaskListId notebook, {
+    required String subject,
+    required String body,
+    List<String> categories = const [],
+    required MailOperationLease lease,
+  }) => _tasksResult(() async {
+    if (notebook.account != account || subject.trim().isEmpty) {
+      throw const EasException(MailProblemCode.invalidInput);
+    }
+    return transport.run(lease, (session) async {
+      final res = await session.mutateCollection(
+        notebook.value,
+        EasElement(0x07, [
+          EasElement.value(0x0c, _randomClientId()),
+          EasElement(0x1d, _noteData(subject, body, categories)),
+        ]),
+      );
+      return res.serverId;
+    });
+  });
+
+  Future<TaskResult<TaskUnit>> updateNote(
+    TaskListId notebook, {
+    required String id,
+    required String subject,
+    required String body,
+    List<String> categories = const [],
+    required MailOperationLease lease,
+  }) => _tasksResult(() async {
+    if (notebook.account != account || id.isEmpty || subject.trim().isEmpty) {
+      throw const EasException(MailProblemCode.invalidInput);
+    }
+    await transport.run(lease, (session) async {
+      await session.mutateCollection(
+        notebook.value,
+        EasElement(0x08, [
+          EasElement.value(0x0d, id),
+          EasElement(0x1d, _noteData(subject, body, categories)),
+        ]),
+      );
+    });
+    return TaskUnit.value;
+  });
+
+  Future<TaskResult<TaskUnit>> deleteNote(
+    TaskListId notebook, {
+    required String id,
+    required MailOperationLease lease,
+  }) => _tasksResult(() async {
+    if (notebook.account != account || id.isEmpty) {
+      throw const EasException(MailProblemCode.invalidInput);
+    }
+    await transport.run(lease, (session) async {
+      await session.mutateCollection(
+        notebook.value,
+        EasElement(0x09, [EasElement.value(0x0d, id)]),
+      );
+    });
+    return TaskUnit.value;
+  });
+
+  List<EasElement> _noteData(
+    String subject,
+    String body,
+    List<String> categories,
+  ) => [
+    EasElement.value(0x1705, subject.trim()),
+    EasElement.value(0x1706, 'IPM.StickyNote'),
+    if (categories.isNotEmpty)
+      EasElement(0x1708, [
+        for (final cat in categories)
+          if (cat.trim().isNotEmpty) EasElement.value(0x1709, cat.trim()),
+      ]),
+    EasElement(0x110a, [
+      EasElement.value(0x1106, '1'),
+      EasElement.value(0x110b, body),
+    ]),
+  ];
+}
+
 String _randomClientId() {
   final rng = Random.secure();
   return List.generate(
@@ -1107,22 +1263,19 @@ Future<TaskResult<T>> _tasksResult<T>(Future<T> Function() action) async {
   return switch (result) {
     MailSuccess(:final value) => TaskSuccess(value),
     MailFailure(:final problem) => TaskFailure(
-      TaskProblem(
-        switch (problem.code) {
-          MailProblemCode.authenticationRequired =>
-            TaskProblemCode.authenticationRequired,
-          MailProblemCode.permissionDenied => TaskProblemCode.permissionDenied,
-          MailProblemCode.invalidInput => TaskProblemCode.invalidInput,
-          MailProblemCode.cancelled => TaskProblemCode.cancelled,
-          MailProblemCode.staleOperation => TaskProblemCode.staleOperation,
-          MailProblemCode.conflict => TaskProblemCode.conflict,
-          MailProblemCode.quotaExceeded => TaskProblemCode.quotaExceeded,
-          MailProblemCode.unsupported => TaskProblemCode.unsupported,
-          MailProblemCode.unavailable => TaskProblemCode.unavailable,
-          _ => TaskProblemCode.providerFailure,
-        },
-        mutationMayHaveOccurred: problem.mutationMayHaveOccurred,
-      ),
+      TaskProblem(switch (problem.code) {
+        MailProblemCode.authenticationRequired =>
+          TaskProblemCode.authenticationRequired,
+        MailProblemCode.permissionDenied => TaskProblemCode.permissionDenied,
+        MailProblemCode.invalidInput => TaskProblemCode.invalidInput,
+        MailProblemCode.cancelled => TaskProblemCode.cancelled,
+        MailProblemCode.staleOperation => TaskProblemCode.staleOperation,
+        MailProblemCode.conflict => TaskProblemCode.conflict,
+        MailProblemCode.quotaExceeded => TaskProblemCode.quotaExceeded,
+        MailProblemCode.unsupported => TaskProblemCode.unsupported,
+        MailProblemCode.unavailable => TaskProblemCode.unavailable,
+        _ => TaskProblemCode.providerFailure,
+      }, mutationMayHaveOccurred: problem.mutationMayHaveOccurred),
     ),
   };
 }

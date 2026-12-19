@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
 
 import '../ews/configuration.dart';
@@ -12,12 +13,15 @@ final class ActiveSyncMailProvider
         MailEwsProvider,
         MailFlagObserver,
         MailMembershipObserver,
+        MailMutationReceiptProvider,
+        MailServerDraftProvider,
         MailProviderSearch {
   ActiveSyncMailProvider(this.transport, this.codec);
 
   final EasTransport transport;
   final MailCodec codec;
   String? _deletedFolderId;
+  String? _draftsFolderId;
 
   @override
   MailAccountId get account => transport.configuration.account;
@@ -55,6 +59,7 @@ final class ActiveSyncMailProvider
     () => transport.run(lease, (session) async {
       final folders = await session.folders();
       for (final folder in folders) {
+        if (folder.type == 3) _draftsFolderId = folder.id;
         if (folder.type == 4) _deletedFolderId = folder.id;
       }
       final result = <MailMailbox>[
@@ -117,79 +122,98 @@ final class ActiveSyncMailProvider
   }) => easMailResult(() async {
     final (folder, serverId) = _decodeIdentity(identity);
     budget.validate();
-    return transport.run(lease, (session) async {
-      final root = await session.command(
-        'ItemOperations',
-        EasElement(0x1405, [
-          EasElement(0x1406, [
-            EasElement.value(0x1407, 'Mailbox'),
-            EasElement.value(0x12, folder),
-            EasElement.value(0x0d, serverId),
-            EasElement(0x1408, [
-              EasElement.value(0x22, '2'),
-              EasElement(0x1105, [
-                EasElement.value(0x1106, '4'),
-                EasElement.value(0x1107, budget.maxRawBytes.toString()),
-                EasElement.value(0x1108, '1'),
-              ]),
+    return transport.run(
+      lease,
+      (session) => _fetchMessageInSession(
+        session,
+        identity,
+        folder,
+        serverId,
+        budget,
+        lease,
+      ),
+    );
+  });
+
+  Future<MailMessage> _fetchMessageInSession(
+    EasSession session,
+    MailRemoteIdentity identity,
+    String folder,
+    String serverId,
+    MailReadBudget budget,
+    MailOperationLease lease,
+  ) async {
+    final root = await session.command(
+      'ItemOperations',
+      EasElement(0x1405, [
+        EasElement(0x1406, [
+          EasElement.value(0x1407, 'Mailbox'),
+          EasElement.value(0x12, folder),
+          EasElement.value(0x0d, serverId),
+          EasElement(0x1408, [
+            EasElement.value(0x22, '2'),
+            EasElement(0x1105, [
+              EasElement.value(0x1106, '4'),
+              EasElement.value(0x1107, budget.maxRawBytes.toString()),
+              EasElement.value(0x1108, '1'),
             ]),
           ]),
         ]),
+      ]),
+    );
+    EasSession.checkStatus(root?.text(0x140d));
+    final result = root?.child(0x140e)?.child(0x1406);
+    final itemStatus = result?.text(0x140d);
+    if (itemStatus == '8') {
+      throw const EasException(MailProblemCode.conflict);
+    }
+    EasSession.checkStatus(itemStatus);
+    if (result?.text(0x12) != folder || result?.text(0x0d) != serverId) {
+      throw const EasException(MailProblemCode.providerFailure);
+    }
+    final props = result?.child(0x140b);
+    final content = props?.child(0x110a);
+    if (content?.text(0x110d) == '1') {
+      throw const EasException(MailProblemCode.quotaExceeded);
+    }
+    final bodyType = content?.text(0x1106);
+    final mime = content?.child(0x110b)?.content;
+    if (bodyType == '4' && mime != null) {
+      final parsed = codec.parse(
+        mime,
+        budget: budget,
+        cancellation: lease.cancellation,
       );
-      EasSession.checkStatus(root?.text(0x140d));
-      final result = root?.child(0x140e)?.child(0x1406);
-      final itemStatus = result?.text(0x140d);
-      if (itemStatus == '8') {
-        throw const EasException(MailProblemCode.conflict);
-      }
-      EasSession.checkStatus(itemStatus);
-      if (result?.text(0x12) != folder || result?.text(0x0d) != serverId) {
+      lease.checkCurrent();
+      final message = parsed.message;
+      if (parsed.status != MailParseStatus.complete || message == null) {
         throw const EasException(MailProblemCode.providerFailure);
       }
-      final props = result?.child(0x140b);
-      final content = props?.child(0x110a);
-      if (content?.text(0x110d) == '1') {
-        throw const EasException(MailProblemCode.quotaExceeded);
-      }
-      final bodyType = content?.text(0x1106);
-      final mime = content?.child(0x110b)?.content;
-      if (bodyType == '4' && mime != null) {
-        final parsed = codec.parse(
-          mime,
-          budget: budget,
-          cancellation: lease.cancellation,
-        );
-        lease.checkCurrent();
-        final message = parsed.message;
-        if (parsed.status != MailParseStatus.complete || message == null) {
-          throw const EasException(MailProblemCode.providerFailure);
-        }
-        return MailMessage(
-          raw: message.raw,
-          envelope: message.envelope,
-          body: message.body,
-          attachments: message.attachments,
-          localId: MailMessageId((identity as MailOpaqueIdentity).value),
-          remoteIdentity: identity,
-        );
-      }
-      if (props != null && (bodyType == '1' || bodyType == '2') && mime != null) {
-        final text = utf8.decode(mime, allowMalformed: true);
-        final header = _parseHeader(folder, serverId, props);
-        return MailMessage(
-          raw: MailBytes(Uint8List.fromList(mime)),
-          envelope: header.envelope,
-          body: MailBody(
-            html: bodyType == '2' ? text : null,
-            plainText: bodyType == '1' ? text : null,
-          ),
-          localId: MailMessageId((identity as MailOpaqueIdentity).value),
-          remoteIdentity: identity,
-        );
-      }
-      throw const EasException(MailProblemCode.unsupported);
-    });
-  });
+      return MailMessage(
+        raw: message.raw,
+        envelope: message.envelope,
+        body: message.body,
+        attachments: message.attachments,
+        localId: MailMessageId((identity as MailOpaqueIdentity).value),
+        remoteIdentity: identity,
+      );
+    }
+    if (props != null && (bodyType == '1' || bodyType == '2') && mime != null) {
+      final text = utf8.decode(mime, allowMalformed: true);
+      final header = _parseHeader(folder, serverId, props);
+      return MailMessage(
+        raw: MailBytes(Uint8List.fromList(mime)),
+        envelope: header.envelope,
+        body: MailBody(
+          html: bodyType == '2' ? text : null,
+          plainText: bodyType == '1' ? text : null,
+        ),
+        localId: MailMessageId((identity as MailOpaqueIdentity).value),
+        remoteIdentity: identity,
+      );
+    }
+    throw const EasException(MailProblemCode.unsupported);
+  }
 
   @override
   Future<MailResult<MailSyncPage>> pullChanges(
@@ -248,15 +272,29 @@ final class ActiveSyncMailProvider
   Future<MailResult<MailUnit>> apply(
     MailOperation operation,
     MailOperationLease lease,
+  ) async {
+    final result = await applyWithReceipt(operation, lease);
+    return switch (result) {
+      MailSuccess() => const MailSuccess(MailUnit.value),
+      MailFailure(:final problem) => MailFailure(problem),
+    };
+  }
+
+  @override
+  Future<MailResult<MailMutationReceipt>> applyWithReceipt(
+    MailOperation operation,
+    MailOperationLease lease,
   ) => easMailResult(() async {
     final (folder, serverId) = _decodeIdentity(operation.message);
     if (operation is MailArchive) {
       throw const EasException(MailProblemCode.unsupported);
     }
-    if (operation is MailMove && operation.destination.account != account) {
+    if (operation is MailMove &&
+        (operation.destination.account != account ||
+            operation.destination.value == folder)) {
       throw const EasException(MailProblemCode.invalidInput);
     }
-    await transport.run(lease, (session) async {
+    return transport.run(lease, (session) async {
       switch (operation) {
         case MailSetRead(:final read):
           await session.mutateCollection(
@@ -266,6 +304,7 @@ final class ActiveSyncMailProvider
               EasElement(0x1d, [EasElement.value(0x215, read ? '1' : '0')]),
             ]),
           );
+          return const MailMutationReceipt();
         case MailSetFlagged(:final flagged):
           final flagNode = flagged
               ? EasElement(0x23a, [EasElement.value(0x23b, '2')])
@@ -277,22 +316,341 @@ final class ActiveSyncMailProvider
               EasElement(0x1d, [flagNode]),
             ]),
           );
+          return const MailMutationReceipt();
         case MailMove(:final destination):
-          await session.moveItem(
+          final dstId = await session.moveItem(
             sourceFolder: folder,
             sourceId: serverId,
             destinationFolder: destination.value,
           );
+          if (dstId != null && dstId.isNotEmpty) {
+            final destIdentity = _opaqueIdentity(destination.value, dstId);
+            return MailMutationReceipt(
+              identityTransition: MailMoveIdentityTransition(
+                operationId: operation.id,
+                source: operation.message,
+                sourceMailbox: MailMailboxId(folder, account: account),
+                destination: destIdentity,
+                destinationMailbox: destination,
+                destinationMessageId: MailMessageId(destIdentity.value),
+              ),
+            );
+          }
+          return const MailMutationReceipt();
         case MailDelete():
           await session.mutateCollection(
             folder,
             EasElement(0x09, [EasElement.value(0x0d, serverId)]),
             deletesAsMoves: true,
           );
+          return const MailMutationReceipt();
         case MailArchive():
           throw const EasException(MailProblemCode.unsupported);
       }
     });
+  });
+
+  Future<String> _resolveDraftsFolder(EasSession session) async {
+    if (_draftsFolderId case final id?) return id;
+    final folders = await session.folders();
+    for (final folder in folders) {
+      if (folder.type == 3) _draftsFolderId = folder.id;
+      if (folder.type == 4) _deletedFolderId = folder.id;
+    }
+    if (_draftsFolderId case final id?) return id;
+    throw const EasException(MailProblemCode.unsupported);
+  }
+
+  @override
+  Future<MailResult<MailServerDraft>> loadServerDraft(
+    MailRemoteIdentity identity, {
+    required MailReadBudget budget,
+    required MailOperationLease lease,
+  }) => easMailResult(() async {
+    final (folder, serverId) = _decodeIdentity(identity);
+    budget.validate();
+    final opaque = identity as MailOpaqueIdentity;
+    return transport.run(lease, (session) async {
+      final draftsFolder = await _resolveDraftsFolder(session);
+      if (folder != draftsFolder) {
+        throw const EasException(MailProblemCode.conflict);
+      }
+      final message = await _fetchMessageInSession(
+        session,
+        identity,
+        folder,
+        serverId,
+        budget,
+        lease,
+      );
+      final changeKey = sha256.convert(message.raw.bytes).toString();
+      return MailServerDraft(
+        message: message,
+        copy: MailDraftServerCopy(itemId: opaque.value, changeKey: changeKey),
+      );
+    });
+  });
+
+  @override
+  Future<MailResult<MailDraftServerCopy>> createServerDraft(
+    MailServerDraftContent content,
+    MailOperationLease lease,
+  ) => easMailResult(() async {
+    if (content.wire.length == 0) {
+      throw const EasException(MailProblemCode.invalidInput);
+    }
+    final parsed = codec.parse(
+      content.wire.bytes,
+      cancellation: lease.cancellation,
+    );
+    lease.checkCurrent();
+    final message = parsed.message;
+    if (parsed.status != MailParseStatus.complete || message == null) {
+      throw const EasException(MailProblemCode.invalidInput);
+    }
+    final clientId = sha256
+        .convert([...content.wire.bytes, ...utf8.encode(content.fingerprint)])
+        .toString()
+        .substring(0, 32);
+    final isHtml = message.body.html != null && message.body.html!.isNotEmpty;
+    final bodyText = isHtml
+        ? message.body.html!
+        : (message.body.plainText ?? '');
+    return transport.run(lease, (session) async {
+      final draftsFolder = await _resolveDraftsFolder(session);
+      final fields = <EasElement>[
+        if (content.sender.isNotEmpty) EasElement.value(0x218, content.sender),
+        if (content.to.isNotEmpty)
+          EasElement.value(0x216, content.to.join(', ')),
+        if (content.cc.isNotEmpty)
+          EasElement.value(0x217, content.cc.join(', ')),
+        EasElement.value(0x214, message.envelope.subject),
+        EasElement.value(0x215, '1'),
+        EasElement(0x110a, [
+          EasElement.value(0x1106, isHtml ? '2' : '1'),
+          EasElement.value(0x110b, bodyText),
+        ]),
+      ];
+      final ({String syncKey, String? serverId}) created;
+      try {
+        created = await session.mutateCollection(
+          draftsFolder,
+          EasElement(0x07, [
+            EasElement.value(0x0c, clientId),
+            EasElement(0x1d, fields),
+          ]),
+        );
+      } on EasException catch (error) {
+        // Older EAS <16.0 servers reject Sync Add on Email/Drafts collections.
+        if (error.code == MailProblemCode.providerFailure) {
+          throw const EasException(MailProblemCode.unsupported);
+        }
+        rethrow;
+      }
+      final serverId = created.serverId;
+      if (serverId == null || serverId.isEmpty) {
+        throw const EasException(MailProblemCode.providerFailure);
+      }
+      final remote = _opaqueIdentity(draftsFolder, serverId);
+      final changeKey = sha256.convert(content.wire.bytes).toString();
+      return MailDraftServerCopy(
+        itemId: remote.value,
+        changeKey: changeKey,
+        fingerprint: content.fingerprint,
+      );
+    });
+  });
+
+  @override
+  Future<MailResult<bool>> removeServerDraft(
+    MailDraftServerCopy copy,
+    MailOperationLease lease,
+  ) => easMailResult(() async {
+    final identity = MailOpaqueIdentity(
+      provider: MailProviderKind.ews,
+      account: account,
+      value: copy.itemId,
+    );
+    final (folder, serverId) = _decodeIdentity(identity);
+    return transport.run(lease, (session) async {
+      final draftsFolder = await _resolveDraftsFolder(session);
+      if (folder != draftsFolder) return false;
+      final MailMessage current;
+      try {
+        current = await _fetchMessageInSession(
+          session,
+          identity,
+          folder,
+          serverId,
+          const MailReadBudget(),
+          lease,
+        );
+      } on EasException catch (error) {
+        if (error.code == MailProblemCode.conflict) return false;
+        rethrow;
+      }
+      final currentKey = sha256.convert(current.raw.bytes).toString();
+      if (currentKey != copy.changeKey) return false;
+      await session.mutateCollection(
+        draftsFolder,
+        EasElement(0x09, [EasElement.value(0x0d, serverId)]),
+        deletesAsMoves: true,
+      );
+      return true;
+    });
+  });
+
+  /// Holds an ActiveSync Ping push wait on [folders].
+  Future<MailResult<EasPingResult>> pingFolders(
+    List<EasPingFolder> folders, {
+    int heartbeatSeconds = 480,
+    required MailOperationLease lease,
+  }) => easMailResult(
+    () => transport.run(
+      lease,
+      (session) => session.ping(folders, heartbeatSeconds: heartbeatSeconds),
+      timeout: Duration(seconds: heartbeatSeconds + 30),
+    ),
+  );
+
+  /// Creates a mail folder (FolderType 12 by default) via FolderCreate.
+  Future<MailResult<MailMailbox>> createFolder({
+    required String displayName,
+    String parentId = '0',
+    int type = 12,
+    required MailOperationLease lease,
+  }) => easMailResult(
+    () => transport.run(lease, (session) async {
+      final id = await session.createFolder(
+        parentId: parentId,
+        displayName: displayName,
+        type: type,
+      );
+      return MailMailbox(
+        id: MailMailboxId(id, account: account),
+        displayName: displayName.trim(),
+      );
+    }),
+  );
+
+  /// Renames or moves a user-created mail folder via FolderUpdate.
+  Future<MailResult<MailUnit>> updateFolder({
+    required MailMailboxId mailbox,
+    required String displayName,
+    String parentId = '0',
+    required MailOperationLease lease,
+  }) => easMailResult(() async {
+    if (mailbox.account != account) {
+      throw const EasException(MailProblemCode.invalidInput);
+    }
+    await transport.run(
+      lease,
+      (session) => session.updateFolder(
+        serverId: mailbox.value,
+        parentId: parentId,
+        displayName: displayName,
+      ),
+    );
+    return MailUnit.value;
+  });
+
+  /// Deletes a user-created mail folder via FolderDelete.
+  Future<MailResult<MailUnit>> deleteFolder({
+    required MailMailboxId mailbox,
+    required MailOperationLease lease,
+  }) => easMailResult(() async {
+    if (mailbox.account != account) {
+      throw const EasException(MailProblemCode.invalidInput);
+    }
+    await transport.run(
+      lease,
+      (session) => session.deleteFolder(serverId: mailbox.value),
+    );
+    return MailUnit.value;
+  });
+
+  /// Fetches an attachment via ItemOperations using its AirSyncBase FileReference.
+  Future<MailResult<({Uint8List bytes, String? contentType})>> fetchAttachment(
+    String fileReference, {
+    int? maxBytes,
+    required MailOperationLease lease,
+  }) => easMailResult(
+    () => transport.run(
+      lease,
+      (session) => session.fetchAttachment(fileReference, maxBytes: maxBytes),
+    ),
+  );
+
+  /// Sends a bandwidth-saving SmartReply or SmartForward referencing [source].
+  Future<MailSubmissionResult> sendSmartReplyOrForward({
+    required bool forward,
+    required MailRemoteIdentity source,
+    required MailPreparedMessage message,
+    required String attemptId,
+    required MailOperationLease lease,
+    bool replaceMime = false,
+  }) async {
+    if (lease.account != account || attemptId.isEmpty) {
+      return MailSubmissionResult(
+        attemptId: attemptId.isEmpty ? 'invalid' : attemptId,
+        outcome: MailSubmissionOutcome.rejected,
+        problem: const MailProblem(MailProblemCode.invalidInput),
+      );
+    }
+    final result = await easMailResult<MailUnit>(() async {
+      final (sourceFolder, sourceItem) = _decodeIdentity(source);
+      final cleaned = attemptId.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '');
+      final clientId = cleaned.isEmpty ? 'crispoffice' : cleaned;
+      final boundedId = clientId.length > 40
+          ? clientId.substring(0, 40)
+          : clientId;
+      await transport.run(
+        lease,
+        (session) => session.sendSmartCompose(
+          forward: forward,
+          clientId: boundedId,
+          sourceFolderId: sourceFolder,
+          sourceItemId: sourceItem,
+          mime: message.wire.copyBytes(),
+          replaceMime: replaceMime,
+        ),
+      );
+      return MailUnit.value;
+    });
+    return switch (result) {
+      MailSuccess() => MailSubmissionResult(
+        attemptId: attemptId,
+        outcome: MailSubmissionOutcome.accepted,
+        sentCopySaved: true,
+      ),
+      MailFailure(:final problem) => MailSubmissionResult(
+        attemptId: attemptId,
+        outcome: problem.mutationMayHaveOccurred == true
+            ? MailSubmissionOutcome.uncertain
+            : MailSubmissionOutcome.rejected,
+        problem: problem,
+      ),
+    };
+  }
+
+  /// Reads mailbox Out-of-Office (OOF) settings via Settings.
+  Future<MailResult<EasOofSettings>> readOofSettings({
+    bool html = false,
+    required MailOperationLease lease,
+  }) => easMailResult(
+    () =>
+        transport.run(lease, (session) => session.readOofSettings(html: html)),
+  );
+
+  /// Updates mailbox Out-of-Office (OOF) settings via Settings.
+  Future<MailResult<MailUnit>> updateOofSettings(
+    EasOofSettings settings, {
+    required MailOperationLease lease,
+  }) => easMailResult(() async {
+    await transport.run(
+      lease,
+      (session) => session.updateOofSettings(settings),
+    );
     return MailUnit.value;
   });
 
@@ -548,11 +906,12 @@ final class ActiveSyncMailProvider
         replyTo: _addresses(node.text(0x219)),
         sentAt: DateTime.tryParse(node.text(0x20f) ?? '')?.toUtc(),
       ),
-      flags: node.text(0x215) == null
+      flags: node.text(0x215) == null && folder != _draftsFolderId
           ? null
           : MailMessageFlags(
               isRead: node.text(0x215) == '1',
               isFlagged: node.child(0x23a)?.text(0x23b) == '2',
+              isDraft: folder == _draftsFolderId,
             ),
     );
   }

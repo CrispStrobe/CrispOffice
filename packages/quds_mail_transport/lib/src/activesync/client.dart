@@ -13,6 +13,22 @@ import 'wbxml.dart';
 typedef EasFolder = ({String id, String name, int type});
 typedef EasChange = ({String id, EasElement? data});
 typedef EasPage = ({String key, bool more, List<EasChange> changes});
+typedef EasPingFolder = ({String id, String itemClass});
+typedef EasPingResult = ({
+  int status,
+  List<String> changedFolderIds,
+  int? heartbeatSeconds,
+  int? maxFolders,
+});
+typedef EasOofMessage = ({bool enabled, String body, bool html});
+typedef EasOofSettings = ({
+  int state,
+  DateTime? startTime,
+  DateTime? endTime,
+  EasOofMessage? internal,
+  EasOofMessage? externalKnown,
+  EasOofMessage? externalUnknown,
+});
 typedef _EasEnrollment = ({String key, Duration? inactivityLock});
 
 final class EasException implements Exception {
@@ -68,8 +84,10 @@ final class EasTransport {
 
   Future<T> run<T>(
     MailOperationLease lease,
-    Future<T> Function(EasSession) read,
-  ) async {
+    Future<T> Function(EasSession) read, {
+    Duration? timeout,
+  }) async {
+    final effectiveTimeout = timeout ?? limits.operationTimeout;
     if (lease.account != configuration.account) {
       throw const EasException(MailProblemCode.invalidInput);
     }
@@ -100,17 +118,14 @@ final class EasTransport {
       final client = HttpClient()
         ..findProxy = ((_) => 'DIRECT')
         ..connectionTimeout = limits.operationTimeout
-        ..idleTimeout = limits.operationTimeout;
+        ..idleTimeout = effectiveTimeout;
       final timer = Timer.periodic(limits.cancellationPollInterval, (_) {
         if (!lease.isCurrent) client.close(force: true);
       });
-      final deadline = Timer(
-        limits.operationTimeout,
-        () => client.close(force: true),
-      );
+      final deadline = Timer(effectiveTimeout, () => client.close(force: true));
       final session = EasSession(this, client, lease, secret);
       try {
-        final value = await read(session).timeout(limits.operationTimeout);
+        final value = await read(session).timeout(effectiveTimeout);
         lease.checkCurrent();
         return value;
       } on EasException catch (error) {
@@ -373,12 +388,18 @@ final class EasSession {
       maxNodes: limits.maxXmlNodes,
     );
     final statusTag = switch (command) {
-      'FolderSync' => 0x70c,
+      'FolderSync' ||
+      'FolderCreate' ||
+      'FolderDelete' ||
+      'FolderUpdate' => 0x70c,
       'Sync' => 0x0e,
+      'MeetingResponse' => 0x80b,
+      'Ping' => 0xd07,
+      'Settings' => 0x1206,
       'ItemOperations' => 0x140d,
       'Search' => 0x0f0c,
       'MoveItems' => 0x050b,
-      'SendMail' => 0x1512,
+      'SendMail' || 'SmartForward' || 'SmartReply' => 0x1512,
       _ => null,
     };
     if (statusTag != null) {
@@ -424,6 +445,362 @@ final class EasSession {
           type: int.tryParse(node.text(0x70a) ?? '') ?? 0,
         ),
     ];
+  }
+
+  Future<String> _folderSyncKey() async {
+    final root = await command(
+      'FolderSync',
+      EasElement(0x716, [EasElement.value(0x712, '0')]),
+    );
+    checkStatus(root?.text(0x70c));
+    final key = requiredValue(root?.text(0x712));
+    if (key == '0') throw const EasException(MailProblemCode.providerFailure);
+    return key;
+  }
+
+  /// Creates a new mailbox folder via FolderCreate (code page 7).
+  Future<String> createFolder({
+    required String parentId,
+    required String displayName,
+    required int type,
+  }) async {
+    if (parentId.isEmpty || displayName.trim().isEmpty || type <= 0) {
+      throw const EasException(MailProblemCode.invalidInput);
+    }
+    final syncKey = await _folderSyncKey();
+    final root = await command(
+      'FolderCreate',
+      EasElement(0x713, [
+        EasElement.value(0x712, syncKey),
+        EasElement.value(0x709, parentId),
+        EasElement.value(0x707, displayName.trim()),
+        EasElement.value(0x70a, type.toString()),
+      ]),
+      mutation: true,
+    );
+    final status = root?.text(0x70c);
+    if (status == '2' || status == '9') {
+      throw const EasException(
+        MailProblemCode.conflict,
+        mutationMayHaveOccurred: true,
+      );
+    }
+    checkStatus(status);
+    return requiredValue(root?.text(0x708));
+  }
+
+  /// Renames or moves an existing folder via FolderUpdate (code page 7).
+  Future<void> updateFolder({
+    required String serverId,
+    required String parentId,
+    required String displayName,
+  }) async {
+    if (serverId.isEmpty || parentId.isEmpty || displayName.trim().isEmpty) {
+      throw const EasException(MailProblemCode.invalidInput);
+    }
+    final syncKey = await _folderSyncKey();
+    final root = await command(
+      'FolderUpdate',
+      EasElement(0x715, [
+        EasElement.value(0x712, syncKey),
+        EasElement.value(0x708, serverId),
+        EasElement.value(0x709, parentId),
+        EasElement.value(0x707, displayName.trim()),
+      ]),
+      mutation: true,
+    );
+    final status = root?.text(0x70c);
+    if (status == '2' || status == '4' || status == '9') {
+      throw const EasException(
+        MailProblemCode.conflict,
+        mutationMayHaveOccurred: true,
+      );
+    }
+    checkStatus(status);
+  }
+
+  /// Deletes a user-created folder via FolderDelete (code page 7).
+  Future<void> deleteFolder({required String serverId}) async {
+    if (serverId.isEmpty) {
+      throw const EasException(MailProblemCode.invalidInput);
+    }
+    final syncKey = await _folderSyncKey();
+    final root = await command(
+      'FolderDelete',
+      EasElement(0x714, [
+        EasElement.value(0x712, syncKey),
+        EasElement.value(0x708, serverId),
+      ]),
+      mutation: true,
+    );
+    final status = root?.text(0x70c);
+    if (status == '3' || status == '4' || status == '9') {
+      throw const EasException(
+        MailProblemCode.conflict,
+        mutationMayHaveOccurred: true,
+      );
+    }
+    checkStatus(status);
+  }
+
+  /// Holds an ActiveSync Ping push connection (code page 13) until changes
+  /// occur or [heartbeatSeconds] expires.
+  Future<EasPingResult> ping(
+    List<EasPingFolder> folders, {
+    int heartbeatSeconds = 480,
+  }) async {
+    if (folders.isEmpty || heartbeatSeconds < 60 || heartbeatSeconds > 3540) {
+      throw const EasException(MailProblemCode.invalidInput);
+    }
+    final root = await command(
+      'Ping',
+      EasElement(0xd05, [
+        EasElement.value(0xd08, heartbeatSeconds.toString()),
+        EasElement(0xd09, [
+          for (final folder in folders)
+            EasElement(0xd0a, [
+              EasElement.value(0xd0b, folder.id),
+              EasElement.value(0xd0c, folder.itemClass),
+            ]),
+        ]),
+      ]),
+    );
+    final status = int.tryParse(root?.text(0xd07) ?? '');
+    if (status == null) {
+      throw const EasException(MailProblemCode.providerFailure);
+    }
+    if (status != 1 &&
+        status != 2 &&
+        status != 5 &&
+        status != 6 &&
+        status != 7) {
+      checkStatus(status.toString());
+    }
+    final changed = <String>[
+      for (final node in root?.child(0xd09)?.children ?? const <EasElement>[])
+        if (node.tag == 0xd0a)
+          if (node.content != null)
+            utf8.decode(node.content!, allowMalformed: true).trim()
+          else if (node.text(0xd0b) case final id?)
+            id.trim(),
+    ].where((id) => id.isNotEmpty).toList();
+    return (
+      status: status,
+      changedFolderIds: changed,
+      heartbeatSeconds: int.tryParse(root?.text(0xd08) ?? ''),
+      maxFolders: int.tryParse(root?.text(0xd0d) ?? ''),
+    );
+  }
+
+  /// Sends an Accept (1), Tentative (2), or Decline (3) MeetingResponse
+  /// (code page 8) and returns the resulting Calendar item ID when present.
+  Future<String?> respondToMeeting({
+    required String folderId,
+    required String requestId,
+    required int userResponse,
+    String? instanceId,
+  }) async {
+    if (folderId.isEmpty ||
+        requestId.isEmpty ||
+        userResponse < 1 ||
+        userResponse > 3) {
+      throw const EasException(MailProblemCode.invalidInput);
+    }
+    final root = await command(
+      'MeetingResponse',
+      EasElement(0x807, [
+        EasElement(0x809, [
+          EasElement.value(0x80c, userResponse.toString()),
+          EasElement.value(0x806, folderId),
+          EasElement.value(0x808, requestId),
+          if (instanceId != null && instanceId.isNotEmpty)
+            EasElement.value(0x80e, instanceId),
+        ]),
+      ]),
+      mutation: true,
+    );
+    final result = root?.child(0x80a);
+    final status = result?.text(0x80b) ?? root?.text(0x80b);
+    if (status == '2' || status == '3') {
+      throw const EasException(
+        MailProblemCode.conflict,
+        mutationMayHaveOccurred: true,
+      );
+    }
+    checkStatus(status);
+    final calendarId = result?.text(0x805);
+    return calendarId != null && calendarId.isNotEmpty ? calendarId : null;
+  }
+
+  /// Sends a SmartReply (code page 21, 0x1507) or SmartForward (0x1506)
+  /// referencing an existing server message so Exchange can attach originals.
+  Future<void> sendSmartCompose({
+    required bool forward,
+    required String clientId,
+    required String sourceFolderId,
+    required String sourceItemId,
+    required Uint8List mime,
+    bool saveInSentItems = true,
+    bool replaceMime = false,
+  }) async {
+    if (clientId.isEmpty ||
+        sourceFolderId.isEmpty ||
+        sourceItemId.isEmpty ||
+        mime.isEmpty) {
+      throw const EasException(MailProblemCode.invalidInput);
+    }
+    final root = await command(
+      forward ? 'SmartForward' : 'SmartReply',
+      EasElement(forward ? 0x1506 : 0x1507, [
+        EasElement.value(0x1511, clientId),
+        if (saveInSentItems) const EasElement(0x1508),
+        if (replaceMime) const EasElement(0x1509),
+        EasElement(0x150b, [
+          EasElement.value(0x150c, sourceFolderId),
+          EasElement.value(0x150d, sourceItemId),
+        ]),
+        EasElement.opaque(0x1510, mime),
+      ]),
+      mutation: true,
+    );
+    if (root != null) {
+      final status = root.text(0x1512);
+      if (status != null) checkStatus(status);
+    }
+  }
+
+  /// Fetches one binary attachment by its AirSyncBase FileReference via
+  /// ItemOperations (code page 20).
+  Future<({Uint8List bytes, String? contentType})> fetchAttachment(
+    String fileReference, {
+    int? maxBytes,
+  }) async {
+    if (fileReference.isEmpty) {
+      throw const EasException(MailProblemCode.invalidInput);
+    }
+    final root = await command(
+      'ItemOperations',
+      EasElement(0x1405, [
+        EasElement(0x1406, [
+          EasElement.value(0x1407, 'Mailbox'),
+          EasElement.value(0x1111, fileReference),
+        ]),
+      ]),
+    );
+    checkStatus(root?.text(0x140d));
+    final fetch = root?.child(0x140e)?.child(0x1406);
+    final fetchStatus = fetch?.text(0x140d);
+    if (fetchStatus == '6' || fetchStatus == '8') {
+      throw const EasException(MailProblemCode.conflict);
+    }
+    checkStatus(fetchStatus);
+    final props = fetch?.child(0x140b);
+    final dataNode = props?.child(0x140c);
+    final content = dataNode?.content;
+    if (content == null) {
+      throw const EasException(MailProblemCode.providerFailure);
+    }
+    final bytes = dataNode!.opaque
+        ? content
+        : Uint8List.fromList(
+            base64Decode(
+              utf8
+                  .decode(content, allowMalformed: true)
+                  .replaceAll(RegExp(r'\s+'), ''),
+            ),
+          );
+    if (maxBytes != null && bytes.length > maxBytes) {
+      throw const EasException(MailProblemCode.quotaExceeded);
+    }
+    return (bytes: bytes, contentType: props?.text(0x1117));
+  }
+
+  /// Reads mailbox Out-of-Office (OOF) settings via Settings (code page 18).
+  Future<EasOofSettings> readOofSettings({bool html = false}) async {
+    final root = await command(
+      'Settings',
+      EasElement(0x1205, [
+        EasElement(0x1209, [
+          EasElement(0x1207, [
+            EasElement.value(0x1213, html ? 'HTML' : 'Text'),
+          ]),
+        ]),
+      ]),
+    );
+    checkStatus(root?.text(0x1206));
+    final oof = root?.child(0x1209);
+    checkStatus(oof?.text(0x1206));
+    final get = oof?.child(0x1207);
+    final state = int.tryParse(get?.text(0x120a) ?? '') ?? 0;
+    final startTime = DateTime.tryParse(get?.text(0x120b) ?? '')?.toUtc();
+    final endTime = DateTime.tryParse(get?.text(0x120c) ?? '')?.toUtc();
+    EasOofMessage? internal;
+    EasOofMessage? externalKnown;
+    EasOofMessage? externalUnknown;
+    for (final msg in get?.children ?? const <EasElement>[]) {
+      if (msg.tag != 0x120d) continue;
+      final parsed = (
+        enabled: msg.text(0x1211) == '1',
+        body: msg.text(0x1212) ?? '',
+        html: msg.text(0x1213)?.toUpperCase() == 'HTML',
+      );
+      if (msg.child(0x120e) != null) internal = parsed;
+      if (msg.child(0x120f) != null) externalKnown = parsed;
+      if (msg.child(0x1210) != null) externalUnknown = parsed;
+    }
+    return (
+      state: state,
+      startTime: startTime,
+      endTime: endTime,
+      internal: internal,
+      externalKnown: externalKnown,
+      externalUnknown: externalUnknown,
+    );
+  }
+
+  /// Updates mailbox Out-of-Office (OOF) settings via Settings (code page 18).
+  Future<void> updateOofSettings(EasOofSettings settings) async {
+    if (settings.state < 0 || settings.state > 2) {
+      throw const EasException(MailProblemCode.invalidInput);
+    }
+    String fmtIso(DateTime dt) {
+      final u = dt.toUtc();
+      String p2(int n) => n.toString().padLeft(2, '0');
+      String p4(int n) => n.toString().padLeft(4, '0');
+      return '${p4(u.year)}-${p2(u.month)}-${p2(u.day)}T'
+          '${p2(u.hour)}:${p2(u.minute)}:${p2(u.second)}.000Z';
+    }
+
+    EasElement buildMsg(int scopeTag, EasOofMessage msg) => EasElement(0x120d, [
+      EasElement(scopeTag),
+      EasElement.value(0x1211, msg.enabled ? '1' : '0'),
+      if (msg.enabled) ...[
+        EasElement.value(0x1212, msg.body),
+        EasElement.value(0x1213, msg.html ? 'HTML' : 'Text'),
+      ],
+    ]);
+
+    final root = await command(
+      'Settings',
+      EasElement(0x1205, [
+        EasElement(0x1209, [
+          EasElement(0x1208, [
+            EasElement.value(0x120a, settings.state.toString()),
+            if (settings.state == 2 && settings.startTime != null)
+              EasElement.value(0x120b, fmtIso(settings.startTime!)),
+            if (settings.state == 2 && settings.endTime != null)
+              EasElement.value(0x120c, fmtIso(settings.endTime!)),
+            if (settings.internal case final msg?) buildMsg(0x120e, msg),
+            if (settings.externalKnown case final msg?) buildMsg(0x120f, msg),
+            if (settings.externalUnknown case final msg?) buildMsg(0x1210, msg),
+          ]),
+        ]),
+      ]),
+      mutation: true,
+    );
+    checkStatus(root?.text(0x1206));
+    final oof = root?.child(0x1209);
+    if (oof != null) checkStatus(oof.text(0x1206));
   }
 
   Future<EasPage> sync(
