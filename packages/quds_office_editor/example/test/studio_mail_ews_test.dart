@@ -614,6 +614,45 @@ final _openedRead = [
 ];
 
 void main() {
+  testWidgets('a refused EWS connection can switch to ActiveSync explicitly', (
+    tester,
+  ) async {
+    final requests = <MailEwsConfiguration>[];
+    await _show(tester, (configuration, credentials) {
+      requests.add(configuration);
+      return _Provider(configuration, credentials)
+        ..mailboxProblem = configuration.usesActiveSync
+            ? null
+            : const MailProblem(MailProblemCode.permissionDenied);
+    });
+    await _connect(tester);
+    expect(find.text(_strings.ewsAccessFailed), findsOneWidget);
+    expect(requests, hasLength(1));
+
+    final useActiveSync = _field('ews-use-activesync');
+    await tester.ensureVisible(useActiveSync);
+    await tester.tap(useActiveSync);
+    await _pump(tester);
+    expect(requests, hasLength(1));
+    expect(
+      tester.widget<TextField>(_field('ews-endpoint')).controller!.text,
+      'https://mail.example.test/Microsoft-Server-ActiveSync',
+    );
+    expect(
+      tester.widget<TextField>(_field('ews-login')).controller!.text,
+      r'EXAMPLE\reader',
+    );
+    await tester.enterText(_field('ews-password'), 'test-password');
+    await tester.ensureVisible(_field('ews-connect'));
+    await tester.tap(_field('ews-connect'));
+    await _pump(tester);
+    expect(requests, hasLength(2));
+    expect(requests.last.usesActiveSync, isTrue);
+    expect(requests.last.authentication, MailEwsAuthentication.basic);
+    expect(requests.last.account, isNot(requests.first.account));
+    expect(find.text('First Exchange message'), findsOneWidget);
+  });
+
   testWidgets(
     'ActiveSync offers the Windows lock only after a policy requirement',
     (tester) async {

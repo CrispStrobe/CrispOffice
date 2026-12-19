@@ -3275,6 +3275,17 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                   ),
                 ),
                 actions: <Widget>[
+                  if (!kIsWeb &&
+                      defaultTargetPlatform == TargetPlatform.windows)
+                    TextButton.icon(
+                      key: const ValueKey('studio-settings-about'),
+                      onPressed: () {
+                        Navigator.pop(dialogContext);
+                        unawaited(_showAbout());
+                      },
+                      icon: const Icon(Icons.info_outline),
+                      label: Text(_strings.about),
+                    ),
                   TextButton(
                     onPressed: () => Navigator.pop(dialogContext),
                     child: Text(_strings.close),

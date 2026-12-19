@@ -925,6 +925,43 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     );
   }
 
+  Uri? _activeSyncAlternative(String address) {
+    final uri = Uri.tryParse(address.trim());
+    if (uri == null ||
+        uri.scheme != 'https' ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty ||
+        uri.hasQuery ||
+        uri.hasFragment ||
+        !const {
+          '',
+          '/',
+          '/ews/exchange.asmx',
+        }.contains(uri.path.toLowerCase())) {
+      return null;
+    }
+    return uri.replace(path: '/Microsoft-Server-ActiveSync');
+  }
+
+  void _selectActiveSync(Uri endpoint) {
+    if (_blocked ||
+        _connected ||
+        _activeSyncAlternative(_endpoint.text) != endpoint) {
+      return;
+    }
+    setState(() {
+      // The new route has its own saved account and credentials. Leave the
+      // original account intact even when switching from a saved connection.
+      _accountEpoch++;
+      _expectedAccount = null;
+      _useSavedPassword = false;
+      _endpoint.text = endpoint.toString();
+      _activeSyncLock = null;
+      _error = null;
+      _notice = null;
+    });
+  }
+
   MailEwsConfiguration _ewsConfiguration(
     StudioMailDraftAccount identity, {
     MailEwsAuthentication? savedAuthentication,
@@ -6170,9 +6207,28 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
               hint: 'https://mail.example.com/EWS/Exchange.asmx',
               readOnly: _expectedAccount?.sharedExchangeId != null,
             ),
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Text(widget.strings.ewsActiveSyncEndpointHelp),
+            ValueListenableBuilder<TextEditingValue>(
+              valueListenable: _endpoint,
+              builder: (context, address, _) {
+                final alternative = _activeSyncAlternative(address.text);
+                if (alternative != null) {
+                  return Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: TextButton.icon(
+                      key: const ValueKey('ews-use-activesync'),
+                      onPressed: _blocked
+                          ? null
+                          : () => _selectActiveSync(alternative),
+                      icon: const Icon(Icons.sync_alt),
+                      label: Text(widget.strings.ewsUseActiveSync),
+                    ),
+                  );
+                }
+                return Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(widget.strings.ewsActiveSyncEndpointHelp),
+                );
+              },
             ),
             _field(
               _email,

@@ -396,6 +396,11 @@ extension StudioMailFeedback on StudioStrings {
     'Eine EWS-URL oder eine freigegebene /Microsoft-Server-ActiveSync-URL für Lesezugriff verwenden.',
     'استخدم عنوان EWS أو عنوان /Microsoft-Server-ActiveSync معتمدًا للوصول للقراءة فقط.',
   );
+  String get ewsUseActiveSync => _mailText(
+    'Use ActiveSync on this server',
+    'ActiveSync auf diesem Server verwenden',
+    'استخدام ActiveSync على هذا الخادم',
+  );
   String get ewsActiveSyncAccessFailed => _mailText(
     'Exchange denied ActiveSync access. Ask your Exchange administrator whether this device can enroll under the mailbox policy.',
     'Exchange hat den ActiveSync-Zugriff verweigert. Fragen Sie Ihre Exchange-Administration, ob dieses Gerät gemäß der Postfachrichtlinie registriert werden kann.',
@@ -498,9 +503,9 @@ extension StudioMailFeedback on StudioStrings {
     'تعذرت مصادقة هذا الحساب لدى Exchange. تحقق من اسم الدخول والنطاق وكلمة المرور وطريقة المصادقة المفعّلة.',
   );
   String get ewsAccessFailed => _mailText(
-    'Exchange access was refused. Check mailbox permissions and the server’s trusted HTTPS certificate.',
-    'Der Exchange-Zugriff wurde abgelehnt. Postfachberechtigungen und das vertrauenswürdige HTTPS-Zertifikat des Servers prüfen.',
-    'رُفض الوصول إلى Exchange. تحقق من أذونات صندوق البريد وشهادة HTTPS الموثوقة للخادم.',
+    'Exchange Web Services (EWS) refused the connection.',
+    'Exchange Web Services (EWS) hat die Verbindung abgelehnt.',
+    'رفضت خدمات ويب Exchange ‏(EWS) الاتصال.',
   );
   String get ewsUnsupported => _mailText(
     'This Exchange server does not support the requested operation or authentication method.',
