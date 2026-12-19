@@ -3,15 +3,27 @@ import 'dart:typed_data';
 
 /// ActiveSync WBXML numeric tags use the page as the high byte.
 final class EasElement {
-  const EasElement(this.tag, [this.children = const [], this.content]);
+  const EasElement(
+    this.tag, [
+    this.children = const [],
+    this.content,
+    this.opaque = false,
+  ]);
 
   EasElement.value(this.tag, String value)
     : children = const [],
-      content = Uint8List.fromList(utf8.encode(value));
+      content = Uint8List.fromList(utf8.encode(value)),
+      opaque = false;
+
+  const EasElement.opaque(this.tag, Uint8List bytes)
+    : children = const [],
+      content = bytes,
+      opaque = true;
 
   final int tag;
   final List<EasElement> children;
   final Uint8List? content;
+  final bool opaque;
 
   EasElement? child(int tag) =>
       children.where((node) => node.tag == tag).firstOrNull;
@@ -25,6 +37,18 @@ final class EasElement {
 Uint8List encodeEas(EasElement root) {
   final output = BytesBuilder(copy: false)..add([3, 1, 106, 0]);
   var page = 0;
+  void writeMbUint32(int value) {
+    final bytes = <int>[value & 0x7f];
+    var rest = value >> 7;
+    while (rest > 0) {
+      bytes.add((rest & 0x7f) | 0x80);
+      rest >>= 7;
+    }
+    for (var i = bytes.length - 1; i >= 0; i--) {
+      output.addByte(bytes[i]);
+    }
+  }
+
   void encode(EasElement node) {
     final nextPage = node.tag >> 8;
     if (page != nextPage) {
@@ -36,13 +60,19 @@ Uint8List encodeEas(EasElement root) {
     output.addByte((node.tag & 0x3f) | (hasContent ? 0x40 : 0));
     if (!hasContent) return;
     if (content != null) {
-      if (content.contains(0)) {
-        throw const FormatException('Invalid WBXML text');
+      if (node.opaque) {
+        output.addByte(0xc3);
+        writeMbUint32(content.length);
+        output.add(content);
+      } else {
+        if (content.contains(0)) {
+          throw const FormatException('Invalid WBXML text');
+        }
+        output
+          ..addByte(3)
+          ..add(content)
+          ..addByte(0);
       }
-      output
-        ..addByte(3)
-        ..add(content)
-        ..addByte(0);
     }
     for (final child in node.children) {
       encode(child);

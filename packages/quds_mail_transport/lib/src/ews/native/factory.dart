@@ -43,6 +43,8 @@ EwsTaskProvider createEwsTaskReader({
     ? ActiveSyncTasks(
         account,
         EasTransport(configuration, credentialStore, limits),
+        enableWrites: enableWrites,
+        enableDeletes: enableDeletes,
       )
     : NativeEwsTaskReader(
         account: account,
@@ -67,6 +69,7 @@ EwsCalendarReader createEwsCalendarReader({
     ? ActiveSyncCalendarReader(
         account,
         EasTransport(configuration, credentialStore, limits),
+        canDeleteAppointments: enableDeletes,
       )
     : NativeEwsCalendarReader(
         account: account,

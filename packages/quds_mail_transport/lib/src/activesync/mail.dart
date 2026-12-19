@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:quds_mail_core/quds_mail_core.dart';
 
@@ -6,14 +7,27 @@ import '../ews/configuration.dart';
 import 'client.dart';
 import 'wbxml.dart';
 
-final class ActiveSyncMailProvider implements MailEwsProvider {
+final class ActiveSyncMailProvider
+    implements
+        MailEwsProvider,
+        MailFlagObserver,
+        MailMembershipObserver,
+        MailProviderSearch {
   ActiveSyncMailProvider(this.transport, this.codec);
 
   final EasTransport transport;
   final MailCodec codec;
+  String? _deletedFolderId;
 
   @override
   MailAccountId get account => transport.configuration.account;
+
+  @override
+  Set<MailProviderSearchField> get searchFields => const {
+    MailProviderSearchField.body,
+    MailProviderSearchField.subject,
+    MailProviderSearchField.any,
+  };
 
   @override
   Future<MailResult<MailCapabilities>> capabilities(MailOperationLease lease) =>
@@ -27,6 +41,10 @@ final class ActiveSyncMailProvider implements MailEwsProvider {
           MailCapability.folders,
           MailCapability.calendar,
           MailCapability.contacts,
+          MailCapability.search,
+          MailCapability.move,
+          MailCapability.delete,
+          MailCapability.send,
         ]);
       });
 
@@ -34,18 +52,28 @@ final class ActiveSyncMailProvider implements MailEwsProvider {
   Future<MailResult<List<MailMailbox>>> listMailboxes(
     MailOperationLease lease,
   ) => easMailResult(
-    () => transport.run(
-      lease,
-      (session) async => [
-        for (final folder in await session.folders())
+    () => transport.run(lease, (session) async {
+      final folders = await session.folders();
+      for (final folder in folders) {
+        if (folder.type == 4) _deletedFolderId = folder.id;
+      }
+      final result = <MailMailbox>[
+        for (final folder in folders)
           if (const {1, 2, 3, 4, 5, 6, 12}.contains(folder.type))
             MailMailbox(
               id: MailMailboxId(folder.id, account: account),
               displayName: folder.name,
               isInbox: folder.type == 2,
             ),
-      ],
-    ),
+      ];
+      result.sort((a, b) {
+        if (a.isInbox != b.isInbox) return a.isInbox ? -1 : 1;
+        return a.displayName.toLowerCase().compareTo(
+          b.displayName.toLowerCase(),
+        );
+      });
+      return result;
+    }),
   );
 
   @override
@@ -71,30 +99,7 @@ final class ActiveSyncMailProvider implements MailEwsProvider {
       final messages = <MailHeaderRecord>[];
       for (final item in page.changes) {
         if (item.data case final node?) {
-          final remote = MailOpaqueIdentity(
-            account: account,
-            provider: MailProviderKind.ews,
-            value: jsonEncode([mailbox.value, item.id]),
-          );
-          messages.add(
-            MailHeaderRecord(
-              id: MailMessageId(remote.value),
-              remote: remote,
-              envelope: MailEnvelope(
-                subject: node.text(0x214) ?? '',
-                from: _addresses(node.text(0x218)),
-                to: _addresses(node.text(0x216)),
-                cc: _addresses(node.text(0x217)),
-                sentAt: DateTime.tryParse(node.text(0x20f) ?? ''),
-              ),
-              flags: node.text(0x215) == null
-                  ? null
-                  : MailMessageFlags(
-                      isRead: node.text(0x215) == '1',
-                      isFlagged: node.child(0x23a)?.text(0x23b) == '2',
-                    ),
-            ),
-          );
+          messages.add(_parseHeader(mailbox.value, item.id, node));
         }
       }
       return MailHeaderPage(
@@ -110,20 +115,7 @@ final class ActiveSyncMailProvider implements MailEwsProvider {
     required MailReadBudget budget,
     required MailOperationLease lease,
   }) => easMailResult(() async {
-    if (identity is! MailOpaqueIdentity ||
-        identity.account != account ||
-        identity.provider != MailProviderKind.ews) {
-      throw const EasException(MailProblemCode.invalidInput);
-    }
-    final decoded = jsonDecode(identity.value);
-    if (decoded is! List ||
-        decoded.length != 2 ||
-        decoded[0] is! String ||
-        decoded[1] is! String) {
-      throw const EasException(MailProblemCode.invalidInput);
-    }
-    final folder = requiredValue(decoded[0] as String);
-    final serverId = requiredValue(decoded[1] as String);
+    final (folder, serverId) = _decodeIdentity(identity);
     budget.validate();
     return transport.run(lease, (session) async {
       final root = await session.command(
@@ -146,36 +138,56 @@ final class ActiveSyncMailProvider implements MailEwsProvider {
       );
       EasSession.checkStatus(root?.text(0x140d));
       final result = root?.child(0x140e)?.child(0x1406);
-      EasSession.checkStatus(result?.text(0x140d));
+      final itemStatus = result?.text(0x140d);
+      if (itemStatus == '8') {
+        throw const EasException(MailProblemCode.conflict);
+      }
+      EasSession.checkStatus(itemStatus);
       if (result?.text(0x12) != folder || result?.text(0x0d) != serverId) {
         throw const EasException(MailProblemCode.providerFailure);
       }
-      final content = result?.child(0x140b)?.child(0x110a);
+      final props = result?.child(0x140b);
+      final content = props?.child(0x110a);
       if (content?.text(0x110d) == '1') {
         throw const EasException(MailProblemCode.quotaExceeded);
       }
+      final bodyType = content?.text(0x1106);
       final mime = content?.child(0x110b)?.content;
-      if (content?.text(0x1106) != '4' || mime == null) {
-        throw const EasException(MailProblemCode.unsupported);
+      if (bodyType == '4' && mime != null) {
+        final parsed = codec.parse(
+          mime,
+          budget: budget,
+          cancellation: lease.cancellation,
+        );
+        lease.checkCurrent();
+        final message = parsed.message;
+        if (parsed.status != MailParseStatus.complete || message == null) {
+          throw const EasException(MailProblemCode.providerFailure);
+        }
+        return MailMessage(
+          raw: message.raw,
+          envelope: message.envelope,
+          body: message.body,
+          attachments: message.attachments,
+          localId: MailMessageId((identity as MailOpaqueIdentity).value),
+          remoteIdentity: identity,
+        );
       }
-      final parsed = codec.parse(
-        mime,
-        budget: budget,
-        cancellation: lease.cancellation,
-      );
-      lease.checkCurrent();
-      final message = parsed.message;
-      if (parsed.status != MailParseStatus.complete || message == null) {
-        throw const EasException(MailProblemCode.providerFailure);
+      if (props != null && (bodyType == '1' || bodyType == '2') && mime != null) {
+        final text = utf8.decode(mime, allowMalformed: true);
+        final header = _parseHeader(folder, serverId, props);
+        return MailMessage(
+          raw: MailBytes(Uint8List.fromList(mime)),
+          envelope: header.envelope,
+          body: MailBody(
+            html: bodyType == '2' ? text : null,
+            plainText: bodyType == '1' ? text : null,
+          ),
+          localId: MailMessageId((identity as MailOpaqueIdentity).value),
+          remoteIdentity: identity,
+        );
       }
-      return MailMessage(
-        raw: message.raw,
-        envelope: message.envelope,
-        body: message.body,
-        attachments: message.attachments,
-        localId: MailMessageId(identity.value),
-        remoteIdentity: identity,
-      );
+      throw const EasException(MailProblemCode.unsupported);
     });
   });
 
@@ -185,32 +197,428 @@ final class ActiveSyncMailProvider implements MailEwsProvider {
     MailCursor? cursor,
     required int limit,
     required MailOperationLease lease,
-  }) async => easUnsupported();
+  }) => easMailResult(() async {
+    if (mailbox.account != account ||
+        (cursor != null && cursor.mailbox != mailbox) ||
+        limit < 1 ||
+        limit > transport.limits.maxPageSize) {
+      throw const EasException(MailProblemCode.invalidInput);
+    }
+    return transport.run(lease, (session) async {
+      EasPage page;
+      var reset = false;
+      try {
+        page = await session.sync(
+          mailbox.value,
+          cursor?.value,
+          limit.clamp(1, 100),
+          headersOnly: true,
+        );
+      } on EasException catch (error) {
+        if (cursor == null || error.code != MailProblemCode.conflict) rethrow;
+        reset = true;
+        page = await session.sync(
+          mailbox.value,
+          null,
+          limit.clamp(1, 100),
+          headersOnly: true,
+        );
+      }
+      final upserts = <MailHeaderRecord>[];
+      final tombstones = <MailRemoteIdentity>[];
+      for (final item in page.changes) {
+        if (item.data case final node?) {
+          upserts.add(_parseHeader(mailbox.value, item.id, node));
+        } else {
+          tombstones.add(_opaqueIdentity(mailbox.value, item.id));
+        }
+      }
+      return MailSyncPage(
+        mailbox: mailbox,
+        upserts: upserts,
+        tombstones: tombstones,
+        next: MailCursor(mailbox: mailbox, value: page.key),
+        hasMore: page.more,
+        resetRequired: reset,
+      );
+    });
+  });
 
   @override
   Future<MailResult<MailUnit>> apply(
     MailOperation operation,
     MailOperationLease lease,
-  ) async => easUnsupported();
+  ) => easMailResult(() async {
+    final (folder, serverId) = _decodeIdentity(operation.message);
+    if (operation is MailArchive) {
+      throw const EasException(MailProblemCode.unsupported);
+    }
+    if (operation is MailMove && operation.destination.account != account) {
+      throw const EasException(MailProblemCode.invalidInput);
+    }
+    await transport.run(lease, (session) async {
+      switch (operation) {
+        case MailSetRead(:final read):
+          await session.mutateCollection(
+            folder,
+            EasElement(0x08, [
+              EasElement.value(0x0d, serverId),
+              EasElement(0x1d, [EasElement.value(0x215, read ? '1' : '0')]),
+            ]),
+          );
+        case MailSetFlagged(:final flagged):
+          final flagNode = flagged
+              ? EasElement(0x23a, [EasElement.value(0x23b, '2')])
+              : const EasElement(0x23a);
+          await session.mutateCollection(
+            folder,
+            EasElement(0x08, [
+              EasElement.value(0x0d, serverId),
+              EasElement(0x1d, [flagNode]),
+            ]),
+          );
+        case MailMove(:final destination):
+          await session.moveItem(
+            sourceFolder: folder,
+            sourceId: serverId,
+            destinationFolder: destination.value,
+          );
+        case MailDelete():
+          await session.mutateCollection(
+            folder,
+            EasElement(0x09, [EasElement.value(0x0d, serverId)]),
+            deletesAsMoves: true,
+          );
+        case MailArchive():
+          throw const EasException(MailProblemCode.unsupported);
+      }
+    });
+    return MailUnit.value;
+  });
 
   @override
   Future<MailSubmissionResult> submit(
     MailPreparedMessage message, {
     required String attemptId,
     required MailOperationLease lease,
-  }) async => MailSubmissionResult(
-    attemptId: attemptId,
-    outcome: MailSubmissionOutcome.rejected,
-    problem: const MailProblem(MailProblemCode.unsupported),
-  );
+  }) async {
+    if (lease.account != account || attemptId.isEmpty) {
+      return MailSubmissionResult(
+        attemptId: attemptId.isEmpty ? 'invalid' : attemptId,
+        outcome: MailSubmissionOutcome.rejected,
+        problem: const MailProblem(MailProblemCode.invalidInput),
+      );
+    }
+    final result = await easMailResult<MailUnit>(() async {
+      final cleaned = attemptId.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '');
+      final clientId = (cleaned.isEmpty ? 'crispoffice' : cleaned);
+      final boundedId = clientId.length > 40
+          ? clientId.substring(0, 40)
+          : clientId;
+      await transport.run(lease, (session) async {
+        final root = await session.command(
+          'SendMail',
+          EasElement(0x1505, [
+            EasElement.value(0x1511, boundedId),
+            const EasElement(0x1508), // SaveInSentItems
+            EasElement.opaque(0x1510, message.wire.copyBytes()),
+          ]),
+          mutation: true,
+        );
+        if (root != null) {
+          final status = root.text(0x1512);
+          if (status != null) EasSession.checkStatus(status);
+        }
+      });
+      return MailUnit.value;
+    });
+
+    return switch (result) {
+      MailSuccess() => MailSubmissionResult(
+        attemptId: attemptId,
+        outcome: MailSubmissionOutcome.accepted,
+        sentCopySaved: true,
+      ),
+      MailFailure(:final problem) => MailSubmissionResult(
+        attemptId: attemptId,
+        outcome: problem.mutationMayHaveOccurred == true
+            ? MailSubmissionOutcome.uncertain
+            : MailSubmissionOutcome.rejected,
+        problem: problem,
+      ),
+    };
+  }
+
+  @override
+  Future<MailResult<MailFlagObservation>> observeFlags(
+    MailRemoteIdentity identity, {
+    required MailOperationLease lease,
+  }) => easMailResult(() async {
+    final (folder, serverId) = _decodeIdentity(identity);
+    return transport.run(lease, (session) async {
+      final props = await _fetchMetadata(session, folder, serverId);
+      if (props == null) {
+        return MailFlagObservation.missing(identity: identity);
+      }
+      final header = _parseHeader(folder, serverId, props);
+      return MailFlagObservation.present(
+        identity: identity,
+        flags: header.flags ?? const MailMessageFlags(),
+      );
+    });
+  });
+
+  @override
+  Future<MailResult<MailMembershipObservation>> observeMembership(
+    MailRemoteIdentity identity, {
+    required MailOperationLease lease,
+  }) => easMailResult(() async {
+    final (folder, serverId) = _decodeIdentity(identity);
+    final opaque = identity as MailOpaqueIdentity;
+    return transport.run(lease, (session) async {
+      final props = await _fetchMetadata(session, folder, serverId);
+      if (props == null) {
+        return MailMembershipObservation.missing(identity: opaque);
+      }
+      return MailMembershipObservation.folders(
+        identity: opaque,
+        mailboxes: [MailMailboxId(folder, account: account)],
+        deletionMailbox: _deletedFolderId == null
+            ? null
+            : MailMailboxId(_deletedFolderId!, account: account),
+      );
+    });
+  });
+
+  Future<EasElement?> _fetchMetadata(
+    EasSession session,
+    String folder,
+    String serverId,
+  ) async {
+    final root = await session.command(
+      'ItemOperations',
+      EasElement(0x1405, [
+        EasElement(0x1406, [
+          EasElement.value(0x1407, 'Mailbox'),
+          EasElement.value(0x12, folder),
+          EasElement.value(0x0d, serverId),
+          EasElement(0x1408, [
+            EasElement(0x1105, [
+              EasElement.value(0x1106, '1'),
+              EasElement.value(0x1107, '0'),
+            ]),
+          ]),
+        ]),
+      ]),
+    );
+    EasSession.checkStatus(root?.text(0x140d));
+    final fetch = root?.child(0x140e)?.child(0x1406);
+    final status = fetch?.text(0x140d);
+    if (status == '8') return null;
+    EasSession.checkStatus(status);
+    return fetch?.child(0x140b);
+  }
+
+  @override
+  Future<MailResult<MailProviderSearchResult>> search(
+    MailProviderSearchRequest request, {
+    required MailOperationLease lease,
+  }) => easMailResult(() async {
+    if (!searchFields.contains(request.field)) {
+      throw const EasException(MailProblemCode.unsupported);
+    }
+    if (!request.isValid || request.mailbox.account != account) {
+      throw const EasException(MailProblemCode.invalidInput);
+    }
+    return transport.run(lease, (session) async {
+      final queryChildren = <EasElement>[
+        EasElement.value(0x10, 'Email'),
+        EasElement.value(0x12, request.mailbox.value),
+        EasElement.value(0x0f15, request.query.trim()),
+        if (request.receivedAfter != null)
+          EasElement(0x0f1b, [
+            const EasElement(0x20f),
+            EasElement.value(0x0f12, _formatIso(request.receivedAfter!)),
+          ]),
+        if (request.receivedBefore != null)
+          EasElement(0x0f1a, [
+            const EasElement(0x20f),
+            EasElement.value(0x0f12, _formatIso(request.receivedBefore!)),
+          ]),
+      ];
+      final maxEnd = request.maxResults - 1;
+      final root = await session.command(
+        'Search',
+        EasElement(0x0f05, [
+          EasElement(0x0f07, [
+            EasElement.value(0x0f08, 'Mailbox'),
+            EasElement(0x0f09, [EasElement(0x0f13, queryChildren)]),
+            EasElement(0x0f0a, [
+              const EasElement(0x0f19), // RebuildResults
+              EasElement.value(0x0f0b, '0-$maxEnd'),
+              EasElement(0x1105, [
+                EasElement.value(0x1106, '1'),
+                EasElement.value(0x1107, '0'),
+              ]),
+            ]),
+          ]),
+        ]),
+      );
+      final topStatus = root?.text(0x0f0c);
+      if (topStatus != null) EasSession.checkStatus(topStatus);
+      final store = root?.child(0x0f0d)?.child(0x0f07);
+      final storeStatus = store?.text(0x0f0c);
+      if (storeStatus != null && storeStatus != '1' && storeStatus != '10') {
+        EasSession.checkStatus(storeStatus);
+      }
+      final messages = <MailHeaderRecord>[];
+      final seen = <String>{};
+      for (final node in store?.children ?? const <EasElement>[]) {
+        if (node.tag != 0x0f0e) continue;
+        final colId = node.text(0x12) ?? request.mailbox.value;
+        final sid = node.text(0x0d) ?? node.text(0x0f18);
+        final props = node.child(0x0f0f);
+        if (sid == null || sid.isEmpty || props == null) continue;
+        final identityKey = jsonEncode([colId, sid]);
+        if (!seen.add(identityKey)) continue;
+        messages.add(_parseHeader(colId, sid, props));
+        if (messages.length >= request.maxResults) break;
+      }
+      final total = int.tryParse(store?.text(0x0f10) ?? '');
+      final validTotal = total != null && total >= messages.length
+          ? total
+          : null;
+      final hasMore = validTotal != null
+          ? validTotal > messages.length
+          : messages.length >= request.maxResults;
+      return MailProviderSearchResult(
+        mailbox: request.mailbox,
+        messages: messages,
+        hasMore: hasMore,
+        totalCount: validTotal,
+        countPrecision: validTotal == null
+            ? MailSearchCountPrecision.unknown
+            : MailSearchCountPrecision.estimate,
+      );
+    });
+  });
+
+  MailOpaqueIdentity _opaqueIdentity(String folder, String serverId) =>
+      MailOpaqueIdentity(
+        account: account,
+        provider: MailProviderKind.ews,
+        value: jsonEncode([folder, serverId]),
+      );
+
+  (String folder, String serverId) _decodeIdentity(
+    MailRemoteIdentity identity,
+  ) {
+    if (identity is! MailOpaqueIdentity ||
+        identity.account != account ||
+        identity.provider != MailProviderKind.ews) {
+      throw const EasException(MailProblemCode.invalidInput);
+    }
+    final decoded = jsonDecode(identity.value);
+    if (decoded is! List ||
+        decoded.length != 2 ||
+        decoded[0] is! String ||
+        decoded[1] is! String) {
+      throw const EasException(MailProblemCode.invalidInput);
+    }
+    return (
+      requiredValue(decoded[0] as String),
+      requiredValue(decoded[1] as String),
+    );
+  }
+
+  MailHeaderRecord _parseHeader(
+    String folder,
+    String serverId,
+    EasElement node,
+  ) {
+    final remote = _opaqueIdentity(folder, serverId);
+    return MailHeaderRecord(
+      id: MailMessageId(remote.value),
+      remote: remote,
+      envelope: MailEnvelope(
+        subject: node.text(0x214) ?? '',
+        from: _addresses(node.text(0x218)),
+        to: _addresses(node.text(0x216)),
+        cc: _addresses(node.text(0x217)),
+        replyTo: _addresses(node.text(0x219)),
+        sentAt: DateTime.tryParse(node.text(0x20f) ?? '')?.toUtc(),
+      ),
+      flags: node.text(0x215) == null
+          ? null
+          : MailMessageFlags(
+              isRead: node.text(0x215) == '1',
+              isFlagged: node.child(0x23a)?.text(0x23b) == '2',
+            ),
+    );
+  }
 }
 
-List<MailAddress> _addresses(String? value) => [
-  for (final match in RegExp(
-    r'[^\s<>,;"]+@[^\s<>,;"]+',
-  ).allMatches(value ?? ''))
-    MailAddress(match[0]!),
-];
+String _formatIso(DateTime value) {
+  final u = value.toUtc();
+  String p2(int n) => n.toString().padLeft(2, '0');
+  String p4(int n) => n.toString().padLeft(4, '0');
+  return '${p4(u.year)}-${p2(u.month)}-${p2(u.day)}T'
+      '${p2(u.hour)}:${p2(u.minute)}:${p2(u.second)}.000Z';
+}
+
+/// Parses RFC-style ActiveSync address headers while preserving display names
+/// and avoiding duplicates when display name equals the email address.
+List<MailAddress> _addresses(String? raw) {
+  if (raw == null || raw.trim().isEmpty) return const [];
+  final parts = <String>[];
+  final current = StringBuffer();
+  var inQuotes = false;
+  var inAngles = false;
+  for (var i = 0; i < raw.length; i++) {
+    final ch = raw[i];
+    if (ch == '"' && (i == 0 || raw[i - 1] != r'\')) {
+      inQuotes = !inQuotes;
+      current.write(ch);
+    } else if (!inQuotes && ch == '<') {
+      inAngles = true;
+      current.write(ch);
+    } else if (!inQuotes && ch == '>') {
+      inAngles = false;
+      current.write(ch);
+    } else if (!inQuotes && !inAngles && (ch == ',' || ch == ';')) {
+      parts.add(current.toString());
+      current.clear();
+    } else {
+      current.write(ch);
+    }
+  }
+  if (current.isNotEmpty) parts.add(current.toString());
+
+  final result = <MailAddress>[];
+  for (final rawPart in parts) {
+    final part = rawPart.trim();
+    if (part.isEmpty) continue;
+    final angleStart = part.lastIndexOf('<');
+    final angleEnd = part.lastIndexOf('>');
+    if (angleStart >= 0 && angleEnd > angleStart) {
+      final email = part.substring(angleStart + 1, angleEnd).trim();
+      var name = part.substring(0, angleStart).trim();
+      if (name.length >= 2 && name.startsWith('"') && name.endsWith('"')) {
+        name = name.substring(1, name.length - 1).trim();
+      }
+      if (email.isNotEmpty) {
+        final display =
+            name.isEmpty || name.toLowerCase() == email.toLowerCase()
+            ? null
+            : name;
+        result.add(MailAddress(email, displayName: display));
+      }
+    } else {
+      result.add(MailAddress(part));
+    }
+  }
+  return result;
+}
 
 MailResult<T> easUnsupported<T>() => const MailFailure(
   MailProblem(MailProblemCode.unsupported, mutationMayHaveOccurred: false),
@@ -223,7 +631,7 @@ Future<MailResult<T>> easMailResult<T>(Future<T> Function() action) async {
     return MailFailure(
       MailProblem(
         error.code,
-        mutationMayHaveOccurred: false,
+        mutationMayHaveOccurred: error.mutationMayHaveOccurred,
         requiredDeviceInactivityLock: error.requiredDeviceInactivityLock,
       ),
     );

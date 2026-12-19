@@ -18,6 +18,7 @@ import 'package:quds_tasks_core/quds_tasks_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'credentials/keychain_interaction.dart';
+import 'credentials/secure_storage_service.dart';
 import 'credentials/utils/async_lock.dart';
 import 'studio_live_productivity.dart';
 import 'studio_productivity_export.dart';
@@ -517,26 +518,55 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
         _closeConnections();
         _discovered = false;
 
-        final (vault, catalog) = await withoutStudioKeychainPrompt(() async {
-          final vault = await _storage.storage;
-          return (vault, await StudioTaskAccountCatalog.load(vault));
-        });
+        SecureStorage? vault;
+        var catalog = StudioTaskAccountCatalog({}, null);
+        var vaultFailed = false;
+        try {
+          final loaded = await withoutStudioKeychainPrompt(() async {
+            final store = await _storage.storage;
+            return (store, await StudioTaskAccountCatalog.load(store));
+          });
+          vault = loaded.$1;
+          catalog = loaded.$2;
+        } on Object {
+          // A locked or inaccessible credential store must not block an
+          // already-connected Exchange session held in memory by Mail.
+          vaultFailed = true;
+        }
         final exchange = await loadStudioOrganizerExchange(
           _storage,
           catalog,
           directory: widget.mailAccountStore,
         );
         if (!current()) return;
+        if (vaultFailed && exchange.isEmpty) {
+          throw StateError('Credential store unavailable.');
+        }
         final records = {
           ...catalog.records,
           for (final entry in exchange.entries)
             entry.key: entry.value.taskRecord,
         };
+        Future<Set<StudioProductivityService>> servicesOf(
+          TaskAccountId id,
+          Map<String, Object?> record,
+        ) async {
+          if (vault == null) return studioDefaultServices(id, record);
+          try {
+            return await withoutStudioKeychainPrompt(
+              () => studioAccountServices(vault!, id, record),
+            );
+          } on Object {
+            return studioDefaultServices(id, record);
+          }
+        }
+
         final accounts = [
           for (final entry in records.entries)
             if (const {'caldav', 'ews'}.contains(entry.key.provider) &&
-                (await withoutStudioKeychainPrompt(
-                  () => studioAccountServices(vault, entry.key, entry.value),
+                (await servicesOf(
+                  entry.key,
+                  entry.value,
                 )).contains(StudioProductivityService.calendar))
               entry,
         ];
@@ -561,9 +591,9 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
             try {
               label = studioTaskAccountLabel(account, entry.value);
               Future<String?> password() async {
-                if (!authorized()) return null;
+                if (!authorized() || vault == null) return null;
                 final fresh = await withoutStudioKeychainPrompt(
-                  () => StudioTaskAccountCatalog.load(vault),
+                  () => StudioTaskAccountCatalog.load(vault!),
                 );
                 if (!authorized()) return null;
                 final record = fresh.records[account];

@@ -6,6 +6,7 @@ import 'package:quds_mail_transport/quds_mail_transport.dart';
 import 'package:quds_tasks_core/quds_tasks_core.dart';
 
 import 'credentials/secure_storage_macos_keychain.dart';
+import 'credentials/secure_storage_service.dart';
 import 'credentials/utils/async_lock.dart';
 import 'studio_keyboard_dialog.dart';
 import 'studio_chrome.dart';
@@ -186,16 +187,30 @@ class _StudioContactsPageState extends State<StudioContactsPage> {
     });
     final accounts = <_ContactAccount>[];
     try {
-      final (vault, catalog) = await withoutStudioKeychainPrompt(() async {
-        final vault = await _storage.storage;
-        return (vault, await StudioTaskAccountCatalog.load(vault));
-      });
+      SecureStorage? vault;
+      var catalog = StudioTaskAccountCatalog({}, null);
+      var vaultFailed = false;
+      try {
+        final loaded = await withoutStudioKeychainPrompt(() async {
+          final store = await _storage.storage;
+          return (store, await StudioTaskAccountCatalog.load(store));
+        });
+        vault = loaded.$1;
+        catalog = loaded.$2;
+      } on Object {
+        // Keep live Mail Exchange sessions usable when the vault is locked or
+        // its custom keychain grant is missing.
+        vaultFailed = true;
+      }
       final routes = await loadStudioOrganizerExchange(
         _storage,
         catalog,
         directory: widget.mailAccountStore,
       );
       if (!current()) return;
+      if (vaultFailed && routes.isEmpty) {
+        throw StateError('Credential store unavailable.');
+      }
       final records = {
         for (final entry in catalog.records.entries)
           if (entry.key.provider == 'ews') entry.key: entry.value,
@@ -203,6 +218,7 @@ class _StudioContactsPageState extends State<StudioContactsPage> {
       };
       for (final MapEntry(key: id, value: record) in records.entries) {
         Future<String?> savedPassword() async {
+          if (vault == null) return null;
           final fresh = await StudioTaskAccountCatalog.load(vault);
           final latest = fresh.records[id];
           const route = ['url', 'login', 'domain', 'mailbox'];
@@ -290,7 +306,7 @@ class _StudioContactsPageState extends State<StudioContactsPage> {
         ),
       ),
       session,
-      readOnly: configuration.usesActiveSync,
+      readOnly: false,
     );
   }
 

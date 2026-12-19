@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_tasks_core/quds_tasks_core.dart';
 
@@ -8,10 +10,19 @@ import 'client.dart';
 import 'mail.dart';
 import 'wbxml.dart';
 
-final class ActiveSyncCalendarReader implements EwsCalendarReader {
-  const ActiveSyncCalendarReader(this.account, this.transport);
+final class ActiveSyncCalendarReader
+    implements EwsCalendarCategoryWriter, EwsCategoryListReader {
+  ActiveSyncCalendarReader(
+    this.account,
+    this.transport, {
+    this.canDeleteAppointments = false,
+  });
+
   final TaskAccountId account;
   final EasTransport transport;
+  @override
+  final bool canDeleteAppointments;
+  final _seenCategories = <String>{};
 
   @override
   Future<TaskResult<List<EwsCalendar>>> calendars(MailOperationLease lease) =>
@@ -28,6 +39,15 @@ final class ActiveSyncCalendarReader implements EwsCalendarReader {
           ],
         ),
       );
+
+  @override
+  Future<TaskResult<List<EwsCategory>>> categoryList(
+    MailOperationLease lease,
+  ) => _tasksResult(() async {
+    lease.checkCurrent();
+    final names = _seenCategories.toList()..sort();
+    return [for (final name in names) (name: name, color: null)];
+  });
 
   @override
   Future<TaskResult<List<EwsCalendarEvent>>> agenda(
@@ -51,14 +71,33 @@ final class ActiveSyncCalendarReader implements EwsCalendarReader {
         _ => null,
       };
       final items = await session.snapshot(calendar.value, filterType: filter);
-      return [
-        for (final item in items.entries)
-          ?_event(item.key, item.value, start, end),
-      ]..sort((first, second) => first.start.compareTo(second.start));
+      final events = <EwsCalendarEvent>[];
+      for (final item in items.entries) {
+        events.addAll(_expandEvent(item.key, item.value, start, end));
+      }
+      events.sort((first, second) => first.start.compareTo(second.start));
+      return events;
     });
   });
 
-  EwsCalendarEvent? _event(
+  List<String> _categories(EasElement data) {
+    final container = data.child(0x40e);
+    if (container == null) return const [];
+    final result = <String>[];
+    for (final child in container.children) {
+      if (child.tag != 0x40f) continue;
+      final value = child.content == null
+          ? null
+          : EasElement(0, [child]).text(0x40f)?.trim();
+      if (value != null && value.isNotEmpty) {
+        result.add(value);
+        _seenCategories.add(value);
+      }
+    }
+    return result;
+  }
+
+  List<EwsCalendarEvent> _expandEvent(
     String id,
     EasElement data,
     DateTime from,
@@ -70,28 +109,505 @@ final class ActiveSyncCalendarReader implements EwsCalendarReader {
     if (start == null || end == null || end.isBefore(start)) {
       throw const EasException(MailProblemCode.providerFailure);
     }
-    // ActiveSync 16.1 all-day dates float in the viewer's time zone.
-    final visibleStart = allDay ? _localMidnight(start) : start;
-    final visibleEnd = allDay ? _localMidnight(end) : end;
-    if (!visibleStart.isBefore(to) || !visibleEnd.isAfter(from)) return null;
-    return EwsCalendarEvent(
-      id: id,
-      title: data.text(0x426) ?? '',
-      start: start,
-      end: end,
-      location: data.child(0x1120)?.text(0x1110) ?? data.text(0x417),
-      description: data.child(0x110a)?.text(0x110b),
-      allDayStart: allDay ? start : null,
-      allDayEnd: allDay ? end : null,
-      isRecurring: data.child(0x41b) != null,
-      isMeeting: (int.tryParse(data.text(0x418) ?? '') ?? 0) != 0,
+    final title = data.text(0x426) ?? '';
+    final location = data.child(0x1120)?.text(0x1110) ?? data.text(0x417);
+    final description = data.child(0x110a)?.text(0x110b);
+    final categories = _categories(data);
+    final meetingStatus = int.tryParse(data.text(0x418) ?? '') ?? 0;
+    final isMeeting = meetingStatus != 0;
+    // Organizer copy has bit 1 clear (0 = non-meeting, 1 = organizer meeting).
+    final isOrganizer = (meetingStatus & 2) == 0;
+    final recurrence = data.child(0x41b);
+
+    if (recurrence == null) {
+      final visibleStart = allDay ? _localMidnight(start) : start;
+      final visibleEnd = allDay ? _localMidnight(end) : end;
+      if (!visibleStart.isBefore(to) || !visibleEnd.isAfter(from)) {
+        return const [];
+      }
+      return [
+        EwsCalendarEvent(
+          id: id,
+          title: title,
+          start: start,
+          end: end,
+          location: location,
+          description: description,
+          categories: categories,
+          allDayStart: allDay ? start : null,
+          allDayEnd: allDay ? end : null,
+          appointmentRevision: isOrganizer ? id : null,
+          isRecurring: false,
+          isMeeting: isMeeting,
+        ),
+      ];
+    }
+
+    // Parse recurrence exceptions (Calendar:Exceptions 0x414 -> Exception 0x413).
+    final exceptions = <DateTime, EasElement>{};
+    final exceptionsNode = data.child(0x414);
+    if (exceptionsNode != null) {
+      for (final ex in exceptionsNode.children) {
+        if (ex.tag != 0x413) continue;
+        final exTime = _calendarDate(ex.text(0x416), allDay: allDay);
+        if (exTime != null) exceptions[exTime] = ex;
+      }
+    }
+
+    final duration = end.difference(start);
+    final occurrences = _generateOccurrences(
+      masterStart: start,
+      recurrence: recurrence,
+      windowEnd: to,
+      allDay: allDay,
     );
+
+    final result = <EwsCalendarEvent>[];
+    final matchedExceptions = <DateTime>{};
+    for (final occStart in occurrences) {
+      final ex = _matchException(exceptions, occStart, allDay);
+      if (ex != null) {
+        matchedExceptions.add(ex.key);
+        if (ex.value.text(0x415) == '1') continue; // Deleted occurrence.
+        final exAllDay = ex.value.text(0x406) == null
+            ? allDay
+            : ex.value.text(0x406) == '1';
+        final exStart =
+            _calendarDate(ex.value.text(0x427), allDay: exAllDay) ?? occStart;
+        final exEnd =
+            _calendarDate(ex.value.text(0x412), allDay: exAllDay) ??
+            exStart.add(duration);
+        final visStart = exAllDay ? _localMidnight(exStart) : exStart;
+        final visEnd = exAllDay ? _localMidnight(exEnd) : exEnd;
+        if (!visStart.isBefore(to) || !visEnd.isAfter(from)) continue;
+        final exCats = _categories(ex.value);
+        result.add(
+          EwsCalendarEvent(
+            id: '$id#${exStart.toIso8601String()}',
+            title: ex.value.text(0x426) ?? title,
+            start: exStart,
+            end: exEnd,
+            location:
+                ex.value.child(0x1120)?.text(0x1110) ??
+                ex.value.text(0x417) ??
+                location,
+            description: ex.value.child(0x110a)?.text(0x110b) ?? description,
+            categories: exCats.isEmpty ? categories : exCats,
+            allDayStart: exAllDay ? exStart : null,
+            allDayEnd: exAllDay ? exEnd : null,
+            isRecurring: true,
+            isMeeting: isMeeting,
+          ),
+        );
+        continue;
+      }
+      final occEnd = occStart.add(duration);
+      final visStart = allDay ? _localMidnight(occStart) : occStart;
+      final visEnd = allDay ? _localMidnight(occEnd) : occEnd;
+      if (!visStart.isBefore(to) || !visEnd.isAfter(from)) continue;
+      result.add(
+        EwsCalendarEvent(
+          id: '$id#${occStart.toIso8601String()}',
+          title: title,
+          start: occStart,
+          end: occEnd,
+          location: location,
+          description: description,
+          categories: categories,
+          allDayStart: allDay ? occStart : null,
+          allDayEnd: allDay ? occEnd : null,
+          isRecurring: true,
+          isMeeting: isMeeting,
+        ),
+      );
+    }
+
+    // Include moved exceptions whose original date was outside generated range
+    // but whose rescheduled start/end falls inside [from, to].
+    for (final entry in exceptions.entries) {
+      if (matchedExceptions.contains(entry.key)) continue;
+      final ex = entry.value;
+      if (ex.text(0x415) == '1') continue;
+      final exAllDay = ex.text(0x406) == null ? allDay : ex.text(0x406) == '1';
+      final exStart = _calendarDate(ex.text(0x427), allDay: exAllDay);
+      final exEnd = _calendarDate(ex.text(0x412), allDay: exAllDay);
+      if (exStart == null || exEnd == null || exEnd.isBefore(exStart)) continue;
+      final visStart = exAllDay ? _localMidnight(exStart) : exStart;
+      final visEnd = exAllDay ? _localMidnight(exEnd) : exEnd;
+      if (!visStart.isBefore(to) || !visEnd.isAfter(from)) continue;
+      final exCats = _categories(ex);
+      result.add(
+        EwsCalendarEvent(
+          id: '$id#${exStart.toIso8601String()}',
+          title: ex.text(0x426) ?? title,
+          start: exStart,
+          end: exEnd,
+          location:
+              ex.child(0x1120)?.text(0x1110) ?? ex.text(0x417) ?? location,
+          description: ex.child(0x110a)?.text(0x110b) ?? description,
+          categories: exCats.isEmpty ? categories : exCats,
+          allDayStart: exAllDay ? exStart : null,
+          allDayEnd: exAllDay ? exEnd : null,
+          isRecurring: true,
+          isMeeting: isMeeting,
+        ),
+      );
+    }
+
+    return result;
   }
+
+  MapEntry<DateTime, EasElement>? _matchException(
+    Map<DateTime, EasElement> exceptions,
+    DateTime occStart,
+    bool allDay,
+  ) {
+    final exact = exceptions[occStart];
+    if (exact != null) return MapEntry(occStart, exact);
+    for (final entry in exceptions.entries) {
+      if (allDay &&
+          entry.key.year == occStart.year &&
+          entry.key.month == occStart.month &&
+          entry.key.day == occStart.day) {
+        return entry;
+      }
+      if (!allDay && entry.key.difference(occStart).abs().inHours < 12) {
+        return entry;
+      }
+    }
+    return null;
+  }
+
+  List<DateTime> _generateOccurrences({
+    required DateTime masterStart,
+    required EasElement recurrence,
+    required DateTime windowEnd,
+    required bool allDay,
+  }) {
+    final type = int.tryParse(recurrence.text(0x41c) ?? '');
+    if (type == null) return [masterStart];
+    final interval = (int.tryParse(recurrence.text(0x41f) ?? '') ?? 1).clamp(
+      1,
+      999,
+    );
+    final until = _calendarDate(recurrence.text(0x41d), allDay: false);
+    final maxCount = int.tryParse(recurrence.text(0x41e) ?? '');
+    final dayOfWeekMask = int.tryParse(recurrence.text(0x420) ?? '');
+    final dayOfMonth = int.tryParse(recurrence.text(0x421) ?? '');
+    final weekOfMonth = int.tryParse(recurrence.text(0x422) ?? '');
+    final monthOfYear = int.tryParse(recurrence.text(0x423) ?? '');
+
+    final limitEnd = until != null && until.isBefore(windowEnd)
+        ? until.add(const Duration(days: 1))
+        : windowEnd.add(const Duration(days: 1));
+    final result = <DateTime>[];
+    const maxIterations = 2500;
+
+    bool addIfValid(DateTime candidate) {
+      if (candidate.isBefore(masterStart)) return true;
+      if (until != null && candidate.isAfter(until)) return false;
+      if (!candidate.isBefore(limitEnd)) return false;
+      result.add(candidate);
+      if (maxCount != null && result.length >= maxCount) return false;
+      return result.length < maxIterations;
+    }
+
+    int easDayBit(int dartWeekday) =>
+        dartWeekday == DateTime.sunday ? 1 : (1 << dartWeekday);
+
+    switch (type) {
+      case 0: // Daily
+        var cur = masterStart;
+        for (var i = 0; i < maxIterations; i++) {
+          if (dayOfWeekMask == null ||
+              (dayOfWeekMask & easDayBit(cur.weekday)) != 0) {
+            if (!addIfValid(cur)) break;
+          }
+          cur = DateTime.utc(
+            cur.year,
+            cur.month,
+            cur.day + (dayOfWeekMask != null ? 1 : interval),
+            cur.hour,
+            cur.minute,
+            cur.second,
+          );
+          if (!cur.isBefore(limitEnd)) break;
+        }
+      case 1: // Weekly
+        final mask = dayOfWeekMask ?? easDayBit(masterStart.weekday);
+        // Start of master's week (Sunday = 0).
+        final sundayOffset = masterStart.weekday % 7;
+        var weekStart = DateTime.utc(
+          masterStart.year,
+          masterStart.month,
+          masterStart.day - sundayOffset,
+          masterStart.hour,
+          masterStart.minute,
+          masterStart.second,
+        );
+        var done = false;
+        for (var w = 0; w < maxIterations && !done; w++) {
+          for (var d = 0; d < 7; d++) {
+            if ((mask & (1 << d)) == 0) continue;
+            final candidate = DateTime.utc(
+              weekStart.year,
+              weekStart.month,
+              weekStart.day + d,
+              masterStart.hour,
+              masterStart.minute,
+              masterStart.second,
+            );
+            if (!addIfValid(candidate)) {
+              done = true;
+              break;
+            }
+          }
+          weekStart = DateTime.utc(
+            weekStart.year,
+            weekStart.month,
+            weekStart.day + (7 * interval),
+            masterStart.hour,
+            masterStart.minute,
+            masterStart.second,
+          );
+          if (!weekStart.isBefore(limitEnd)) break;
+        }
+      case 2: // Monthly by day of month
+        final targetDay = dayOfMonth ?? masterStart.day;
+        var y = masterStart.year;
+        var m = masterStart.month;
+        for (var i = 0; i < maxIterations; i++) {
+          final clamped = targetDay.clamp(1, _daysInMonth(y, m));
+          final candidate = DateTime.utc(
+            y,
+            m,
+            clamped,
+            masterStart.hour,
+            masterStart.minute,
+            masterStart.second,
+          );
+          if (!addIfValid(candidate)) break;
+          final nextMonth = (y * 12 + (m - 1)) + interval;
+          y = nextMonth ~/ 12;
+          m = (nextMonth % 12) + 1;
+        }
+      case 3: // MonthlyNth
+        final mask = dayOfWeekMask ?? easDayBit(masterStart.weekday);
+        final week = weekOfMonth ?? 1;
+        var y = masterStart.year;
+        var m = masterStart.month;
+        for (var i = 0; i < maxIterations; i++) {
+          final day = _nthWeekdayInMonth(y, m, mask, week);
+          if (day != null) {
+            final candidate = DateTime.utc(
+              y,
+              m,
+              day,
+              masterStart.hour,
+              masterStart.minute,
+              masterStart.second,
+            );
+            if (!addIfValid(candidate)) break;
+          }
+          final nextMonth = (y * 12 + (m - 1)) + interval;
+          y = nextMonth ~/ 12;
+          m = (nextMonth % 12) + 1;
+        }
+      case 5: // Yearly by month + day
+        final targetMonth = monthOfYear ?? masterStart.month;
+        final targetDay = dayOfMonth ?? masterStart.day;
+        for (var y = masterStart.year; y <= limitEnd.year; y += interval) {
+          final clamped = targetDay.clamp(1, _daysInMonth(y, targetMonth));
+          final candidate = DateTime.utc(
+            y,
+            targetMonth,
+            clamped,
+            masterStart.hour,
+            masterStart.minute,
+            masterStart.second,
+          );
+          if (!addIfValid(candidate)) break;
+        }
+      case 6: // YearlyNth
+        final targetMonth = monthOfYear ?? masterStart.month;
+        final mask = dayOfWeekMask ?? easDayBit(masterStart.weekday);
+        final week = weekOfMonth ?? 1;
+        for (var y = masterStart.year; y <= limitEnd.year; y += interval) {
+          final day = _nthWeekdayInMonth(y, targetMonth, mask, week);
+          if (day != null) {
+            final candidate = DateTime.utc(
+              y,
+              targetMonth,
+              day,
+              masterStart.hour,
+              masterStart.minute,
+              masterStart.second,
+            );
+            if (!addIfValid(candidate)) break;
+          }
+        }
+      default:
+        result.add(masterStart);
+    }
+    return result;
+  }
+
+  @override
+  Future<TaskResult<EwsCalendarEvent>> openAppointment(
+    TaskListId calendar,
+    EwsCalendarEvent observed,
+    MailOperationLease lease,
+  ) => _tasksResult(() async {
+    if (calendar.account != account || observed.isRecurring) {
+      throw const EasException(MailProblemCode.invalidInput);
+    }
+    return transport.run(lease, (session) async {
+      final items = await session.snapshot(calendar.value);
+      final data = items[observed.id];
+      if (data == null) throw const EasException(MailProblemCode.conflict);
+      final expanded = _expandEvent(
+        observed.id,
+        data,
+        DateTime.utc(1900),
+        DateTime.utc(2999),
+      );
+      if (expanded.isEmpty) throw const EasException(MailProblemCode.conflict);
+      return expanded.first;
+    });
+  });
+
+  List<EasElement> _appointmentData(
+    EwsAppointmentFields fields, {
+    List<String>? categories,
+    String? uid,
+  }) {
+    final start = fields.allDay
+        ? _formatCompactUtc(
+            DateTime.utc(
+              fields.start.year,
+              fields.start.month,
+              fields.start.day,
+            ),
+          )
+        : _formatCompactUtc(fields.start);
+    final end = fields.allDay
+        ? _formatCompactUtc(
+            DateTime.utc(fields.end.year, fields.end.month, fields.end.day),
+          )
+        : _formatCompactUtc(fields.end);
+    return [
+      EasElement.value(0x406, fields.allDay ? '1' : '0'),
+      EasElement.value(0x426, fields.title),
+      EasElement.value(0x427, start),
+      EasElement.value(0x412, end),
+      if (fields.location != null && fields.location!.isNotEmpty)
+        EasElement.value(0x417, fields.location!),
+      if (fields.description != null)
+        EasElement(0x110a, [
+          EasElement.value(0x1106, '1'),
+          EasElement.value(0x110b, fields.description!),
+        ]),
+      if (categories != null && categories.isNotEmpty)
+        EasElement(0x40e, [
+          for (final cat in categories)
+            if (cat.trim().isNotEmpty) EasElement.value(0x40f, cat.trim()),
+        ]),
+      if (uid != null) EasElement.value(0x428, uid),
+      EasElement.value(0x411, _formatCompactUtc(DateTime.now().toUtc())),
+    ];
+  }
+
+  @override
+  Future<TaskResult<TaskUnit>> createAppointment(
+    TaskListId calendar,
+    EwsAppointmentFields fields,
+    MailOperationLease lease, {
+    bool Function()? canWrite,
+    List<String>? categories,
+  }) => _tasksResult(() async {
+    if (calendar.account != account || canWrite?.call() == false) {
+      throw const EasException(MailProblemCode.invalidInput);
+    }
+    final clientId = _randomClientId();
+    await transport.run(lease, (session) async {
+      await session.mutateCollection(
+        calendar.value,
+        EasElement(0x07, [
+          EasElement.value(0x0c, clientId),
+          EasElement(
+            0x1d,
+            _appointmentData(fields, categories: categories, uid: clientId),
+          ),
+        ]),
+      );
+    });
+    return TaskUnit.value;
+  });
+
+  @override
+  Future<TaskResult<TaskUnit>> updateAppointment(
+    TaskListId calendar,
+    EwsCalendarEvent observed,
+    EwsAppointmentFields fields,
+    MailOperationLease lease, {
+    bool Function()? canWrite,
+    List<String>? categories,
+  }) => _tasksResult(() async {
+    if (calendar.account != account ||
+        observed.isRecurring ||
+        observed.appointmentRevision == null ||
+        canWrite?.call() == false) {
+      throw const EasException(MailProblemCode.invalidInput);
+    }
+    await transport.run(lease, (session) async {
+      await session.mutateCollection(
+        calendar.value,
+        EasElement(0x08, [
+          EasElement.value(0x0d, observed.id),
+          EasElement(
+            0x1d,
+            _appointmentData(
+              fields,
+              categories: categories ?? observed.categories,
+            ),
+          ),
+        ]),
+      );
+    });
+    return TaskUnit.value;
+  });
+
+  @override
+  Future<TaskResult<TaskUnit>> deleteAppointment(
+    TaskListId calendar,
+    EwsCalendarEvent observed,
+    MailOperationLease lease, {
+    bool Function()? canWrite,
+  }) => _tasksResult(() async {
+    if (!canDeleteAppointments) {
+      throw const EasException(MailProblemCode.unsupported);
+    }
+    if (calendar.account != account ||
+        observed.isRecurring ||
+        canWrite?.call() == false) {
+      throw const EasException(MailProblemCode.invalidInput);
+    }
+    await transport.run(lease, (session) async {
+      await session.mutateCollection(
+        calendar.value,
+        EasElement(0x09, [EasElement.value(0x0d, observed.id)]),
+      );
+    });
+    return TaskUnit.value;
+  });
 }
 
 final class ActiveSyncContacts implements EwsContactProvider {
-  const ActiveSyncContacts(this.transport);
+  ActiveSyncContacts(this.transport);
   final EasTransport transport;
+  String? _defaultContactsFolderId;
+  final _contactFolders = <String, String>{};
+
   @override
   MailAccountId get account => transport.configuration.account;
 
@@ -109,6 +625,18 @@ final class ActiveSyncContacts implements EwsContactProvider {
     EwsContactField.jobTitle: 0x128,
   };
 
+  Future<String> _resolveContactsFolder(EasSession session) async {
+    final cached = _defaultContactsFolderId;
+    if (cached != null) return cached;
+    final folders = await session.folders();
+    final primary = folders.where((f) => f.type == 9).firstOrNull;
+    if (primary == null) {
+      throw const EasException(MailProblemCode.unavailable);
+    }
+    _defaultContactsFolderId = primary.id;
+    return primary.id;
+  }
+
   @override
   Future<MailResult<List<EwsContact>>> contacts(MailOperationLease lease) =>
       easMailResult(
@@ -118,11 +646,14 @@ final class ActiveSyncContacts implements EwsContactProvider {
           for (final folder in folders.where(
             (f) => f.type == 9 || f.type == 14,
           )) {
+            if (folder.type == 9) _defaultContactsFolderId = folder.id;
             final items = await session.snapshot(folder.id);
             for (final item in items.entries) {
+              _contactFolders[item.key] = folder.id;
               directory.add(
                 EwsContact(
                   id: item.key,
+                  revision: item.key,
                   fields: {
                     for (final field in _fields.entries)
                       field.key: ?item.value.text(field.value),
@@ -139,37 +670,156 @@ final class ActiveSyncContacts implements EwsContactProvider {
   Future<MailResult<List<EwsContact>>> searchDirectory(
     String query,
     MailOperationLease lease,
-  ) async => easUnsupported();
+  ) => easMailResult(() async {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return const <EwsContact>[];
+    return transport.run(lease, (session) async {
+      final root = await session.command(
+        'Search',
+        EasElement(0x0f05, [
+          EasElement(0x0f07, [
+            EasElement.value(0x0f08, 'GAL'),
+            EasElement.value(0x0f09, trimmed),
+            EasElement(0x0f0a, [EasElement.value(0x0f0b, '0-49')]),
+          ]),
+        ]),
+      );
+      final topStatus = root?.text(0x0f0c);
+      if (topStatus != null) EasSession.checkStatus(topStatus);
+      final store = root?.child(0x0f0d)?.child(0x0f07);
+      final storeStatus = store?.text(0x0f0c);
+      if (storeStatus != null && storeStatus != '1' && storeStatus != '10') {
+        EasSession.checkStatus(storeStatus);
+      }
+      final result = <EwsContact>[];
+      for (final entry in store?.children ?? const <EasElement>[]) {
+        if (entry.tag != 0x0f0e) continue;
+        final props = entry.child(0x0f0f);
+        if (props == null) continue;
+        final fields = <EwsContactField, String>{
+          EwsContactField.displayName: ?props.text(0x1005),
+          EwsContactField.businessPhone: ?props.text(0x1006),
+          EwsContactField.jobTitle: ?props.text(0x1008),
+          EwsContactField.company: ?props.text(0x1009),
+          EwsContactField.givenName: ?props.text(0x100b),
+          EwsContactField.surname: ?props.text(0x100c),
+          EwsContactField.homePhone: ?props.text(0x100d),
+          EwsContactField.mobilePhone: ?props.text(0x100e),
+          EwsContactField.email1: ?props.text(0x100f),
+        };
+        if (fields.isNotEmpty) {
+          result.add(EwsContact(fields: fields));
+        }
+      }
+      return result;
+    });
+  });
+
+  List<EasElement> _contactNodes(Map<EwsContactField, String> fields) {
+    final nodes = <EasElement>[];
+    for (final entry in _fields.entries) {
+      final value = fields[entry.key]?.trim();
+      if (value != null && value.isNotEmpty) {
+        nodes.add(EasElement.value(entry.value, value));
+      }
+    }
+    if (!fields.containsKey(EwsContactField.fileAs)) {
+      final fallback =
+          fields[EwsContactField.displayName]?.trim() ??
+          [
+            fields[EwsContactField.givenName]?.trim(),
+            fields[EwsContactField.surname]?.trim(),
+          ].whereType<String>().where((s) => s.isNotEmpty).join(' ');
+      if (fallback.isNotEmpty) {
+        nodes.add(EasElement.value(0x11e, fallback));
+      }
+    }
+    return nodes;
+  }
 
   @override
   Future<MailResult<EwsContact>> createContact(
     Map<EwsContactField, String> fields,
     MailOperationLease lease,
-  ) async => easUnsupported();
+  ) => easMailResult(() async {
+    final nodes = _contactNodes(fields);
+    if (nodes.isEmpty) throw const EasException(MailProblemCode.invalidInput);
+    return transport.run(lease, (session) async {
+      final folderId = await _resolveContactsFolder(session);
+      final clientId = _randomClientId();
+      final res = await session.mutateCollection(
+        folderId,
+        EasElement(0x07, [
+          EasElement.value(0x0c, clientId),
+          EasElement(0x1d, nodes),
+        ]),
+      );
+      final id = res.serverId ?? clientId;
+      _contactFolders[id] = folderId;
+      return EwsContact(id: id, revision: id, fields: fields);
+    });
+  });
 
   @override
   Future<MailResult<EwsContact>> updateContact(
     EwsContact observed,
     Map<EwsContactField, String> fields,
     MailOperationLease lease,
-  ) async => easUnsupported();
+  ) => easMailResult(() async {
+    final id = observed.id;
+    if (id == null || id.isEmpty) {
+      throw const EasException(MailProblemCode.invalidInput);
+    }
+    final nodes = _contactNodes(fields);
+    if (nodes.isEmpty) throw const EasException(MailProblemCode.invalidInput);
+    return transport.run(lease, (session) async {
+      final folderId =
+          _contactFolders[id] ?? await _resolveContactsFolder(session);
+      await session.mutateCollection(
+        folderId,
+        EasElement(0x08, [EasElement.value(0x0d, id), EasElement(0x1d, nodes)]),
+      );
+      return EwsContact(id: id, revision: id, fields: fields);
+    });
+  });
 
   @override
   Future<MailResult<MailUnit>> deleteContact(
     EwsContact observed,
     MailOperationLease lease,
-  ) async => easUnsupported();
+  ) => easMailResult(() async {
+    final id = observed.id;
+    if (id == null || id.isEmpty) {
+      throw const EasException(MailProblemCode.invalidInput);
+    }
+    await transport.run(lease, (session) async {
+      final folderId =
+          _contactFolders[id] ?? await _resolveContactsFolder(session);
+      await session.mutateCollection(
+        folderId,
+        EasElement(0x09, [EasElement.value(0x0d, id)]),
+      );
+    });
+    return MailUnit.value;
+  });
 }
 
 final class ActiveSyncTasks implements EwsTaskProvider {
-  const ActiveSyncTasks(this.account, this.transport);
+  const ActiveSyncTasks(
+    this.account,
+    this.transport, {
+    this.enableWrites = false,
+    this.enableDeletes = false,
+  });
   final TaskAccountId account;
   final EasTransport transport;
+  final bool enableWrites;
+  final bool enableDeletes;
 
   TaskList _list(EasFolder folder) => TaskList(
     id: TaskListId(folder.id, account: account),
     name: folder.name,
-    readOnly: true,
+    readOnly: !enableWrites,
   );
 
   @override
@@ -240,6 +890,7 @@ final class ActiveSyncTasks implements EwsTaskProvider {
     final notes = data.child(0x110a)?.text(0x110b);
     return RemoteTask(
       id: id,
+      revision: id.value,
       fields: TaskFields(
         title: data.text(0x920) ?? '',
         notes: notes == null ? null : TaskText(notes),
@@ -258,11 +909,44 @@ final class ActiveSyncTasks implements EwsTaskProvider {
     );
   }
 
+  List<EasElement> _taskNodes(TaskFields fields) => [
+    EasElement.value(0x920, fields.title),
+    EasElement.value(0x90a, fields.status == TaskStatus.completed ? '1' : '0'),
+    EasElement.value(
+      0x90e,
+      switch (fields.priority) {
+        TaskPriority.low => '0',
+        TaskPriority.normal => '1',
+        TaskPriority.high => '2',
+      },
+    ),
+    if (fields.start case final start?)
+      EasElement.value(0x91f, _formatTaskDate(start)),
+    if (fields.due case final due?)
+      EasElement.value(0x90d, _formatTaskDate(due)),
+    if (fields.completedAt case final completed?)
+      EasElement.value(0x90b, _formatTaskDate(completed)),
+    if (fields.notes case final notes?)
+      EasElement(0x110a, [
+        EasElement.value(0x1106, '1'),
+        EasElement.value(0x110b, notes.value),
+      ]),
+  ];
+
   @override
   Future<TaskResult<RemoteTask?>> readTask(
     TaskId id,
     MailOperationLease lease,
-  ) async => _taskUnsupported();
+  ) => _tasksResult(() async {
+    if (id.list.account != account) {
+      throw const EasException(MailProblemCode.invalidInput);
+    }
+    return transport.run(lease, (session) async {
+      final items = await session.snapshot(id.list.value);
+      final data = items[id.value];
+      return data == null ? null : _task(id, data);
+    });
+  });
 
   @override
   Future<TaskResult<RemoteTask>> createTask(
@@ -270,7 +954,31 @@ final class ActiveSyncTasks implements EwsTaskProvider {
     TaskFields fields, {
     required String operationId,
     required MailOperationLease lease,
-  }) async => _taskUnsupported();
+  }) => _tasksResult(() async {
+    if (!enableWrites) throw const EasException(MailProblemCode.unsupported);
+    if (list.account != account || operationId.isEmpty) {
+      throw const EasException(MailProblemCode.invalidInput);
+    }
+    final clientId = operationId.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '');
+    final bounded = clientId.isEmpty
+        ? _randomClientId()
+        : (clientId.length > 40 ? clientId.substring(0, 40) : clientId);
+    return transport.run(lease, (session) async {
+      final res = await session.mutateCollection(
+        list.value,
+        EasElement(0x07, [
+          EasElement.value(0x0c, bounded),
+          EasElement(0x1d, _taskNodes(fields)),
+        ]),
+      );
+      final serverId = res.serverId ?? bounded;
+      return RemoteTask(
+        id: TaskId(serverId, list: list),
+        revision: serverId,
+        fields: fields,
+      );
+    });
+  });
 
   @override
   Future<TaskResult<RemoteTask>> updateTask(
@@ -278,14 +986,101 @@ final class ActiveSyncTasks implements EwsTaskProvider {
     TaskPatch patch, {
     required String revision,
     required MailOperationLease lease,
-  }) async => _taskUnsupported();
+  }) => _tasksResult(() async {
+    if (!enableWrites) throw const EasException(MailProblemCode.unsupported);
+    if (id.list.account != account) {
+      throw const EasException(MailProblemCode.invalidInput);
+    }
+    return transport.run(lease, (session) async {
+      final items = await session.snapshot(id.list.value);
+      final current = items[id.value];
+      if (current == null) throw const EasException(MailProblemCode.conflict);
+      final existing = _task(id, current).fields;
+      final merged = TaskFields(
+        title: patch.title.isChanged ? patch.title.value! : existing.title,
+        notes: patch.notes.isChanged ? patch.notes.value : existing.notes,
+        status: patch.status.isChanged ? patch.status.value! : existing.status,
+        priority: patch.priority.isChanged
+            ? patch.priority.value!
+            : existing.priority,
+        start: patch.start.isChanged ? patch.start.value : existing.start,
+        due: patch.due.isChanged ? patch.due.value : existing.due,
+        reminder: patch.reminder.isChanged
+            ? patch.reminder.value
+            : existing.reminder,
+        completedAt: patch.completedAt.isChanged
+            ? patch.completedAt.value
+            : existing.completedAt,
+      );
+      await session.mutateCollection(
+        id.list.value,
+        EasElement(0x08, [
+          EasElement.value(0x0d, id.value),
+          EasElement(0x1d, _taskNodes(merged)),
+        ]),
+      );
+      return RemoteTask(id: id, revision: id.value, fields: merged);
+    });
+  });
 
   @override
   Future<TaskResult<TaskUnit>> deleteTask(
     TaskId id, {
     required String revision,
     required MailOperationLease lease,
-  }) async => _taskUnsupported();
+  }) => _tasksResult(() async {
+    if (!enableDeletes) throw const EasException(MailProblemCode.unsupported);
+    if (id.list.account != account) {
+      throw const EasException(MailProblemCode.invalidInput);
+    }
+    await transport.run(lease, (session) async {
+      await session.mutateCollection(
+        id.list.value,
+        EasElement(0x09, [EasElement.value(0x0d, id.value)]),
+      );
+    });
+    return TaskUnit.value;
+  });
+}
+
+int _daysInMonth(int year, int month) => DateTime.utc(year, month + 1, 0).day;
+
+int? _nthWeekdayInMonth(int year, int month, int easDayMask, int weekOfMonth) {
+  final days = _daysInMonth(year, month);
+  final matches = <int>[];
+  for (var d = 1; d <= days; d++) {
+    final wd = DateTime.utc(year, month, d).weekday;
+    final bit = wd == DateTime.sunday ? 1 : (1 << wd);
+    if ((easDayMask & bit) != 0) matches.add(d);
+  }
+  if (matches.isEmpty) return null;
+  if (weekOfMonth >= 5) return matches.last;
+  final idx = (weekOfMonth - 1).clamp(0, matches.length - 1);
+  return matches[idx];
+}
+
+String _formatCompactUtc(DateTime value) {
+  final u = value.toUtc();
+  String p2(int n) => n.toString().padLeft(2, '0');
+  String p4(int n) => n.toString().padLeft(4, '0');
+  return '${p4(u.year)}${p2(u.month)}${p2(u.day)}T'
+      '${p2(u.hour)}${p2(u.minute)}${p2(u.second)}Z';
+}
+
+String _formatTaskDate(TaskDateValue value) => switch (value) {
+  TaskDate(:final year, :final month, :final day) =>
+    '${year.toString().padLeft(4, '0')}-'
+        '${month.toString().padLeft(2, '0')}-'
+        '${day.toString().padLeft(2, '0')}T00:00:00.000Z',
+  TaskDateTime(:final localDateTime) => '${localDateTime}Z',
+};
+
+String _randomClientId() {
+  final rng = Random.secure();
+  return List.generate(
+    16,
+    (_) => rng.nextInt(256).toRadixString(16).padLeft(2, '0'),
+  ).join();
 }
 
 DateTime? _date(String? value) => DateTime.tryParse(value ?? '')?.toUtc();
@@ -307,26 +1102,27 @@ TaskDateTime? _taskDate(String? value) {
   return TaskDateTime(iso.substring(0, iso.length - 1), timeZone: 'UTC');
 }
 
-TaskResult<T> _taskUnsupported<T>() => const TaskFailure(
-  TaskProblem(TaskProblemCode.unsupported, mutationMayHaveOccurred: false),
-);
-
 Future<TaskResult<T>> _tasksResult<T>(Future<T> Function() action) async {
   final result = await easMailResult(action);
   return switch (result) {
     MailSuccess(:final value) => TaskSuccess(value),
     MailFailure(:final problem) => TaskFailure(
-      TaskProblem(switch (problem.code) {
-        MailProblemCode.authenticationRequired =>
-          TaskProblemCode.authenticationRequired,
-        MailProblemCode.permissionDenied => TaskProblemCode.permissionDenied,
-        MailProblemCode.invalidInput => TaskProblemCode.invalidInput,
-        MailProblemCode.cancelled => TaskProblemCode.cancelled,
-        MailProblemCode.staleOperation => TaskProblemCode.staleOperation,
-        MailProblemCode.conflict => TaskProblemCode.conflict,
-        MailProblemCode.quotaExceeded => TaskProblemCode.quotaExceeded,
-        _ => TaskProblemCode.providerFailure,
-      }),
+      TaskProblem(
+        switch (problem.code) {
+          MailProblemCode.authenticationRequired =>
+            TaskProblemCode.authenticationRequired,
+          MailProblemCode.permissionDenied => TaskProblemCode.permissionDenied,
+          MailProblemCode.invalidInput => TaskProblemCode.invalidInput,
+          MailProblemCode.cancelled => TaskProblemCode.cancelled,
+          MailProblemCode.staleOperation => TaskProblemCode.staleOperation,
+          MailProblemCode.conflict => TaskProblemCode.conflict,
+          MailProblemCode.quotaExceeded => TaskProblemCode.quotaExceeded,
+          MailProblemCode.unsupported => TaskProblemCode.unsupported,
+          MailProblemCode.unavailable => TaskProblemCode.unavailable,
+          _ => TaskProblemCode.providerFailure,
+        },
+        mutationMayHaveOccurred: problem.mutationMayHaveOccurred,
+      ),
     ),
   };
 }

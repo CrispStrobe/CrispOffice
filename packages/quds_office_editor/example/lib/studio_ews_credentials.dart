@@ -9,7 +9,9 @@ import 'package:flutter/services.dart'
 import 'package:quds_mail_core/quds_mail_core.dart';
 
 bool get studioSupportsExchangeDevicePolicies =>
-    !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
+    !kIsWeb &&
+    (defaultTargetPlatform == TargetPlatform.windows ||
+        defaultTargetPlatform == TargetPlatform.macOS);
 
 const _exchangePolicy = MethodChannel('crispoffice/exchange-policy');
 

@@ -21,11 +21,13 @@ final class EasException implements Exception {
     this.httpStatus,
     this.protocolStatus,
     this.requiredDeviceInactivityLock,
+    this.mutationMayHaveOccurred = false,
   });
   final MailProblemCode code;
   final int? httpStatus;
   final int? protocolStatus;
   final Duration? requiredDeviceInactivityLock;
+  final bool mutationMayHaveOccurred;
 }
 
 /// One verified HTTPS origin, with a separate non-spoofed ActiveSync device
@@ -106,18 +108,34 @@ final class EasTransport {
         limits.operationTimeout,
         () => client.close(force: true),
       );
+      final session = EasSession(this, client, lease, secret);
       try {
-        final value = await read(
-          EasSession(this, client, lease, secret),
-        ).timeout(limits.operationTimeout);
+        final value = await read(session).timeout(limits.operationTimeout);
         lease.checkCurrent();
         return value;
+      } on EasException catch (error) {
+        if (session.mutationStarted && !error.mutationMayHaveOccurred) {
+          throw EasException(
+            error.code,
+            httpStatus: error.httpStatus,
+            protocolStatus: error.protocolStatus,
+            requiredDeviceInactivityLock: error.requiredDeviceInactivityLock,
+            mutationMayHaveOccurred: true,
+          );
+        }
+        rethrow;
       } on IOException {
         lease.checkCurrent();
-        throw const EasException(MailProblemCode.unavailable);
+        throw EasException(
+          MailProblemCode.unavailable,
+          mutationMayHaveOccurred: session.mutationStarted,
+        );
       } on TimeoutException {
         lease.checkCurrent();
-        throw const EasException(MailProblemCode.unavailable);
+        throw EasException(
+          MailProblemCode.unavailable,
+          mutationMayHaveOccurred: session.mutationStarted,
+        );
       } finally {
         timer.cancel();
         deadline.cancel();
@@ -140,6 +158,8 @@ final class EasSession {
   final MailOperationLease _lease;
   final String _secret;
   Duration? _verifiedLock;
+  bool _mutationStarted = false;
+  bool get mutationStarted => _mutationStarted;
   MailEwsLimits get limits => transport.limits;
 
   static const policyType = 'MS-EAS-Provisioning-WBXML';
@@ -233,15 +253,34 @@ final class EasSession {
     return policy;
   }
 
-  Future<EasElement?> command(String command, EasElement envelope) async {
+  Future<EasElement?> command(
+    String command,
+    EasElement envelope, {
+    bool mutation = false,
+  }) async {
     final deviceId = transport.deviceId;
-    final policy = EasTransport._policies[deviceId];
+    var policy = EasTransport._policies[deviceId];
+    if (mutation && policy == null) {
+      // Enroll before transmitting a non-idempotent mutation so a 449/142
+      // challenge cannot leave the server outcome uncertain.
+      final next = await _provision();
+      if (next.key != '0') {
+        EasTransport._policies[deviceId] = next;
+        policy = next;
+      }
+    }
     await _verifyLock(policy?.inactivityLock);
     try {
-      return await _post(command, envelope, key: policy?.key ?? '0');
+      return await _post(
+        command,
+        envelope,
+        key: policy?.key ?? '0',
+        mutation: mutation,
+      );
     } on EasException catch (error) {
-      if (error.httpStatus != 449 &&
-          !const {142, 143, 144}.contains(error.protocolStatus)) {
+      if (mutation ||
+          (error.httpStatus != 449 &&
+              !const {142, 143, 144}.contains(error.protocolStatus))) {
         rethrow;
       }
       EasTransport._policies.remove(deviceId);
@@ -255,6 +294,7 @@ final class EasSession {
     String command,
     EasElement envelope, {
     String key = '0',
+    bool mutation = false,
   }) async {
     _lease.checkCurrent();
     final configuration = transport.configuration;
@@ -290,6 +330,7 @@ final class EasSession {
       ..set(HttpHeaders.userAgentHeader, 'CrispOffice ActiveSync')
       ..set('MS-ASProtocolVersion', '16.1')
       ..set('X-MS-PolicyKey', key);
+    if (mutation) _mutationStarted = true;
     request.add(body);
     final response = await request.close();
     _lease.checkCurrent();
@@ -335,6 +376,9 @@ final class EasSession {
       'FolderSync' => 0x70c,
       'Sync' => 0x0e,
       'ItemOperations' => 0x140d,
+      'Search' => 0x0f0c,
+      'MoveItems' => 0x050b,
+      'SendMail' => 0x1512,
       _ => null,
     };
     if (statusTag != null) {
@@ -459,6 +503,121 @@ final class EasSession {
 
     final current = key ?? (await request('0', changes: false)).key;
     return request(current, changes: true);
+  }
+
+  /// Obtains a fresh server SyncKey for [folder] without fetching items.
+  Future<String> initialSyncKey(String folder) async {
+    final root = await command(
+      'Sync',
+      EasElement(5, [
+        EasElement(0x1c, [
+          EasElement(0x0f, [
+            EasElement.value(0x0b, '0'),
+            EasElement.value(0x12, folder),
+          ]),
+        ]),
+      ]),
+    );
+    final status = root?.text(0x0e);
+    if (status != null) checkStatus(status);
+    final collection = root?.child(0x1c)?.child(0x0f);
+    checkStatus(collection?.text(0x0e));
+    final next = requiredValue(collection?.text(0x0b));
+    if (next == '0') throw const EasException(MailProblemCode.providerFailure);
+    return next;
+  }
+
+  /// Applies a single Sync Add/Change/Delete command on [folder].
+  /// Returns the server-assigned ServerId for Add, or the target ServerId.
+  Future<({String syncKey, String? serverId})> mutateCollection(
+    String folder,
+    EasElement commandNode, {
+    bool deletesAsMoves = true,
+  }) async {
+    final key = await initialSyncKey(folder);
+    final root = await command(
+      'Sync',
+      EasElement(5, [
+        EasElement(0x1c, [
+          EasElement(0x0f, [
+            EasElement.value(0x0b, key),
+            EasElement.value(0x12, folder),
+            if (!deletesAsMoves) EasElement.value(0x1e, '0'),
+            EasElement(0x16, [commandNode]),
+          ]),
+        ]),
+      ]),
+      mutation: true,
+    );
+    if (root == null) {
+      return (syncKey: key, serverId: commandNode.text(0x0d));
+    }
+    final status = root.text(0x0e);
+    if (status != null) checkStatus(status);
+    final collection = root.child(0x1c)?.child(0x0f);
+    if (collection == null) {
+      return (syncKey: key, serverId: commandNode.text(0x0d));
+    }
+    final colStatus = collection.text(0x0e);
+    if (colStatus == '3' || colStatus == '7') {
+      throw const EasException(
+        MailProblemCode.conflict,
+        mutationMayHaveOccurred: true,
+      );
+    }
+    if (colStatus != null) checkStatus(colStatus);
+    final responses = collection.child(0x06);
+    String? returnedId = commandNode.text(0x0d);
+    if (responses != null) {
+      for (final entry in responses.children) {
+        final itemStatus = entry.text(0x0e);
+        if (itemStatus == '8' || itemStatus == '7') {
+          throw const EasException(
+            MailProblemCode.conflict,
+            mutationMayHaveOccurred: true,
+          );
+        }
+        if (itemStatus != null) checkStatus(itemStatus);
+        final sid = entry.text(0x0d);
+        if (sid != null && sid.isNotEmpty) returnedId = sid;
+      }
+    }
+    final nextKey = collection.text(0x0b) ?? key;
+    return (syncKey: nextKey, serverId: returnedId);
+  }
+
+  /// Moves a single item between folders via MoveItems (code page 5).
+  Future<String?> moveItem({
+    required String sourceFolder,
+    required String sourceId,
+    required String destinationFolder,
+  }) async {
+    final root = await command(
+      'MoveItems',
+      EasElement(0x505, [
+        EasElement(0x506, [
+          EasElement.value(0x507, sourceId),
+          EasElement.value(0x508, sourceFolder),
+          EasElement.value(0x509, destinationFolder),
+        ]),
+      ]),
+      mutation: true,
+    );
+    final response = root?.child(0x50a);
+    final status = response?.text(0x50b);
+    // MoveItems status 3 = success.
+    if (status != '3') {
+      throw EasException(
+        status == '1'
+            ? MailProblemCode.conflict
+            : status == '2' || status == '4'
+            ? MailProblemCode.invalidInput
+            : MailProblemCode.providerFailure,
+        protocolStatus: int.tryParse(status ?? ''),
+        mutationMayHaveOccurred: true,
+      );
+    }
+    return response?.text(0x50c);
   }
 
   Future<Map<String, EasElement>> snapshot(

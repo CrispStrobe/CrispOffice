@@ -882,4 +882,51 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Agenda item 6'), findsNothing);
   });
+
+  testWidgets(
+    'loads live Mail Exchange calendar even when the credential store throws',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1200, 700));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      SharedPreferences.setMockInitialValues({});
+      final storage = StudioCredentialStorage(
+        systemStorageFactory: () async =>
+            throw StateError('Keychain grant missing'),
+      );
+      final identity = StudioMailDraftAccount(
+        provider: 'ews',
+        endpoint: 'https://exchange.example.test/EWS/Exchange.asmx',
+        login: jsonEncode(['WORK', 'work-login']),
+        sender: 'work@example.test',
+      );
+      final release = registerStudioOrganizerExchange(
+        StudioOrganizerExchangeRoute(
+          identity,
+          'work-login',
+          'WORK',
+          MailEwsAuthentication.ntlm,
+          () async => 'exchange-secret',
+        ),
+      );
+      addTearDown(release);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: StudioCalendarPage(
+              title: 'Calendar',
+              chromeBuilder: (_) => const SizedBox.shrink(),
+              openConnections: () {},
+              credentialStorage: storage,
+              now: () => DateTime(2026, 11, 25),
+              openEwsReader: (account, configuration, credentials) =>
+                  _ExchangeReader(account, configuration, credentials),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Calendar could not load.'), findsNothing);
+      expect(find.text('Exchange appointment'), findsOneWidget);
+    },
+  );
 }

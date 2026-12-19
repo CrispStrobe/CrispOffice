@@ -696,12 +696,13 @@ final class EwsSoap {
     final container = _one(root, 'Items', _types);
     final result = <EwsItemId>[];
     final ids = <String>{};
+    var seenItems = 0;
     for (final item in container.childElements) {
-      _mailItem(item);
+      if (++seenItems > limits.maxPageSize) _quota();
+      if (!_isMailItemOrSkip(item)) continue;
       final id = _id(_one(item, 'ItemId', _types));
       if (!ids.add(id.id)) _invalid();
       result.add(id);
-      if (result.length > limits.maxPageSize) _quota();
     }
     final page = _page(root);
     final rawCount = root.getAttribute('TotalItemsInView');
@@ -709,7 +710,7 @@ final class EwsSoap {
     if (rawCount != null &&
         (totalCount == null ||
             !RegExp(r'^\d+$').hasMatch(rawCount) ||
-            totalCount < result.length ||
+            totalCount < seenItems ||
             totalCount > 0x1fffffffffffff)) {
       _invalid();
     }
@@ -732,8 +733,10 @@ final class EwsSoap {
     if (state.isEmpty) _invalid();
     final last = _boolean(_one(response, 'IncludesLastItemInRange', _messages));
     final changes = <EwsSyncChange>[];
+    var seenChanges = 0;
     for (final change in _one(response, 'Changes', _messages).childElements) {
       if (change.namespaceUri != _types) _invalid();
+      if (++seenChanges > limits.maxPageSize) _quota();
       final kind = switch (change.name.local) {
         'Create' => EwsChangeKind.create,
         'Update' => EwsChangeKind.update,
@@ -748,8 +751,8 @@ final class EwsSoap {
         if (items.length != 1) _invalid();
         if (tasks) {
           _taskItem(items.single);
-        } else {
-          _mailItem(items.single);
+        } else if (!_isMailItemOrSkip(items.single)) {
+          continue;
         }
         id = _one(items.single, 'ItemId', _types);
       } else {
@@ -766,7 +769,6 @@ final class EwsSoap {
           isRead: read,
         ),
       );
-      if (changes.length > limits.maxPageSize) _quota();
     }
     return EwsSyncChanges(
       syncState: state,
@@ -1168,15 +1170,35 @@ final class EwsSoap {
     return result;
   }
 
+  static const _mailItemTags = {
+    'Message',
+    'MeetingMessage',
+    'MeetingRequest',
+    'MeetingResponse',
+    'MeetingCancellation',
+  };
+
+  /// Exchange folders such as Drafts and Deleted Items legitimately hold
+  /// non-mail items alongside messages (contacts, appointments, tasks, posts).
+  static const _nonMailItemTags = {
+    'Item',
+    'CalendarItem',
+    'Contact',
+    'DistributionList',
+    'Task',
+    'PostItem',
+  };
+
+  static bool _isMailItemOrSkip(XmlElement element) {
+    if (element.namespaceUri != _types) _invalid();
+    if (_mailItemTags.contains(element.name.local)) return true;
+    if (_nonMailItemTags.contains(element.name.local)) return false;
+    throw const EwsException(MailProblemCode.unsupported);
+  }
+
   static void _mailItem(XmlElement element) {
     if (element.namespaceUri != _types) _invalid();
-    if (!const {
-      'Message',
-      'MeetingMessage',
-      'MeetingRequest',
-      'MeetingResponse',
-      'MeetingCancellation',
-    }.contains(element.name.local)) {
+    if (!_mailItemTags.contains(element.name.local)) {
       throw const EwsException(MailProblemCode.unsupported);
     }
   }

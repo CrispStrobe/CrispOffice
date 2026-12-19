@@ -366,6 +366,13 @@ void main() {
           () => _codec(const MailEwsLimits(maxPageSize: 1)).sync(sync(changes)),
           _failure(MailProblemCode.quotaExceeded),
         );
+        // Drafts and Deleted Items folders can contain non-mail items alongside messages.
+        final mixed =
+            '<t:Create>${_item('a')}</t:Create>'
+            '<t:Create><t:Contact><t:ItemId Id="c1" ChangeKey="k1"/></t:Contact></t:Create>'
+            '<t:Create><t:CalendarItem><t:ItemId Id="e1" ChangeKey="k2"/></t:CalendarItem></t:Create>';
+        final mixedSync = _codec().sync(sync(mixed));
+        expect(mixedSync.changes.map((c) => c.id), ['a']);
       },
     );
 
