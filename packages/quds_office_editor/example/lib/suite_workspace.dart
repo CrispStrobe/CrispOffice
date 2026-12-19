@@ -2560,6 +2560,12 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     return true;
   }
 
+  /// Mobile builds use the native status bar and home indicator areas, so
+  /// chrome labels, switchers and actions must sit inside the safe area.
+  /// Widget tests run on the VM and keep the desktop chrome geometry.
+  bool get _usesTouchChrome =>
+      !kIsWeb && (Platform.isIOS || Platform.isAndroid);
+
   Widget _titleBar({
     BuildContext? mailContext,
     VoidCallback? onCloseMail,
@@ -2568,6 +2574,23 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     bool contacts = false,
     bool notes = false,
   }) {
+    final bool touch = _usesTouchChrome;
+    final EdgeInsets safe = touch
+        ? MediaQuery.paddingOf(context)
+        : EdgeInsets.zero;
+    final double barHeight = touch
+        ? 44.0
+        : (studioChromeLineHeight(context, 12) + 8)
+              .clamp(32.0, double.infinity)
+              .toDouble();
+    final double actionWidth = touch ? 44.0 : 32.0;
+    final double actionHeight = touch ? 44.0 : 36.0;
+    final double actionIconSize = touch ? 20.0 : 16.0;
+    final double titleWidth = touch
+        ? (MediaQuery.sizeOf(context).width * 0.30)
+              .clamp(80.0, 280.0)
+              .toDouble()
+        : 280.0;
     final document =
         mailContext == null && !tasks && !calendar && !contacts && !notes;
     void switchWorkspace(SuiteApp app) {
@@ -2587,267 +2610,282 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       color: document ? _appAccent : const Color(0xFF285A93),
       child: Directionality(
         textDirection: TextDirection.ltr,
-        child: SizedBox(
-          height: (studioChromeLineHeight(context, 12) + 8)
-              .clamp(32.0, double.infinity)
-              .toDouble(),
-          width: double.infinity,
-          child: Stack(
-            fit: StackFit.expand,
-            children: <Widget>[
-              StudioDragRegion(
-                onDoubleTap: StudioWindow.toggleMaximize,
-                child: const SizedBox.expand(),
-              ),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  if (StudioWindow.usesNativeTrafficLights &&
-                      !StudioWindow.fullscreen)
-                    const SizedBox(
-                      key: ValueKey<String>('native-traffic-light-space'),
-                      width: 80,
-                    ),
-                  Expanded(
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: SingleChildScrollView(
-                        key: const ValueKey('studio-title-actions-scroll'),
-                        scrollDirection: Axis.horizontal,
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: <Widget>[
-                            Padding(
-                              padding: const EdgeInsets.only(
-                                left: 10,
-                                right: 4,
-                              ),
-                              child: Row(
-                                children: <Widget>[
-                                  Icon(
-                                    Icons.auto_awesome_mosaic,
-                                    color: Colors.white,
-                                    size: 16,
-                                  ),
-                                  SizedBox(width: 8),
-                                  Text(
-                                    _strings.appTitle,
-                                    style: TextStyle(
+        child: Padding(
+          padding: EdgeInsets.only(
+            top: touch ? safe.top : 0,
+            left: touch ? safe.left : 0,
+            right: touch ? safe.right : 0,
+          ),
+          child: SizedBox(
+            height: barHeight,
+            width: double.infinity,
+            child: Stack(
+              fit: StackFit.expand,
+              children: <Widget>[
+                StudioDragRegion(
+                  onDoubleTap: StudioWindow.toggleMaximize,
+                  child: const SizedBox.expand(),
+                ),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    if (StudioWindow.usesNativeTrafficLights &&
+                        !StudioWindow.fullscreen)
+                      const SizedBox(
+                        key: ValueKey<String>('native-traffic-light-space'),
+                        width: 80,
+                      ),
+                    Expanded(
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: SingleChildScrollView(
+                          key: const ValueKey('studio-title-actions-scroll'),
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: <Widget>[
+                              Padding(
+                                padding: const EdgeInsets.only(
+                                  left: 10,
+                                  right: 4,
+                                ),
+                                child: Row(
+                                  children: <Widget>[
+                                    Icon(
+                                      Icons.auto_awesome_mosaic,
                                       color: Colors.white,
-                                      fontWeight: FontWeight.w600,
-                                      fontSize: 12,
-                                      letterSpacing: 0.2,
+                                      size: 16,
                                     ),
-                                  ),
-                                  if (widget.demoData) ...<Widget>[
-                                    const SizedBox(width: 8),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 6,
-                                        vertical: 2,
+                                    SizedBox(width: 8),
+                                    Text(
+                                      _strings.appTitle,
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontWeight: FontWeight.w600,
+                                        fontSize: 12,
+                                        letterSpacing: 0.2,
                                       ),
-                                      decoration: BoxDecoration(
-                                        color: const Color(0xFFFFD180),
-                                        borderRadius: BorderRadius.circular(4),
-                                      ),
-                                      child: Text(
-                                        demo.studioDemoBadgeLabel,
-                                        style: const TextStyle(
-                                          color: Color(0xFF3E2723),
-                                          fontSize: 10,
-                                          fontWeight: FontWeight.w700,
+                                    ),
+                                    if (widget.demoData) ...<Widget>[
+                                      const SizedBox(width: 8),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 2,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFFFFD180),
+                                          borderRadius: BorderRadius.circular(
+                                            4,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          demo.studioDemoBadgeLabel,
+                                          style: const TextStyle(
+                                            color: Color(0xFF3E2723),
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w700,
+                                          ),
                                         ),
                                       ),
-                                    ),
+                                    ],
                                   ],
+                                ),
+                              ),
+                              if (document && _hasTitleFileMenu)
+                                StudioFileMenu(
+                                  label: _t('File', 'Datei', 'ملف'),
+                                  groups: _fileMenuGroups,
+                                ),
+                              if (document && _hasActiveFile)
+                                _titleQuickAccess(),
+                              Row(
+                                children: <Widget>[
+                                  StudioAppSwitcher(
+                                    label: _strings.documents,
+                                    icon: Icons.description_outlined,
+                                    selected: document && _app == SuiteApp.word,
+                                    onTap: () => switchWorkspace(SuiteApp.word),
+                                    touch: touch,
+                                  ),
+                                  StudioAppSwitcher(
+                                    label: _strings.spreadsheets,
+                                    icon: Icons.grid_on_outlined,
+                                    selected:
+                                        document && _app == SuiteApp.excel,
+                                    onTap: () =>
+                                        switchWorkspace(SuiteApp.excel),
+                                    touch: touch,
+                                  ),
+                                  StudioAppSwitcher(
+                                    label: _strings.presentations,
+                                    icon: Icons.slideshow_outlined,
+                                    selected:
+                                        document && _app == SuiteApp.powerpoint,
+                                    onTap: () =>
+                                        switchWorkspace(SuiteApp.powerpoint),
+                                    touch: touch,
+                                  ),
+                                  StudioAppSwitcher(
+                                    label: _strings.pdf,
+                                    icon: Icons.picture_as_pdf_outlined,
+                                    selected: document && _app == SuiteApp.pdf,
+                                    onTap: () => switchWorkspace(SuiteApp.pdf),
+                                    touch: touch,
+                                  ),
+                                  if (kIsWeb)
+                                    StudioAppSwitcher(
+                                      label: _strings.mail,
+                                      icon: Icons.mail_outline,
+                                      selected: mailContext != null,
+                                      onTap: _openMail,
+                                      touch: touch,
+                                    )
+                                  else
+                                    _organizerSwitcher(
+                                      mail: mailContext != null,
+                                      tasks: tasks,
+                                      calendar: calendar,
+                                      contacts: contacts,
+                                      notes: notes,
+                                    ),
                                 ],
                               ),
-                            ),
-                            if (document && _hasTitleFileMenu)
-                              StudioFileMenu(
-                                label: _t('File', 'Datei', 'ملف'),
-                                groups: _fileMenuGroups,
-                              ),
-                            if (document && _hasActiveFile) _titleQuickAccess(),
-                            Row(
-                              children: <Widget>[
-                                StudioAppSwitcher(
-                                  label: _strings.documents,
-                                  icon: Icons.description_outlined,
-                                  selected: document && _app == SuiteApp.word,
-                                  onTap: () => switchWorkspace(SuiteApp.word),
-                                ),
-                                StudioAppSwitcher(
-                                  label: _strings.spreadsheets,
-                                  icon: Icons.grid_on_outlined,
-                                  selected: document && _app == SuiteApp.excel,
-                                  onTap: () => switchWorkspace(SuiteApp.excel),
-                                ),
-                                StudioAppSwitcher(
-                                  label: _strings.presentations,
-                                  icon: Icons.slideshow_outlined,
-                                  selected:
-                                      document && _app == SuiteApp.powerpoint,
-                                  onTap: () =>
-                                      switchWorkspace(SuiteApp.powerpoint),
-                                ),
-                                StudioAppSwitcher(
-                                  label: _strings.pdf,
-                                  icon: Icons.picture_as_pdf_outlined,
-                                  selected: document && _app == SuiteApp.pdf,
-                                  onTap: () => switchWorkspace(SuiteApp.pdf),
-                                ),
-                                if (kIsWeb)
-                                  StudioAppSwitcher(
-                                    label: _strings.mail,
-                                    icon: Icons.mail_outline,
-                                    selected: mailContext != null,
-                                    onTap: _openMail,
-                                  )
-                                else
-                                  _organizerSwitcher(
-                                    mail: mailContext != null,
-                                    tasks: tasks,
-                                    calendar: calendar,
-                                    contacts: contacts,
-                                    notes: notes,
-                                  ),
-                              ],
-                            ),
-                            SizedBox(
-                              width: 280,
-                              child: StudioDragRegion(
-                                onDoubleTap: StudioWindow.toggleMaximize,
-                                child: Align(
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                    ),
-                                    child: Text(
-                                      notes
-                                          ? _notesTitle
-                                          : contacts
-                                          ? _contactsTitle
-                                          : calendar
-                                          ? _t(
-                                              'Calendar',
-                                              'Kalender',
-                                              'التقويم',
-                                            )
-                                          : tasks
-                                          ? _t('Tasks', 'Aufgaben', 'المهام')
-                                          : document
-                                          ? _chromeTitle
-                                          : _strings.mailTitle,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      textAlign: TextAlign.center,
-                                      style: TextStyle(
-                                        color: Colors.white.withValues(
-                                          alpha: 0.94,
+                              SizedBox(
+                                width: titleWidth,
+                                child: StudioDragRegion(
+                                  onDoubleTap: StudioWindow.toggleMaximize,
+                                  child: Align(
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                      ),
+                                      child: Text(
+                                        notes
+                                            ? _notesTitle
+                                            : contacts
+                                            ? _contactsTitle
+                                            : calendar
+                                            ? _t(
+                                                'Calendar',
+                                                'Kalender',
+                                                'التقويم',
+                                              )
+                                            : tasks
+                                            ? _t('Tasks', 'Aufgaben', 'المهام')
+                                            : document
+                                            ? _chromeTitle
+                                            : _strings.mailTitle,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          color: Colors.white.withValues(
+                                            alpha: 0.94,
+                                          ),
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
                                         ),
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w600,
                                       ),
                                     ),
                                   ),
                                 ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                  IconButton(
-                    key: document ? _settingsButtonKey : null,
-                    tooltip: _strings.settings,
-                    visualDensity: VisualDensity.compact,
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints.tightFor(
-                      width: 32,
-                      height: 36,
-                    ),
-                    icon: const Icon(
-                      Icons.settings_outlined,
-                      color: Colors.white,
-                      size: 16,
-                    ),
-                    onPressed: _openSettings,
-                  ),
-                  if (document)
                     IconButton(
-                      key: _accountButtonKey,
-                      tooltip: _strings.account,
+                      key: document ? _settingsButtonKey : null,
+                      tooltip: _strings.settings,
                       visualDensity: VisualDensity.compact,
                       padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints.tightFor(
-                        width: 32,
-                        height: 36,
+                      constraints: BoxConstraints.tightFor(
+                        width: actionWidth,
+                        height: actionHeight,
                       ),
-                      icon: const Icon(
-                        Icons.person_outline,
+                      icon: Icon(
+                        Icons.settings_outlined,
                         color: Colors.white,
-                        size: 16,
+                        size: actionIconSize,
                       ),
-                      onPressed: _openAccount,
+                      onPressed: _openSettings,
                     ),
-                  if (!kIsWeb)
-                    IconButton(
-                      tooltip: _t(
-                        'Account settings',
-                        'Kontoeinstellungen',
-                        'إعدادات الحساب',
+                    if (document)
+                      IconButton(
+                        key: _accountButtonKey,
+                        tooltip: _strings.account,
+                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                        constraints: BoxConstraints.tightFor(
+                          width: actionWidth,
+                          height: actionHeight,
+                        ),
+                        icon: Icon(
+                          Icons.person_outline,
+                          color: Colors.white,
+                          size: actionIconSize,
+                        ),
+                        onPressed: _openAccount,
                       ),
-                      visualDensity: VisualDensity.compact,
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints.tightFor(
-                        width: 32,
-                        height: 36,
+                    if (!kIsWeb)
+                      IconButton(
+                        tooltip: _t(
+                          'Account settings',
+                          'Kontoeinstellungen',
+                          'إعدادات الحساب',
+                        ),
+                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                        constraints: BoxConstraints.tightFor(
+                          width: actionWidth,
+                          height: actionHeight,
+                        ),
+                        icon: Icon(
+                          Icons.manage_accounts_outlined,
+                          color: Colors.white,
+                          size: actionIconSize,
+                        ),
+                        onPressed: _openConnections,
                       ),
-                      icon: const Icon(
-                        Icons.manage_accounts_outlined,
-                        color: Colors.white,
-                        size: 16,
-                      ),
-                      onPressed: _openConnections,
-                    ),
-                  if (StudioWindow.usesCaptionButtons)
-                    const SizedBox(width: 138),
-                ],
-              ),
-              if (StudioWindow.usesCaptionButtons)
-                Positioned(
-                  right: 0,
-                  top: 0,
-                  bottom: 0,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      StudioCaptionButton(
-                        icon: Icons.minimize,
-                        tooltip: _strings.minimize,
-                        onPressed: StudioWindow.minimize,
-                      ),
-                      StudioCaptionButton(
-                        icon: StudioWindow.maximized
-                            ? Icons.filter_none
-                            : Icons.crop_square,
-                        tooltip: StudioWindow.maximized
-                            ? _strings.restore
-                            : _strings.maximize,
-                        onPressed: StudioWindow.toggleMaximize,
-                      ),
-                      StudioCaptionButton(
-                        icon: Icons.close,
-                        tooltip: _strings.close,
-                        onPressed: StudioWindow.close,
-                        close: true,
-                      ),
-                    ],
-                  ),
+                    if (StudioWindow.usesCaptionButtons)
+                      const SizedBox(width: 138),
+                  ],
                 ),
-            ],
+                if (StudioWindow.usesCaptionButtons)
+                  Positioned(
+                    right: 0,
+                    top: 0,
+                    bottom: 0,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        StudioCaptionButton(
+                          icon: Icons.minimize,
+                          tooltip: _strings.minimize,
+                          onPressed: StudioWindow.minimize,
+                        ),
+                        StudioCaptionButton(
+                          icon: StudioWindow.maximized
+                              ? Icons.filter_none
+                              : Icons.crop_square,
+                          tooltip: StudioWindow.maximized
+                              ? _strings.restore
+                              : _strings.maximize,
+                          onPressed: StudioWindow.toggleMaximize,
+                        ),
+                        StudioCaptionButton(
+                          icon: Icons.close,
+                          tooltip: _strings.close,
+                          onPressed: StudioWindow.close,
+                          close: true,
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
       ),
@@ -2878,14 +2916,18 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   }
 
   Widget _titleQat(IconData icon, String tooltip, VoidCallback? onPressed) {
+    final bool touch = _usesTouchChrome;
     return IconButton(
       tooltip: tooltip,
       visualDensity: VisualDensity.compact,
       padding: EdgeInsets.zero,
-      constraints: const BoxConstraints.tightFor(width: 28, height: 28),
+      constraints: BoxConstraints.tightFor(
+        width: touch ? 44 : 28,
+        height: touch ? 44 : 28,
+      ),
       icon: Icon(
         icon,
-        size: 15,
+        size: touch ? 19 : 15,
         color: onPressed == null ? Colors.white54 : Colors.white,
       ),
       onPressed: onPressed,
@@ -17041,102 +17083,117 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   };
 
   Widget _statusBar() {
+    final bool touch = _usesTouchChrome;
+    final EdgeInsets safe = touch
+        ? MediaQuery.paddingOf(context)
+        : EdgeInsets.zero;
     return Material(
       color: _appAccent,
-      child: SizedBox(
-        height:
-            (_savePhase == _SavePhase.saving || _opening ? 34 : 26) +
-            _extraChromeTextHeight(11),
-        child: Column(
-          children: <Widget>[
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: Row(
-                  children: <Widget>[
-                    Expanded(
-                      // The detail text gets the larger share: loose Flexible
-                      // siblings never return their unused space to it.
-                      flex: 5,
-                      child: _ThrottledStatusText(
-                        listenable: _app == SuiteApp.pdf
-                            ? _pdfStatusRevision
-                            : _wordStatusChanges,
-                        label: () => _opening
-                            ? _openStatusLabel
-                            : (_isSaving
-                                  ? _saveStatusLabel
-                                  : '$_modeLabel · ${_statusDetail()}'),
-                      ),
-                    ),
-                    if (_scriptKeyboard.usesHardwareKeys &&
-                        _app != SuiteApp.pdf)
-                      _scriptKeyboardStatus(),
-                    if (_app == SuiteApp.word)
-                      Flexible(flex: 4, child: _reviewStrip()),
-                    InkWell(
-                      onTap: () => _setZoom(_viewScale - 0.1),
-                      child: const Icon(
-                        Icons.remove,
-                        size: 14,
-                        color: Colors.white,
-                      ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      child: Text(
-                        '$_zoomPercent%',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 11,
+      child: Padding(
+        padding: EdgeInsets.only(bottom: safe.bottom),
+        child: SizedBox(
+          height:
+              (_savePhase == _SavePhase.saving || _opening ? 34 : 26) +
+              _extraChromeTextHeight(11) +
+              (touch ? 4 : 0),
+          child: Column(
+            children: <Widget>[
+              Expanded(
+                child: Padding(
+                  padding: EdgeInsets.only(
+                    left: 12 + safe.left,
+                    right: 12 + safe.right,
+                  ),
+                  child: Row(
+                    children: <Widget>[
+                      Expanded(
+                        // The detail text gets the larger share: loose Flexible
+                        // siblings never return their unused space to it.
+                        flex: 5,
+                        child: _ThrottledStatusText(
+                          listenable: _app == SuiteApp.pdf
+                              ? _pdfStatusRevision
+                              : _wordStatusChanges,
+                          label: () => _opening
+                              ? _openStatusLabel
+                              : (_isSaving
+                                    ? _saveStatusLabel
+                                    : '$_modeLabel · ${_statusDetail()}'),
                         ),
                       ),
-                    ),
-                    InkWell(
-                      onTap: () => _setZoom(_viewScale + 0.1),
-                      child: const Icon(
-                        Icons.add,
-                        size: 14,
-                        color: Colors.white,
-                      ),
-                    ),
-                    const SizedBox(width: 16),
-                    Flexible(
-                      child: Text(
-                        _app == SuiteApp.pdf
-                            ? _t(
-                                'PDF document',
-                                StudioStrings.de('PDF document'),
-                                'مستند PDF',
-                              )
-                            : _app == SuiteApp.word
-                            ? _t('Document', 'Dokument', 'مستند')
-                            : _app == SuiteApp.excel
-                            ? _t('Spreadsheet', 'Tabelle', 'جدول بيانات')
-                            : _t('Presentation', 'Präsentation', 'عرض تقديمي'),
-                        style: const TextStyle(
+                      if (_scriptKeyboard.usesHardwareKeys &&
+                          _app != SuiteApp.pdf)
+                        _scriptKeyboardStatus(),
+                      if (_app == SuiteApp.word)
+                        Flexible(flex: 4, child: _reviewStrip()),
+                      InkWell(
+                        onTap: () => _setZoom(_viewScale - 0.1),
+                        child: const Icon(
+                          Icons.remove,
+                          size: 14,
                           color: Colors.white,
-                          fontSize: 11,
                         ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
                       ),
-                    ),
-                  ],
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        child: Text(
+                          '$_zoomPercent%',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 11,
+                          ),
+                        ),
+                      ),
+                      InkWell(
+                        onTap: () => _setZoom(_viewScale + 0.1),
+                        child: const Icon(
+                          Icons.add,
+                          size: 14,
+                          color: Colors.white,
+                        ),
+                      ),
+                      const SizedBox(width: 16),
+                      Flexible(
+                        child: Text(
+                          _app == SuiteApp.pdf
+                              ? _t(
+                                  'PDF document',
+                                  StudioStrings.de('PDF document'),
+                                  'مستند PDF',
+                                )
+                              : _app == SuiteApp.word
+                              ? _t('Document', 'Dokument', 'مستند')
+                              : _app == SuiteApp.excel
+                              ? _t('Spreadsheet', 'Tabelle', 'جدول بيانات')
+                              : _t(
+                                  'Presentation',
+                                  'Präsentation',
+                                  'عرض تقديمي',
+                                ),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 11,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
-            if (_savePhase == _SavePhase.saving || _opening)
-              LinearProgressIndicator(
-                value: (_opening ? _openProgress : _saveProgress).clamp(
-                  0.0,
-                  1.0,
+              if (_savePhase == _SavePhase.saving || _opening)
+                LinearProgressIndicator(
+                  value: (_opening ? _openProgress : _saveProgress).clamp(
+                    0.0,
+                    1.0,
+                  ),
+                  minHeight: 4,
+                  backgroundColor: const Color(0x33FFFFFF),
+                  color: Colors.white,
                 ),
-                minHeight: 4,
-                backgroundColor: const Color(0x33FFFFFF),
-                color: Colors.white,
-              ),
-          ],
+            ],
+          ),
         ),
       ),
     );

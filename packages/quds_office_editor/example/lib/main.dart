@@ -75,7 +75,17 @@ class _QudsOfficeStudioAppState extends State<QudsOfficeStudioApp> {
         colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF2B579A)),
       ),
       builder: (BuildContext context, Widget? child) {
-        return StudioWindow.wrap(child ?? const SizedBox.shrink());
+        return AnnotatedRegion<SystemUiOverlayStyle>(
+          value: const SystemUiOverlayStyle(
+            statusBarColor: Colors.transparent,
+            statusBarIconBrightness: Brightness.light,
+            statusBarBrightness: Brightness.dark,
+            systemNavigationBarColor: Colors.transparent,
+            systemNavigationBarDividerColor: Colors.transparent,
+            systemNavigationBarIconBrightness: Brightness.light,
+          ),
+          child: StudioWindow.wrap(child ?? const SizedBox.shrink()),
+        );
       },
       home:
           widget.home ??
