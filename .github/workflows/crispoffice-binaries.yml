@@ -1,6 +1,18 @@
 name: CrispOffice binaries
 
 on:
+  workflow_call:
+    inputs:
+      windows_source_ref:
+        description: Build only Windows from this release ref
+        required: false
+        type: string
+        default: ''
+      macos_source_ref:
+        description: Build only macOS from this release ref
+        required: false
+        type: string
+        default: ''
   workflow_dispatch:
     inputs:
       windows_source_ref:
