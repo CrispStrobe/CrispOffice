@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io' as io;
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:quds_office_engine/quds_productivity_automation.dart'
@@ -90,6 +91,7 @@ import 'studio_mail_sync_dialog.dart';
 import 'studio_mail_sync_strings.dart';
 import 'studio_strings.dart';
 import 'studio_mail_reader_labels.dart';
+import 'studio_mail_crypto_keyring.dart';
 import 'studio_mail_rules_dialog.dart';
 import 'studio_mail_unified_inbox.dart';
 import 'studio_mail_remote_message_view.dart';
@@ -356,6 +358,8 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
   bool _includeMailboxSettingsScope = false;
   bool _diagnostics = false;
   bool _meetingResponseBusy = false;
+  StudioMailCryptoKeyringStore? _cryptoKeyringStore;
+  MailCryptoKeyring _loadedKeyring = MailCryptoKeyring();
   ({MailRemoteIdentity source, bool forward, bool replaceMime})?
   _smartComposeSource;
   MailAccountSession? _session;
@@ -812,6 +816,171 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       }
     } finally {
       if (mounted) setState(() => _meetingResponseBusy = false);
+    }
+  }
+
+  Future<StudioMailCryptoKeyringStore> _ensureKeyringStore() async {
+    final existing = _cryptoKeyringStore;
+    if (existing != null) return existing;
+    final storage = _sharedStorage == null
+        ? null
+        : await _sharedStorage!.storage;
+    final store = StudioMailCryptoKeyringStore(storage: storage);
+    await store.load();
+    _cryptoKeyringStore = store;
+    _loadedKeyring = store.toCryptoKeyring();
+    return store;
+  }
+
+  Future<void> _openCryptoKeyring() async {
+    if (_blocked) return;
+    setState(() => _dialogOpen = true);
+    try {
+      final store = await _ensureKeyringStore();
+      if (!mounted) return;
+      await showStudioMailKeyringDialog(
+        context,
+        store: store,
+        initialEmail: _sender.isNotEmpty ? _sender : _email.text.trim(),
+      );
+      _loadedKeyring = store.toCryptoKeyring();
+    } finally {
+      if (mounted) setState(() => _dialogOpen = false);
+    }
+  }
+
+  Future<void> _openPublicFolders() async {
+    final provider = _provider;
+    final session = _session;
+    if (provider is! EwsPublicFolderProvider ||
+        session == null ||
+        session.isDisposed ||
+        _blocked) {
+      return;
+    }
+    final pfProvider = provider as EwsPublicFolderProvider;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final res = await pfProvider.listPublicFolders(lease: session.begin());
+    if (!mounted) return;
+    setState(() => _busy = false);
+    switch (res) {
+      case MailFailure(:final problem):
+        setState(
+          () => _error = 'Failed to list Public Folders (${problem.code.name}).',
+        );
+        return;
+      case MailSuccess(:final value):
+        setState(() => _dialogOpen = true);
+        MailMailbox? chosen;
+        try {
+          chosen = await showDialog<MailMailbox>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: const Text('Exchange Public Folders'),
+              content: SizedBox(
+                width: 440,
+                height: 360,
+                child: value.isEmpty
+                    ? const Center(child: Text('No Public Folders available.'))
+                    : ListView.builder(
+                        itemCount: value.length,
+                        itemBuilder: (ctx, i) {
+                          final folder = value[i];
+                          return ListTile(
+                            leading: const Icon(Icons.folder_shared_outlined),
+                            title: Text(folder.displayName),
+                            trailing: folder.totalCount == null
+                                ? null
+                                : Text('${folder.totalCount}'),
+                            onTap: () => Navigator.pop(ctx, folder),
+                          );
+                        },
+                      ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Close'),
+                ),
+              ],
+            ),
+          );
+        } finally {
+          if (mounted) setState(() => _dialogOpen = false);
+        }
+        if (chosen != null && mounted) {
+          await _loadHeaders(chosen);
+        }
+    }
+  }
+
+  Future<void> _openSharedMailboxPrompt() async {
+    final baseConfig = _readerConfiguration;
+    final creds = _credentials;
+    if (baseConfig == null || creds == null || _blocked) return;
+    final ctrl = TextEditingController();
+    setState(() => _dialogOpen = true);
+    String? sharedEmail;
+    try {
+      sharedEmail = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Open Shared / Delegated Mailbox'),
+          content: TextField(
+            key: const ValueKey('studio-shared-mailbox-input'),
+            controller: ctrl,
+            decoration: const InputDecoration(
+              labelText: 'Shared mailbox email address',
+              hintText: 'shared@example.com',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              key: const ValueKey('studio-shared-mailbox-open'),
+              onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+              child: const Text('Open'),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      ctrl.dispose();
+      if (mounted) setState(() => _dialogOpen = false);
+    }
+    if (sharedEmail == null || sharedEmail.isEmpty || !mounted) return;
+    try {
+      final delegated = baseConfig.forSharedMailbox(sharedEmail);
+      final session = MailAccountSession(delegated.account);
+      final provider =
+          widget.providerFactory?.call(delegated, creds) ??
+          createMailEwsProvider(
+            configuration: delegated,
+            credentialStore: creds,
+          );
+      setState(() {
+        _provider = provider;
+        _submission = provider;
+        _session = session;
+        _readerConfiguration = delegated;
+        _busy = true;
+        _error = null;
+        _notice = 'Opened shared mailbox $sharedEmail';
+      });
+      await _establish(provider, session, session.begin(), sharedEmail);
+    } on Object {
+      if (mounted) {
+        setState(
+          () => _error = 'Invalid or inaccessible shared mailbox address.',
+        );
+      }
     }
   }
 
@@ -4202,10 +4371,13 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
   }
 
   void _displayMessage(MailHeaderRecord header, MailMessage message) {
+    final effective = _loadedKeyring.isEmpty
+        ? message
+        : verifyOrDecryptStudioMessage(message, _loadedKeyring);
     final next = MailReaderController(
       result: MailParseResult(
         status: MailParseStatus.complete,
-        message: message,
+        message: effective,
       ),
       includeHeaders: false,
       labels: StudioMailReaderLabels(widget.strings.language),
@@ -5510,13 +5682,31 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     final storage = _SubmissionStorage(store);
     _submissionStorage = storage;
     try {
-      final wire = buildStudioMailMessage(draft, _sender).renderMessage();
-      final attempt = '${_cloud ? 'cloud' : 'ews'}-send-${++_serial}';
+      final rawWire = buildStudioMailMessage(draft, _sender).renderMessage();
+      Uint8List wireBytes = Uint8List.fromList(utf8.encode(rawWire));
+      if (draft.signMode != StudioMailCryptoMode.none ||
+          draft.encryptMode != StudioMailCryptoMode.none) {
+        await _ensureKeyringStore();
+        wireBytes = applyStudioOutboundCrypto(
+          plainMime: Uint8List.fromList(
+            utf8.encode(
+              'Content-Type: text/plain; charset=UTF-8\r\n\r\n${draft.body}',
+            ),
+          ),
+          keyring: _loadedKeyring,
+          sender: _sender,
+          recipients: draft.recipients.envelope,
+          subject: draft.subject,
+          signMode: draft.signMode,
+          encryptMode: draft.encryptMode,
+        );
+      }
+      final attempt = '${_cloud ? 'cloud' : (_jmap ? 'jmap' : 'ews')}-send-${++_serial}';
       final message = MailPreparedMessage(
         account: provider.account,
         draftId: 'session-draft',
         draftRevision: _serial,
-        wire: MailBytes(utf8.encode(wire)),
+        wire: MailBytes(wireBytes),
         envelope: MailTransportEnvelope(
           sender: _sender,
           recipients: draft.recipients.envelope,
@@ -6665,6 +6855,32 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
                 ? null
                 : _forCurrentConnection(_openServerRules),
           ),
+        if (_provider is EwsPublicFolderProvider)
+          IconButton(
+            key: const ValueKey('studio-mail-public-folders'),
+            tooltip: 'Exchange Public Folders',
+            icon: const Icon(Icons.folder_shared_outlined),
+            onPressed: _blocked
+                ? null
+                : _forCurrentConnection(_openPublicFolders),
+          ),
+        if (!_cloud && !_jmap && _readerConfiguration != null)
+          IconButton(
+            key: const ValueKey('studio-mail-shared-mailbox'),
+            tooltip: 'Open Shared Mailbox',
+            icon: const Icon(Icons.group_outlined),
+            onPressed: _blocked
+                ? null
+                : _forCurrentConnection(_openSharedMailboxPrompt),
+          ),
+        IconButton(
+          key: const ValueKey('studio-mail-crypto-keyring'),
+          tooltip: 'Encryption Keys (S/MIME & OpenPGP)',
+          icon: const Icon(Icons.vpn_key_outlined),
+          onPressed: _blocked
+              ? null
+              : _forCurrentConnection(_openCryptoKeyring),
+        ),
         if (_draft != null)
           IconButton(
             tooltip: widget.strings.mailDiscardDraft,

@@ -269,7 +269,7 @@ final class NativeJmapContactProvider implements EwsContactProvider {
       'version': '1.0',
       'name': {
         '@type': 'Name',
-        if (fields[EwsContactField.displayName] case final fn?) 'full': fn,
+        'full': ?fields[EwsContactField.displayName],
         if (components.isNotEmpty) 'components': components,
       },
       if (emails.isNotEmpty) 'emails': emails,

@@ -104,6 +104,7 @@ import 'studio_mail_sync_strings.dart';
 import 'studio_saved_mail.dart';
 import 'studio_strings.dart';
 import 'studio_mail_reader_labels.dart';
+import 'studio_mail_multi_account_sync.dart';
 import 'studio_mail_unified_inbox.dart';
 
 /// Never salvage a partial or oversized References header from an IMAP page.
@@ -188,6 +189,7 @@ class StudioMailDialog extends StatefulWidget {
     this.inboxPaneActive = true,
     this.unifiedInboxSource,
     this.unifiedInboxScheduler,
+    this.multiAccountCoordinator,
     this.inboxPaneGeneration = 0,
     this.workspaceKeychainRevision = 0,
     this.claimWorkspaceAccount,
@@ -242,6 +244,7 @@ class StudioMailDialog extends StatefulWidget {
   final bool inboxPaneActive;
   final StudioMailUnifiedInboxSource? unifiedInboxSource;
   final StudioMailUnifiedInboxScheduler? unifiedInboxScheduler;
+  final StudioMailMultiAccountSyncCoordinator? multiAccountCoordinator;
   final int inboxPaneGeneration;
   final int workspaceKeychainRevision;
   final bool Function(StudioMailDraftAccount)? claimWorkspaceAccount;
@@ -6910,6 +6913,14 @@ class _StudioMailDialogState extends State<StudioMailDialog>
               _unifiedInboxOpened = _unifiedInboxVisible = true;
               _inboxActivation++;
             });
+            // Trigger concurrent multi-account sync across all open tabs and
+            // any background coordinator accounts without blocking the UI.
+            if (widget.multiAccountCoordinator case final coord?) {
+              unawaited(coord.syncAll().then((_) => coord.startPushWatchers()));
+            }
+            for (final inbox in _openInboxes) {
+              _unifiedScheduler.schedule(inbox.unifiedSource);
+            }
           },
           child: Text(studioMailUnifiedInboxTitle(strings)),
         ),

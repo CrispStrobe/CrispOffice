@@ -14,15 +14,6 @@ final class _MemorySecretStore implements SecretStore {
   Future<String?> read(String key) async => data[key];
 
   @override
-  Future<void> write(String key, String value) async => data[key] = value;
-
-  @override
-  Future<void> delete(String key) async => data.remove(key);
-
-  @override
-  Future<void> deleteAll() async => data.clear();
-
-  @override
   Future<void> update(Map<String, String?> changes) async {
     for (final entry in changes.entries) {
       if (entry.value == null) {

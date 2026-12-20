@@ -19,6 +19,7 @@ import 'studio_mail_mailbox_store.dart';
 import 'studio_mail_compose_tools.dart';
 import 'studio_mail_compose_tools_dialog.dart';
 import 'studio_mail_compose_tools_strings.dart';
+import 'studio_mail_crypto_keyring.dart';
 import 'studio_mail_draft.dart';
 import 'studio_mail_drafts_strings.dart';
 import 'studio_mail_identity_strings.dart';
@@ -201,6 +202,10 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
   bool _editingLink = false;
   bool _changingFormat = false;
   MailComposeFormat? _format;
+  late StudioMailCryptoMode _signMode =
+      widget.initialDraft?.signMode ?? StudioMailCryptoMode.none;
+  late StudioMailCryptoMode _encryptMode =
+      widget.initialDraft?.encryptMode ?? StudioMailCryptoMode.none;
   String? _richFeedback;
   _MailToolbarState? _lastToolbarState;
   bool _toolbarRefreshPending = false;
@@ -321,6 +326,8 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
       sender: _sender,
       thread: _thread,
       attachments: _attachments,
+      signMode: _signMode,
+      encryptMode: _encryptMode,
     );
   }
 
@@ -2346,6 +2353,76 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
             icon: const Icon(Icons.outbox_outlined),
             label: Text(strings.mailQueue),
           ),
+        PopupMenuButton<StudioMailCryptoMode>(
+          key: const ValueKey('studio-compose-sign-mode'),
+          tooltip: 'Sign message (S/MIME / OpenPGP)',
+          initialValue: _signMode,
+          onSelected: (mode) => setState(() => _signMode = mode),
+          itemBuilder: (_) => const [
+            PopupMenuItem(
+              value: StudioMailCryptoMode.none,
+              child: Text('Sign: Off'),
+            ),
+            PopupMenuItem(
+              value: StudioMailCryptoMode.smime,
+              child: Text('Sign: S/MIME'),
+            ),
+            PopupMenuItem(
+              value: StudioMailCryptoMode.pgp,
+              child: Text('Sign: OpenPGP'),
+            ),
+          ],
+          child: Chip(
+            avatar: Icon(
+              _signMode == StudioMailCryptoMode.none
+                  ? Icons.verified_user_outlined
+                  : Icons.verified_user,
+              size: 16,
+            ),
+            label: Text(
+              switch (_signMode) {
+                StudioMailCryptoMode.none => 'Sign',
+                StudioMailCryptoMode.smime => 'Sign: S/MIME',
+                StudioMailCryptoMode.pgp => 'Sign: PGP',
+              },
+            ),
+          ),
+        ),
+        PopupMenuButton<StudioMailCryptoMode>(
+          key: const ValueKey('studio-compose-encrypt-mode'),
+          tooltip: 'Encrypt message (S/MIME / OpenPGP)',
+          initialValue: _encryptMode,
+          onSelected: (mode) => setState(() => _encryptMode = mode),
+          itemBuilder: (_) => const [
+            PopupMenuItem(
+              value: StudioMailCryptoMode.none,
+              child: Text('Encrypt: Off'),
+            ),
+            PopupMenuItem(
+              value: StudioMailCryptoMode.smime,
+              child: Text('Encrypt: S/MIME'),
+            ),
+            PopupMenuItem(
+              value: StudioMailCryptoMode.pgp,
+              child: Text('Encrypt: OpenPGP'),
+            ),
+          ],
+          child: Chip(
+            avatar: Icon(
+              _encryptMode == StudioMailCryptoMode.none
+                  ? Icons.lock_open_outlined
+                  : Icons.lock_outline,
+              size: 16,
+            ),
+            label: Text(
+              switch (_encryptMode) {
+                StudioMailCryptoMode.none => 'Encrypt',
+                StudioMailCryptoMode.smime => 'Encrypt: S/MIME',
+                StudioMailCryptoMode.pgp => 'Encrypt: PGP',
+              },
+            ),
+          ),
+        ),
         FilledButton.icon(
           onPressed:
               !widget.canSend ||

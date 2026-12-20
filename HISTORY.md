@@ -62,5 +62,18 @@ Archive of completed tasks moved out of [PLAN.md](PLAN.md) so the active plan re
   - Added `MailEwsAuthentication.negotiate` (SPNEGO/Kerberos token provider + 401 challenge handling), `EwsPublicFolderProvider` (`FindFolder` over `publicfoldersroot`), `MailEwsConfiguration.forSharedMailbox`, and CLI `--mailbox` / `--public-folders`.
 - **[x] Task 23 — Secondary Protocols (ManageSieve, POP3, JMAP Contacts & Calendars)** (`5e752b88e`)
   - Implemented ManageSieve (`RFC 5804` + `MailServerRulesProvider` RFC 5228 Sieve translator), POP3 (`RFC 1939` over TLS/STLS), JMAP Contacts (`RFC 9610` `ContactCard/*`), and JMAP Calendars (`RFC 8984` `Calendar/*` & `CalendarEvent/*`), all Web-safe with loopback TLS tests.
-- **[x] Task 24 — Expanded Live Read-Only Qualification & Final Verification**
+- **[x] Task 24 — Expanded Live Read-Only Qualification & Final Verification** (`9d2336682`)
   - Added opt-in live read-only probes (`phase3_live_smoke_test.dart`: live SMTP TLS `EHLO` on `smtp.mailbox.org:465`, live POP3 TLS on `pop3.mailbox.org:995`, live ManageSieve STARTTLS on `imap.mailbox.org:4190`) and verified full test suites across `quds_mail_core`, `quds_mail_mime`, `quds_mail_transport`, `quds_mail_ui`, `crispoffice_cli`, and `quds_office_editor/example`.
+
+---
+
+## Phase 3b — Studio Crypto/Enterprise GUI Polish & Native iOS/Android Runner Glue (Completed 20 December 2026)
+
+- **[x] Studio S/MIME & OpenPGP Keyring UI, Reader Verify/Decrypt & Compose Sign/Encrypt**
+  - Added `StudioMailCryptoKeyringStore` + `showStudioMailKeyringDialog` (`studio_mail_crypto_keyring.dart`, sharing `crispoffice.mail.crypto.keyring.v1` with `crispoffice_cli`), Compose Sign/Encrypt mode selectors (`studio_mail_compose.dart`, `studio_mail_draft.dart`), automatic reader verification/decryption, and outbound signing/encryption in `studio_mail_ews.dart`.
+- **[x] Studio Unified Inbox Multi-Account Sync & Exchange Public Folders / Shared Mailbox UI**
+  - Wired `StudioMailMultiAccountSyncCoordinator` into Unified Inbox activation in `studio_mail_native.dart` and added Exchange Public Folders browser & Shared Mailbox delegation actions to `studio_mail_ews.dart`.
+- **[x] Native iOS & Android Runner Glue (`crispoffice/mobile_oauth` & `crispoffice/background_sync`)**
+  - Implemented iOS `ASWebAuthenticationSession`, `BGTaskScheduler`, and APNs remote-notification wake bridge in `ios/Runner/AppDelegate.swift` + `ios/Runner/Info.plist`, and Android Custom Tabs OAuth callback + `JobScheduler` (`CrispOfficeBackgroundSyncJobService`) in `android/.../MainActivity.kt` + `AndroidManifest.xml`.
+- **[x] Expanded Real-World Read-Only Live Qualification**
+  - Verified live read-only suites (`CRISPOFFICE_LIVE_TESTS=1`) across `mailbox.org` (IMAP TLS `993`, SMTP TLS `465`, POP3 TLS `995`, ManageSieve STARTTLS `4190`, CardDAV `dav.mailbox.org`, CalDAV Calendar & VTODO Tasks `dav.mailbox.org`), corporate Exchange ActiveSync (Mail, Calendar, Contacts, Tasks, Notes) + EWS Rules/Public Folders probe, and Microsoft 365 Autodiscover v2 (`phase3_live_smoke_test.dart` `7/7`, `carddav_test.dart` `3/3`, `mailbox_live_smoke_test.dart` `1/1`).

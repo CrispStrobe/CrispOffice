@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_mail_transport/quds_mail_transport.dart';
+import 'package:quds_tasks_core/quds_tasks_core.dart';
 import 'package:test/test.dart';
 
 final class _EnvSecret implements MailCredentialStore {
@@ -66,6 +67,52 @@ void main() {
   final liveEnabled = env['CRISPOFFICE_LIVE_TESTS'] == '1';
   final mboxLogin = env['MBOX_LOGIN'] ?? '';
   final mboxPw = env['MBOX_PW'] ?? '';
+  final ewsServer = env['EWS_SERVER'] ?? '';
+  final ewsAccount = env['EWS_ACCOUNT'] ?? '';
+  final ewsMail = env['EWS_MAIL'] ?? '';
+  final ewsPw = env['EWS_PW'] ?? '';
+  final o365Login = env['O365_LOGIN'] ?? '';
+
+  test(
+    'Live read-only IMAP TLS mailbox & INBOX probe against imap.mailbox.org:993 (zero mutations)',
+    () async {
+      final account = MailAccountId(
+        'live-imap',
+        profile: MailProfileId('imap', hostId: 'imap.mailbox.org'),
+      );
+      final ref = MailCredentialReference(account: account, key: 'imap');
+      final provider = createMailImapProvider(
+        configuration: MailImapConfiguration(
+          account: account,
+          endpoint: MailServerEndpoint(
+            host: 'imap.mailbox.org',
+            port: 993,
+            tls: MailTlsMode.implicitTls,
+          ),
+          username: mboxLogin,
+          credential: ref,
+        ),
+        credentialStore: _EnvSecret(ref, mboxPw),
+      );
+      final session = MailAccountSession(account);
+      addTearDown(session.dispose);
+
+      final boxesRes = await provider.listMailboxes(session.begin());
+      expect(boxesRes, isA<MailSuccess<List<MailMailbox>>>());
+      final boxes = (boxesRes as MailSuccess<List<MailMailbox>>).value;
+      expect(boxes, isNotEmpty);
+      final inbox = boxes.where((b) => b.isInbox).firstOrNull ?? boxes.first;
+      final headersRes = await provider.fetchHeaders(
+        inbox.id,
+        limit: 3,
+        lease: session.begin(),
+      );
+      expect(headersRes, isA<MailSuccess<MailHeaderPage>>());
+    },
+    skip: (liveEnabled && mboxLogin.isNotEmpty && mboxPw.isNotEmpty)
+        ? false
+        : 'Set CRISPOFFICE_LIVE_TESTS=1, MBOX_LOGIN, MBOX_PW to run live IMAP probe',
+  );
 
   test(
     'Live read-only SMTP TLS EHLO capability probe against smtp.mailbox.org:465 (no mail sent)',
@@ -174,5 +221,200 @@ void main() {
     skip: (liveEnabled && mboxLogin.isNotEmpty && mboxPw.isNotEmpty)
         ? false
         : 'Set CRISPOFFICE_LIVE_TESTS=1, MBOX_LOGIN, MBOX_PW to run live Sieve probe',
+  );
+
+  test(
+    'Live read-only Exchange ActiveSync full suite (Mail, Calendar, Contacts, Tasks, Notes)',
+    () async {
+      final host = ewsServer.replaceFirst(RegExp(r'^https?://'), '').split('/').first;
+      final easUri = Uri.parse('https://$host/Microsoft-Server-ActiveSync');
+      final parts = ewsAccount.contains(r'\')
+          ? ewsAccount.split(r'\')
+          : ['', ewsAccount];
+      final domain = parts.length == 2 ? parts[0] : '';
+      final user = (domain.isEmpty && !ewsAccount.contains('@') && ewsMail.isNotEmpty)
+          ? ewsMail
+          : (parts.length == 2 ? parts[1] : ewsAccount);
+
+      final mailAcct = MailAccountId(
+        'live-eas-suite',
+        profile: MailProfileId('ews', hostId: host),
+      );
+      final taskAcct = TaskAccountId('live-eas-suite', provider: 'ews');
+      final ref = MailCredentialReference(account: mailAcct, key: 'eas');
+      final creds = _EnvSecret(ref, ewsPw);
+      final config = MailEwsConfiguration(
+        account: mailAcct,
+        endpoint: easUri,
+        username: user,
+        domain: domain,
+        mailboxAddress: ewsMail.isNotEmpty ? ewsMail : null,
+        credential: ref,
+        authentication: MailEwsAuthentication.basic,
+        verifyActiveSyncInactivityLock: (_) async => true,
+      );
+      final session = MailAccountSession(mailAcct);
+      addTearDown(session.dispose);
+
+      // 1. Mail folders + inbox headers (read-only)
+      final mailProvider = createMailEwsProvider(
+        configuration: config,
+        credentialStore: creds,
+      );
+      final boxesRes = await mailProvider.listMailboxes(session.begin());
+      expect(
+        boxesRes,
+        isA<MailSuccess<List<MailMailbox>>>(),
+        reason: boxesRes is MailFailure<List<MailMailbox>>
+            ? 'ActiveSync listMailboxes failed with ${boxesRes.problem.code}'
+            : null,
+      );
+      final boxes = (boxesRes as MailSuccess<List<MailMailbox>>).value;
+      expect(boxes, isNotEmpty);
+      final inbox =
+          boxes.where((b) => b.isInbox).firstOrNull ?? boxes.first;
+      final headersRes = await mailProvider.fetchHeaders(
+        inbox.id,
+        limit: 3,
+        lease: session.begin(),
+      );
+      expect(headersRes, isA<MailSuccess<MailHeaderPage>>());
+
+      // 2. Calendar (read-only)
+      final calReader = createEwsCalendarReader(
+        account: taskAcct,
+        configuration: config,
+        credentialStore: creds,
+      );
+      final calsRes = await calReader.calendars(session.begin());
+      expect(calsRes, isA<TaskSuccess<List<EwsCalendar>>>());
+      final cals = (calsRes as TaskSuccess<List<EwsCalendar>>).value;
+      expect(cals, isNotEmpty);
+      final now = DateTime.now().toUtc();
+      final agendaRes = await calReader.agenda(
+        cals.first.id,
+        start: now.subtract(const Duration(days: 7)),
+        end: now.add(const Duration(days: 14)),
+        lease: session.begin(),
+      );
+      expect(agendaRes, isA<TaskSuccess<List<EwsCalendarEvent>>>());
+
+      // 3. Contacts (read-only)
+      final contactsProvider = createEwsContactProvider(
+        configuration: config,
+        credentialStore: creds,
+      );
+      final contactsRes = await contactsProvider.contacts(session.begin());
+      expect(contactsRes, isA<MailSuccess<List<EwsContact>>>());
+
+      // 4. Tasks (read-only)
+      final taskReader = createEwsTaskReader(
+        account: taskAcct,
+        configuration: config,
+        credentialStore: creds,
+      );
+      final taskListsRes = await taskReader.taskLists(session.begin());
+      expect(taskListsRes, isA<TaskSuccess<List<TaskList>>>());
+
+      // 5. Notes (read-only)
+      final notesProvider = createEwsNotesProvider(
+        account: taskAcct,
+        configuration: config,
+        credentialStore: creds,
+      );
+      final notebooksRes = await notesProvider.notebooks(session.begin());
+      expect(notebooksRes, isA<TaskSuccess<List<EwsNotebook>>>());
+    },
+    skip: (liveEnabled &&
+            ewsServer.isNotEmpty &&
+            ewsAccount.isNotEmpty &&
+            ewsPw.isNotEmpty)
+        ? false
+        : 'Set CRISPOFFICE_LIVE_TESTS=1, EWS_SERVER, EWS_ACCOUNT, EWS_PW to run live ActiveSync suite',
+    timeout: const Timeout(Duration(seconds: 60)),
+  );
+
+  test(
+    'Live read-only Exchange EWS probe (Rules + Public Folders when EWS is reachable)',
+    () async {
+      final host = ewsServer.replaceFirst(RegExp(r'^https?://'), '').split('/').first;
+      final ewsUri = Uri.parse('https://$host/EWS/Exchange.asmx');
+      final parts = ewsAccount.contains(r'\')
+          ? ewsAccount.split(r'\')
+          : ['', ewsAccount];
+      final domain = parts.length == 2 ? parts[0] : '';
+      final user = parts.length == 2 ? parts[1] : ewsAccount;
+
+      final mailAcct = MailAccountId(
+        'live-ews-probe',
+        profile: MailProfileId('ews', hostId: host),
+      );
+      final ref = MailCredentialReference(account: mailAcct, key: 'ews');
+      final creds = _EnvSecret(ref, ewsPw);
+      final config = MailEwsConfiguration(
+        account: mailAcct,
+        endpoint: ewsUri,
+        username: user,
+        domain: domain,
+        mailboxAddress: ewsMail.isNotEmpty ? ewsMail : null,
+        credential: ref,
+        authentication: MailEwsAuthentication.ntlm,
+      );
+      final session = MailAccountSession(mailAcct);
+      addTearDown(session.dispose);
+
+      final provider = createMailEwsProvider(
+        configuration: config,
+        credentialStore: creds,
+      );
+      final rulesRes = await (provider as MailServerRulesProvider).listInboxRules(
+        lease: session.begin(),
+      );
+      final pfRes = await (provider as EwsPublicFolderProvider).listPublicFolders(
+        lease: session.begin(),
+      );
+      // Both must return typed MailResult without throwing (may be unavailable
+      // if corporate firewall blocks /EWS/Exchange.asmx outside VPN).
+      expect(
+        rulesRes,
+        anyOf(
+          isA<MailSuccess<List<MailServerRule>>>(),
+          isA<MailFailure<List<MailServerRule>>>(),
+        ),
+      );
+      expect(
+        pfRes,
+        anyOf(
+          isA<MailSuccess<List<MailMailbox>>>(),
+          isA<MailFailure<List<MailMailbox>>>(),
+        ),
+      );
+    },
+    skip: (liveEnabled &&
+            ewsServer.isNotEmpty &&
+            ewsAccount.isNotEmpty &&
+            ewsPw.isNotEmpty)
+        ? false
+        : 'Set CRISPOFFICE_LIVE_TESTS=1, EWS_SERVER, EWS_ACCOUNT, EWS_PW to run live EWS probe',
+    timeout: const Timeout(Duration(seconds: 45)),
+  );
+
+  test(
+    'Live read-only Microsoft 365 Autodiscover v2 probe with O365_LOGIN',
+    () async {
+      final res = await discoverMailServer(
+        emailAddress: o365Login,
+        queryAutoconfig: false,
+        queryAutodiscover: true,
+        includeOutlookAutodiscover: true,
+        querySrv: false,
+      );
+      expect(res, isA<MailSuccess<MailDiscoveryResult>>());
+      final discovery = (res as MailSuccess<MailDiscoveryResult>).value;
+      expect(discovery.endpoints, isNotEmpty);
+    },
+    skip: (liveEnabled && o365Login.isNotEmpty)
+        ? false
+        : 'Set CRISPOFFICE_LIVE_TESTS=1 and O365_LOGIN to run live M365 discovery',
   );
 }

@@ -228,10 +228,12 @@ void main() {
 </s:Envelope>''';
               }
               if (action == 'UpdateInboxRules') {
-                if (envelope.contains('CreateRuleOperation'))
+                if (envelope.contains('CreateRuleOperation')) {
                   hasCreatedRule = true;
-                if (envelope.contains('DeleteRuleOperation'))
+                }
+                if (envelope.contains('DeleteRuleOperation')) {
                   hasCreatedRule = false;
+                }
                 return '''
 <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"
             xmlns:m="http://schemas.microsoft.com/exchange/services/2006/messages">

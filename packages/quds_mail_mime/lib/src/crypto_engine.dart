@@ -165,8 +165,8 @@ AsymmetricKeyPair<RSAPublicKey, RSAPrivateKey> generateMailRsaKeyPair({
     );
   final pair = gen.generateKeyPair();
   return AsymmetricKeyPair<RSAPublicKey, RSAPrivateKey>(
-    pair.publicKey as RSAPublicKey,
-    pair.privateKey as RSAPrivateKey,
+    pair.publicKey,
+    pair.privateKey,
   );
 }
 
@@ -200,11 +200,10 @@ RSAPrivateKey parseRsaPrivateKeyPem(String pem) {
     throw const FormatException('Invalid PKCS#1 RSA private key.');
   }
   final n = (elems[1] as ASN1Integer).valueAsBigInteger;
-  final e = (elems[2] as ASN1Integer).valueAsBigInteger;
   final d = (elems[3] as ASN1Integer).valueAsBigInteger;
   final p = (elems[4] as ASN1Integer).valueAsBigInteger;
   final q = (elems[5] as ASN1Integer).valueAsBigInteger;
-  return RSAPrivateKey(n, d, p, q, e);
+  return RSAPrivateKey(n, d, p, q);
 }
 
 /// Builds a self-signed X.509 v3 certificate signed with `sha256WithRSAEncryption`.
