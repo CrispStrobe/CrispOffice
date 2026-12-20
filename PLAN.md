@@ -68,7 +68,7 @@ platforms while keeping browser entry points Web-safe.
 ---
 
 ## Task 5 — IMAP `IDLE` Push, `XOAUTH2`, & IMAP Folder Management
-**Status:** `[~]`
+**Status:** `[x]`
 
 - **Scope:**
   - Add `MailFolderPushProvider` on `NativeMailImapProvider` using IMAP `IDLE` (RFC 2177) with bounded heartbeat timeout and clean `DONE` cancellation.
@@ -81,7 +81,7 @@ platforms while keeping browser entry points Web-safe.
 ---
 
 ## Task 6 — JMAP Core Mail (`RFC 8620`/`8621`) & S/MIME / OpenPGP Foundation
-**Status:** `[ ]`
+**Status:** `[~]`
 
 - **Scope:**
   - **JMAP Mail (`quds_mail_transport/lib/src/jmap/`):** Add Web-safe `MailJmapConfiguration` + `createMailJmapProvider` implementing `MailProvider`, `MailSubmissionProvider`, `MailFolderManagementProvider`, and `MailProviderSearch` over JMAP session discovery (`/.well-known/jmap`), `Mailbox/get`, `Mailbox/set`, `Email/query`, `Email/get`, `Email/changes` delta sync, `Email/set`, `Blob/download`, `Blob/upload`, and `EmailSubmission/set`.
