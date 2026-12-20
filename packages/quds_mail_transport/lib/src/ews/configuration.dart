@@ -1,6 +1,7 @@
 import 'package:quds_mail_core/quds_mail_core.dart';
 
 import '../configuration.dart';
+import 'calendar.dart';
 
 /// NTLM means NTLMv2 over verified HTTPS. There is no NTLMv1 fallback.
 /// Bearer tokens are acquired/refreshed by the host, including on-prem AD FS.
@@ -31,6 +32,7 @@ final class MailEwsConfiguration {
     this.workstation = '',
     this.mailboxAddress,
     this.verifyActiveSyncInactivityLock,
+    this.activeSyncStateStore,
     MailEwsAuthentication? authentication,
     this.serverVersion = MailEwsServerVersion.exchange2013Sp1,
   }) : authentication =
@@ -79,6 +81,10 @@ final class MailEwsConfiguration {
 
   /// Asks the host to verify the effective operating-system lock policy.
   final Future<bool> Function(Duration)? verifyActiveSyncInactivityLock;
+
+  /// Optional host-owned persistent cache for non-secret ActiveSync state
+  /// (provisioned PolicyKey and organizer SyncKey/item snapshots).
+  final ActiveSyncStateStore? activeSyncStateStore;
 
   bool get usesActiveSync => isActiveSyncEndpoint(endpoint);
 
@@ -213,6 +219,16 @@ abstract interface class MailOofProvider {
   });
 }
 
+/// Optional host-owned key/value cache for non-secret ActiveSync sync state
+/// (provisioned PolicyKey + inactivity lock requirement, and incremental
+/// organizer SyncKey/item snapshots). Passwords and secrets never pass through
+/// this interface.
+abstract interface class ActiveSyncStateStore {
+  Future<String?> read(String key);
+  Future<void> write(String key, String value);
+  Future<void> delete(String key);
+}
+
 /// Optional folder hierarchy management port (Create / Rename / Delete).
 abstract interface class MailFolderManagementProvider {
   Future<MailResult<MailMailbox>> createMailFolder({
@@ -231,5 +247,28 @@ abstract interface class MailFolderManagementProvider {
   Future<MailResult<MailUnit>> deleteMailFolder({
     required MailMailboxId mailbox,
     required MailOperationLease lease,
+  });
+}
+
+/// Optional port for responding directly to meeting invitation emails
+/// (ActiveSync MeetingResponse or EWS AcceptItem/TentativelyAcceptItem/DeclineItem).
+abstract interface class MailMeetingResponder {
+  Future<MailResult<String?>> respondToMeetingMessage(
+    MailRemoteIdentity message,
+    EwsMeetingResponse response, {
+    required MailOperationLease lease,
+  });
+}
+
+/// Optional port for server-assisted SmartReply / SmartForward so Exchange can
+/// reuse original server-side bodies and attachments without re-uploading.
+abstract interface class MailSmartComposeProvider {
+  Future<MailSubmissionResult> sendSmartReplyOrForward({
+    required bool forward,
+    required MailRemoteIdentity source,
+    required MailPreparedMessage message,
+    required String attemptId,
+    required MailOperationLease lease,
+    bool replaceMime = false,
   });
 }

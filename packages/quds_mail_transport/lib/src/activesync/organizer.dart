@@ -473,6 +473,7 @@ final class ActiveSyncCalendarReader
       final items = await session.incrementalSnapshot(
         calendar.value,
         cache: _snapshots.putIfAbsent(calendar.value, EasSnapshotCache.new),
+        persist: true,
       );
       final data = items[observed.id];
       if (data == null) throw const EasException(MailProblemCode.conflict);
@@ -711,6 +712,7 @@ final class ActiveSyncContacts implements EwsContactProvider {
             final items = await session.incrementalSnapshot(
               folder.id,
               cache: _snapshots.putIfAbsent(folder.id, EasSnapshotCache.new),
+              persist: true,
             );
             for (final item in items.entries) {
               _contactFolders[item.key] = folder.id;
@@ -1180,6 +1182,7 @@ final class ActiveSyncNotesReader {
       final items = await session.incrementalSnapshot(
         notebook.value,
         cache: _snapshots.putIfAbsent(notebook.value, EasSnapshotCache.new),
+        persist: true,
       );
       return [
         for (final entry in items.entries)

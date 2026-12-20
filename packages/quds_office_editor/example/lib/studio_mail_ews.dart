@@ -294,6 +294,9 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
   final _tenant = TextEditingController(text: 'common');
   final _clientSecret = TextEditingController();
   bool _diagnostics = false;
+  bool _meetingResponseBusy = false;
+  ({MailRemoteIdentity source, bool forward, bool replaceMime})?
+  _smartComposeSource;
   MailAccountSession? _session;
   _SessionCredentials? _credentials;
   VoidCallback? _releaseOrganizerExchange;
@@ -404,7 +407,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       _notice = null;
     });
     final currentResult = await oofProvider.getOutOfOffice(lease: lease);
-    if (!_current(provider, lease)) return;
+    if (!mounted || !_current(provider, lease)) return;
     setState(() => _busy = false);
     if (currentResult case MailFailure()) {
       setState(() => _error = widget.strings.mailOofFailed);
@@ -615,6 +618,91 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       return;
     }
     await _refreshFoldersAfterChange(provider, session, deletedMailbox: box.id);
+  }
+
+  static bool _isMeetingInviteMessage(MailMessage? message) {
+    if (message == null) return false;
+    bool looksLikeInvite(String text) {
+      final upper = text.toUpperCase();
+      if (upper.contains('METHOD:CANCEL')) return false;
+      return upper.contains('METHOD:REQUEST') || upper.contains('BEGIN:VEVENT');
+    }
+
+    for (final attachment in message.attachments) {
+      final type = attachment.mediaType.toLowerCase();
+      final name = attachment.displayName.toLowerCase();
+      if (type.startsWith('text/calendar') || name.endsWith('.ics')) {
+        final bytes = attachment.content.bytes;
+        final slice = bytes.length > 8192 ? bytes.sublist(0, 8192) : bytes;
+        final text = utf8.decode(slice, allowMalformed: true);
+        if (text.trim().isEmpty || looksLikeInvite(text)) return true;
+      }
+    }
+    final raw = message.raw.bytes;
+    if (raw.isNotEmpty) {
+      final slice = raw.length > 8192 ? raw.sublist(0, 8192) : raw;
+      final text = utf8.decode(slice, allowMalformed: true);
+      final lower = text.toLowerCase();
+      if (lower.contains('text/calendar') && looksLikeInvite(text)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  Future<void> _respondToMeetingMessage(
+    MailHeaderRecord selected,
+    EwsMeetingResponse response,
+  ) async {
+    final provider = _provider;
+    final MailMeetingResponder? responder = provider is MailMeetingResponder
+        ? provider as MailMeetingResponder
+        : null;
+    final session = _session;
+    if (responder == null ||
+        provider == null ||
+        session == null ||
+        session.isDisposed ||
+        _blocked ||
+        _meetingResponseBusy) {
+      return;
+    }
+    final lease = session.begin();
+    final accountEpoch = _accountEpoch;
+    setState(() {
+      _meetingResponseBusy = true;
+      _error = null;
+      _notice = null;
+    });
+    try {
+      final result = await responder.respondToMeetingMessage(
+        selected.remote,
+        response,
+        lease: lease,
+      );
+      if (!mounted || !_current(provider, lease)) return;
+      switch (result) {
+        case MailSuccess():
+          final mailbox = _mailbox;
+          if (mailbox != null) {
+            await _loadHeaders(mailbox, more: false, keepOutbox: true);
+          }
+          if (mounted &&
+              accountEpoch == _accountEpoch &&
+              identical(_provider, provider)) {
+            setState(() {
+              _notice = widget.strings.mailMeetingResponded;
+              _error = null;
+            });
+          }
+        case MailFailure():
+          setState(() {
+            _error = widget.strings.mailMeetingRespondFailed;
+          });
+      }
+    } finally {
+      if (mounted) setState(() => _meetingResponseBusy = false);
+    }
   }
 
   final _fetchActivity = StudioMailFetchActivity();
@@ -1235,6 +1323,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     domain: _domain.text.trim(),
     mailboxAddress: identity.sender,
     verifyActiveSyncInactivityLock: verifyStudioExchangeInactivityLock,
+    activeSyncStateStore: studioActiveSyncStateStore,
     authentication:
         MailEwsConfiguration.isActiveSyncEndpoint(Uri.parse(identity.endpoint))
         ? MailEwsAuthentication.basic
@@ -3310,6 +3399,8 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     _pollInboxMailbox = null;
     _pollAttempt = null;
     _pollRetryAfter = null;
+    _smartComposeSource = null;
+    _meetingResponseBusy = false;
   }
 
   Future<void> _startMailPolling(
@@ -4608,21 +4699,38 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     }
     // The disk identity is stable across connections; provider identities belong
     // to this verified live session. Rebind only identity, never MIME/envelope.
-    final result = await submission.submit(
-      MailPreparedMessage(
-        account: provider.account,
-        draftId: message.draftId,
-        draftRevision: message.draftRevision,
-        wire: message.wire,
-        envelope: message.envelope,
-      ),
-      attemptId: attemptId,
-      lease: lease,
+    final prepared = MailPreparedMessage(
+      account: provider.account,
+      draftId: message.draftId,
+      draftRevision: message.draftRevision,
+      wire: message.wire,
+      envelope: message.envelope,
     );
+    final smart = _smartComposeSource;
+    final MailSmartComposeProvider? smartProvider =
+        submission is MailSmartComposeProvider
+        ? submission as MailSmartComposeProvider
+        : null;
+    final result =
+        smartProvider != null &&
+            smart != null &&
+            smart.source.account == provider.account
+        ? await smartProvider.sendSmartReplyOrForward(
+            forward: smart.forward,
+            source: smart.source,
+            message: prepared,
+            attemptId: attemptId,
+            lease: lease,
+            replaceMime: smart.replaceMime,
+          )
+        : await submission.submit(prepared, attemptId: attemptId, lease: lease);
     if (_current(provider, lease) &&
         result.attemptId == attemptId &&
-        result.sentCopySaved == true) {
-      _folderActivity.add(StudioMailFolderActivityKind.sent);
+        result.outcome == MailSubmissionOutcome.accepted) {
+      _smartComposeSource = null;
+      if (result.sentCopySaved == true) {
+        _folderActivity.add(StudioMailFolderActivityKind.sent);
+      }
     }
     return result;
   };
@@ -4881,7 +4989,9 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
   Future<void> _compose({
     StudioMailDraft? initial,
     MailParseResult? originalMessage,
+    ({MailRemoteIdentity source, bool forward, bool replaceMime})? smartSource,
   }) => runStudioMailOperation(() async {
+    _smartComposeSource = smartSource;
     final provider = _provider;
     final session = _session;
     if (provider == null || session == null || !_connected || _blocked) {
@@ -5151,11 +5261,29 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         return;
       }
       attempted = true;
-      final result = await _submission!.submit(
-        message,
-        attemptId: attempt,
-        lease: lease,
-      );
+      final submission = _submission!;
+      final smart = _smartComposeSource;
+      final MailSmartComposeProvider? smartProvider =
+          submission is MailSmartComposeProvider
+          ? submission as MailSmartComposeProvider
+          : null;
+      final result =
+          smartProvider != null &&
+              smart != null &&
+              smart.source.account == provider.account
+          ? await smartProvider.sendSmartReplyOrForward(
+              forward: smart.forward,
+              source: smart.source,
+              message: message,
+              attemptId: attempt,
+              lease: lease,
+              replaceMime: smart.replaceMime,
+            )
+          : await submission.submit(message, attemptId: attempt, lease: lease);
+      if (result.attemptId == attempt &&
+          result.outcome == MailSubmissionOutcome.accepted) {
+        _smartComposeSource = null;
+      }
       final outcome = result.attemptId == attempt
           ? result.outcome
           : MailSubmissionOutcome.uncertain;
@@ -5240,9 +5368,15 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       });
       return;
     }
+    final selectedRemote = _selected?.remote;
+    final canSmartCompose =
+        selectedRemote != null && _submission is MailSmartComposeProvider;
     try {
       await _compose(
         originalMessage: result,
+        smartSource: canSmartCompose
+            ? (source: selectedRemote, forward: forward, replaceMime: true)
+            : null,
         initial: includeAttachments
             ? buildStudioMailForwardWithAttachmentsDraft(
                 result,
@@ -5265,6 +5399,24 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
               ),
       );
     } on StudioMailForwardAttachmentsUnavailable {
+      if (includeAttachments && canSmartCompose) {
+        await _compose(
+          originalMessage: result,
+          smartSource: (
+            source: selectedRemote,
+            forward: true,
+            replaceMime: false,
+          ),
+          initial: buildStudioMailReplyDraft(
+            message,
+            forward: true,
+            sourceStatus: result.status,
+            truncationNotice: widget.strings.mailQuotedTextTruncated,
+            forwardNotice: widget.strings.mailSmartForwardServerNotice,
+          ),
+        );
+        return;
+      }
       if (mounted) {
         setState(() {
           _error = widget.strings.mailForwardAttachmentsUnavailable;
@@ -7275,12 +7427,92 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       ),
       writer: widget.archiveWriter,
 
-      buttonBuilder: (archive) => StudioMailRemoteMessageView(
-        controller: _reader!,
-        compact: compact,
-        messageActions: _messageActions(archive, compact: compact),
-        messageSubject: selected?.envelope.subject,
-      ),
+      buttonBuilder: (archive) {
+        final viewer = StudioMailRemoteMessageView(
+          controller: _reader!,
+          compact: compact,
+          messageActions: _messageActions(archive, compact: compact),
+          messageSubject: selected?.envelope.subject,
+        );
+        final showMeetingBar =
+            _provider is MailMeetingResponder &&
+            selected != null &&
+            message != null &&
+            _isMeetingInviteMessage(message);
+        if (!showMeetingBar) return viewer;
+        final scheme = Theme.of(context).colorScheme;
+        final disabled = _blocked || _meetingResponseBusy;
+        return Column(
+          children: [
+            Container(
+              key: const ValueKey('studio-mail-meeting-banner'),
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: scheme.secondaryContainer.withValues(alpha: 0.45),
+                border: Border(
+                  bottom: BorderSide(color: scheme.outlineVariant),
+                ),
+              ),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.event_available_outlined,
+                        size: 18,
+                        color: scheme.onSecondaryContainer,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        widget.strings.mailMeetingInvitation,
+                        style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                          color: scheme.onSecondaryContainer,
+                        ),
+                      ),
+                    ],
+                  ),
+                  FilledButton.tonal(
+                    key: const ValueKey('mail-meeting-accept'),
+                    onPressed: disabled
+                        ? null
+                        : () => _respondToMeetingMessage(
+                            selected,
+                            EwsMeetingResponse.accept,
+                          ),
+                    child: Text(widget.strings.mailMeetingAccept),
+                  ),
+                  OutlinedButton(
+                    key: const ValueKey('mail-meeting-tentative'),
+                    onPressed: disabled
+                        ? null
+                        : () => _respondToMeetingMessage(
+                            selected,
+                            EwsMeetingResponse.tentative,
+                          ),
+                    child: Text(widget.strings.mailMeetingTentative),
+                  ),
+                  OutlinedButton(
+                    key: const ValueKey('mail-meeting-decline'),
+                    onPressed: disabled
+                        ? null
+                        : () => _respondToMeetingMessage(
+                            selected,
+                            EwsMeetingResponse.decline,
+                          ),
+                    child: Text(widget.strings.mailMeetingDecline),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(child: viewer),
+          ],
+        );
+      },
     );
   }
 

@@ -73,6 +73,7 @@ final class NativeMailEwsProvider
         MailServerDraftProvider,
         MailFolderManagementProvider,
         MailOofProvider,
+        MailMeetingResponder,
         MailProviderSearch {
   NativeMailEwsProvider({
     required this.configuration,
@@ -1148,6 +1149,32 @@ final class NativeMailEwsProvider
       );
       _soap.setOofAck(xml);
       return MailUnit.value;
+    });
+  }
+
+  @override
+  Future<MailResult<String?>> respondToMeetingMessage(
+    MailRemoteIdentity message,
+    EwsMeetingResponse response, {
+    required MailOperationLease lease,
+  }) async {
+    if (!_identityValid(message)) {
+      return _failure(MailProblemCode.invalidInput);
+    }
+    final id = (message as MailOpaqueIdentity).value;
+    return _run(lease, (client, operation) async {
+      final item = (await _items(client, operation, [
+        id,
+      ], allowMissing: true)).single;
+      if (item == null) throw const EwsException(MailProblemCode.conflict);
+      final xml = await operation.post(
+        client,
+        'CreateItem',
+        _soap.respondToMeetingInvite(item.id, item.changeKey, response),
+        mutation: true,
+      );
+      _soap.meetingResponseResult(xml);
+      return null;
     });
   }
 }

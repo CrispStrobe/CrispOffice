@@ -5660,7 +5660,9 @@ class WordLayoutEngine {
         sourceParagraph: paragraph,
         emptyCaretOffset: glyphs.isEmpty ? line.logicalStart : null,
         sourceCaretEnd: nextSourceLineStart == null
-            ? text.length
+            ? (nextFlowBreak < breakCount || movesMark
+                  ? (fragmentEnd > 0 ? fragmentEnd - 1 : null)
+                  : text.length)
             : nextSourceLineStart - 1,
         tocTargetParagraph: tocTargetParagraph,
         overlayText:

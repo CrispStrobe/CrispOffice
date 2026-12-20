@@ -5,9 +5,11 @@
 - Add full native Exchange ActiveSync (EAS 14.1–16.1 WBXML over HTTPS) read/write
   support across Mail (delta sync, offline body prefetch, read/flag/move with
   authoritative `MoveItems` receipts, delete, `SendMail`, `SmartReply`/
-  `SmartForward`, server search, server drafts, `Ping` push, folder
-  create/rename/delete, and `Settings` Out-of-Office), Calendar (incremental
-  `SyncKey` delta caching, recurrence + exceptions, categories, appointment CRUD,
+  `SmartForward` via `MailSmartComposeProvider`, server search, server drafts,
+  `Ping` push, folder create/rename/delete, `Settings` Out-of-Office, and inline
+  `MeetingResponse` via `MailMeetingResponder`), Calendar (persistent on-disk
+  `PolicyKey` and incremental `SyncKey` snapshot caching via
+  `ActiveSyncStateStore`, recurrence + exceptions, categories, appointment CRUD,
   and `MeetingResponse`), Contacts (CRUD + GAL directory search), Tasks (CRUD),
   and Notes (CRUD), with device-lock compliance checks on Windows, macOS, Linux,
   Android, and iOS.

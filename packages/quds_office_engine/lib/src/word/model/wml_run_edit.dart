@@ -46,12 +46,28 @@ abstract final class WmlRunEdit {
           previous != 0x0D &&
           previous != 0xFFFC) {
         var end = 0;
-        for (final run in paragraph.inlines.whereType<WmlRun>()) {
-          if (run.paragraphAnchoredPicture != null) continue;
-          end += run.text.length;
+        WmlRun? preceding;
+        for (final inline in paragraph.inlines) {
+          if (inline is WmlBreak) {
+            // An explicit page/column/line break separates the preceding run
+            // from the continuation at the same character offset.
+            if (preceding != null) return propsAt(paragraph, offset);
+            continue;
+          }
+          if (inline is! WmlRun || inline.paragraphAnchoredPicture != null) {
+            continue;
+          }
+          if (preceding != null) break;
+          end += inline.text.length;
           if (offset > end) continue;
-          if (!run.isAtomic) return run.properties;
-          break;
+          if (offset < end) {
+            if (!inline.isAtomic) return inline.properties;
+            break;
+          }
+          preceding = inline;
+        }
+        if (preceding != null && !preceding.isAtomic) {
+          return preceding.properties;
         }
       }
     }

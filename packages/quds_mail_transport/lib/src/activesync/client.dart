@@ -33,6 +33,9 @@ typedef _EasEnrollment = ({String key, Duration? inactivityLock});
 
 /// Reusable incremental SyncKey + item snapshot cache for one ActiveSync folder.
 final class EasSnapshotCache {
+  static const int _maxPersistedItems = 5000;
+  static const int _maxPersistedBytes = 4 * 1024 * 1024;
+
   String? syncKey;
   int? filterType;
   final Map<String, EasElement> items = {};
@@ -41,6 +44,64 @@ final class EasSnapshotCache {
     syncKey = null;
     filterType = null;
     items.clear();
+  }
+
+  /// Serializes the SyncKey and WBXML-encoded items for optional disk caching.
+  /// Returns `null` when empty or over the persistence size budget.
+  String? encode() {
+    final key = syncKey;
+    if (key == null || key.isEmpty || items.length > _maxPersistedItems) {
+      return null;
+    }
+    final encodedItems = <String, String>{};
+    for (final entry in items.entries) {
+      encodedItems[entry.key] = base64Encode(encodeEas(entry.value));
+    }
+    final payload = jsonEncode({
+      'v': 1,
+      'syncKey': key,
+      'filterType': filterType,
+      'items': encodedItems,
+    });
+    return payload.length <= _maxPersistedBytes ? payload : null;
+  }
+
+  /// Restores a previously serialized snapshot cache. Returns `false` if the
+  /// stored payload is malformed or incompatible.
+  bool hydrate(String raw, {int maxDepth = 64, int maxNodes = 100000}) {
+    if (raw.isEmpty || raw.length > _maxPersistedBytes) return false;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map<String, Object?> || decoded['v'] != 1) return false;
+      final key = decoded['syncKey'];
+      final filter = decoded['filterType'];
+      final rawItems = decoded['items'];
+      if (key is! String ||
+          key.isEmpty ||
+          (filter != null && filter is! int) ||
+          rawItems is! Map<String, Object?> ||
+          rawItems.length > _maxPersistedItems) {
+        return false;
+      }
+      final parsed = <String, EasElement>{};
+      for (final entry in rawItems.entries) {
+        final b64 = entry.value;
+        if (b64 is! String || b64.isEmpty) return false;
+        parsed[entry.key] = decodeEas(
+          base64Decode(b64),
+          maxDepth: maxDepth,
+          maxNodes: maxNodes,
+        );
+      }
+      syncKey = key;
+      filterType = filter as int?;
+      items
+        ..clear()
+        ..addAll(parsed);
+      return true;
+    } on Object {
+      return false;
+    }
   }
 }
 
@@ -94,6 +155,9 @@ final class EasTransport {
   final String deviceId;
   static final _pending = <String, Future<void>>{};
   static final _policies = <String, _EasEnrollment>{};
+
+  /// Clears in-memory provisioned PolicyKeys (e.g. on sign-out or tests).
+  static void clearCachedPolicies() => _policies.clear();
 
   Future<T> run<T>(
     MailOperationLease lease,
@@ -288,19 +352,83 @@ final class EasSession {
     return policy;
   }
 
+  String _policyStoreKey(String deviceId) => 'policy:$deviceId';
+
+  String _snapshotStoreKey(String folder) =>
+      'snapshot:${transport.deviceId}:$folder';
+
+  Future<_EasEnrollment?> _loadPolicy(String deviceId) async {
+    final cached = EasTransport._policies[deviceId];
+    if (cached != null) return cached;
+    final store = transport.configuration.activeSyncStateStore;
+    if (store == null) return null;
+    try {
+      final raw = await store.read(_policyStoreKey(deviceId));
+      _lease.checkCurrent();
+      if (raw == null || raw.isEmpty) return null;
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map<String, Object?> || decoded['v'] != 1) return null;
+      final key = _validatedPolicyKey(decoded['key'] as String?);
+      final lockSeconds = decoded['lockSeconds'];
+      if (lockSeconds != null && (lockSeconds is! int || lockSeconds <= 0)) {
+        return null;
+      }
+      final enrollment = (
+        key: key,
+        inactivityLock: lockSeconds == null
+            ? null
+            : Duration(seconds: lockSeconds as int),
+      );
+      EasTransport._policies[deviceId] = enrollment;
+      return enrollment;
+    } on Object {
+      return null;
+    }
+  }
+
+  Future<void> _savePolicy(String deviceId, _EasEnrollment enrollment) async {
+    if (enrollment.key == '0') return;
+    EasTransport._policies[deviceId] = enrollment;
+    final store = transport.configuration.activeSyncStateStore;
+    if (store == null) return;
+    try {
+      await store.write(
+        _policyStoreKey(deviceId),
+        jsonEncode({
+          'v': 1,
+          'key': enrollment.key,
+          'lockSeconds': enrollment.inactivityLock?.inSeconds,
+        }),
+      );
+    } on Object {
+      // Cache persistence is best-effort; never fail an ActiveSync operation.
+    }
+  }
+
+  Future<void> _clearPolicy(String deviceId) async {
+    EasTransport._policies.remove(deviceId);
+    final store = transport.configuration.activeSyncStateStore;
+    if (store == null) return;
+    try {
+      await store.delete(_policyStoreKey(deviceId));
+    } on Object {
+      // Best-effort cache cleanup.
+    }
+  }
+
   Future<EasElement?> command(
     String command,
     EasElement envelope, {
     bool mutation = false,
   }) async {
     final deviceId = transport.deviceId;
-    var policy = EasTransport._policies[deviceId];
+    var policy = await _loadPolicy(deviceId);
     if (mutation && policy == null) {
       // Enroll before transmitting a non-idempotent mutation so a 449/142
       // challenge cannot leave the server outcome uncertain.
       final next = await _provision();
       if (next.key != '0') {
-        EasTransport._policies[deviceId] = next;
+        await _savePolicy(deviceId, next);
         policy = next;
       }
     }
@@ -318,9 +446,9 @@ final class EasSession {
               !const {142, 143, 144}.contains(error.protocolStatus))) {
         rethrow;
       }
-      EasTransport._policies.remove(deviceId);
+      await _clearPolicy(deviceId);
       final next = await _provision();
-      if (next.key != '0') EasTransport._policies[deviceId] = next;
+      if (next.key != '0') await _savePolicy(deviceId, next);
       return _post(command, envelope, key: next.key);
     }
   }
@@ -980,6 +1108,14 @@ final class EasSession {
       }
     }
     final nextKey = collection.text(0x0b) ?? key;
+    final store = transport.configuration.activeSyncStateStore;
+    if (store != null) {
+      try {
+        await store.delete(_snapshotStoreKey(folder));
+      } on Object {
+        // Best-effort snapshot invalidation after collection mutation.
+      }
+    }
     return (syncKey: nextKey, serverId: returnedId);
   }
 
@@ -1026,11 +1162,33 @@ final class EasSession {
 
   /// Incrementally updates [cache] for [folder] using its stored SyncKey when
   /// [filterType] matches, falling back to a full SyncKey=0 resync on expiry.
+  /// When [persist] is `true` and the configuration provides an
+  /// [ActiveSyncStateStore], hydrates from disk on cold start and writes back
+  /// updated snapshots across restarts.
   Future<Map<String, EasElement>> incrementalSnapshot(
     String folder, {
     required EasSnapshotCache cache,
     int? filterType,
+    bool persist = false,
   }) async {
+    final store = persist ? transport.configuration.activeSyncStateStore : null;
+    final storeKey = store != null ? _snapshotStoreKey(folder) : null;
+    if (store != null && storeKey != null && cache.syncKey == null) {
+      try {
+        final raw = await store.read(storeKey);
+        _lease.checkCurrent();
+        if (raw != null) {
+          cache.hydrate(
+            raw,
+            maxDepth: limits.maxXmlDepth,
+            maxNodes: limits.maxXmlNodes,
+          );
+        }
+      } on Object {
+        // Ignore unreadable/corrupt disk snapshots and perform a full sync.
+      }
+    }
+
     Future<Map<String, EasElement>> runFrom(String? startKey) async {
       var key = startKey;
       for (var index = 0; index < 20; index++) {
@@ -1050,6 +1208,18 @@ final class EasSession {
         if (!page.more) {
           cache.syncKey = page.key;
           cache.filterType = filterType;
+          if (store != null && storeKey != null) {
+            try {
+              final encoded = cache.encode();
+              if (encoded != null) {
+                await store.write(storeKey, encoded);
+              } else {
+                await store.delete(storeKey);
+              }
+            } on Object {
+              // Best-effort snapshot persistence.
+            }
+          }
           return Map<String, EasElement>.unmodifiable(cache.items);
         }
         if (key == page.key) {
@@ -1066,6 +1236,13 @@ final class EasSession {
       } on EasException catch (error) {
         if (error.code != MailProblemCode.conflict) rethrow;
         cache.clear();
+        if (store != null && storeKey != null) {
+          try {
+            await store.delete(storeKey);
+          } on Object {
+            // Best-effort cleanup of expired SyncKey snapshot.
+          }
+        }
       }
     } else {
       cache.clear();

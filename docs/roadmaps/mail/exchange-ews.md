@@ -153,11 +153,15 @@ directory search), Tasks (CRUD), and Notes (CRUD).
 
 When Exchange enforces `MaxInactivityTimeDeviceLock` during `Provision`,
 CrispOffice verifies compliance over `crispoffice/exchange-policy` on
-**Windows, macOS, Linux, Android, and iOS**. Additional MDM controls
-(`DevicePasswordEnabled=1`, encryption, remote wipe) continue to fail closed.
-Remaining ActiveSync follow-ups include persistent on-disk `PolicyKey` /
-organizer `SyncKey` caching across launches, Studio UI for Notes and
-`SmartReply`/`SmartForward` attachment reuse, and optional proxy support.
+**Windows, macOS, Linux, Android, and iOS**, and persists the provisioned
+`PolicyKey` and incremental organizer `SyncKey` snapshots across restarts via
+`ActiveSyncStateStore` (still re-verifying OS lock compliance on every session).
+Additional MDM controls (`DevicePasswordEnabled=1`, encryption, remote wipe)
+continue to fail closed. Studio Mail also wires inline Inbox meeting-invite
+responses (`MailMeetingResponder` on both EWS and ActiveSync) and server-backed
+`SmartReply` / `SmartForward` (`MailSmartComposeProvider`). Remaining
+follow-ups include a Studio UI pane for Exchange Notes and optional proxy
+support.
 
 ## Bounds and deployment requirements
 

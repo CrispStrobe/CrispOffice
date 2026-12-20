@@ -1080,7 +1080,7 @@ void main() {
             isA<MailSuccess<MailUnit>>(),
           );
 
-          // 8. MeetingResponse (Accept).
+          // 8. MeetingResponse (Accept via Calendar and MailMeetingResponder).
           final mrRes = await calendar.respondToMeeting(
             folderId: '150',
             requestId: '150:42',
@@ -1088,6 +1088,12 @@ void main() {
             lease: session.begin(),
           );
           expect((mrRes as TaskSuccess<String?>).value, 'cal-1:99');
+          final mailMrRes = await mail.respondToMeetingMessage(
+            srcId,
+            EwsMeetingResponse.accept,
+            lease: session.begin(),
+          );
+          expect((mailMrRes as MailSuccess<String?>).value, 'cal-1:99');
 
           // 9. Notes: list notebooks, read, create, update, delete.
           final booksRes = await notes.notebooks(session.begin());
@@ -1317,4 +1323,241 @@ void main() {
       );
     },
   );
+
+  test(
+    'ActiveSync persists PolicyKey and organizer SyncKey snapshots across restarts',
+    () async {
+      final server = await HttpServer.bindSecure(
+        InternetAddress.loopbackIPv4,
+        0,
+        localTlsServerContext(),
+      );
+      addTearDown(() => server.close(force: true));
+
+      var provisionCalls = 0;
+      var policyKeyCounter = 5500;
+      var rejectKeyOnce = false;
+      final sentSyncKeys = <String>[];
+
+      server.listen((request) async {
+        final bytes = Uint8List.fromList(
+          await request.fold<List<int>>(<int>[], (all, chunk) {
+            all.addAll(chunk);
+            return all;
+          }),
+        );
+        final root = bytes.isEmpty
+            ? null
+            : decodeEas(bytes, maxDepth: 64, maxNodes: 10000);
+        final cmd = request.uri.queryParameters['Cmd'];
+        final policyKey = request.headers.value('X-MS-PolicyKey') ?? '0';
+        EasElement? response;
+
+        if (cmd == 'Provision') {
+          provisionCalls++;
+          final ackKey = root?.child(0xe06)?.child(0xe07)?.text(0xe09);
+          if (ackKey == null) {
+            response = EasElement(0xe05, [
+              EasElement.value(0xe0b, '1'),
+              EasElement(0xe06, [
+                EasElement(0xe07, [
+                  EasElement.value(0xe08, 'MS-EAS-Provisioning-WBXML'),
+                  EasElement.value(0xe09, '1111'),
+                  EasElement.value(0xe0b, '1'),
+                  EasElement(0xe0a, [
+                    EasElement(0xe0d, [EasElement.value(0xe15, '900')]),
+                  ]),
+                ]),
+              ]),
+            ]);
+          } else {
+            policyKeyCounter++;
+            response = EasElement(0xe05, [
+              EasElement.value(0xe0b, '1'),
+              EasElement(0xe06, [
+                EasElement(0xe07, [
+                  EasElement.value(0xe08, 'MS-EAS-Provisioning-WBXML'),
+                  EasElement.value(0xe09, '$policyKeyCounter'),
+                  EasElement.value(0xe0b, '1'),
+                ]),
+              ]),
+            ]);
+          }
+        } else if (policyKey != '$policyKeyCounter' || rejectKeyOnce) {
+          rejectKeyOnce = false;
+          request.response.statusCode = 449;
+          await request.response.close();
+          return;
+        } else if (cmd == 'Sync') {
+          final col = root?.child(0x1c)?.child(0x0f);
+          final key = col?.text(0x0b) ?? '0';
+          sentSyncKeys.add(key);
+          if (key == '0') {
+            response = EasElement(5, [
+              EasElement(0x1c, [
+                EasElement(0x0f, [
+                  EasElement.value(0x0b, 'pk-init'),
+                  EasElement.value(0x12, '91'),
+                  EasElement.value(0x0e, '1'),
+                ]),
+              ]),
+            ]);
+          } else if (key == 'pk-init') {
+            response = EasElement(5, [
+              EasElement(0x1c, [
+                EasElement(0x0f, [
+                  EasElement.value(0x0b, 'pk-1'),
+                  EasElement.value(0x12, '91'),
+                  EasElement.value(0x0e, '1'),
+                  EasElement(0x16, [
+                    EasElement(7, [
+                      EasElement.value(0x0d, '91:1'),
+                      EasElement(0x1d, [
+                        EasElement.value(0x1705, 'Persisted Note'),
+                      ]),
+                    ]),
+                  ]),
+                ]),
+              ]),
+            ]);
+          } else if (key == 'pk-1') {
+            response = EasElement(5, [
+              EasElement(0x1c, [
+                EasElement(0x0f, [
+                  EasElement.value(0x0b, 'pk-2'),
+                  EasElement.value(0x12, '91'),
+                  EasElement.value(0x0e, '1'),
+                  EasElement(0x16, [
+                    EasElement(7, [
+                      EasElement.value(0x0d, '91:2'),
+                      EasElement(0x1d, [
+                        EasElement.value(0x1705, 'Delta After Restart'),
+                      ]),
+                    ]),
+                  ]),
+                ]),
+              ]),
+            ]);
+          } else {
+            response = EasElement(5, [
+              EasElement(0x1c, [
+                EasElement(0x0f, [
+                  EasElement.value(0x0b, key),
+                  EasElement.value(0x12, '91'),
+                  EasElement.value(0x0e, '1'),
+                ]),
+              ]),
+            ]);
+          }
+        }
+        request.response.headers.contentType = ContentType(
+          'application',
+          'vnd.ms-sync.wbxml',
+        );
+        if (response != null) request.response.add(encodeEas(response));
+        await request.response.close();
+      });
+
+      final stateStore = _MemoryActiveSyncStateStore();
+      var lockChecks = 0;
+      final acct = MailAccountId(
+        'eas-persist-org',
+        profile: MailProfileId('activesync-persist', hostId: 'office.test'),
+      );
+      final taskAcct = TaskAccountId('eas-persist-org', provider: 'ews');
+      MailEwsConfiguration makeConfig() => MailEwsConfiguration(
+        account: acct,
+        endpoint: Uri.parse(
+          'https://127.0.0.1:${server.port}/Microsoft-Server-ActiveSync',
+        ),
+        username: 'fixture-user',
+        credential: MailCredentialReference(account: acct, key: 'test'),
+        verifyActiveSyncInactivityLock: (timeout) async {
+          lockChecks++;
+          expect(timeout, const Duration(seconds: 900));
+          return true;
+        },
+        activeSyncStateStore: stateStore,
+      );
+
+      final nb = TaskListId('91', account: taskAcct);
+      final clients = [
+        for (var i = 0; i < 12; i++)
+          HttpClient(context: localTlsTrustContext()),
+      ].iterator;
+
+      await HttpOverrides.runZoned(
+        () async {
+          // Cold launch: provisions PolicyKey + performs initial Sync.
+          final firstNotes = ActiveSyncNotesReader(
+            taskAcct,
+            EasTransport(
+              makeConfig(),
+              _Vault(),
+              const MailEwsLimits(operationTimeout: Duration(seconds: 5)),
+            ),
+          );
+          final session1 = MailAccountSession(acct);
+          final cold =
+              (await firstNotes.readNotes(nb, session1.begin())
+                      as TaskSuccess<List<ActiveSyncNote>>)
+                  .value;
+          expect(cold.map((n) => n.subject).toList(), ['Persisted Note']);
+          expect(provisionCalls, 2); // initial + acknowledge
+          expect(lockChecks, 1);
+
+          // Simulate full app restart: clear in-memory policies and create a
+          // fresh EasTransport + ActiveSyncNotesReader sharing stateStore.
+          EasTransport.clearCachedPolicies();
+          final restartedNotes = ActiveSyncNotesReader(
+            taskAcct,
+            EasTransport(
+              makeConfig(),
+              _Vault(),
+              const MailEwsLimits(operationTimeout: Duration(seconds: 5)),
+            ),
+          );
+          final session2 = MailAccountSession(acct);
+          final warm =
+              (await restartedNotes.readNotes(nb, session2.begin())
+                      as TaskSuccess<List<ActiveSyncNote>>)
+                  .value;
+          expect(warm.map((n) => n.subject).toList(), [
+            'Persisted Note',
+            'Delta After Restart',
+          ]);
+          // Zero additional Provision calls; lock STILL verified; delta SyncKey used!
+          expect(provisionCalls, 2);
+          expect(lockChecks, 2);
+          expect(sentSyncKeys, ['0', 'pk-init', 'pk-1']);
+
+          // Server invalidates persisted PolicyKey (HTTP 449) -> clears & re-provisions.
+          rejectKeyOnce = true;
+          final after449 =
+              (await restartedNotes.readNotes(nb, session2.begin())
+                      as TaskSuccess<List<ActiveSyncNote>>)
+                  .value;
+          expect(after449.length, 2);
+          expect(provisionCalls, 4);
+        },
+        createHttpClient: (_) {
+          expect(clients.moveNext(), isTrue);
+          return clients.current;
+        },
+      );
+    },
+  );
+}
+
+final class _MemoryActiveSyncStateStore implements ActiveSyncStateStore {
+  final _data = <String, String>{};
+
+  @override
+  Future<String?> read(String key) async => _data[key];
+
+  @override
+  Future<void> write(String key, String value) async => _data[key] = value;
+
+  @override
+  Future<void> delete(String key) async => _data.remove(key);
 }

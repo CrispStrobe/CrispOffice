@@ -621,7 +621,9 @@ final class _ActiveSyncRichProvider extends _Provider
     implements
         MailFolderPushProvider,
         MailOofProvider,
-        MailFolderManagementProvider {
+        MailFolderManagementProvider,
+        MailMeetingResponder,
+        MailSmartComposeProvider {
   _ActiveSyncRichProvider(super.configuration, super.credentials) {
     customMailboxes = [
       MailMailbox(id: box('inbox'), displayName: 'Inbox', isInbox: true),
@@ -641,6 +643,69 @@ final class _ActiveSyncRichProvider extends _Provider
   );
   MailOofSettings? savedOof;
   final folderActions = <String>[];
+  final meetingResponses = <(String, EwsMeetingResponse)>[];
+  final smartCalls = <({bool forward, String source, bool replaceMime})>[];
+  bool inviteAttachment = false;
+
+  @override
+  MailMessage message() {
+    final base = super.message();
+    if (!inviteAttachment) return base;
+    return MailMessage(
+      raw: base.raw,
+      envelope: base.envelope,
+      body: base.body,
+      attachments: [
+        ...base.attachments,
+        MailAttachment(
+          partPath: '2',
+          mediaType: 'text/calendar; method=REQUEST',
+          displayName: 'invite.ics',
+          content: MailBytes(
+            utf8.encode(
+              'BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\n'
+              'SUMMARY:Budget Review\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n',
+            ),
+          ),
+        ),
+      ],
+      remoteIdentity: base.remoteIdentity,
+      localId: base.localId,
+    );
+  }
+
+  @override
+  Future<MailResult<String?>> respondToMeetingMessage(
+    MailRemoteIdentity message,
+    EwsMeetingResponse response, {
+    required MailOperationLease lease,
+  }) async {
+    meetingResponses.add(((message as MailOpaqueIdentity).value, response));
+    return const MailSuccess('cal-99');
+  }
+
+  @override
+  Future<MailSubmissionResult> sendSmartReplyOrForward({
+    required bool forward,
+    required MailRemoteIdentity source,
+    required MailPreparedMessage message,
+    required String attemptId,
+    required MailOperationLease lease,
+    bool replaceMime = false,
+  }) async {
+    smartCalls.add((
+      forward: forward,
+      source: (source as MailOpaqueIdentity).value,
+      replaceMime: replaceMime,
+    ));
+    submissions.add(message);
+    attempts.add(attemptId);
+    return MailSubmissionResult(
+      attemptId: attemptId,
+      outcome: MailSubmissionOutcome.accepted,
+      sentCopySaved: true,
+    );
+  }
 
   @override
   Future<MailResult<MailPushNotification>> waitForFolderChanges(
@@ -789,6 +854,44 @@ void main() {
       await _pump(tester);
       expect(provider.folderActions, contains('delete:projects'));
       expect(find.text('Projects 2026'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'inline Inbox meeting invite responses and SmartReply work in Studio Mail',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      SharedPreferences.setMockInitialValues({});
+      late _ActiveSyncRichProvider provider;
+      await _show(
+        tester,
+        (configuration, credentials) =>
+            provider = _ActiveSyncRichProvider(configuration, credentials)
+              ..inviteAttachment = true,
+      );
+      await _connect(tester);
+      await tester.tap(find.text('First Exchange message'));
+      await _pump(tester);
+
+      // Inline meeting invite banner renders Accept / Tentative / Decline.
+      expect(_field('studio-mail-meeting-banner'), findsOneWidget);
+      await tester.tap(_field('mail-meeting-accept'));
+      await _pump(tester);
+      expect(provider.meetingResponses, [('one', EwsMeetingResponse.accept)]);
+      expect(find.text(_strings.mailMeetingResponded), findsOneWidget);
+
+      // Replying uses SmartReply on MailSmartComposeProvider.
+      await tester.tap(_iconButton(_strings.reply));
+      await _pump(tester);
+      await tester.ensureVisible(
+        find.widgetWithText(FilledButton, _strings.send),
+      );
+      await tester.tap(find.widgetWithText(FilledButton, _strings.send));
+      await _pump(tester);
+      expect(provider.smartCalls, [
+        (forward: false, source: 'one', replaceMime: true),
+      ]);
     },
   );
   testWidgets('a refused EWS connection can switch to ActiveSync explicitly', (

@@ -40,17 +40,24 @@ and supports:
   (`ItemOperations`), read/flag/move/delete mutations with authoritative
   `MoveItems` destination receipts (`MailMutationReceiptProvider`), mail
   submission (`SendMail` with opaque WBXML MIME + `SaveInSentItems`),
-  `SmartReply` / `SmartForward`, server-side Mailbox search, server-synced
-  drafts (`MailServerDraftProvider`), out-of-band attachment fetch
-  (`FileReference`), folder create/rename/delete (`FolderCreate`/`Update`/`Delete`),
-  instant push notifications (`Ping` via `MailFolderPushProvider`), and
-  Out-of-Office settings (`Settings` OOF via `MailOofProvider`).
-- **Calendar**: multi-calendar reading, recurrence expansion (daily, weekly,
-  monthly, monthly-nth, yearly, yearly-nth) with deleted and modified
-  exceptions, Outlook categories, appointment create/update/delete, and
-  `MeetingResponse` Accept / Tentative / Decline (`EwsCalendarMeetingResponder`).
+  `SmartReply` / `SmartForward` (`MailSmartComposeProvider`), inline meeting
+  invite responses (`MailMeetingResponder`), server-side Mailbox search,
+  server-synced drafts (`MailServerDraftProvider`), out-of-band attachment
+  fetch (`FileReference`), folder create/rename/delete
+  (`FolderCreate`/`Update`/`Delete`), instant push notifications (`Ping` via
+  `MailFolderPushProvider`), and Out-of-Office settings (`Settings` OOF via
+  `MailOofProvider`).
+- **Calendar**: multi-calendar reading with incremental `SyncKey` caching
+  (persisted across restarts via `ActiveSyncStateStore`), recurrence expansion
+  (daily, weekly, monthly, monthly-nth, yearly, yearly-nth) with deleted and
+  modified exceptions, Outlook categories, appointment create/update/delete,
+  and `MeetingResponse` Accept / Tentative / Decline
+  (`EwsCalendarMeetingResponder`).
 - **Contacts, Tasks, and Notes**: contact CRUD plus Global Address List (GAL)
   directory search, task CRUD, and Exchange Notes CRUD (`ActiveSyncNotesReader`).
+  Provisioned `PolicyKey` values and organizer snapshots persist across restarts
+  when an `ActiveSyncStateStore` is supplied, while OS device-lock compliance
+  continues to be re-verified on every session.
 
 CrispOffice can enroll when the mailbox policy requires no device controls, or
 when the native platform verifies the required inactivity lock

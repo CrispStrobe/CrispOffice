@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
 
+import '../ews/calendar.dart';
 import '../ews/configuration.dart';
 import 'client.dart';
 import 'wbxml.dart';
@@ -18,6 +19,8 @@ final class ActiveSyncMailProvider
         MailFolderPushProvider,
         MailOofProvider,
         MailFolderManagementProvider,
+        MailMeetingResponder,
+        MailSmartComposeProvider,
         MailProviderSearch {
   ActiveSyncMailProvider(this.transport, this.codec);
 
@@ -610,6 +613,7 @@ final class ActiveSyncMailProvider
   );
 
   /// Sends a bandwidth-saving SmartReply or SmartForward referencing [source].
+  @override
   Future<MailSubmissionResult> sendSmartReplyOrForward({
     required bool forward,
     required MailRemoteIdentity source,
@@ -752,6 +756,28 @@ final class ActiveSyncMailProvider
     required MailMailboxId mailbox,
     required MailOperationLease lease,
   }) => deleteFolder(mailbox: mailbox, lease: lease);
+
+  @override
+  Future<MailResult<String?>> respondToMeetingMessage(
+    MailRemoteIdentity message,
+    EwsMeetingResponse response, {
+    required MailOperationLease lease,
+  }) => easMailResult(() async {
+    final (folder, serverId) = _decodeIdentity(message);
+    final code = switch (response) {
+      EwsMeetingResponse.accept => 1,
+      EwsMeetingResponse.tentative => 2,
+      EwsMeetingResponse.decline => 3,
+    };
+    return transport.run(
+      lease,
+      (session) => session.respondToMeeting(
+        folderId: folder,
+        requestId: serverId,
+        userResponse: code,
+      ),
+    );
+  });
 
   @override
   Future<MailSubmissionResult> submit(

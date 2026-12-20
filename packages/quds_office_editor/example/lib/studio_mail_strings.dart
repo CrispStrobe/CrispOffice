@@ -792,4 +792,25 @@ extension StudioMailFeedback on StudioStrings {
     'Ordneränderung konnte nicht abgeschlossen werden.',
     'تعذر إكمال تغيير المجلد.',
   );
+  String get mailMeetingInvitation =>
+      _mailText('Meeting invitation', 'Besprechungseinladung', 'دعوة اجتماع');
+  String get mailMeetingAccept => _mailText('Accept', 'Zusagen', 'قبول');
+  String get mailMeetingTentative =>
+      _mailText('Tentative', 'Mit Vorbehalt', 'مبدئي');
+  String get mailMeetingDecline => _mailText('Decline', 'Ablehnen', 'رفض');
+  String get mailMeetingResponded => _mailText(
+    'Meeting response sent.',
+    'Besprechungsantwort gesendet.',
+    'تم إرسال الرد على الاجتماع.',
+  );
+  String get mailMeetingRespondFailed => _mailText(
+    'Could not send meeting response.',
+    'Besprechungsantwort konnte nicht gesendet werden.',
+    'تعذر إرسال الرد على الاجتماع.',
+  );
+  String get mailSmartForwardServerNotice => _mailText(
+    'Original server attachments will be included by Exchange.',
+    'Ursprüngliche Server-Anhänge werden von Exchange beigefügt.',
+    'سيُدرج Exchange المرفقات الأصلية من الخادم.',
+  );
 }

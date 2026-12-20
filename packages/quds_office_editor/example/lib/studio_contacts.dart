@@ -285,6 +285,7 @@ class _StudioContactsPageState extends State<StudioContactsPage> {
         route?.configuration(reference) ??
         MailEwsConfiguration(
           verifyActiveSyncInactivityLock: verifyStudioExchangeInactivityLock,
+          activeSyncStateStore: studioActiveSyncStateStore,
           account: account,
           endpoint: Uri.parse(record['url'] as String),
           username: record['login'] as String,

@@ -57,6 +57,7 @@ final class StudioOrganizerExchangeRoute {
         credential: reference,
         authentication: authentication,
         verifyActiveSyncInactivityLock: verifyStudioExchangeInactivityLock,
+        activeSyncStateStore: studioActiveSyncStateStore,
         mailboxAddress: identity.sender,
       );
 }

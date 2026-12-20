@@ -7,6 +7,9 @@ import 'package:flutter/services.dart'
     show MethodChannel, MissingPluginException, PlatformException;
 import 'package:quds_mail_core/quds_mail_core.dart';
 
+export 'studio_activesync_state_store_stub.dart'
+    if (dart.library.io) 'studio_activesync_state_store_native.dart';
+
 bool get studioSupportsExchangeDevicePolicies => !kIsWeb;
 
 const _exchangePolicy = MethodChannel('crispoffice/exchange-policy');
