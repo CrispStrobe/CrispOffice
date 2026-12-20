@@ -15,7 +15,7 @@ simulator=""
 
 cleanup() {
   if [[ -n "$simulator" ]]; then xcrun simctl shutdown "$simulator" >/dev/null 2>&1 || :; fi
-  for profile_location in "${profile_locations[@]}"; do rm -f "$profile_location"; done
+  for profile_location in "${profile_locations[@]+"${profile_locations[@]}"}"; do rm -f "$profile_location"; done
   security delete-keychain "$keychain" >/dev/null 2>&1 || :
   rm -f "$ASC_KEY_PATH"
   rm -rf "$scratch"
