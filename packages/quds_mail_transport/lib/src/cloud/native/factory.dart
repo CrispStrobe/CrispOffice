@@ -8,6 +8,8 @@ import 'package:quds_mail_mime/quds_mail_mime.dart';
 import '../../ews/calendar.dart';
 import '../../ews/contacts.dart';
 import '../configuration.dart';
+import '../google_calendar.dart';
+import '../google_contacts.dart';
 import '../graph_calendar.dart';
 import '../graph_contacts.dart';
 import '../oauth.dart';
@@ -120,6 +122,32 @@ EwsContactProvider createGraphContactProvider({
   required MailCloudTokenSource tokens,
   MailCloudLimits limits = const MailCloudLimits(),
 }) => ApiGraphContactProvider(
+  account: account,
+  tokens: tokens,
+  transport: NativeMailCloudHttpTransport(),
+  limits: limits,
+);
+
+EwsCalendarWriter createGoogleCalendarReader({
+  required TaskAccountId account,
+  required MailAccountId mailAccount,
+  required MailCloudTokenSource tokens,
+  String? mailboxAddress,
+  MailCloudLimits limits = const MailCloudLimits(),
+}) => ApiGoogleCalendarReader(
+  account: account,
+  mailAccount: mailAccount,
+  tokens: tokens,
+  transport: NativeMailCloudHttpTransport(),
+  mailboxAddress: mailboxAddress,
+  limits: limits,
+);
+
+EwsContactProvider createGoogleContactProvider({
+  required MailAccountId account,
+  required MailCloudTokenSource tokens,
+  MailCloudLimits limits = const MailCloudLimits(),
+}) => ApiGoogleContactProvider(
   account: account,
   tokens: tokens,
   transport: NativeMailCloudHttpTransport(),

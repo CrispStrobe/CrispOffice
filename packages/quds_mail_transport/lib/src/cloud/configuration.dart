@@ -40,12 +40,18 @@ final class MailOAuthConfiguration {
     this.includeCalendar = false,
     this.includeContacts = false,
     this.includeMailboxSettings = false,
+    this.googleCalendarReadOnly = false,
+    this.googleContactsReadOnly = false,
   }) {
     if (!RegExp(r'^[A-Za-z0-9._-]{1,1024}$').hasMatch(clientId) ||
         !RegExp(r'^[A-Za-z0-9][A-Za-z0-9.-]{0,253}$').hasMatch(tenant) ||
         tenant.contains('..') ||
         (includeTasks && service != MailCloudService.microsoft365) ||
         (includeMailboxSettings && service != MailCloudService.microsoft365) ||
+        (googleCalendarReadOnly &&
+            (!includeCalendar || service != MailCloudService.gmail)) ||
+        (googleContactsReadOnly &&
+            (!includeContacts || service != MailCloudService.gmail)) ||
         (googleTaskWrites &&
             (!tasksOnly || service != MailCloudService.gmail)) ||
         (clientSecret != null &&
@@ -84,6 +90,12 @@ final class MailOAuthConfiguration {
   /// Explicit opt-in for Microsoft 365 MailboxSettings (Out-of-Office) consent.
   final bool includeMailboxSettings;
 
+  /// Narrows Google Calendar opt-in to `calendar.readonly` when true.
+  final bool googleCalendarReadOnly;
+
+  /// Narrows Google Contacts opt-in to `contacts.readonly` when true.
+  final bool googleContactsReadOnly;
+
   List<String> get scopes => switch (service) {
     MailCloudService.gmail => List<String>.unmodifiable([
       if (tasksOnly)
@@ -92,8 +104,14 @@ final class MailOAuthConfiguration {
             : 'https://www.googleapis.com/auth/tasks.readonly'
       else
         'https://www.googleapis.com/auth/gmail.modify',
-      if (includeCalendar) 'https://www.googleapis.com/auth/calendar',
-      if (includeContacts) 'https://www.googleapis.com/auth/contacts',
+      if (includeCalendar)
+        googleCalendarReadOnly
+            ? 'https://www.googleapis.com/auth/calendar.readonly'
+            : 'https://www.googleapis.com/auth/calendar',
+      if (includeContacts)
+        googleContactsReadOnly
+            ? 'https://www.googleapis.com/auth/contacts.readonly'
+            : 'https://www.googleapis.com/auth/contacts',
     ]),
     MailCloudService.microsoft365 => List<String>.unmodifiable([
       if (!tasksOnly) ...[

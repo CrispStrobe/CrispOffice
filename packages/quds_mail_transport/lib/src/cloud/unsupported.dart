@@ -181,6 +181,26 @@ EwsContactProvider createGraphContactProvider({
   return _UnsupportedCloudContactProvider(account);
 }
 
+EwsCalendarWriter createGoogleCalendarReader({
+  required TaskAccountId account,
+  required MailAccountId mailAccount,
+  required MailCloudTokenSource tokens,
+  String? mailboxAddress,
+  MailCloudLimits limits = const MailCloudLimits(),
+}) {
+  limits.validate();
+  return const _UnsupportedCloudCalendarReader();
+}
+
+EwsContactProvider createGoogleContactProvider({
+  required MailAccountId account,
+  required MailCloudTokenSource tokens,
+  MailCloudLimits limits = const MailCloudLimits(),
+}) {
+  limits.validate();
+  return _UnsupportedCloudContactProvider(account);
+}
+
 final class _UnsupportedCloudCalendarReader
     implements EwsCalendarCategoryWriter, EwsCalendarMeetingResponder {
   const _UnsupportedCloudCalendarReader();

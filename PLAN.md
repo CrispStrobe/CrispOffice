@@ -39,7 +39,7 @@ platforms while keeping browser entry points Web-safe.
 ---
 
 ## Task 3 — Google Calendar & People (Contacts)
-**Status:** `[~]`
+**Status:** `[x]`
 
 - **Scope:**
   - Add explicit opt-in scopes on `MailOAuthConfiguration` for Google Calendar (`calendar` / `calendar.readonly`) and Google People (`contacts` / `contacts.readonly`), plus allowlisted hosts `www.googleapis.com` and `people.googleapis.com` in `cloud/native/http.dart`.
@@ -51,7 +51,7 @@ platforms while keeping browser entry points Web-safe.
 ---
 
 ## Task 4 — Exchange Hybrid Auth, EWS Streaming Push & Autodiscover / Autoconfig
-**Status:** `[ ]`
+**Status:** `[~]`
 
 - **Scope:**
   - **Hybrid Modern Auth (HMA):** Allow `MailEwsAuthentication.bearer` on ActiveSync (`EasTransport`) so on-premises Exchange Hybrid and Entra-backed ActiveSync endpoints accept OAuth2 `Authorization: Bearer <token>` over verified TLS.
