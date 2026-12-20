@@ -51,7 +51,7 @@ platforms while keeping browser entry points Web-safe.
 ---
 
 ## Task 4 — Exchange Hybrid Auth, EWS Streaming Push & Autodiscover / Autoconfig
-**Status:** `[~]`
+**Status:** `[x]`
 
 - **Scope:**
   - **Hybrid Modern Auth (HMA):** Allow `MailEwsAuthentication.bearer` on ActiveSync (`EasTransport`) so on-premises Exchange Hybrid and Entra-backed ActiveSync endpoints accept OAuth2 `Authorization: Bearer <token>` over verified TLS.
@@ -68,7 +68,7 @@ platforms while keeping browser entry points Web-safe.
 ---
 
 ## Task 5 — IMAP `IDLE` Push, `XOAUTH2`, & IMAP Folder Management
-**Status:** `[ ]`
+**Status:** `[~]`
 
 - **Scope:**
   - Add `MailFolderPushProvider` on `NativeMailImapProvider` using IMAP `IDLE` (RFC 2177) with bounded heartbeat timeout and clean `DONE` cancellation.

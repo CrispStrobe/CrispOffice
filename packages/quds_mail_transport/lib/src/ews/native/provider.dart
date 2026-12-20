@@ -74,6 +74,7 @@ final class NativeMailEwsProvider
         MailMutationReceiptProvider,
         MailServerDraftProvider,
         MailFolderManagementProvider,
+        MailFolderPushProvider,
         MailOofProvider,
         MailMeetingResponder,
         MailProviderSearch {
@@ -166,8 +167,9 @@ final class NativeMailEwsProvider
 
   Future<MailResult<T>> _run<T>(
     MailOperationLease lease,
-    Future<T> Function(EwsHttpClient client, _Operation operation) action,
-  ) async {
+    Future<T> Function(EwsHttpClient client, _Operation operation) action, {
+    Duration? timeoutOverride,
+  }) async {
     if (lease.account != account) return _failure(MailProblemCode.invalidInput);
     if (_busy) return _failure(MailProblemCode.unavailable);
     _busy = true;
@@ -210,10 +212,24 @@ final class NativeMailEwsProvider
           throw const EwsException(MailProblemCode.invalidInput);
         }
         operation.check();
+        final effectiveTimeout = timeoutOverride ?? limits.operationTimeout;
+        final effectiveLimits = timeoutOverride == null
+            ? limits
+            : MailEwsLimits(
+                maxPageSize: limits.maxPageSize,
+                maxMailboxes: limits.maxMailboxes,
+                maxResponseBytes: limits.maxResponseBytes,
+                maxRequestBytes: limits.maxRequestBytes,
+                maxCredentialBytes: limits.maxCredentialBytes,
+                maxHeaderBytes: limits.maxHeaderBytes,
+                operationTimeout: effectiveTimeout,
+                cancellationPollInterval: limits.cancellationPollInterval,
+                retryAfter: limits.retryAfter,
+              );
         final current = _clientFactory(
           configuration: configuration,
           secret: secret,
-          limits: limits,
+          limits: effectiveLimits,
         );
         client = current;
         final value = await action(current, operation);
@@ -223,7 +239,7 @@ final class NativeMailEwsProvider
       final result = await Future.any(<Future<T>>[
         work,
         cancelled.future,
-      ]).timeout(limits.operationTimeout);
+      ]).timeout(timeoutOverride ?? limits.operationTimeout);
       operation.check();
       return MailSuccess(result);
     } on MailCancelled catch (error) {
@@ -1178,5 +1194,50 @@ final class NativeMailEwsProvider
       _soap.meetingResponseResult(xml);
       return null;
     });
+  }
+
+  @override
+  Future<MailResult<MailPushNotification>> waitForFolderChanges(
+    MailMailboxId mailbox, {
+    int heartbeatSeconds = 480,
+    required MailOperationLease lease,
+  }) async {
+    if (!_mailboxValid(mailbox)) {
+      return _failure(MailProblemCode.invalidInput);
+    }
+    final minutes = (heartbeatSeconds / 60).ceil().clamp(1, 4);
+    final effectiveTimeout = Duration(seconds: minutes * 60 + 20);
+    return _run(lease, (client, operation) async {
+      final subXml = await operation.post(
+        client,
+        'Subscribe',
+        _soap.subscribeStreaming(mailbox.value),
+      );
+      final subId = _soap.subscriptionId(subXml);
+      try {
+        final eventsXml = await operation.post(
+          client,
+          'GetStreamingEvents',
+          _soap.getStreamingEvents(subId, connectionTimeoutMinutes: minutes),
+        );
+        final parsed = _soap.streamingEvents(eventsXml);
+        return (
+          hasChanges: parsed.hasChanges,
+          changedFolderIds: parsed.changedFolderIds.isEmpty && parsed.hasChanges
+              ? [mailbox.value]
+              : parsed.changedFolderIds,
+          recommendedHeartbeatSeconds: minutes * 60,
+        );
+      } finally {
+        // Best-effort cleanup so Exchange releases the streaming subscription.
+        if (lease.isCurrent && !operation.stopped) {
+          try {
+            await client.post('Unsubscribe', _soap.unsubscribe(subId));
+          } on Object {
+            // Ignore cleanup errors on already-closed connections.
+          }
+        }
+      }
+    }, timeoutOverride: effectiveTimeout);
   }
 }

@@ -5,6 +5,9 @@ export 'src/carddav/configuration.dart';
 export 'src/carddav/unsupported.dart'
     if (dart.library.io) 'src/carddav/native/factory.dart';
 export 'src/carddav/vcard.dart';
+export 'src/discovery/configuration.dart';
+export 'src/discovery/unsupported.dart'
+    if (dart.library.io) 'src/discovery/native/discovery.dart';
 export 'src/configuration.dart';
 export 'src/cloud/configuration.dart'
     hide validCloudMailAddress, emitMailCloudLog;

@@ -575,6 +575,137 @@ final class EwsSoap {
     },
   );
 
+  String subscribeStreaming(String folderId) =>
+      _request('Subscribe', (builder) {
+        builder.element(
+          'm:StreamingSubscriptionRequest',
+          nest: () {
+            builder.element(
+              't:FolderIds',
+              nest: () {
+                _folderId(builder, folderId);
+              },
+            );
+            builder.element(
+              't:EventTypes',
+              nest: () {
+                for (final type in const [
+                  'NewMailEvent',
+                  'CreatedEvent',
+                  'ModifiedEvent',
+                  'DeletedEvent',
+                  'MovedEvent',
+                ]) {
+                  builder.element('t:EventType', nest: type);
+                }
+              },
+            );
+          },
+        );
+      });
+
+  String subscriptionId(String xml) => _guard(() {
+    final responses = _responses(xml, 'Subscribe');
+    if (responses.length != 1) _invalid();
+    final sub = _one(responses.single!, 'SubscriptionId', _messages);
+    return _identifier(sub.innerText.trim());
+  });
+
+  String getStreamingEvents(
+    String subscriptionId, {
+    required int connectionTimeoutMinutes,
+  }) => _request('GetStreamingEvents', (builder) {
+    builder.element(
+      'm:SubscriptionIds',
+      nest: () {
+        builder.element('t:SubscriptionId', nest: subscriptionId);
+      },
+    );
+    builder.element(
+      'm:ConnectionTimeout',
+      nest: connectionTimeoutMinutes.clamp(1, 30).toString(),
+    );
+  });
+
+  /// Parses one or more SOAP envelopes returned by `GetStreamingEvents`
+  /// (Exchange may concatenate multiple `<Envelope>` chunks in a single HTTP
+  /// response stream).
+  ({bool hasChanges, List<String> changedFolderIds, bool connectionClosed})
+  streamingEvents(String xml) => _guard(() {
+    final envelopes = <String>[];
+    final openPattern = RegExp(r'<[A-Za-z0-9_:-]*Envelope\b');
+    final closePattern = RegExp(r'</[A-Za-z0-9_:-]*Envelope>');
+    var cursor = 0;
+    while (cursor < xml.length) {
+      final startMatch = openPattern.firstMatch(xml.substring(cursor));
+      if (startMatch == null) break;
+      final start = cursor + startMatch.start;
+      final endMatch = closePattern.firstMatch(xml.substring(start));
+      if (endMatch == null) break;
+      final end = start + endMatch.end;
+      envelopes.add(xml.substring(start, end));
+      cursor = end;
+    }
+    if (envelopes.isEmpty) envelopes.add(xml);
+
+    var hasChanges = false;
+    var connectionClosed = false;
+    final folderIds = <String>{};
+    const eventTags = {
+      'NewMailEvent',
+      'CreatedEvent',
+      'ModifiedEvent',
+      'DeletedEvent',
+      'MovedEvent',
+      'CopiedEvent',
+    };
+
+    for (final chunk in envelopes) {
+      final messages = _responses(chunk, 'GetStreamingEvents');
+      for (final msg in messages.nonNulls) {
+        final status = _optional(msg, 'ConnectionStatus', _messages);
+        if (status?.innerText.trim() == 'Closed') {
+          connectionClosed = true;
+        }
+        final notifications = _optional(msg, 'Notifications', _messages);
+        if (notifications == null) continue;
+        for (final notif in notifications.findElements(
+          'Notification',
+          namespaceUri: _messages,
+        )) {
+          for (final child in notif.childElements) {
+            if (child.namespaceUri == _types &&
+                eventTags.contains(child.name.local)) {
+              hasChanges = true;
+              final parentFolder = _optional(child, 'ParentFolderId', _types);
+              final folder =
+                  parentFolder ?? _optional(child, 'FolderId', _types);
+              final id = folder?.getAttribute('Id');
+              if (id != null && id.isNotEmpty) {
+                folderIds.add(id);
+              }
+            }
+          }
+        }
+      }
+    }
+    return (
+      hasChanges: hasChanges,
+      changedFolderIds: List.unmodifiable(folderIds),
+      connectionClosed: connectionClosed,
+    );
+  });
+
+  String unsubscribe(String subscriptionId) =>
+      _request('Unsubscribe', (builder) {
+        builder.element('m:SubscriptionId', nest: subscriptionId);
+      });
+
+  void unsubscribeAck(String xml) => _guard(() {
+    final responses = _responses(xml, 'Unsubscribe');
+    if (responses.length != 1) _invalid();
+  });
+
   String createFolder(String displayName, {String? parentFolderId}) =>
       _request('CreateFolder', (builder) {
         builder.element(

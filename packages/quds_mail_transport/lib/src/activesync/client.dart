@@ -141,10 +141,12 @@ final class EasTransport {
           .substring(0, 32) {
     limits.validate();
     if (!configuration.usesActiveSync ||
-        configuration.authentication != MailEwsAuthentication.basic ||
-        configuration.domain.contains(':')) {
+        (configuration.authentication != MailEwsAuthentication.basic &&
+            configuration.authentication != MailEwsAuthentication.bearer) ||
+        (configuration.authentication == MailEwsAuthentication.basic &&
+            configuration.domain.contains(':'))) {
       throw ArgumentError(
-        'ActiveSync requires an explicit HTTPS endpoint and password authentication.',
+        'ActiveSync requires an explicit HTTPS endpoint with Basic or Bearer authentication.',
       );
     }
   }
@@ -484,11 +486,17 @@ final class EasSession {
     request
       ..followRedirects = false
       ..contentLength = body.length;
+    final authHeader =
+        configuration.authentication == MailEwsAuthentication.bearer
+        ? () {
+            if (_secret.contains(RegExp(r'[\x00-\x20\x7f]'))) {
+              throw const EasException(MailProblemCode.invalidInput);
+            }
+            return 'Bearer $_secret';
+          }()
+        : 'Basic ${base64Encode(utf8.encode('$user:$_secret'))}';
     request.headers
-      ..set(
-        HttpHeaders.authorizationHeader,
-        'Basic ${base64Encode(utf8.encode('$user:$_secret'))}',
-      )
+      ..set(HttpHeaders.authorizationHeader, authHeader)
       ..set(HttpHeaders.contentTypeHeader, 'application/vnd.ms-sync.wbxml')
       ..set(HttpHeaders.userAgentHeader, 'CrispOffice ActiveSync')
       ..set('MS-ASProtocolVersion', '16.1')
