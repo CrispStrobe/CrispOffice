@@ -1,6 +1,7 @@
 /// Native IMAP, EWS, Gmail and Graph; browser entries return typed unsupported.
 library;
 
+export 'src/background/background_sync.dart';
 export 'src/carddav/configuration.dart';
 export 'src/carddav/unsupported.dart'
     if (dart.library.io) 'src/carddav/native/factory.dart';
