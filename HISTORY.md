@@ -33,3 +33,34 @@ Archive of completed tasks moved out of [PLAN.md](PLAN.md) so the active plan re
   - `MailServerRulesProvider` on Graph & EWS + `crispoffice mail rules` CLI, bounded ASN.1 DER CMS/PKCS#7 signer CN/email/digest parser and RFC 4880 OpenPGP packet header parser in `crypto_inspect.dart`.
 - **[x] Task 11 — Mobile OAuth2 PKCE Custom-Scheme Hook & Phase 2 Verification** (`1005cf9e2`)
   - `authorizeMobileMailCloud` / `authorizeMobileOAuthSession` enforcing RFC 8252 reverse-DNS custom schemes, PKCE S256, and strict state/callback validation. Full test suite + `CRISPOFFICE_LIVE_TESTS=1` pass.
+
+---
+
+## Phase 3 — Studio GUI Parity, CLI Completion, Real S/MIME & OpenPGP, Multi-Account Sync & Secondary Protocols (Completed 20 December 2026)
+
+- **[x] Task 12 — JMAP in Studio Mail** (`2f86393b4`)
+  - Added `StudioMailEwsDialog.jmap` + `StudioJmapProviderFactory` + `MailProviderKind.jmap` navigation/validation in `studio_mail_account_navigation.dart`, `studio_mail_ews.dart`, `studio_mail_native.dart`, and `quds_mail_store/lib/src/models.dart`.
+- **[x] Task 13 — `.ics` iTIP RSVP Bar for IMAP / JMAP / Gmail in Studio Mail** (`2f86393b4`)
+  - Wired `extractCalendarInvite` + `buildCalendarInviteReplyMime` Accept/Tentative/Decline RSVP banner into both `studio_mail_ews.dart` (JMAP/Gmail) and `studio_mail_native.dart` (IMAP).
+- **[x] Task 14 — Server-Side Inbox Rules UI in Studio** (`2f86393b4`)
+  - Added `showStudioServerRulesDialog` (list/create/delete rules backed by `MailServerRulesProvider`) to `studio_mail_rules_dialog.dart` and wired toolbar access into `studio_mail_ews.dart`.
+- **[x] Task 15 — SMTP `XOAUTH2` in Studio Mail Send** (`2f86393b4`)
+  - Wired `submitStudioMailSmtpOutbox` and automatic `mail.OauthAuthentication` → `createMailSmtpSubmissionProvider` (`MailImapAuthentication.xoauth2`) delegation into `studio_mail_submission.dart` and `studio_mail_native.dart`.
+- **[x] Task 16 — Interactive OAuth Scope Checkboxes & Mobile Web-Auth Hook in Studio** (`2f86393b4`)
+  - Added opt-in Calendar, Contacts, and Mailbox Settings scope checkboxes in `studio_mail_ews.dart` plus `studio_mobile_oauth.dart` MethodChannel hook (`crispoffice/mobile_oauth` → `authorizeMobileMailCloud`).
+- **[x] Task 17 — CLI `mail send`, `mail reply`, and `mail rsvp`** (`2f86393b4`)
+  - Added `openMailSubmissionClient` (SMTP/`XOAUTH2`, EWS, ActiveSync, Graph, Gmail, JMAP) and `mail send`/`reply`/`rsvp` commands in `crispoffice_cli`.
+- **[x] Task 18 — CLI `tasks` and `notes`** (`2f86393b4`)
+  - Added `crispoffice tasks` (`lists`, `list`, `add`, `done`, `delete` across CalDAV, Graph, Google, EWS) and `crispoffice notes` (`notebooks`, `list`, `read`, `add`, `delete` over `EwsNotesProvider`).
+- **[x] Task 19 — Real S/MIME & OpenPGP Cryptography & Keyring** (`73e0be2eb`)
+  - Implemented pure-Dart real cryptographic RSA keygen, X.509 v3 DER/PEM builder/parser/verifier, CMS/PKCS#7 S/MIME RSA-SHA256 sign/verify + AES-256-CBC EnvelopedData encrypt/decrypt, and RFC 4880 OpenPGP v4 RSA-SHA256 sign/verify + PKESK/SEIPD/MDC encrypt/decrypt in `quds_mail_mime/lib/src/crypto_engine.dart`, plus `crispoffice mail keys` and `--sign`/`--encrypt`/`--verify`/`--decrypt` CLI flags and `MailCryptoStatus.details` tooltips in `quds_mail_ui`.
+- **[x] Task 20 — True Multi-Account Concurrent Mail Sync in Studio** (`d0f13c72f`)
+  - Implemented `StudioMailMultiAccountSyncCoordinator` (`studio_mail_multi_account_sync.dart`) syncing multiple accounts concurrently with per-account error isolation, merged Unified Inbox sorting, and concurrent `MailFolderPushProvider` push watchers.
+- **[x] Task 21 — OS Background Sync & Mobile Push Hooks** (`d0f13c72f`)
+  - Implemented `MailBackgroundSyncDispatcher` (`packages/quds_mail_transport/lib/src/background/background_sync.dart`) with deduplicated per-account wakes, hard timeouts, and `StudioBackgroundSyncChannel` (`crispoffice/background_sync` for iOS `BGTaskScheduler`/APNs and Android `WorkManager`/FCM).
+- **[x] Task 22 — Exchange Enterprise Edge Cases (SPNEGO, Public Folders, Multi-Mailbox)** (`2c1f716e1`)
+  - Added `MailEwsAuthentication.negotiate` (SPNEGO/Kerberos token provider + 401 challenge handling), `EwsPublicFolderProvider` (`FindFolder` over `publicfoldersroot`), `MailEwsConfiguration.forSharedMailbox`, and CLI `--mailbox` / `--public-folders`.
+- **[x] Task 23 — Secondary Protocols (ManageSieve, POP3, JMAP Contacts & Calendars)** (`5e752b88e`)
+  - Implemented ManageSieve (`RFC 5804` + `MailServerRulesProvider` RFC 5228 Sieve translator), POP3 (`RFC 1939` over TLS/STLS), JMAP Contacts (`RFC 9610` `ContactCard/*`), and JMAP Calendars (`RFC 8984` `Calendar/*` & `CalendarEvent/*`), all Web-safe with loopback TLS tests.
+- **[x] Task 24 — Expanded Live Read-Only Qualification & Final Verification**
+  - Added opt-in live read-only probes (`phase3_live_smoke_test.dart`: live SMTP TLS `EHLO` on `smtp.mailbox.org:465`, live POP3 TLS on `pop3.mailbox.org:995`, live ManageSieve STARTTLS on `imap.mailbox.org:4190`) and verified full test suites across `quds_mail_core`, `quds_mail_mime`, `quds_mail_transport`, `quds_mail_ui`, `crispoffice_cli`, and `quds_office_editor/example`.
