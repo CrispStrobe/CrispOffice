@@ -1,6 +1,5 @@
-import 'dart:io' as io;
-
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/services.dart';
 
 /// Platform-channel callback hook for RFC 8252 mobile browser authentication
@@ -16,7 +15,9 @@ final Uri studioDefaultMobileOAuthRedirectUri = Uri.parse(
 /// Returns true on iOS and Android native builds where RFC 8252 custom-scheme
 /// authentication sessions should be used instead of a localhost loopback server.
 bool get studioUsesMobileOAuth =>
-    !kIsWeb && (io.Platform.isIOS || io.Platform.isAndroid);
+    !kIsWeb &&
+    (defaultTargetPlatform == TargetPlatform.iOS ||
+        defaultTargetPlatform == TargetPlatform.android);
 
 const MethodChannel _mobileOAuthChannel = MethodChannel(
   'crispoffice/mobile_oauth',

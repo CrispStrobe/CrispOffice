@@ -656,8 +656,9 @@ class _MailMessageViewState extends State<MailMessageView> {
                   onSelected: (selection) {
                     final (openedResult, key, label) = selection;
                     if (!mounted ||
-                        !identical(openedResult, widget.controller.result))
+                        !identical(openedResult, widget.controller.result)) {
                       return;
+                    }
                     for (final action in prioritized) {
                       if (action.key == key && action.label == label) {
                         action.onPressed?.call();
@@ -925,8 +926,9 @@ class _MailMessageViewState extends State<MailMessageView> {
     if (!mounted ||
         mode == null ||
         !identical(widget.controller, controller) ||
-        !identical(controller.result, result))
+        !identical(controller.result, result)) {
       return;
+    }
     controller.setContentMode(mode);
     _focus.requestFocus();
   }
@@ -1306,16 +1308,18 @@ class _MailMessageViewState extends State<MailMessageView> {
                     onSelectionChanged: (content) {
                       if (!mounted ||
                           revision != controller.revision ||
-                          !identical(widget.controller, controller))
+                          !identical(widget.controller, controller)) {
                         return;
+                      }
                       final text = content?.plainText ?? '';
                       if (text.isNotEmpty &&
                           controller.activeSearchAttachment != null) {
                         controller.select(controller.selection);
                       }
                       if (_richSelectionRevision == revision &&
-                          _richSelection == text)
+                          _richSelection == text) {
                         return;
+                      }
                       setState(() {
                         _richSelectionRevision = revision;
                         _richSelection = text;

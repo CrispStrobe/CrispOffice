@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
+import 'package:quds_mail_store/quds_mail_store.dart';
 import 'package:quds_mail_transport/quds_mail_transport.dart';
 import 'package:quds_office_studio/studio_background_sync.dart';
 import 'package:quds_office_studio/studio_mail_compose.dart';
@@ -277,4 +278,169 @@ void main() {
     expect(response, isNotNull);
     expect(codec.decodeEnvelope(response!), isTrue);
   });
+
+  test('MailLocalAccountRecord accepts pop3/pop3s and rejects http endpoints', () {
+    final valid = MailLocalAccountRecord(
+      id: 'pop3-valid',
+      provider: MailProviderKind.pop3,
+      endpoint: 'pop3s://pop3.mailbox.org:995',
+      login: 'alice@mailbox.org',
+      sender: 'alice@mailbox.org',
+      lastConnectedAt: DateTime.utc(2026, 12, 20),
+    );
+    expect(valid.isValid, isTrue);
+
+    final invalid = MailLocalAccountRecord(
+      id: 'pop3-invalid',
+      provider: MailProviderKind.pop3,
+      endpoint: 'http://pop3.mailbox.org:110',
+      login: 'alice@mailbox.org',
+      sender: 'alice@mailbox.org',
+      lastConnectedAt: DateTime.utc(2026, 12, 20),
+    );
+    expect(invalid.isValid, isFalse);
+  });
+
+  testWidgets(
+    'StudioMailEwsDialog.pop3 registers with StudioBackgroundSyncService on connect and unregisters on dispose',
+    (tester) async {
+      late _FakePop3Provider fakeProvider;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: StudioMailEwsDialog.pop3(
+              strings: StudioStrings(StudioLanguage.en),
+              pop3ProviderFactory: (config, creds) {
+                fakeProvider = _FakePop3Provider(config.account);
+                return fakeProvider;
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.enterText(
+        find.byKey(const ValueKey('pop3-endpoint')),
+        'pop3s://pop3.example.com:995',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('pop3-login')),
+        'alice@example.com',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('pop3-secret')),
+        'secret',
+      );
+      await tester.tap(find.byKey(const ValueKey('pop3-connect')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(
+        StudioBackgroundSyncService.instance.dispatcher.registeredAccounts,
+        contains(fakeProvider.account),
+      );
+      expect(
+        StudioBackgroundSyncService.instance.coordinator.stateFor(
+          fakeProvider.account,
+        ),
+        isNotNull,
+      );
+
+      final reports = await StudioBackgroundSyncService.instance.dispatcher
+          .handleWake(
+            MailPushWakePayload(
+              platform: 'background_fetch',
+              accountId: fakeProvider.account.value,
+            ),
+          );
+      expect(reports, hasLength(1));
+      expect(reports.single.succeeded, isTrue);
+
+      // Disposing unregisters cleanly from both dispatcher and coordinator
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      expect(
+        StudioBackgroundSyncService.instance.dispatcher.registeredAccounts,
+        isNot(contains(fakeProvider.account)),
+      );
+      expect(
+        StudioBackgroundSyncService.instance.coordinator.stateFor(
+          fakeProvider.account,
+        ),
+        isNull,
+      );
+    },
+  );
+}
+
+final class _FakePop3Provider implements MailProvider {
+  _FakePop3Provider(this.account);
+
+  @override
+  final MailAccountId account;
+
+  late final _inbox = MailMailbox(
+    id: MailMailboxId('INBOX', account: account),
+    displayName: 'INBOX',
+    isInbox: true,
+    totalCount: 1,
+  );
+
+  @override
+  Future<MailResult<MailCapabilities>> capabilities(
+    MailOperationLease lease,
+  ) async => MailSuccess(MailCapabilities({MailCapability.mail}));
+
+  @override
+  Future<MailResult<List<MailMailbox>>> listMailboxes(
+    MailOperationLease lease,
+  ) async => MailSuccess([_inbox]);
+
+  @override
+  Future<MailResult<MailHeaderPage>> fetchHeaders(
+    MailMailboxId mailbox, {
+    required int limit,
+    MailCursor? cursor,
+    required MailOperationLease lease,
+  }) async => MailSuccess(
+    MailHeaderPage(
+      messages: [
+        MailHeaderRecord(
+          id: MailMessageId('pop3-1'),
+          remote: MailOpaqueIdentity(
+            account: account,
+            provider: MailProviderKind.pop3,
+            value: '1',
+          ),
+          envelope: MailEnvelope(
+            subject: 'POP3 Welcome',
+            from: const [MailAddress('sender@example.com')],
+            to: const [MailAddress('alice@example.com')],
+            sentAt: DateTime.utc(2026, 12, 20),
+          ),
+        ),
+      ],
+    ),
+  );
+
+  @override
+  Future<MailResult<MailMessage>> fetchMessage(
+    MailRemoteIdentity identity, {
+    required MailReadBudget budget,
+    required MailOperationLease lease,
+  }) async => const MailFailure(MailProblem(MailProblemCode.unsupported));
+
+  @override
+  Future<MailResult<MailSyncPage>> pullChanges(
+    MailMailboxId mailbox, {
+    MailCursor? cursor,
+    required int limit,
+    required MailOperationLease lease,
+  }) async => const MailFailure(MailProblem(MailProblemCode.unsupported));
+
+  @override
+  Future<MailResult<MailUnit>> apply(
+    MailOperation operation,
+    MailOperationLease lease,
+  ) async => const MailFailure(MailProblem(MailProblemCode.unsupported));
 }

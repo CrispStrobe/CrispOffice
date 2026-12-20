@@ -90,6 +90,7 @@ import 'studio_mail_submission.dart';
 import 'studio_mail_sync_dialog.dart';
 import 'studio_mail_sync_strings.dart';
 import 'studio_strings.dart';
+import 'studio_background_sync.dart';
 import 'studio_mail_reader_labels.dart';
 import 'studio_mail_crypto_keyring.dart';
 import 'studio_mail_rules_dialog.dart';
@@ -1153,6 +1154,60 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
   String? get _cacheWarning => _cacheViewWarning ?? _cacheBodyWarning;
   String _sender = '';
   int _serial = 0;
+  MailAccountId? _bgSyncAccount;
+
+  void _registerBackgroundSync(
+    MailProvider provider,
+    MailMailboxId inboxId,
+    String label,
+  ) {
+    _unregisterBackgroundSync();
+    final id = provider.account;
+    _bgSyncAccount = id;
+    StudioBackgroundSyncService.instance.registerAccount(id, (
+      bgLease, {
+      folderId,
+    }) async {
+      if (!mounted || !identical(_provider, provider)) return 0;
+      final target = folderId != null
+          ? MailMailboxId(folderId, account: inboxId.account)
+          : (_mailbox?.id ?? inboxId);
+      final res = await provider.fetchHeaders(
+        target,
+        limit: _pageSize,
+        lease: bgLease,
+      );
+      if (res case MailSuccess(:final value)) {
+        final previousIds = {for (final h in _headers) h.id};
+        final delta = value.messages
+            .where((h) => !previousIds.contains(h.id))
+            .length;
+        if (mounted &&
+            identical(_provider, provider) &&
+            _mailbox?.id == target) {
+          setState(() {
+            _headers = value.messages;
+            _next = value.next;
+          });
+        }
+        return delta > 0 ? delta : value.messages.length;
+      }
+      return 0;
+    });
+    StudioBackgroundSyncService.instance.coordinator.addAccount(
+      account: id,
+      label: label.isNotEmpty ? label : _title,
+      provider: provider,
+    );
+  }
+
+  void _unregisterBackgroundSync() {
+    final id = _bgSyncAccount;
+    if (id == null) return;
+    _bgSyncAccount = null;
+    StudioBackgroundSyncService.instance.unregisterAccount(id);
+    StudioBackgroundSyncService.instance.coordinator.removeAccount(id);
+  }
 
   bool get _cloud => widget.cloudService != null;
   bool get _jmap => widget.jmapMode;
@@ -1581,6 +1636,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
 
   @override
   void dispose() {
+    _unregisterBackgroundSync();
     _offlineDownloads.dispose();
     _savedSignInLimit?.cancel();
     _offlineHistory.dispose();
@@ -2260,6 +2316,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         _headers = page.messages;
         _next = page.next;
       });
+      _registerBackgroundSync(provider, inbox.id, sender);
       await _restoreDraftStore(provider, session, lease);
       await _validateActiveAccount();
       if (!_current(provider, lease)) return;
@@ -2742,6 +2799,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
   }
 
   void _disconnect({bool forNavigation = false, bool deferLocalClose = false}) {
+    _unregisterBackgroundSync();
     _offlineDownloads.detach();
     _offlineHistory.reset();
     if (!forNavigation &&

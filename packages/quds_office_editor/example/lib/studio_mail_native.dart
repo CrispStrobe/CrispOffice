@@ -22,6 +22,7 @@ import 'package:quds_mail_store/quds_mail_store.dart';
 import 'package:quds_mail_transport/quds_mail_transport.dart';
 import 'package:quds_mail_ui/quds_mail_ui.dart';
 
+import 'studio_background_sync.dart';
 import 'studio_keyboard_dialog.dart';
 import 'studio_diagnostics.dart';
 import 'studio_live_productivity.dart';
@@ -315,6 +316,37 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     MailProviderKind.pop3,
   ];
   bool _imapMeetingResponseBusy = false;
+  MailAccountId? _bgSyncAccount;
+
+  void _registerImapBackgroundSync(
+    mail.MailClient client,
+    mail.MailAccount account,
+    int generation,
+  ) {
+    _unregisterImapBackgroundSync();
+    final host = account.incoming.serverConfig.hostname;
+    final id = MailAccountId(
+      'imap-bg:${account.email}',
+      profile: MailProfileId('imap', hostId: host.isNotEmpty ? host : 'imap'),
+    );
+    _bgSyncAccount = id;
+    StudioBackgroundSyncService.instance.registerAccount(id, (
+      lease, {
+      folderId,
+    }) async {
+      if (!mounted || !_currentSession(client, generation) || _busy) return 0;
+      final before = _messages.length;
+      await _refreshMailbox();
+      return _messages.length >= before ? (_messages.length - before) : 0;
+    });
+  }
+
+  void _unregisterImapBackgroundSync() {
+    final id = _bgSyncAccount;
+    if (id == null) return;
+    _bgSyncAccount = null;
+    StudioBackgroundSyncService.instance.unregisterAccount(id);
+  }
   late final _primaryInbox = _ProviderInbox(MailProviderKind.imap);
   late final _providerInboxes = {MailProviderKind.imap: _primaryInbox};
   final _extraInboxes = <_ProviderInbox>[];
@@ -1061,6 +1093,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
 
   @override
   void dispose() {
+    _unregisterImapBackgroundSync();
     if (_unifiedInboxOpened) {
       unawaited(_offlineUnifiedCache.release().catchError((Object _) {}));
     }
@@ -2038,6 +2071,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         _refreshingHeaders = true;
         _notice = null;
       });
+      _registerImapBackgroundSync(client, account, generation);
       adopted = true;
       _retireReader(previous);
       unawaited(_inboxChecks.attach(identity.account.value));
@@ -6292,6 +6326,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       unawaited(_stopCachedView().catchError((Object _, StackTrace _) {}));
     }
     _mailboxCapture?.dispose();
+    _unregisterImapBackgroundSync();
     _mailboxCapture = null;
     final draftStore = _draftStore;
     _draftStore = null;
@@ -7112,9 +7147,10 @@ class _StudioMailDialogState extends State<StudioMailDialog>
             });
             // Trigger concurrent multi-account sync across all open tabs and
             // any background coordinator accounts without blocking the UI.
-            if (widget.multiAccountCoordinator case final coord?) {
-              unawaited(coord.syncAll().then((_) => coord.startPushWatchers()));
-            }
+            final coord =
+                widget.multiAccountCoordinator ??
+                StudioBackgroundSyncService.instance.coordinator;
+            unawaited(coord.syncAll().then((_) => coord.startPushWatchers()));
             for (final inbox in _openInboxes) {
               _unifiedScheduler.schedule(inbox.unifiedSource);
             }
