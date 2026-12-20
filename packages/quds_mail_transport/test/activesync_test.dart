@@ -650,7 +650,11 @@ void main() {
   test(
     'ActiveSync supports move receipts, server drafts, Ping, folders, SmartReply/Forward, attachments, OOF, MeetingResponse, and Notes',
     () async {
-      final server = await bindLocalTlsServer();
+      final server = await HttpServer.bindSecure(
+        InternetAddress.loopbackIPv4,
+        0,
+        localTlsServerContext(),
+      );
       addTearDown(() => server.close(force: true));
       final seenCommands = <String>[];
       final draftMime = utf8.encode(
@@ -673,11 +677,24 @@ void main() {
       server.listen((request) async {
         final cmd = request.uri.queryParameters['Cmd'] ?? '';
         seenCommands.add(cmd);
-        final raw = await request.fold<List<int>>([], (a, b) => a..addAll(b));
-        final body = decodeEas(Uint8List.fromList(raw));
+        final bytes = await request.fold(
+          BytesBuilder(),
+          (buffer, chunk) => buffer..add(chunk),
+        );
+        final body = decodeEas(bytes.takeBytes(), maxDepth: 32, maxNodes: 512);
         EasElement? response;
 
-        if (cmd == 'FolderSync') {
+        if (cmd == 'Provision') {
+          response = EasElement(0xe05, [
+            EasElement.value(0xe0b, '1'),
+            EasElement(0xe06, [
+              EasElement(0xe07, [
+                EasElement.value(0xe08, EasSession.policyType),
+                EasElement.value(0xe0b, '2'),
+              ]),
+            ]),
+          ]);
+        } else if (cmd == 'FolderSync') {
           response = EasElement(0x716, [
             EasElement.value(0x70c, '1'),
             EasElement.value(0x712, 'fsk-1'),
