@@ -1,6 +1,10 @@
 /// Native IMAP, EWS, Gmail and Graph; browser entries return typed unsupported.
 library;
 
+export 'src/carddav/configuration.dart';
+export 'src/carddav/unsupported.dart'
+    if (dart.library.io) 'src/carddav/native/factory.dart';
+export 'src/carddav/vcard.dart';
 export 'src/configuration.dart';
 export 'src/cloud/configuration.dart'
     hide validCloudMailAddress, emitMailCloudLog;

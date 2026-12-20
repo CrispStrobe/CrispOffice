@@ -213,7 +213,8 @@ class _StudioContactsPageState extends State<StudioContactsPage> {
       }
       final records = {
         for (final entry in catalog.records.entries)
-          if (entry.key.provider == 'ews') entry.key: entry.value,
+          if (entry.key.provider == 'ews' || entry.key.provider == 'carddav')
+            entry.key: entry.value,
         for (final entry in routes.entries) entry.key: entry.value.taskRecord,
       };
       for (final MapEntry(key: id, value: record) in records.entries) {
@@ -281,6 +282,31 @@ class _StudioContactsPageState extends State<StudioContactsPage> {
       account: account,
       key: 'ews-contacts',
     );
+    final session = MailAccountSession(account);
+    final credentials = StudioEwsCredentials(
+      reference,
+      () async => session.isDisposed
+          ? null
+          : await withoutStudioKeychainPrompt(password),
+    );
+    if (id.provider == 'carddav') {
+      final cardDavConfig = CardDavConfiguration(
+        account: account,
+        endpoint: Uri.parse(record['url'] as String),
+        username: record['login'] as String,
+        credential: reference,
+      );
+      return _ContactAccount(
+        id,
+        studioTaskAccountLabel(id, record),
+        createCardDavContactProvider(
+          configuration: cardDavConfig,
+          credentialStore: credentials,
+        ),
+        session,
+        readOnly: false,
+      );
+    }
     final configuration =
         route?.configuration(reference) ??
         MailEwsConfiguration(
@@ -293,19 +319,10 @@ class _StudioContactsPageState extends State<StudioContactsPage> {
           credential: reference,
           mailboxAddress: record['mailbox'] as String?,
         );
-    final session = MailAccountSession(account);
     return _ContactAccount(
       id,
       studioTaskAccountLabel(id, record),
-      widget.providerFactory(
-        configuration,
-        StudioEwsCredentials(
-          reference,
-          () async => session.isDisposed
-              ? null
-              : await withoutStudioKeychainPrompt(password),
-        ),
-      ),
+      widget.providerFactory(configuration, credentials),
       session,
       readOnly: false,
     );
