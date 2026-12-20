@@ -304,6 +304,52 @@ extension EwsCalendarSoap on EwsSoap {
     },
   );
 
+  String respondToMeetingInvite(
+    String id,
+    String revision,
+    EwsMeetingResponse response,
+  ) => _request('CreateItem', (builder) {
+    final tag = switch (response) {
+      EwsMeetingResponse.accept => 't:AcceptItem',
+      EwsMeetingResponse.tentative => 't:TentativelyAcceptItem',
+      EwsMeetingResponse.decline => 't:DeclineItem',
+    };
+    builder.element(
+      'm:Items',
+      nest: () {
+        builder.element(
+          tag,
+          nest: () {
+            builder.element(
+              't:ReferenceItemId',
+              attributes: {'Id': id, 'ChangeKey': revision},
+            );
+          },
+        );
+      },
+    );
+  }, attributes: const {'MessageDisposition': 'SendAndSaveCopy'});
+
+  EwsItemId calendarItemIdentity(String xml, {required String id}) =>
+      EwsSoap._guard(() {
+        final responses = _responses(xml, 'GetItem');
+        if (responses.length != 1) EwsSoap._invalid();
+        final items = EwsSoap._one(
+          responses.single!,
+          'Items',
+          _messages,
+        ).childElements.toList();
+        if (items.length != 1) EwsSoap._invalid();
+        final itemId = _calendarItemId(items.single);
+        if (itemId.id != id) EwsSoap._invalid();
+        return itemId;
+      });
+
+  void meetingResponseResult(String xml) => EwsSoap._guard(() {
+    final responses = _responses(xml, 'CreateItem');
+    if (responses.length != 1) EwsSoap._invalid();
+  });
+
   EwsItemId? calendarMutation(String xml, String action) => EwsSoap._guard(() {
     final responses = _responses(xml, action, taskMutation: true);
     if (responses.length != 1) EwsSoap._invalid();

@@ -573,6 +573,222 @@ final class EwsSoap {
     },
   );
 
+  String createFolder(String displayName, {String? parentFolderId}) =>
+      _request('CreateFolder', (builder) {
+        builder.element(
+          'm:ParentFolderId',
+          nest: () {
+            if (parentFolderId == null ||
+                parentFolderId.isEmpty ||
+                parentFolderId == '0') {
+              _folderId(builder, 'msgfolderroot', distinguished: true);
+            } else {
+              _folderId(builder, parentFolderId);
+            }
+          },
+        );
+        builder.element(
+          'm:Folders',
+          nest: () {
+            builder.element(
+              't:Folder',
+              nest: () {
+                builder.element('t:FolderClass', nest: 'IPF.Note');
+                builder.element('t:DisplayName', nest: displayName);
+              },
+            );
+          },
+        );
+      });
+
+  String renameFolder(String id, String changeKey, String displayName) =>
+      _request('UpdateFolder', (builder) {
+        builder.element(
+          'm:FolderChanges',
+          nest: () {
+            builder.element(
+              't:FolderChange',
+              nest: () {
+                builder.element(
+                  't:FolderId',
+                  attributes: {'Id': id, 'ChangeKey': changeKey},
+                );
+                builder.element(
+                  't:Updates',
+                  nest: () {
+                    builder.element(
+                      't:SetFolderField',
+                      nest: () {
+                        builder.element(
+                          't:FieldURI',
+                          attributes: const {'FieldURI': 'folder:DisplayName'},
+                        );
+                        builder.element(
+                          't:Folder',
+                          nest: () {
+                            builder.element('t:DisplayName', nest: displayName);
+                          },
+                        );
+                      },
+                    );
+                  },
+                );
+              },
+            );
+          },
+        );
+      });
+
+  String deleteFolder(String id) => _request('DeleteFolder', (builder) {
+    builder.element('m:FolderIds', nest: () => _folderId(builder, id));
+  }, attributes: const {'DeleteType': 'MoveToDeletedItems'});
+
+  EwsItemId createdFolder(String xml) => _guard(() {
+    final responses = _responses(xml, 'CreateFolder');
+    if (responses.length != 1) _invalid();
+    final folder = _one(
+      _one(responses.single!, 'Folders', _messages),
+      'Folder',
+      _types,
+    );
+    return _id(_one(folder, 'FolderId', _types));
+  });
+
+  void folderMutation(String xml, String action) => _guard(() {
+    final responses = _responses(xml, action);
+    if (responses.length != 1) _invalid();
+  });
+
+  String getUserOofSettings(String mailboxAddress) =>
+      _request('GetUserOofSettingsRequest', (builder) {
+        builder.element(
+          't:Mailbox',
+          nest: () => builder.element('t:Address', nest: mailboxAddress),
+        );
+      });
+
+  String setUserOofSettings(String mailboxAddress, MailOofSettings settings) =>
+      _request('SetUserOofSettingsRequest', (builder) {
+        builder.element(
+          't:Mailbox',
+          nest: () => builder.element('t:Address', nest: mailboxAddress),
+        );
+        builder.element(
+          't:UserOofSettings',
+          nest: () {
+            builder.element(
+              't:OofState',
+              nest: switch (settings.state) {
+                MailOofState.disabled => 'Disabled',
+                MailOofState.enabled => 'Enabled',
+                MailOofState.scheduled => 'Scheduled',
+              },
+            );
+            final audience = settings.externalUnknown?.enabled == true
+                ? 'All'
+                : (settings.externalKnown?.enabled == true ? 'Known' : 'None');
+            builder.element('t:ExternalAudience', nest: audience);
+            if (settings.startTime case final start?) {
+              if (settings.endTime case final end?) {
+                builder.element(
+                  't:Duration',
+                  nest: () {
+                    builder.element(
+                      't:StartTime',
+                      nest: start.toUtc().toIso8601String(),
+                    );
+                    builder.element(
+                      't:EndTime',
+                      nest: end.toUtc().toIso8601String(),
+                    );
+                  },
+                );
+              }
+            }
+            builder.element(
+              't:InternalReply',
+              nest: () => builder.element(
+                't:Message',
+                nest: settings.internal?.body ?? '',
+              ),
+            );
+            builder.element(
+              't:ExternalReply',
+              nest: () => builder.element(
+                't:Message',
+                nest:
+                    settings.externalUnknown?.body ??
+                    settings.externalKnown?.body ??
+                    '',
+              ),
+            );
+          },
+        );
+      });
+
+  MailOofSettings oofSettings(String xml) => _guard(() {
+    final response = _singleResponse(xml, 'GetUserOofSettings');
+    final oof = _one(response, 'OofSettings', _types);
+    final budget = _HeaderBudget(limits.maxResponseBytes);
+    final state = switch (_text(_one(oof, 'OofState', _types), budget)) {
+      'Disabled' => MailOofState.disabled,
+      'Enabled' => MailOofState.enabled,
+      'Scheduled' => MailOofState.scheduled,
+      _ => _invalid(),
+    };
+    final audience = _optionalText(oof, 'ExternalAudience', budget) ?? 'None';
+    DateTime? startTime;
+    DateTime? endTime;
+    if (_optional(oof, 'Duration', _types) case final duration?) {
+      final startText = _optionalText(duration, 'StartTime', budget);
+      final endText = _optionalText(duration, 'EndTime', budget);
+      startTime = startText == null
+          ? null
+          : DateTime.tryParse(startText)?.toUtc();
+      endTime = endText == null ? null : DateTime.tryParse(endText)?.toUtc();
+    }
+    String? replyBody(String name) {
+      final reply = _optional(oof, name, _types);
+      if (reply == null) return null;
+      return _optionalText(reply, 'Message', budget);
+    }
+
+    final internalText = replyBody('InternalReply');
+    final externalText = replyBody('ExternalReply');
+    bool looksHtml(String text) => text.contains('<') && text.contains('>');
+
+    return (
+      state: state,
+      startTime: startTime,
+      endTime: endTime,
+      internal: internalText == null
+          ? null
+          : (
+              enabled: state != MailOofState.disabled,
+              body: internalText,
+              html: looksHtml(internalText),
+            ),
+      externalKnown: externalText == null
+          ? null
+          : (
+              enabled: audience == 'Known' || audience == 'All',
+              body: externalText,
+              html: looksHtml(externalText),
+            ),
+      externalUnknown: externalText == null
+          ? null
+          : (
+              enabled: audience == 'All',
+              body: externalText,
+              html: looksHtml(externalText),
+            ),
+    );
+  });
+
+  void setOofAck(String xml) => _guard(() {
+    _singleResponse(xml, 'SetUserOofSettings');
+  });
+
   /// MIME is supplied by the host's canonical composer. Explicit recipients
   /// preserve envelope-only Bcc addresses without adding Bcc to the wire data.
   String createMessage({
@@ -948,12 +1164,7 @@ final class EwsSoap {
     return _id(_one(items.single, 'ItemId', _types));
   });
 
-  List<XmlElement?> _responses(
-    String xml,
-    String action, {
-    bool allowMissing = false,
-    bool taskMutation = false,
-  }) {
+  XmlElement _responseBody(String xml, String action) {
     if (xml.length > limits.maxResponseBytes ||
         utf8.encode(xml).length > limits.maxResponseBytes) {
       _quota();
@@ -1012,7 +1223,36 @@ final class EwsSoap {
         bodies.single.namespaceUri != _messages) {
       _invalid();
     }
-    final responseMessages = _one(bodies.single, 'ResponseMessages', _messages);
+    return bodies.single;
+  }
+
+  /// Parses an EWS single-message response (such as Get/SetUserOofSettings)
+  /// whose direct child is `<m:ResponseMessage>` rather than `<m:ResponseMessages>`.
+  XmlElement _singleResponse(String xml, String action) {
+    final response = _responseBody(xml, action);
+    final message = _one(response, 'ResponseMessage', _messages);
+    final code = _text(
+      _one(message, 'ResponseCode', _messages),
+      _HeaderBudget(256),
+    );
+    final responseClass = message.getAttribute('ResponseClass');
+    if (responseClass != 'Success' || code != 'NoError') {
+      throw EwsException(_errorCode(code), retryAfter: _retryAfter(message));
+    }
+    return response;
+  }
+
+  List<XmlElement?> _responses(
+    String xml,
+    String action, {
+    bool allowMissing = false,
+    bool taskMutation = false,
+  }) {
+    final responseMessages = _one(
+      _responseBody(xml, action),
+      'ResponseMessages',
+      _messages,
+    );
     final result = <XmlElement?>[];
     for (final response in responseMessages.childElements) {
       if (response.name.local != '${action}ResponseMessage' ||

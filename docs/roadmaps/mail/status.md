@@ -1,6 +1,6 @@
 # Mail implementation status
 
-Updated **25 November 2026**. This page is the current summary. The detailed
+Updated **20 December 2026**. This page is the current summary. The detailed
 change log and per-feature qualification record is preserved in
 [Mail status details](status-details.md).
 
@@ -14,7 +14,8 @@ interrupted work.
 | Area | Status |
 | --- | --- |
 | Native IMAP/SMTP | Implemented; explicit foreground sync and resumable folder headers |
-| Exchange EWS | Native mail/submission provider; live-server acceptance still open |
+| Exchange EWS | Native mail/submission/calendar/contacts/tasks provider; Folder CRUD, Out-of-Office (`GetUserOofSettings`/`SetUserOofSettings`), Calendar `MeetingResponse`, and mixed-item folders (`Drafts`/`Deleted Items`) skipping non-Message items cleanly |
+| Exchange ActiveSync | Full native EAS 16.1 read/write Mail, Calendar (incremental SyncKey delta caching, recurrence + exceptions + categories + MeetingResponse), Contacts (+ GAL search), Tasks, and Notes; Ping push, Out-of-Office dialog, Folder CRUD, server drafts, MoveItems receipts, offline body prefetch, and 5-platform inactivity-lock verification (Windows/macOS/Linux/Android/iOS) |
 | Gmail / Microsoft 365 | Implemented through provider presets; live-account acceptance open |
 | Offline store | Durable drafts, Outbox, cached headers/bodies, search journal |
 | Scheduled send | Foreground only; UTC deadlines and a short Undo window |

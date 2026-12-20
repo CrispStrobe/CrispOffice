@@ -33,7 +33,8 @@ In native **Mail**, Compose, Reply, Reply all and Forward use the shared Word
 body editor. Enter bare addresses separated by commas or semicolons, reveal
 **Cc / Bcc** when needed, and choose **Attach files** to add up to ten files
 totaling 10 MiB. Remove attachments individually before sending. The same draft
-and MIME builder serve SMTP, Exchange EWS, Gmail and Microsoft 365.
+and MIME builder serve SMTP, Exchange EWS, Exchange ActiveSync, Gmail and
+Microsoft 365.
 
 Failed or uncertain submissions retain their immutable draft and attachment
 bytes only for the current account session. An uncertain retry requires the

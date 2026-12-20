@@ -1155,4 +1155,166 @@ void main() {
       );
     },
   );
+
+  test(
+    'ActiveSync incremental organizer snapshot reuses SyncKey and recovers from expired key',
+    () async {
+      final server = await HttpServer.bindSecure(
+        InternetAddress.loopbackIPv4,
+        0,
+        localTlsServerContext(),
+      );
+      addTearDown(() => server.close(force: true));
+      final sentKeys = <String>[];
+      var expireNext = false;
+
+      server.listen((request) async {
+        final cmd = request.uri.queryParameters['Cmd'] ?? '';
+        final bytes = await request.fold(
+          BytesBuilder(),
+          (buffer, chunk) => buffer..add(chunk),
+        );
+        final body = decodeEas(bytes.takeBytes(), maxDepth: 16, maxNodes: 256);
+        EasElement? response;
+        if (cmd == 'Provision') {
+          response = EasElement(0xe05, [
+            EasElement.value(0xe0b, '1'),
+            EasElement(0xe06, [
+              EasElement(0xe07, [
+                EasElement.value(0xe08, EasSession.policyType),
+                EasElement.value(0xe0b, '2'),
+              ]),
+            ]),
+          ]);
+        } else if (cmd == 'Sync') {
+          final col = body.child(0x1c)!.child(0x0f)!;
+          final key = col.text(0x0b)!;
+          sentKeys.add(key);
+          if (expireNext && key == 'sk-2') {
+            expireNext = false;
+            response = EasElement(5, [
+              EasElement(0x1c, [
+                EasElement(0x0f, [
+                  EasElement.value(0x0b, '0'),
+                  EasElement.value(0x12, '90'),
+                  EasElement.value(0x0e, '3'), // Expired SyncKey
+                ]),
+              ]),
+            ]);
+          } else if (key == '0') {
+            response = EasElement(5, [
+              EasElement(0x1c, [
+                EasElement(0x0f, [
+                  EasElement.value(0x0b, 'sk-init'),
+                  EasElement.value(0x12, '90'),
+                  EasElement.value(0x0e, '1'),
+                ]),
+              ]),
+            ]);
+          } else if (key == 'sk-init') {
+            response = EasElement(5, [
+              EasElement(0x1c, [
+                EasElement(0x0f, [
+                  EasElement.value(0x0b, 'sk-1'),
+                  EasElement.value(0x12, '90'),
+                  EasElement.value(0x0e, '1'),
+                  EasElement(0x16, [
+                    EasElement(7, [
+                      EasElement.value(0x0d, '90:1'),
+                      EasElement(0x1d, [
+                        EasElement.value(0x1705, 'Initial Note'),
+                      ]),
+                    ]),
+                  ]),
+                ]),
+              ]),
+            ]);
+          } else if (key == 'sk-1') {
+            response = EasElement(5, [
+              EasElement(0x1c, [
+                EasElement(0x0f, [
+                  EasElement.value(0x0b, 'sk-2'),
+                  EasElement.value(0x12, '90'),
+                  EasElement.value(0x0e, '1'),
+                  EasElement(0x16, [
+                    EasElement(7, [
+                      EasElement.value(0x0d, '90:2'),
+                      EasElement(0x1d, [
+                        EasElement.value(0x1705, 'Delta Note'),
+                      ]),
+                    ]),
+                  ]),
+                ]),
+              ]),
+            ]);
+          }
+        }
+        request.response.headers.contentType = ContentType(
+          'application',
+          'vnd.ms-sync.wbxml',
+        );
+        if (response != null) request.response.add(encodeEas(response));
+        await request.response.close();
+      });
+
+      final acct = MailAccountId(
+        'eas-delta-org',
+        profile: MailProfileId('activesync-delta', hostId: 'office.test'),
+      );
+      final taskAcct = TaskAccountId('eas-delta-org', provider: 'ews');
+      final transport = EasTransport(
+        MailEwsConfiguration(
+          account: acct,
+          endpoint: Uri.parse(
+            'https://127.0.0.1:${server.port}/Microsoft-Server-ActiveSync',
+          ),
+          username: 'fixture-user',
+          credential: MailCredentialReference(account: acct, key: 'test'),
+        ),
+        _Vault(),
+        const MailEwsLimits(operationTimeout: Duration(seconds: 5)),
+      );
+      final notes = ActiveSyncNotesReader(taskAcct, transport);
+      final session = MailAccountSession(acct);
+      final nb = TaskListId('90', account: taskAcct);
+
+      final clients = [
+        for (var i = 0; i < 12; i++)
+          HttpClient(context: localTlsTrustContext()),
+      ].iterator;
+      await HttpOverrides.runZoned(
+        () async {
+          final first =
+              (await notes.readNotes(nb, session.begin())
+                      as TaskSuccess<List<ActiveSyncNote>>)
+                  .value;
+          expect(first.map((n) => n.subject).toList(), ['Initial Note']);
+
+          // Second read reuses sk-1 without restarting at 0.
+          final second =
+              (await notes.readNotes(nb, session.begin())
+                      as TaskSuccess<List<ActiveSyncNote>>)
+                  .value;
+          expect(second.map((n) => n.subject).toList(), [
+            'Initial Note',
+            'Delta Note',
+          ]);
+          expect(sentKeys, ['0', 'sk-init', 'sk-1']);
+
+          // Third read hits Status=3 expired key on sk-2 and transparently resyncs.
+          expireNext = true;
+          final third =
+              (await notes.readNotes(nb, session.begin())
+                      as TaskSuccess<List<ActiveSyncNote>>)
+                  .value;
+          expect(third.map((n) => n.subject).toList(), ['Initial Note']);
+          expect(sentKeys, ['0', 'sk-init', 'sk-1', 'sk-2', '0', 'sk-init']);
+        },
+        createHttpClient: (_) {
+          expect(clients.moveNext(), isTrue);
+          return clients.current;
+        },
+      );
+    },
+  );
 }

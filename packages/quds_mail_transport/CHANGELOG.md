@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- Add full native Exchange ActiveSync (EAS 14.1–16.1 WBXML over HTTPS) read/write
+  support across Mail (delta sync, offline body prefetch, read/flag/move with
+  authoritative `MoveItems` receipts, delete, `SendMail`, `SmartReply`/
+  `SmartForward`, server search, server drafts, `Ping` push, folder
+  create/rename/delete, and `Settings` Out-of-Office), Calendar (incremental
+  `SyncKey` delta caching, recurrence + exceptions, categories, appointment CRUD,
+  and `MeetingResponse`), Contacts (CRUD + GAL directory search), Tasks (CRUD),
+  and Notes (CRUD), with device-lock compliance checks on Windows, macOS, Linux,
+  Android, and iOS.
+
+- Add EWS parity for folder management (`CreateFolder`, `UpdateFolder` rename,
+  `DeleteFolder`), calendar meeting responses (`AcceptItem`,
+  `TentativelyAcceptItem`, `DeclineItem`), Out-of-Office settings
+  (`GetUserOofSettings` / `SetUserOofSettings`), and skipping non-mail items in
+  mixed-item folders such as Drafts and Deleted Items.
+
 - Keep all-day EWS appointments on their civil dates. Calendar writes now name
   the device time zone; before, Exchange rounded the bounds out to UTC midnight,
   so an event created in Germany started a day early and covered an extra day.

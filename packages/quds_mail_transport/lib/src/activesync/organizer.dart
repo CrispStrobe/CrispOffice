@@ -26,6 +26,7 @@ final class ActiveSyncCalendarReader
   @override
   final bool canDeleteAppointments;
   final _seenCategories = <String>{};
+  final _snapshots = <String, EasSnapshotCache>{};
 
   @override
   Future<TaskResult<List<EwsCalendar>>> calendars(MailOperationLease lease) =>
@@ -73,7 +74,11 @@ final class ActiveSyncCalendarReader
         < 168 => 7,
         _ => null,
       };
-      final items = await session.snapshot(calendar.value, filterType: filter);
+      final items = await session.incrementalSnapshot(
+        calendar.value,
+        cache: _snapshots.putIfAbsent(calendar.value, EasSnapshotCache.new),
+        filterType: filter,
+      );
       final events = <EwsCalendarEvent>[];
       for (final item in items.entries) {
         events.addAll(_expandEvent(item.key, item.value, start, end));
@@ -465,7 +470,10 @@ final class ActiveSyncCalendarReader
       throw const EasException(MailProblemCode.invalidInput);
     }
     return transport.run(lease, (session) async {
-      final items = await session.snapshot(calendar.value);
+      final items = await session.incrementalSnapshot(
+        calendar.value,
+        cache: _snapshots.putIfAbsent(calendar.value, EasSnapshotCache.new),
+      );
       final data = items[observed.id];
       if (data == null) throw const EasException(MailProblemCode.conflict);
       final expanded = _expandEvent(
@@ -543,6 +551,7 @@ final class ActiveSyncCalendarReader
           ),
         ]),
       );
+      _snapshots.remove(calendar.value);
     });
     return TaskUnit.value;
   });
@@ -576,6 +585,7 @@ final class ActiveSyncCalendarReader
           ),
         ]),
       );
+      _snapshots.remove(calendar.value);
     });
     return TaskUnit.value;
   });
@@ -600,6 +610,7 @@ final class ActiveSyncCalendarReader
         calendar.value,
         EasElement(0x09, [EasElement.value(0x0d, observed.id)]),
       );
+      _snapshots.remove(calendar.value);
     });
     return TaskUnit.value;
   });
@@ -656,6 +667,7 @@ final class ActiveSyncContacts implements EwsContactProvider {
   final EasTransport transport;
   String? _defaultContactsFolderId;
   final _contactFolders = <String, String>{};
+  final _snapshots = <String, EasSnapshotCache>{};
 
   @override
   MailAccountId get account => transport.configuration.account;
@@ -696,7 +708,10 @@ final class ActiveSyncContacts implements EwsContactProvider {
             (f) => f.type == 9 || f.type == 14,
           )) {
             if (folder.type == 9) _defaultContactsFolderId = folder.id;
-            final items = await session.snapshot(folder.id);
+            final items = await session.incrementalSnapshot(
+              folder.id,
+              cache: _snapshots.putIfAbsent(folder.id, EasSnapshotCache.new),
+            );
             for (final item in items.entries) {
               _contactFolders[item.key] = folder.id;
               directory.add(
@@ -805,6 +820,7 @@ final class ActiveSyncContacts implements EwsContactProvider {
       );
       final id = res.serverId ?? clientId;
       _contactFolders[id] = folderId;
+      _snapshots.remove(folderId);
       return EwsContact(id: id, revision: id, fields: fields);
     });
   });
@@ -828,6 +844,7 @@ final class ActiveSyncContacts implements EwsContactProvider {
         folderId,
         EasElement(0x08, [EasElement.value(0x0d, id), EasElement(0x1d, nodes)]),
       );
+      _snapshots.remove(folderId);
       return EwsContact(id: id, revision: id, fields: fields);
     });
   });
@@ -848,6 +865,7 @@ final class ActiveSyncContacts implements EwsContactProvider {
         folderId,
         EasElement(0x09, [EasElement.value(0x0d, id)]),
       );
+      _snapshots.remove(folderId);
     });
     return MailUnit.value;
   });
@@ -1136,6 +1154,7 @@ final class ActiveSyncNotesReader {
 
   final TaskAccountId account;
   final EasTransport transport;
+  final _snapshots = <String, EasSnapshotCache>{};
 
   Future<TaskResult<List<({TaskListId id, String name})>>> notebooks(
     MailOperationLease lease,
@@ -1158,7 +1177,10 @@ final class ActiveSyncNotesReader {
       throw const EasException(MailProblemCode.invalidInput);
     }
     return transport.run(lease, (session) async {
-      final items = await session.snapshot(notebook.value);
+      final items = await session.incrementalSnapshot(
+        notebook.value,
+        cache: _snapshots.putIfAbsent(notebook.value, EasSnapshotCache.new),
+      );
       return [
         for (final entry in items.entries)
           (
@@ -1196,6 +1218,7 @@ final class ActiveSyncNotesReader {
           EasElement(0x1d, _noteData(subject, body, categories)),
         ]),
       );
+      _snapshots.remove(notebook.value);
       return res.serverId;
     });
   });
@@ -1219,6 +1242,7 @@ final class ActiveSyncNotesReader {
           EasElement(0x1d, _noteData(subject, body, categories)),
         ]),
       );
+      _snapshots.remove(notebook.value);
     });
     return TaskUnit.value;
   });
@@ -1236,6 +1260,7 @@ final class ActiveSyncNotesReader {
         notebook.value,
         EasElement(0x09, [EasElement.value(0x0d, id)]),
       );
+      _snapshots.remove(notebook.value);
     });
     return TaskUnit.value;
   });

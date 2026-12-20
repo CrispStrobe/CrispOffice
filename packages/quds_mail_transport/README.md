@@ -30,17 +30,40 @@ folders and live-server interoperability qualification are separate work.
 ## Exchange ActiveSync
 
 In CrispOffice, add an Exchange Server account and enter the administrator's
-HTTPS `/Microsoft-Server-ActiveSync` URL. The native connector uses ActiveSync
-16.1 and password authentication over verified TLS. It reads mail, calendar
-items, contacts and tasks. Mail submission, remote edits, offline mail sync,
-directory search and calendar recurrence expansion are outside this connector's
-current scope.
+HTTPS `/Microsoft-Server-ActiveSync` URL (or switch from a refused EWS URL with
+**Use ActiveSync on this server** when a firewall blocks `/EWS/*`). The native
+connector uses ActiveSync 16.1 over verified TLS with password authentication
+and supports:
 
-CrispOffice can enroll when the mailbox policy requires no device controls,
-or when Windows verifies the required inactivity lock. Windows offers to
-apply that lock from Exchange account setup. CrispOffice checks compliance
-before acknowledging the policy and again when using the enrollment.
-Policies requiring additional device controls prevent sign-in.
+- **Mail**: folder listing (`FolderSync`), header pagination and incremental
+  delta sync (`pullChanges`), on-demand MIME / HTML / plain-text reading
+  (`ItemOperations`), read/flag/move/delete mutations with authoritative
+  `MoveItems` destination receipts (`MailMutationReceiptProvider`), mail
+  submission (`SendMail` with opaque WBXML MIME + `SaveInSentItems`),
+  `SmartReply` / `SmartForward`, server-side Mailbox search, server-synced
+  drafts (`MailServerDraftProvider`), out-of-band attachment fetch
+  (`FileReference`), folder create/rename/delete (`FolderCreate`/`Update`/`Delete`),
+  instant push notifications (`Ping` via `MailFolderPushProvider`), and
+  Out-of-Office settings (`Settings` OOF via `MailOofProvider`).
+- **Calendar**: multi-calendar reading, recurrence expansion (daily, weekly,
+  monthly, monthly-nth, yearly, yearly-nth) with deleted and modified
+  exceptions, Outlook categories, appointment create/update/delete, and
+  `MeetingResponse` Accept / Tentative / Decline (`EwsCalendarMeetingResponder`).
+- **Contacts, Tasks, and Notes**: contact CRUD plus Global Address List (GAL)
+  directory search, task CRUD, and Exchange Notes CRUD (`ActiveSyncNotesReader`).
+
+CrispOffice can enroll when the mailbox policy requires no device controls, or
+when the native platform verifies the required inactivity lock
+(`MaxInactivityTimeDeviceLock`) across **Windows, macOS, Linux, Android, and
+iOS**. On Windows and writable GNOME/Cinnamon Linux desktops CrispOffice can
+apply the inactivity lock directly; on macOS, Android, KDE/MATE, and iOS it
+verifies live device security/lock settings (with explicit Auto-Lock
+confirmation on iOS where the OS hides the numeric timer from apps) or opens
+the platform lock settings. Policies requiring additional MDM controls (such as
+`DevicePasswordEnabled=1` complexity or remote-wipe mandates) fail closed.
+Direct browser ActiveSync remains unsupported because Exchange does not expose
+CORS headers or OS lock verification; web access would require a same-origin
+relay.
 
 ## IMAP
 

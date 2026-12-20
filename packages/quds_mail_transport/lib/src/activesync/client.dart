@@ -31,6 +31,19 @@ typedef EasOofSettings = ({
 });
 typedef _EasEnrollment = ({String key, Duration? inactivityLock});
 
+/// Reusable incremental SyncKey + item snapshot cache for one ActiveSync folder.
+final class EasSnapshotCache {
+  String? syncKey;
+  int? filterType;
+  final Map<String, EasElement> items = {};
+
+  void clear() {
+    syncKey = null;
+    filterType = null;
+    items.clear();
+  }
+}
+
 final class EasException implements Exception {
   const EasException(
     this.code, {
@@ -1004,33 +1017,60 @@ final class EasSession {
     return response?.text(0x50c);
   }
 
-  Future<Map<String, EasElement>> snapshot(
-    String folder, {
-    int? filterType,
-  }) async {
-    final items = <String, EasElement>{};
-    String? key;
-    for (var index = 0; index < 20; index++) {
-      final page = await sync(
+  Future<Map<String, EasElement>> snapshot(String folder, {int? filterType}) =>
+      incrementalSnapshot(
         folder,
-        key,
-        limits.maxPageSize.clamp(1, 100),
+        cache: EasSnapshotCache(),
         filterType: filterType,
       );
-      for (final change in page.changes) {
-        if (change.data case final data?) {
-          items[change.id] = data;
-        } else {
-          items.remove(change.id);
+
+  /// Incrementally updates [cache] for [folder] using its stored SyncKey when
+  /// [filterType] matches, falling back to a full SyncKey=0 resync on expiry.
+  Future<Map<String, EasElement>> incrementalSnapshot(
+    String folder, {
+    required EasSnapshotCache cache,
+    int? filterType,
+  }) async {
+    Future<Map<String, EasElement>> runFrom(String? startKey) async {
+      var key = startKey;
+      for (var index = 0; index < 20; index++) {
+        final page = await sync(
+          folder,
+          key,
+          limits.maxPageSize.clamp(1, 100),
+          filterType: filterType,
+        );
+        for (final change in page.changes) {
+          if (change.data case final data?) {
+            cache.items[change.id] = data;
+          } else {
+            cache.items.remove(change.id);
+          }
         }
+        if (!page.more) {
+          cache.syncKey = page.key;
+          cache.filterType = filterType;
+          return Map<String, EasElement>.unmodifiable(cache.items);
+        }
+        if (key == page.key) {
+          throw const EasException(MailProblemCode.providerFailure);
+        }
+        key = page.key;
       }
-      if (!page.more) return items;
-      if (key == page.key) {
-        throw const EasException(MailProblemCode.providerFailure);
-      }
-      key = page.key;
+      throw const EasException(MailProblemCode.quotaExceeded);
     }
-    throw const EasException(MailProblemCode.quotaExceeded);
+
+    if (cache.syncKey != null && cache.filterType == filterType) {
+      try {
+        return await runFrom(cache.syncKey);
+      } on EasException catch (error) {
+        if (error.code != MailProblemCode.conflict) rethrow;
+        cache.clear();
+      }
+    } else {
+      cache.clear();
+    }
+    return runFrom(null);
   }
 }
 
