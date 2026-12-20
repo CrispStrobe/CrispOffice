@@ -6,6 +6,7 @@ import 'package:quds_mail_transport/quds_mail_transport.dart';
 import 'package:quds_tasks_core/quds_tasks_core.dart';
 
 import 'credentials/secure_storage_macos_keychain.dart';
+import 'credentials/secure_storage_service.dart';
 import 'credentials/utils/async_lock.dart';
 import 'studio_keyboard_dialog.dart';
 import 'studio_chrome.dart';
@@ -46,12 +47,19 @@ Widget buildStudioContacts(
 
 /// One signed-in mailbox. The connection runs one operation at a time.
 final class _ContactAccount {
-  _ContactAccount(this.id, this.label, this.provider, this.session);
+  _ContactAccount(
+    this.id,
+    this.label,
+    this.provider,
+    this.session, {
+    required this.readOnly,
+  });
 
   final TaskAccountId id;
   final String label;
   final EwsContactProvider provider;
   final MailAccountSession session;
+  final bool readOnly;
   final _queue = AsyncLock();
 
   Future<MailResult<T>> run<T>(
@@ -179,23 +187,43 @@ class _StudioContactsPageState extends State<StudioContactsPage> {
     });
     final accounts = <_ContactAccount>[];
     try {
-      final (vault, catalog) = await withoutStudioKeychainPrompt(() async {
-        final vault = await _storage.storage;
-        return (vault, await StudioTaskAccountCatalog.load(vault));
-      });
+      SecureStorage? vault;
+      var catalog = StudioTaskAccountCatalog({}, null);
+      var vaultFailed = false;
+      try {
+        final loaded = await withoutStudioKeychainPrompt(() async {
+          final store = await _storage.storage;
+          return (store, await StudioTaskAccountCatalog.load(store));
+        });
+        vault = loaded.$1;
+        catalog = loaded.$2;
+      } on Object {
+        // Keep live Mail Exchange sessions usable when the vault is locked or
+        // its custom keychain grant is missing.
+        vaultFailed = true;
+      }
       final routes = await loadStudioOrganizerExchange(
         _storage,
         catalog,
         directory: widget.mailAccountStore,
       );
       if (!current()) return;
+      if (vaultFailed && routes.isEmpty) {
+        throw StateError('Credential store unavailable.');
+      }
       final records = {
         for (final entry in catalog.records.entries)
-          if (entry.key.provider == 'ews') entry.key: entry.value,
+          if (entry.key.provider == 'ews' ||
+              entry.key.provider == 'carddav' ||
+              ((entry.key.provider == 'graph' ||
+                      entry.key.provider == 'google') &&
+                  entry.value['includeContacts'] == true))
+            entry.key: entry.value,
         for (final entry in routes.entries) entry.key: entry.value.taskRecord,
       };
       for (final MapEntry(key: id, value: record) in records.entries) {
         Future<String?> savedPassword() async {
+          if (vault == null) return null;
           final fresh = await StudioTaskAccountCatalog.load(vault);
           final latest = fresh.records[id];
           const route = ['url', 'login', 'domain', 'mailbox'];
@@ -207,14 +235,19 @@ class _StudioContactsPageState extends State<StudioContactsPage> {
         }
 
         try {
-          accounts.add(
-            _open(
-              id,
-              record,
-              routes[id],
-              routes[id]?.readPassword ?? savedPassword,
-            ),
-          );
+          if (id.provider == 'graph' || id.provider == 'google') {
+            final opened = await _openCloud(id, record, vault);
+            if (opened != null) accounts.add(opened);
+          } else {
+            accounts.add(
+              _open(
+                id,
+                record,
+                routes[id],
+                routes[id]?.readPassword ?? savedPassword,
+              ),
+            );
+          }
         } on Object {
           // A damaged saved connection does not hide the other accounts.
         }
@@ -244,6 +277,56 @@ class _StudioContactsPageState extends State<StudioContactsPage> {
     await _load();
   }
 
+  Future<_ContactAccount?> _openCloud(
+    TaskAccountId id,
+    Map<String, Object?> record,
+    SecureStorage? vault,
+  ) async {
+    if (vault == null) return null;
+    final refreshKey = 'crispoffice.tasks.refresh.${id.value}';
+    final refreshToken = await withoutStudioKeychainPrompt(
+      () => vault.read(refreshKey),
+    );
+    if (refreshToken == null || refreshToken.isEmpty) return null;
+    final microsoft = id.provider == 'graph';
+    final account = MailAccountId(
+      id.value,
+      profile: MailProfileId('contacts', hostId: 'crispoffice'),
+    );
+    final session = MailAccountSession(account);
+    final config = MailOAuthConfiguration(
+      service: microsoft
+          ? MailCloudService.microsoft365
+          : MailCloudService.gmail,
+      clientId: record['client'] as String? ?? '',
+      clientSecret: record['googleDesktopSecret'] as String?,
+      tasksOnly: record['tasksOnly'] != false,
+      googleTaskWrites: !microsoft && record['writes'] == true,
+      includeCalendar: record['includeCalendar'] == true,
+      includeContacts: true,
+      includeMailboxSettings:
+          microsoft && record['includeMailboxSettings'] == true,
+    );
+    final tokens = restoreTasksCloud(
+      configuration: config,
+      account: account,
+      refreshToken: refreshToken,
+      saveRefreshToken: (next) async {
+        await withoutStudioKeychainPrompt(() => vault.write(refreshKey, next));
+      },
+    );
+    final provider = microsoft
+        ? createGraphContactProvider(account: account, tokens: tokens)
+        : createGoogleContactProvider(account: account, tokens: tokens);
+    return _ContactAccount(
+      id,
+      studioTaskAccountLabel(id, record),
+      provider,
+      session,
+      readOnly: false,
+    );
+  }
+
   _ContactAccount _open(
     TaskAccountId id,
     Map<String, Object?> record,
@@ -258,9 +341,36 @@ class _StudioContactsPageState extends State<StudioContactsPage> {
       account: account,
       key: 'ews-contacts',
     );
+    final session = MailAccountSession(account);
+    final credentials = StudioEwsCredentials(
+      reference,
+      () async => session.isDisposed
+          ? null
+          : await withoutStudioKeychainPrompt(password),
+    );
+    if (id.provider == 'carddav') {
+      final cardDavConfig = CardDavConfiguration(
+        account: account,
+        endpoint: Uri.parse(record['url'] as String),
+        username: record['login'] as String,
+        credential: reference,
+      );
+      return _ContactAccount(
+        id,
+        studioTaskAccountLabel(id, record),
+        createCardDavContactProvider(
+          configuration: cardDavConfig,
+          credentialStore: credentials,
+        ),
+        session,
+        readOnly: false,
+      );
+    }
     final configuration =
         route?.configuration(reference) ??
         MailEwsConfiguration(
+          verifyActiveSyncInactivityLock: verifyStudioExchangeInactivityLock,
+          activeSyncStateStore: studioActiveSyncStateStore,
           account: account,
           endpoint: Uri.parse(record['url'] as String),
           username: record['login'] as String,
@@ -268,20 +378,12 @@ class _StudioContactsPageState extends State<StudioContactsPage> {
           credential: reference,
           mailboxAddress: record['mailbox'] as String?,
         );
-    final session = MailAccountSession(account);
     return _ContactAccount(
       id,
       studioTaskAccountLabel(id, record),
-      widget.providerFactory(
-        configuration,
-        StudioEwsCredentials(
-          reference,
-          () async => session.isDisposed
-              ? null
-              : await withoutStudioKeychainPrompt(password),
-        ),
-      ),
+      widget.providerFactory(configuration, credentials),
       session,
+      readOnly: false,
     );
   }
 
@@ -320,7 +422,9 @@ class _StudioContactsPageState extends State<StudioContactsPage> {
   Future<void> _searchDirectory() async {
     final account = _account;
     final query = _search.text.trim();
-    if (account == null || query.isEmpty || _searching) return;
+    if (account == null || account.readOnly || query.isEmpty || _searching) {
+      return;
+    }
     setState(() {
       _searching = true;
       _error = null;
@@ -363,7 +467,7 @@ class _StudioContactsPageState extends State<StudioContactsPage> {
 
   Future<void> _edit([EwsContact? contact]) async {
     final account = _account;
-    if (account == null) return;
+    if (account == null || account.readOnly) return;
     await showStudioKeyboardDialog<void>(
       context: context,
       builder: (_) => StudioContactEditor(
@@ -391,7 +495,7 @@ class _StudioContactsPageState extends State<StudioContactsPage> {
 
   Future<void> _delete(EwsContact contact) async {
     final account = _account;
-    if (account == null) return;
+    if (account == null || account.readOnly) return;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -464,20 +568,22 @@ class _StudioContactsPageState extends State<StudioContactsPage> {
           ),
         ),
         actions: [
-          if (contact.id == null)
-            TextButton(
-              onPressed: () => close(() => _edit(contact)),
-              child: Text(_strings.contactsAdd),
-            )
-          else ...[
-            TextButton(
-              onPressed: () => close(() => _delete(contact)),
-              child: Text(_strings.contactsDelete),
-            ),
-            TextButton(
-              onPressed: () => close(() => _edit(contact)),
-              child: Text(_strings.contactsChange),
-            ),
+          if (_account?.readOnly == false) ...[
+            if (contact.id == null)
+              TextButton(
+                onPressed: () => close(() => _edit(contact)),
+                child: Text(_strings.contactsAdd),
+              )
+            else ...[
+              TextButton(
+                onPressed: () => close(() => _delete(contact)),
+                child: Text(_strings.contactsDelete),
+              ),
+              TextButton(
+                onPressed: () => close(() => _edit(contact)),
+                child: Text(_strings.contactsChange),
+              ),
+            ],
           ],
           TextButton(
             onPressed: () => Navigator.of(dialog).pop(),
@@ -615,7 +721,7 @@ class _StudioContactsPageState extends State<StudioContactsPage> {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final strings = _strings;
-    final canCreate = _account != null && _contacts != null;
+    final canCreate = _account?.readOnly == false && _contacts != null;
     widget.registerNewItem?.call(canCreate && widget.active ? _edit : null);
     StudioCmd command(IconData icon, String label, VoidCallback? action) =>
         StudioCmd(

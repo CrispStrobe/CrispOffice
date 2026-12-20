@@ -247,7 +247,7 @@ final class _StudioTasksPageState extends State<StudioTasksPage>
   bool _usingDeviceAccount = false;
 
   Future<void> _readCatalog(
-    SecureStorage vault,
+    SecureStorage? vault,
     StudioTaskAccountCatalog catalog,
   ) async {
     final exchange = await loadStudioOrganizerExchange(
@@ -273,13 +273,27 @@ final class _StudioTasksPageState extends State<StudioTasksPage>
   }
 
   Future<void> _restore() async {
-    final vault = _vault = await _credentialStorage.storage;
     _vaultRevision = _credentialStorage.revision;
-    final catalog = await StudioTaskAccountCatalog.load(vault);
+    SecureStorage? vault;
+    var catalog = StudioTaskAccountCatalog({}, null);
+    var vaultFailed = false;
+    try {
+      vault = await _credentialStorage.storage;
+      catalog = await StudioTaskAccountCatalog.load(vault);
+    } on Object {
+      // A locked or inaccessible credential store must not block an
+      // already-connected Exchange session held in memory by Mail.
+      vault = null;
+      vaultFailed = true;
+    }
+    _vault = vault;
     if (!mounted || _vaultRevision != _credentialStorage.revision) return;
     await _readCatalog(vault, catalog);
     if (!mounted || !identical(_vault, vault)) return;
-    if (catalog.fromLegacy) {
+    if (vaultFailed && _mailExchange.isEmpty) {
+      throw StateError('Credential store unavailable.');
+    }
+    if (vault != null && catalog.fromLegacy) {
       await _saveCatalog(vault, _records, catalog.active);
       await vault.delete(studioTasksLegacyKey);
     }
@@ -299,12 +313,21 @@ final class _StudioTasksPageState extends State<StudioTasksPage>
         (_taskAccounts.contains(saved) ? saved : _taskAccounts.firstOrNull);
   }
 
-  Future<void> _readAccountServices(SecureStorage vault) async {
+  Future<void> _readAccountServices(SecureStorage? vault) async {
     final revision = _credentialStorage.revision;
     final accounts = _records.entries.toList();
     final enabled = <TaskAccountId>{};
     for (final MapEntry(:key, :value) in accounts) {
-      final services = await studioAccountServices(vault, key, value);
+      Set<StudioProductivityService> services;
+      if (vault == null) {
+        services = studioDefaultServices(key, value);
+      } else {
+        try {
+          services = await studioAccountServices(vault, key, value);
+        } on Object {
+          services = studioDefaultServices(key, value);
+        }
+      }
       if (services.contains(StudioProductivityService.tasks)) enabled.add(key);
     }
     if (mounted &&
@@ -325,8 +348,14 @@ final class _StudioTasksPageState extends State<StudioTasksPage>
     }
     _run(() async {
       final vault = _vault;
-      if (vault == null) return;
-      final catalog = await StudioTaskAccountCatalog.load(vault);
+      var catalog = StudioTaskAccountCatalog({}, null);
+      if (vault != null) {
+        try {
+          catalog = await StudioTaskAccountCatalog.load(vault);
+        } on Object {
+          catalog = StudioTaskAccountCatalog({}, null);
+        }
+      }
       if (!mounted || !identical(_vault, vault)) return;
       await _readCatalog(vault, catalog);
       if (!mounted || !identical(_vault, vault)) return;
@@ -359,7 +388,7 @@ final class _StudioTasksPageState extends State<StudioTasksPage>
     }),
   );
 
-  Future<void> _openSaved(TaskAccountId account, SecureStorage vault) async {
+  Future<void> _openSaved(TaskAccountId account, SecureStorage? vault) async {
     if (!mounted || _vaultRevision != _credentialStorage.revision) return;
     final record = _records[account]!;
     final previous = _syncLease;
@@ -398,7 +427,9 @@ final class _StudioTasksPageState extends State<StudioTasksPage>
         (account != studioDeviceTaskList.id.account &&
             !_taskAccounts.contains(account)) ||
         account == _syncLease?.account ||
-        vault == null) {
+        (vault == null &&
+            account != studioDeviceTaskList.id.account &&
+            !_mailExchange.containsKey(account))) {
       return;
     }
     _usingDeviceAccount = account == studioDeviceTaskList.id.account;
@@ -414,17 +445,20 @@ final class _StudioTasksPageState extends State<StudioTasksPage>
       _reload();
       return;
     }
-    await _saveCatalog(vault, _records, account);
+    if (vault != null) await _saveCatalog(vault, _records, account);
     await _openSaved(account, vault);
   });
 
   Future<void> _resumeConnection(
     Map<String, Object?> record,
-    SecureStorage vault,
+    SecureStorage? vault,
     TaskAccountId account,
   ) async {
     _closeConnection?.call();
     if (_isTaskCloud(account.provider)) {
+      if (vault == null) {
+        throw const _TasksDisplayException('Reconnect the task account.');
+      }
       final token = await vault.read(_refreshKey(account));
       if (!mounted) return;
       if (token == null) {
@@ -434,6 +468,9 @@ final class _StudioTasksPageState extends State<StudioTasksPage>
     } else if (account.provider == 'ews') {
       await _connectEws(record, vault, account);
     } else {
+      if (vault == null) {
+        throw const _TasksDisplayException('Reconnect the task account.');
+      }
       await _connectDav(record, vault, account);
     }
   }
@@ -449,7 +486,7 @@ final class _StudioTasksPageState extends State<StudioTasksPage>
 
   Future<void> _attach(
     Map<String, Object?> record,
-    SecureStorage vault,
+    SecureStorage? vault,
     TaskAccountLease lease,
     List<_Selection> lists,
   ) async {
@@ -462,7 +499,7 @@ final class _StudioTasksPageState extends State<StudioTasksPage>
     };
     if (!mounted || _vaultRevision != _credentialStorage.revision) return;
     final updated = {..._records, lease.account: persisted};
-    await _saveCatalog(vault, updated, lease.account);
+    if (vault != null) await _saveCatalog(vault, updated, lease.account);
     if (!mounted || _vaultRevision != _credentialStorage.revision) return;
     _records[lease.account] = persisted;
     _record = persisted;
@@ -503,7 +540,7 @@ final class _StudioTasksPageState extends State<StudioTasksPage>
 
   Future<void> _connectEws(
     Map<String, Object?> record,
-    SecureStorage vault,
+    SecureStorage? vault,
     TaskAccountId account,
   ) async {
     final mail = MailAccountId(
@@ -517,6 +554,8 @@ final class _StudioTasksPageState extends State<StudioTasksPage>
     final configuration =
         route?.configuration(reference) ??
         MailEwsConfiguration(
+          verifyActiveSyncInactivityLock: verifyStudioExchangeInactivityLock,
+          activeSyncStateStore: studioActiveSyncStateStore,
           account: mail,
           endpoint: Uri.parse(record['url'] as String),
           username: record['login'] as String,

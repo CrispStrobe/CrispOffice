@@ -24,7 +24,7 @@ on:
         default: ''
       review_attachment_name:
         type: string
-        default: CrispOffice-iOS-build56-physical-device-recording.mp4
+        default: CrispOffice-iOS-1.0-build57-physical-iPad.mp4
       use_macos_26:
         type: boolean
         default: false
@@ -134,7 +134,7 @@ jobs:
           if [[ "$OPERATION" == inspect-beta ]]; then sleep 300; fi
           if [[ "$OPERATION" == attach-review ]]; then
             test -n "$REVIEW_ATTACHMENT_URL"
-            name="$(basename "${REVIEW_ATTACHMENT_NAME:-CrispOffice-iOS-build56-physical-device-recording.mp4}")"
+            name="$(basename "${REVIEW_ATTACHMENT_NAME:-CrispOffice-iOS-1.0-build57-physical-iPad.mp4}")"
             mkdir -p review-attachment
             curl -fsSL --retry 3 --max-time 1800 -o "review-attachment/$name" "$REVIEW_ATTACHMENT_URL"
             python3 .github/apple_release.py attach-review "review-attachment/$name"

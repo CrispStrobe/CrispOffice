@@ -4,7 +4,7 @@ set -euo pipefail
 platform="$1"
 bundle=com.crispstrobe.crispoffice
 version=1.0.0
-build_number=56
+build_number=57
 studio="$GITHUB_WORKSPACE/packages/quds_office_editor/example"
 scratch="$(mktemp -d "$RUNNER_TEMP/crispoffice-store.XXXXXX")"
 keychain="$scratch/signing.keychain-db"

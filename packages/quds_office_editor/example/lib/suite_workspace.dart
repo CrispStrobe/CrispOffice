@@ -58,6 +58,7 @@ import 'studio_calendar_unavailable.dart'
     if (dart.library.io) 'studio_calendar.dart';
 import 'studio_contacts_unavailable.dart'
     if (dart.library.io) 'studio_contacts.dart';
+import 'studio_notes_unavailable.dart' if (dart.library.io) 'studio_notes.dart';
 import 'studio_mail_compose_request.dart';
 import 'studio_connections_unavailable.dart'
     if (dart.library.io) 'studio_connections_dialog.dart';
@@ -192,10 +193,13 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   VoidCallback? _newTaskItem;
   VoidCallback? _newCalendarItem;
   VoidCallback? _newContact;
+  VoidCallback? _newNote;
 
   bool get _productivityActive =>
-      _mailOpen || _tasksOpen || _calendarOpen || _contactsOpen;
-  VoidCallback? get _newProductivityItem => _contactsOpen
+      _mailOpen || _tasksOpen || _calendarOpen || _contactsOpen || _notesOpen;
+  VoidCallback? get _newProductivityItem => _notesOpen
+      ? _newNote
+      : _contactsOpen
       ? _newContact
       : _calendarOpen
       ? _newCalendarItem
@@ -380,6 +384,8 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   bool _calendarEverOpened = false;
   bool _contactsOpen = false;
   bool _contactsEverOpened = false;
+  bool _notesOpen = false;
+  bool _notesEverOpened = false;
 
   @override
   void initState() {
@@ -952,7 +958,9 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                             ? const Color(0xFF1B1B1B)
                             : const Color(0xFFE8E8E8),
                         body: IndexedStack(
-                          index: _contactsOpen
+                          index: _notesOpen
+                              ? 5
+                              : _contactsOpen
                               ? 4
                               : _calendarOpen
                               ? 3
@@ -1027,6 +1035,24 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                                   language: _language,
                                   registerNewItem: (action) =>
                                       _newContact = action,
+                                  compactRibbon: _ribbonPreferences.compact,
+                                  showCommandLabels:
+                                      _ribbonPreferences.showCommandLabels,
+                                  showGroupLabels: false,
+                                ),
+                              )
+                            else
+                              const SizedBox.shrink(),
+                            if (_notesEverOpened)
+                              _organizerPane(
+                                _notesOpen,
+                                buildStudioNotes(
+                                  (_) => _titleBar(notes: true),
+                                  _openConnections,
+                                  active: _notesOpen,
+                                  language: _language,
+                                  registerNewItem: (action) =>
+                                      _newNote = action,
                                   compactRibbon: _ribbonPreferences.compact,
                                   showCommandLabels:
                                       _ribbonPreferences.showCommandLabels,
@@ -1972,7 +1998,9 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       <StudioMenuAction>[
         StudioMenuAction(
           id: 'new',
-          label: _contactsOpen
+          label: _notesOpen
+              ? _t('New Note', 'Neue Notiz', 'ملاحظة جديدة')
+              : _contactsOpen
               ? _t('New Contact', 'Neuer Kontakt', 'جهة اتصال جديدة')
               : _calendarOpen
               ? _t('New Event', 'Neuer Termin', 'حدث جديد')
@@ -2474,7 +2502,8 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     if (_mailEverOpened ||
         _tasksEverOpened ||
         _calendarEverOpened ||
-        _contactsEverOpened) {
+        _contactsEverOpened ||
+        _notesEverOpened) {
       setState(() {
         _mailOpen = false;
         _mailEverOpened = false;
@@ -2484,6 +2513,8 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         _calendarOpen = false;
         _contactsEverOpened = false;
         _contactsOpen = false;
+        _notesEverOpened = false;
+        _notesOpen = false;
       });
       await WidgetsBinding.instance.endOfFrame;
       if (!mounted) return false;
@@ -2516,6 +2547,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     bool tasks = false,
     bool calendar = false,
     bool contacts = false,
+    bool notes = false,
   }) {
     final bool touch = _usesTouchChrome;
     final EdgeInsets safe = touch
@@ -2534,11 +2566,13 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
               .clamp(80.0, 280.0)
               .toDouble()
         : 280.0;
-    final document = mailContext == null && !tasks && !calendar && !contacts;
+    final document =
+        mailContext == null && !tasks && !calendar && !contacts && !notes;
     void switchWorkspace(SuiteApp app) {
       if (tasks) _closeTasks();
       if (calendar) _closeCalendar();
       if (contacts) _closeContacts();
+      if (notes) _closeNotes();
       if (onCloseMail != null) {
         onCloseMail();
       } else if (mailContext != null) {
@@ -2688,6 +2722,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                                       tasks: tasks,
                                       calendar: calendar,
                                       contacts: contacts,
+                                      notes: notes,
                                     ),
                                 ],
                               ),
@@ -2701,7 +2736,9 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                                         horizontal: 10,
                                       ),
                                       child: Text(
-                                        contacts
+                                        notes
+                                            ? _notesTitle
+                                            : contacts
                                             ? _contactsTitle
                                             : calendar
                                             ? _t(
@@ -3362,6 +3399,17 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                   ),
                 ),
                 actions: <Widget>[
+                  if (!kIsWeb &&
+                      defaultTargetPlatform == TargetPlatform.windows)
+                    TextButton.icon(
+                      key: const ValueKey('studio-settings-about'),
+                      onPressed: () {
+                        Navigator.pop(dialogContext);
+                        unawaited(_showAbout());
+                      },
+                      icon: const Icon(Icons.info_outline),
+                      label: Text(_strings.about),
+                    ),
                   TextButton(
                     onPressed: () => Navigator.pop(dialogContext),
                     child: Text(_strings.close),
@@ -3380,15 +3428,16 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     required bool tasks,
     required bool calendar,
     required bool contacts,
+    required bool notes,
   }) {
     final foreground = Colors.white;
-    final selected = mail || tasks || calendar || contacts;
+    final selected = mail || tasks || calendar || contacts || notes;
     return PopupMenuButton<int>(
       key: const ValueKey('studio-organizer-menu'),
       tooltip: _t(
-        'Mail, Calendar, Tasks and Contacts',
-        'Mail, Kalender, Aufgaben und Kontakte',
-        'البريد والتقويم والمهام وجهات الاتصال',
+        'Mail, Calendar, Tasks, Contacts and Notes',
+        'Mail, Kalender, Aufgaben, Kontakte und Notizen',
+        'البريد والتقويم والمهام وجهات الاتصال والملاحظات',
       ),
       onSelected: (mode) {
         switch (mode) {
@@ -3400,6 +3449,8 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
             _openTasks();
           case 3:
             _openContacts();
+          case 4:
+            _openNotes();
         }
       },
       child: Padding(
@@ -3415,7 +3466,9 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Icon(
-                  contacts
+                  notes
+                      ? Icons.sticky_note_2_outlined
+                      : contacts
                       ? Icons.people_outline
                       : tasks
                       ? Icons.checklist_outlined
@@ -3452,6 +3505,11 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           checked: contacts,
           child: Text(_contactsTitle),
         ),
+        CheckedPopupMenuItem(
+          value: 4,
+          checked: notes,
+          child: Text(_notesTitle),
+        ),
       ],
     );
   }
@@ -3467,6 +3525,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       _tasksOpen = false;
       _calendarOpen = false;
       _contactsOpen = false;
+      _notesOpen = false;
     });
     await StudioWindow.setTitle('${_strings.mailTitle} — CrispOffice');
   }
@@ -3479,6 +3538,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       _tasksOpen = true;
       _calendarOpen = false;
       _contactsOpen = false;
+      _notesOpen = false;
       _mailRecipient = null;
       _mailOpen = false;
     });
@@ -3496,6 +3556,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       _calendarOpen = true;
       _calendarEverOpened = true;
       _contactsOpen = false;
+      _notesOpen = false;
       _mailRecipient = null;
       _tasksOpen = false;
       _mailOpen = false;
@@ -3508,6 +3569,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   }
 
   String get _contactsTitle => _t('Contacts', 'Kontakte', 'جهات الاتصال');
+  String get _notesTitle => _t('Notes', 'Notizen', 'الملاحظات');
 
   void _openContacts() {
     _zoteroHostGeneration++;
@@ -3515,6 +3577,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     setState(() {
       _contactsOpen = true;
       _contactsEverOpened = true;
+      _notesOpen = false;
       _calendarOpen = false;
       _tasksOpen = false;
       _mailOpen = false;
@@ -3527,6 +3590,28 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     if (!_contactsOpen) return;
     _zoteroHostGeneration++;
     setState(() => _contactsOpen = false);
+    unawaited(StudioWindow.setTitle('$_chromeTitle — CrispOffice'));
+  }
+
+  void _openNotes() {
+    _zoteroHostGeneration++;
+    _workspaceDirectionChord.reset();
+    setState(() {
+      _notesOpen = true;
+      _notesEverOpened = true;
+      _contactsOpen = false;
+      _calendarOpen = false;
+      _tasksOpen = false;
+      _mailOpen = false;
+      _mailRecipient = null;
+    });
+    unawaited(StudioWindow.setTitle('$_notesTitle — CrispOffice'));
+  }
+
+  void _closeNotes() {
+    if (!_notesOpen) return;
+    _zoteroHostGeneration++;
+    setState(() => _notesOpen = false);
     unawaited(StudioWindow.setTitle('$_chromeTitle — CrispOffice'));
   }
 

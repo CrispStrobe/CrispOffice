@@ -87,7 +87,7 @@ def inspect():
     app = app_id()
     try:
         uploads = listing(f"/v1/apps/{app}/buildUploads", {
-            "filter[cfBundleVersion]": "53,55,56",
+            "filter[cfBundleVersion]": "53,55,56,57",
             "fields[buildUploads]": "cfBundleShortVersionString,cfBundleVersion,uploadedDate,state,platform",
         })
         show("Recent build delivery status", uploads,
@@ -226,7 +226,7 @@ def release_records(platform):
 
 
 def build_number(platform):
-    return "56"
+    return "57"
 
 
 def matching_builds(app, platform):
@@ -375,7 +375,7 @@ def configure_review_contact(platform, app, version_id):
 
 IOS_REVIEW_RESPONSE_MARKER = "Response to Guideline 2.1 - Information Needed"
 
-IOS_REVIEW_RESPONSE = """Response to Guideline 2.1 - Information Needed (iOS 1.0, build 56)
+IOS_REVIEW_RESPONSE = """Response to Guideline 2.1 - Information Needed (iOS 1.0, build 57)
 
 1. Device screen recording
 {recording}
@@ -384,13 +384,13 @@ IOS_REVIEW_RESPONSE = """Response to Guideline 2.1 - Information Needed (iOS 1.0
 CrispOffice is a local-first document, spreadsheet, presentation and PDF workspace for iPhone and iPad. Users open, view and edit .docx, .xlsx, .pptx and PDF files and save or export copies, with no sign-up or sign-in. Audience: individuals, students and small teams doing quick reviews and edits on iPhone/iPad. Value: files stay where the user chooses (device or Files); editing and layout run locally; proofing and AI are optional.
 
 3. Setup and testing
-No account, registration, login, demo credentials or subscription is needed. At launch the app opens bundled samples: "CrispOffice product brief.docx" (Documents), "Budget.xlsx" (Spreadsheets), "Studio deck.pptx" (Presentations) and a sample PDF. Use the Documents/Spreadsheets/Presentations/PDF buttons in the title bar to switch. The File menu (document icon) has New, Open..., Save, Save As..., Share..., Print..., Export PDF... and, in Word, Export ODT. Open/Save use the iOS Files picker. The gear opens Settings; Settings > Downloads installs optional spelling, grammar, language and OCR packs. The person icon is only "Local account" and About; there is no sign-up, login or account deletion. The sparkle opens the optional AI assistant, inactive until the user configures an OpenAI-compatible endpoint, model and key (or local Ollama). First Send asks permission, naming provider and data scope; edits are reviewed before applying. Web search is off by default and needs a separate Tavily key. Local editing needs no AI.
+No account, registration, login, demo credentials or subscription is needed. At launch the app opens bundled samples: "CrispOffice product brief.docx" (Documents), "Budget.xlsx" (Spreadsheets), "Studio deck.pptx" (Presentations) and a sample PDF. Use the Documents/Spreadsheets/Presentations/PDF buttons in the title bar to switch. The File menu (document icon) has New, Open..., Save, Save As..., Share..., Print..., Export PDF... and, in Documents, Export ODT. Open/Save use the iOS Files picker. The gear opens Settings; Settings > Downloads installs optional spelling, grammar, language and OCR packs. The person icon is only "Local account" and About; there is no sign-up, login or account deletion. The sparkle opens the optional AI assistant, inactive until the user configures an OpenAI-compatible endpoint, model and key (or local Ollama). First Send asks permission, naming provider and data scope; edits are reviewed before applying. Web search is off by default and needs a separate Tavily key. Local editing needs no AI.
 
 4. External services/tools/platforms
 No CrispOffice backend, analytics, advertising or tracking. Network access occurs only on user action or to user-configured services:
 - AI assistant: user-chosen OpenAI-compatible endpoint (presets: Nebius, Scaleway, Hetzner, OpenAI, Mistral, OpenRouter, Groq, Together AI, Cerebras, Google Gemini, Cohere, Hugging Face, Requesty, local Ollama, or custom URL), called directly with the user's key. Optional web search calls Tavily (api.tavily.com).
 - On-demand downloads from Hugging Face (huggingface.co) for spelling, grammar, language and OCR packs; optional link-safety lists from raw.githubusercontent.com (phishdestroy/destroylist) and hole.cert.pl (CERT Polska).
-- Optional Mail, Calendar, Tasks and Contacts: only accounts the user adds with their own providers (IMAP/SMTP, Gmail, Exchange or compatible servers), connected directly from the device.
+- Optional Mail, Calendar, Tasks, Contacts and Notes: only accounts the user adds with their own providers (IMAP/SMTP, POP3, ManageSieve, Gmail, Exchange or compatible servers), connected directly from the device.
 - Optional Zotero library access for citations.
 - Links open crispstro.be (support/privacy) or github.com (source).
 No analytics, crash, advertising or social SDKs. System services: Files picker, share sheet, printing, photo picker only when inserting a photo (Info.plist).

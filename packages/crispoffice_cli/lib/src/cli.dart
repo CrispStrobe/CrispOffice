@@ -8,7 +8,11 @@ import 'package:crispoffice_doc/crispoffice_device_policy.dart';
 import 'package:crispoffice_doc/crispoffice_doc.dart';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
+import 'package:quds_mail_core/quds_mail_core.dart';
+import 'package:quds_mail_mime/quds_mail_mime.dart';
+import 'package:quds_mail_transport/quds_mail_transport.dart';
 import 'package:quds_tasks_caldav/quds_tasks_caldav.dart';
+import 'package:quds_tasks_core/quds_tasks_core.dart';
 
 import 'accounts.dart';
 import 'calendar_client.dart';
@@ -16,12 +20,19 @@ import 'cloud_accounts.dart';
 import 'credential_stores.dart';
 import 'holidays.dart';
 import 'ics.dart';
+import 'mail_contacts_client.dart';
 import 'secret_store.dart';
+import 'tasks_notes_client.dart';
 
 part 'cli_accounts.dart';
 part 'cli_calendar.dart';
+part 'cli_contacts.dart';
 part 'cli_credentials.dart';
+part 'cli_crypto_keys.dart';
 part 'cli_doc.dart';
+part 'cli_mail.dart';
+part 'cli_notes.dart';
+part 'cli_tasks.dart';
 
 /// Runs one command. Returns 0 on success, 1 on failure, 64 on wrong usage.
 /// `doc` commands return the exit codes of their contract (see
@@ -34,6 +45,48 @@ Future<int> runCrispOffice(
   SecretStore Function()? openStore,
   AskPassword? askPassword,
   CalendarClient Function(Account) connect = openCalendarClient,
+  CliMailConnection Function(
+        Account, {
+        String? refreshToken,
+        Future<void> Function(String)? saveRefreshToken,
+      })
+      connectMail =
+      openMailClient,
+  CliContactConnection Function(
+        Account, {
+        String? refreshToken,
+        Future<void> Function(String)? saveRefreshToken,
+      })
+      connectContacts =
+      openContactClient,
+  CliSubmissionConnection Function(
+        Account, {
+        String? refreshToken,
+        Future<void> Function(String)? saveRefreshToken,
+        String? smtpHostOverride,
+        int? smtpPortOverride,
+        bool? smtpStartTlsOverride,
+      })
+      connectSubmission =
+      openMailSubmissionClient,
+  CliTasksClient Function(
+        Account, {
+        String? refreshToken,
+        Future<void> Function(String)? saveRefreshToken,
+      })
+      connectTasks =
+      openTasksClient,
+  CliNotesConnection Function(Account) connectNotes = openNotesClient,
+  Future<MailResult<MailDiscoveryResult>> Function({
+        required String emailAddress,
+        Duration timeout,
+        bool queryAutoconfig,
+        bool queryAutodiscover,
+        bool includeOutlookAutodiscover,
+        bool querySrv,
+      })
+      discover =
+      discoverMailServer,
   CloudSignIn signIn = signInToCloud,
   DateTime Function() now = DateTime.now,
   Future<String> Function()? readStdin,
@@ -45,6 +98,12 @@ Future<int> runCrispOffice(
     openStore,
     askPassword,
     connect,
+    connectMail,
+    connectContacts,
+    connectSubmission,
+    connectTasks,
+    connectNotes,
+    discover,
     signIn,
     now,
     readStdin ?? _readStdin,
@@ -52,16 +111,78 @@ Future<int> runCrispOffice(
   final runner =
       CommandRunner<void>(
           'crispoffice',
-          'Manage CrispOffice accounts, calendars and documents.',
+          'Manage CrispOffice accounts, mail, contacts, calendars and documents.',
         )
         ..addCommand(
-          _Group('accounts', 'List, add, check, and remove accounts.', [
-            _AccountsList(context),
-            _AccountsAdd(context),
-            _AccountsTest(context),
-            _AccountsServices(context),
-            _AccountsTags(context),
-            _AccountsRemove(context),
+          _Group(
+            'accounts',
+            'List, add, discover, check, and remove accounts.',
+            [
+              _AccountsList(context),
+              _AccountsDiscover(context),
+              _AccountsAdd(context),
+              _AccountsTest(context),
+              _AccountsServices(context),
+              _AccountsTags(context),
+              _AccountsRemove(context),
+            ],
+          ),
+        )
+        ..addCommand(
+          _Group(
+            'mail',
+            'Browse, read, search, manage folders, and watch mail.',
+            [
+              _MailFolders(context),
+              _MailList(context),
+              _MailRead(context),
+              _MailSearch(context),
+              _MailOof(context),
+              _MailFolderCreate(context),
+              _MailFolderRename(context),
+              _MailFolderDelete(context),
+              _MailWatch(context),
+              _MailRules(context),
+              _MailSend(context),
+              _MailReply(context),
+              _MailRsvp(context),
+              _Group(
+                'keys',
+                'Manage local S/MIME certificates and OpenPGP keys.',
+                [
+                  _MailKeysList(context),
+                  _MailKeysGenerate(context),
+                  _MailKeysImport(context),
+                  _MailKeysDelete(context),
+                ],
+              ),
+            ],
+          ),
+        )
+        ..addCommand(
+          _Group('tasks', 'List, create, complete, and delete tasks.', [
+            _TasksLists(context),
+            _TasksList(context),
+            _TasksAdd(context),
+            _TasksDone(context),
+            _TasksDelete(context),
+          ]),
+        )
+        ..addCommand(
+          _Group('notes', 'List, read, create, and delete Exchange notes.', [
+            _NotesNotebooks(context),
+            _NotesList(context),
+            _NotesRead(context),
+            _NotesAdd(context),
+            _NotesDelete(context),
+          ]),
+        )
+        ..addCommand(
+          _Group('contacts', 'List, search, add, and delete contacts.', [
+            _ContactsList(context),
+            _ContactsSearch(context),
+            _ContactsAdd(context),
+            _ContactsDelete(context),
           ]),
         )
         ..addCommand(
@@ -167,6 +288,12 @@ final class _Context {
     this._openStore,
     this._askPassword,
     this.connect,
+    this.connectMail,
+    this.connectContacts,
+    this.connectSubmission,
+    this.connectTasks,
+    this.connectNotes,
+    this.discover,
     this.signIn,
     this.now,
     this.readStdin,
@@ -177,6 +304,43 @@ final class _Context {
   final SecretStore Function()? _openStore;
   final AskPassword? _askPassword;
   final CalendarClient Function(Account) connect;
+  final CliMailConnection Function(
+    Account, {
+    String? refreshToken,
+    Future<void> Function(String)? saveRefreshToken,
+  })
+  connectMail;
+  final CliContactConnection Function(
+    Account, {
+    String? refreshToken,
+    Future<void> Function(String)? saveRefreshToken,
+  })
+  connectContacts;
+  final CliSubmissionConnection Function(
+    Account, {
+    String? refreshToken,
+    Future<void> Function(String)? saveRefreshToken,
+    String? smtpHostOverride,
+    int? smtpPortOverride,
+    bool? smtpStartTlsOverride,
+  })
+  connectSubmission;
+  final CliTasksClient Function(
+    Account, {
+    String? refreshToken,
+    Future<void> Function(String)? saveRefreshToken,
+  })
+  connectTasks;
+  final CliNotesConnection Function(Account) connectNotes;
+  final Future<MailResult<MailDiscoveryResult>> Function({
+    required String emailAddress,
+    Duration timeout,
+    bool queryAutoconfig,
+    bool queryAutodiscover,
+    bool includeOutlookAutodiscover,
+    bool querySrv,
+  })
+  discover;
   final CloudSignIn signIn;
   final DateTime Function() now;
 
@@ -186,6 +350,8 @@ final class _Context {
 
   late final stores = _stores();
   late final Future<AccountCatalog> catalog = AccountCatalog.open(currentStore);
+
+  Future<SecretStore> get store => currentStore();
 
   Future<SecretStore> currentStore() async =>
       _openStore?.call() ?? await stores.open(await choice(), askPassword);

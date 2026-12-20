@@ -1,7 +1,10 @@
 part of 'provider.dart';
 
 final class NativeEwsCalendarReader
-    implements EwsCalendarCategoryWriter, EwsCategoryListReader {
+    implements
+        EwsCalendarCategoryWriter,
+        EwsCategoryListReader,
+        EwsCalendarMeetingResponder {
   NativeEwsCalendarReader({
     required this.account,
     required this.connection,
@@ -281,6 +284,37 @@ final class NativeEwsCalendarReader
         );
         soap.calendarMutation(xml, 'DeleteItem');
         return TaskUnit.value;
+      }),
+    );
+  }
+
+  @override
+  Future<TaskResult<String?>> respondToMeetingInvite(
+    TaskListId calendar,
+    EwsCalendarEvent observed,
+    EwsMeetingResponse response,
+    MailOperationLease lease,
+  ) async {
+    if (!_folders.contains(calendar) || !connection._validId(observed.id)) {
+      return _invalidTask();
+    }
+    return _taskResult(
+      await connection._run(lease, (client, operation) async {
+        final soap = connection._soap;
+        final getXml = await operation.post(
+          client,
+          'GetItem',
+          soap.getCalendarAppointment(observed.id),
+        );
+        final current = soap.calendarItemIdentity(getXml, id: observed.id);
+        final xml = await operation.post(
+          client,
+          'CreateItem',
+          soap.respondToMeetingInvite(current.id, current.changeKey, response),
+          mutation: true,
+        );
+        soap.meetingResponseResult(xml);
+        return current.id;
       }),
     );
   }

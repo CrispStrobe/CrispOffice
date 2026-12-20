@@ -178,6 +178,8 @@ class StudioMailDialog extends StatefulWidget {
     this.initialAccount,
     this.accountDestinationBuilder,
     this.ewsProviderFactory,
+    this.jmapProviderFactory,
+    this.smtpFactory,
     this.cloudAuthorizer,
     this.cloudProviderFactory,
     this.enableInboxTabs = false,
@@ -227,6 +229,8 @@ class StudioMailDialog extends StatefulWidget {
   )?
   accountDestinationBuilder;
   final StudioEwsProviderFactory? ewsProviderFactory;
+  final StudioJmapProviderFactory? jmapProviderFactory;
+  final StudioSmtpSubmissionFactory? smtpFactory;
   final StudioCloudAuthorizer? cloudAuthorizer;
   final StudioCloudProviderFactory? cloudProviderFactory;
 
@@ -299,7 +303,9 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     MailProviderKind.ews,
     MailProviderKind.gmail,
     MailProviderKind.graph,
+    MailProviderKind.jmap,
   ];
+  bool _imapMeetingResponseBusy = false;
   late final _primaryInbox = _ProviderInbox(MailProviderKind.imap);
   late final _providerInboxes = {MailProviderKind.imap: _primaryInbox};
   final _extraInboxes = <_ProviderInbox>[];
@@ -3090,6 +3096,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       attemptId: attemptId,
       sentMailbox: _sentMailbox(account),
       providerFilesSent: _providerFilesSent(account),
+      smtpFactory: widget.smtpFactory,
     );
     if (_currentSession(client, generation) &&
         result.attemptId == attemptId &&
@@ -6007,6 +6014,19 @@ class _StudioMailDialogState extends State<StudioMailDialog>
                     localAccountStore: _localAccounts,
                   );
                 }
+                if (chosenProvider == MailProviderKind.jmap) {
+                  return StudioMailEwsDialog.jmap(
+                    strings: widget.strings,
+                    initialAccount: chosenTarget,
+                    autoConnectSaved: chosenTarget != null,
+                    sharedCredentialStorage: _sharedStorage,
+                    openConnections: widget.openConnections,
+                    onAccountNavigation: navigate,
+                    draftStoreFactory: widget.draftStoreFactory,
+                    localAccountStore: _localAccounts,
+                    jmapProviderFactory: widget.jmapProviderFactory,
+                  );
+                }
                 return StudioMailCloudDialog(
                   strings: widget.strings,
                   service: chosenProvider == MailProviderKind.gmail
@@ -6647,6 +6667,8 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         archiveWriter: widget.archiveWriter,
         archiveFolderWriter: widget.archiveFolderWriter,
         remoteImageLoaderFactory: widget.remoteImageLoaderFactory,
+        jmapProviderFactory: widget.jmapProviderFactory,
+        smtpFactory: widget.smtpFactory,
       );
     }
     if (provider == MailProviderKind.ews) {
@@ -6670,6 +6692,29 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         draftStoreFactory: widget.draftStoreFactory,
         localAccountStore: _localAccounts,
         providerFactory: widget.ewsProviderFactory,
+      );
+    }
+    if (provider == MailProviderKind.jmap) {
+      return StudioMailEwsDialog.jmap(
+        key: ObjectKey(inbox),
+        strings: widget.strings,
+        registerNewItem: register,
+        initialAccount: inbox.target,
+        autoConnectSaved: inbox.target != null,
+        inboxTab: true,
+        closeInboxTab: extra,
+        inboxActive: active,
+        unifiedInboxSource: inbox.unifiedSource,
+        unifiedInboxScheduler: _unifiedScheduler,
+        claimWorkspaceAccount: claim,
+        onClose: close,
+        onAccountNavigation: _openSavedInbox,
+        workspaceAccountHeader: _workspaceAccountMenu,
+        sharedCredentialStorage: _sharedStorage,
+        openConnections: widget.openConnections,
+        draftStoreFactory: widget.draftStoreFactory,
+        localAccountStore: _localAccounts,
+        jmapProviderFactory: widget.jmapProviderFactory,
       );
     }
     return StudioMailEwsDialog.cloud(
@@ -6703,6 +6748,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     MailProviderKind.ews => widget.strings.mailExchangeInboxTab,
     MailProviderKind.gmail => 'Gmail',
     MailProviderKind.graph => 'Microsoft 365',
+    MailProviderKind.jmap => 'JMAP',
     _ => throw StateError('Unsupported Mail workspace inbox.'),
   };
 
@@ -8972,6 +9018,70 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     );
   }
 
+  Future<void> _respondToImapCalendarInvite(
+    MailCalendarInvite invite,
+    MailCalendarInviteResponse response,
+  ) async {
+    final client = _client;
+    final account = _account;
+    final organizer = invite.organizerEmail?.trim();
+    if (client == null ||
+        account == null ||
+        organizer == null ||
+        organizer.isEmpty ||
+        _busy ||
+        _imapMeetingResponseBusy) {
+      return;
+    }
+    setState(() {
+      _imapMeetingResponseBusy = true;
+      _error = null;
+      _notice = null;
+    });
+    try {
+      final attendee = account.email.trim();
+      final replyWire = buildCalendarInviteReplyMime(
+        invite,
+        attendeeEmail: attendee,
+        response: response,
+      );
+      final identity = _imapLocalIdentity(account);
+      final prepared = MailPreparedMessage(
+        account: identity.account,
+        draftId: 'imap-itip-rsvp',
+        draftRevision: 1,
+        wire: MailBytes(replyWire),
+        envelope: MailTransportEnvelope(
+          sender: attendee,
+          recipients: [organizer],
+        ),
+      );
+      final result = await submitStudioMailNativeOutbox(
+        client,
+        prepared,
+        attemptId: 'imap-itip-${DateTime.now().millisecondsSinceEpoch}',
+        sentMailbox: _sentMailbox(account),
+        providerFilesSent: _providerFilesSent(account),
+        smtpFactory: widget.smtpFactory,
+      );
+      if (!mounted) return;
+      setState(() {
+        if (result.outcome == MailSubmissionOutcome.accepted) {
+          _notice = widget.strings.mailMeetingResponded;
+          _error = null;
+        } else {
+          _error = widget.strings.mailMeetingRespondFailed;
+        }
+      });
+    } on Object {
+      if (mounted) {
+        setState(() => _error = widget.strings.mailMeetingRespondFailed);
+      }
+    } finally {
+      if (mounted) setState(() => _imapMeetingResponseBusy = false);
+    }
+  }
+
   Widget _messageReader({bool compact = false}) => StudioArchiveMessageButton(
     strings: widget.strings,
     message: _busy ? null : _reader?.result.message,
@@ -8982,17 +9092,98 @@ class _StudioMailDialogState extends State<StudioMailDialog>
           'imap:${_messageMailbox?.uidValidity ?? 0}:${_selected?.uid ?? 0}',
     ),
     writer: widget.archiveWriter,
-    buttonBuilder: (archive) => StudioMailMessageView(
-      controller: _reader!,
-      compact: compact,
-      messageActions: _messageActions(archive, compact: compact),
-      messageSubject: _selected?.decodeSubject(),
-      onLoadRemoteImage: _loadRemoteImages,
-      onLoadRemoteImages: _loadRemoteImages,
-      loadingRemoteImage: _loadingRemoteImage,
-      showLoadAllImages: true,
-      remoteImagesLoading: _remoteImagesLoading,
-    ),
+    buttonBuilder: (archive) {
+      final viewer = StudioMailMessageView(
+        controller: _reader!,
+        compact: compact,
+        messageActions: _messageActions(archive, compact: compact),
+        messageSubject: _selected?.decodeSubject(),
+        onLoadRemoteImage: _loadRemoteImages,
+        onLoadRemoteImages: _loadRemoteImages,
+        loadingRemoteImage: _loadingRemoteImage,
+        showLoadAllImages: true,
+        remoteImagesLoading: _remoteImagesLoading,
+      );
+      final message = _reader?.result.message;
+      final invite = message == null ? null : extractCalendarInvite(message);
+      if (invite == null ||
+          !invite.isRequest ||
+          invite.organizerEmail == null ||
+          invite.organizerEmail!.trim().isEmpty ||
+          _client == null) {
+        return viewer;
+      }
+      final scheme = Theme.of(context).colorScheme;
+      final disabled = _busy || _imapMeetingResponseBusy;
+      return Column(
+        children: [
+          Container(
+            key: const ValueKey('studio-mail-meeting-banner'),
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: scheme.secondaryContainer.withValues(alpha: 0.45),
+              border: Border(bottom: BorderSide(color: scheme.outlineVariant)),
+            ),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.event_available_outlined,
+                      size: 18,
+                      color: scheme.onSecondaryContainer,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      widget.strings.mailMeetingInvitation,
+                      style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                        color: scheme.onSecondaryContainer,
+                      ),
+                    ),
+                  ],
+                ),
+                FilledButton.tonal(
+                  key: const ValueKey('mail-meeting-accept'),
+                  onPressed: disabled
+                      ? null
+                      : () => _respondToImapCalendarInvite(
+                          invite,
+                          MailCalendarInviteResponse.accept,
+                        ),
+                  child: Text(widget.strings.mailMeetingAccept),
+                ),
+                OutlinedButton(
+                  key: const ValueKey('mail-meeting-tentative'),
+                  onPressed: disabled
+                      ? null
+                      : () => _respondToImapCalendarInvite(
+                          invite,
+                          MailCalendarInviteResponse.tentative,
+                        ),
+                  child: Text(widget.strings.mailMeetingTentative),
+                ),
+                OutlinedButton(
+                  key: const ValueKey('mail-meeting-decline'),
+                  onPressed: disabled
+                      ? null
+                      : () => _respondToImapCalendarInvite(
+                          invite,
+                          MailCalendarInviteResponse.decline,
+                        ),
+                  child: Text(widget.strings.mailMeetingDecline),
+                ),
+              ],
+            ),
+          ),
+          Expanded(child: viewer),
+        ],
+      );
+    },
   );
 
   List<MailReaderAction> _messageActions(

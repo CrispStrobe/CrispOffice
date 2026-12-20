@@ -8,6 +8,7 @@ import 'package:quds_tasks_caldav/quds_tasks_caldav_native.dart';
 import 'package:quds_tasks_core/quds_tasks_core.dart';
 
 import 'accounts.dart';
+import 'mail_contacts_client.dart';
 import 'secret_store.dart';
 
 /// Event content. [end] is exclusive. All-day bounds are civil dates at
@@ -121,11 +122,170 @@ abstract interface class CalendarClient {
 CalendarClient openCalendarClient(
   Account account, {
   bool allowLoopbackHttp = false,
+  String? refreshToken,
+  Future<void> Function(String)? saveRefreshToken,
 }) => switch (account.provider) {
   'ews' => _EwsClient(account),
   'caldav' => _CalDavClient(account, allowLoopbackHttp: allowLoopbackHttp),
+  'graph' || 'google' => _CloudCalendarClient(
+    account,
+    refreshToken: refreshToken,
+    saveRefreshToken: saveRefreshToken ?? (_) async {},
+  ),
   final other => throw CliException('$other accounts have no calendar.'),
 };
+
+final class _CloudCalendarClient implements CalendarClient {
+  _CloudCalendarClient(
+    Account account, {
+    required String? refreshToken,
+    required Future<void> Function(String) saveRefreshToken,
+  }) {
+    final opened = openCloudCalendarReader(
+      account,
+      refreshToken: refreshToken,
+      saveRefreshToken: saveRefreshToken,
+    );
+    _reader = opened.reader;
+    _session = opened.session;
+    _close = opened.close;
+  }
+
+  late final EwsCalendarWriter _reader;
+  late final MailAccountSession _session;
+  late final void Function() _close;
+  final _ids = <String, TaskListId>{};
+
+  @override
+  Future<List<CalendarInfo>> calendars() async {
+    final found = _value(await _reader.calendars(_session.begin()));
+    return [
+      for (final row in found)
+        (
+          id: (_ids[row.id.value] = row.id).value,
+          name: row.name,
+          canWrite: true,
+        ),
+    ];
+  }
+
+  @override
+  Future<List<String>> tags() async => const [];
+
+  @override
+  Future<List<CalendarEntry>> events(
+    CalendarInfo calendar,
+    DateTime start,
+    DateTime end,
+  ) => _windows(start, end, (from, to) async {
+    final events = _value(
+      await _reader.agenda(
+        _ids[calendar.id]!,
+        start: from,
+        end: to,
+        lease: _session.begin(),
+      ),
+    );
+    return [
+      for (final event in events)
+        CalendarEntry(
+          event.id,
+          CalendarDraft(
+            title: event.title,
+            start: event.allDayStart ?? event.start,
+            end: event.allDayEnd ?? event.end,
+            allDay: event.allDayStart != null,
+            tags: event.categories,
+            location: event.location,
+            description: event.description,
+          ),
+          editable: true,
+          source: event,
+        ),
+    ];
+  });
+
+  EwsAppointmentFields _fields(CalendarDraft draft) => (
+    title: draft.title,
+    start: draft.start,
+    end: draft.end,
+    location: draft.location,
+    description: draft.description,
+    allDay: draft.allDay,
+  );
+
+  @override
+  Future<void> create(CalendarInfo calendar, CalendarDraft draft) async {
+    final writer = _reader;
+    if (writer is EwsCalendarCategoryWriter) {
+      _value(
+        await writer.createAppointment(
+          _ids[calendar.id]!,
+          _fields(draft),
+          _session.begin(),
+          categories: draft.tags,
+        ),
+        write: true,
+      );
+    } else {
+      _value(
+        await writer.createAppointment(
+          _ids[calendar.id]!,
+          _fields(draft),
+          _session.begin(),
+        ),
+        write: true,
+      );
+    }
+  }
+
+  @override
+  Future<void> update(
+    CalendarInfo calendar,
+    CalendarEntry entry,
+    CalendarDraft draft,
+  ) async {
+    final writer = _reader;
+    final observed = entry.source! as EwsCalendarEvent;
+    if (writer is EwsCalendarCategoryWriter) {
+      _value(
+        await writer.updateAppointment(
+          _ids[calendar.id]!,
+          observed,
+          _fields(draft),
+          _session.begin(),
+          categories: draft.tags,
+        ),
+        write: true,
+      );
+    } else {
+      _value(
+        await writer.updateAppointment(
+          _ids[calendar.id]!,
+          observed,
+          _fields(draft),
+          _session.begin(),
+        ),
+        write: true,
+      );
+    }
+  }
+
+  @override
+  Future<void> delete(CalendarInfo calendar, CalendarEntry entry) async {
+    _value(
+      await _reader.deleteAppointment(
+        _ids[calendar.id]!,
+        entry.source! as EwsCalendarEvent,
+        _session.begin(),
+      ),
+      write: true,
+    );
+  }
+
+  @override
+  void close() => _close();
+}
 
 T _value<T>(TaskResult<T> result, {bool write = false}) {
   switch (result) {

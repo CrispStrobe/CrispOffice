@@ -10,6 +10,7 @@ import '../configuration.dart';
 import '../contacts.dart';
 import '../cursor.dart';
 import '../errors.dart';
+import '../notes.dart';
 import '../soap.dart';
 import '../tasks.dart';
 
@@ -18,6 +19,7 @@ import 'time_zone.dart';
 
 part 'calendar_reader.dart';
 part 'contact_provider.dart';
+part 'notes_reader.dart';
 part 'task_reader.dart';
 part 'provider_search.dart';
 
@@ -71,6 +73,12 @@ final class NativeMailEwsProvider
         MailMembershipObserver,
         MailMutationReceiptProvider,
         MailServerDraftProvider,
+        MailFolderManagementProvider,
+        MailFolderPushProvider,
+        MailOofProvider,
+        MailMeetingResponder,
+        MailServerRulesProvider,
+        EwsPublicFolderProvider,
         MailProviderSearch {
   NativeMailEwsProvider({
     required this.configuration,
@@ -161,8 +169,9 @@ final class NativeMailEwsProvider
 
   Future<MailResult<T>> _run<T>(
     MailOperationLease lease,
-    Future<T> Function(EwsHttpClient client, _Operation operation) action,
-  ) async {
+    Future<T> Function(EwsHttpClient client, _Operation operation) action, {
+    Duration? timeoutOverride,
+  }) async {
     if (lease.account != account) return _failure(MailProblemCode.invalidInput);
     if (_busy) return _failure(MailProblemCode.unavailable);
     _busy = true;
@@ -205,10 +214,24 @@ final class NativeMailEwsProvider
           throw const EwsException(MailProblemCode.invalidInput);
         }
         operation.check();
+        final effectiveTimeout = timeoutOverride ?? limits.operationTimeout;
+        final effectiveLimits = timeoutOverride == null
+            ? limits
+            : MailEwsLimits(
+                maxPageSize: limits.maxPageSize,
+                maxMailboxes: limits.maxMailboxes,
+                maxResponseBytes: limits.maxResponseBytes,
+                maxRequestBytes: limits.maxRequestBytes,
+                maxCredentialBytes: limits.maxCredentialBytes,
+                maxHeaderBytes: limits.maxHeaderBytes,
+                operationTimeout: effectiveTimeout,
+                cancellationPollInterval: limits.cancellationPollInterval,
+                retryAfter: limits.retryAfter,
+              );
         final current = _clientFactory(
           configuration: configuration,
           secret: secret,
-          limits: limits,
+          limits: effectiveLimits,
         );
         client = current;
         final value = await action(current, operation);
@@ -218,7 +241,7 @@ final class NativeMailEwsProvider
       final result = await Future.any(<Future<T>>[
         work,
         cancelled.future,
-      ]).timeout(limits.operationTimeout);
+      ]).timeout(timeoutOverride ?? limits.operationTimeout);
       operation.check();
       return MailSuccess(result);
     } on MailCancelled catch (error) {
@@ -1006,4 +1029,323 @@ final class NativeMailEwsProvider
     _soap.mutation(xml, 'DeleteItem');
     return true;
   });
+
+  @override
+  Future<MailResult<MailMailbox>> createMailFolder({
+    required String displayName,
+    String parentId = '0',
+    required MailOperationLease lease,
+  }) async {
+    final trimmed = displayName.trim();
+    if (trimmed.isEmpty ||
+        trimmed.length > 255 ||
+        trimmed.contains(RegExp(r'[\x00-\x1f\x7f]'))) {
+      return _failure(MailProblemCode.invalidInput);
+    }
+    return _run(lease, (client, operation) async {
+      final xml = await operation.post(
+        client,
+        'CreateFolder',
+        _soap.createFolder(trimmed, parentFolderId: parentId),
+        mutation: true,
+      );
+      final created = _soap.createdFolder(xml);
+      return MailMailbox(
+        id: MailMailboxId(created.id, account: account),
+        displayName: trimmed,
+      );
+    });
+  }
+
+  @override
+  Future<MailResult<MailUnit>> renameMailFolder({
+    required MailMailboxId mailbox,
+    required String displayName,
+    String parentId = '0',
+    required MailOperationLease lease,
+  }) async {
+    final trimmed = displayName.trim();
+    if (!_mailboxValid(mailbox) ||
+        trimmed.isEmpty ||
+        trimmed.length > 255 ||
+        trimmed.contains(RegExp(r'[\x00-\x1f\x7f]'))) {
+      return _failure(MailProblemCode.invalidInput);
+    }
+    return _run(lease, (client, operation) async {
+      final getXml = await operation.post(
+        client,
+        'GetFolder',
+        _soap.getFolder(mailbox.value),
+      );
+      final current = _soap.folders(getXml, 'GetFolder').folders.singleOrNull;
+      if (current == null) throw const EwsException(MailProblemCode.conflict);
+      final xml = await operation.post(
+        client,
+        'UpdateFolder',
+        _soap.renameFolder(current.id, current.changeKey, trimmed),
+        mutation: true,
+      );
+      _soap.folderMutation(xml, 'UpdateFolder');
+      return MailUnit.value;
+    });
+  }
+
+  @override
+  Future<MailResult<MailUnit>> deleteMailFolder({
+    required MailMailboxId mailbox,
+    required MailOperationLease lease,
+  }) async {
+    if (!_mailboxValid(mailbox)) {
+      return _failure(MailProblemCode.invalidInput);
+    }
+    return _run(lease, (client, operation) async {
+      final xml = await operation.post(
+        client,
+        'DeleteFolder',
+        _soap.deleteFolder(mailbox.value),
+        mutation: true,
+      );
+      _soap.folderMutation(xml, 'DeleteFolder');
+      return MailUnit.value;
+    });
+  }
+
+  Future<String> _oofMailboxAddress(
+    EwsHttpClient client,
+    _Operation operation,
+  ) async {
+    final explicit = configuration.mailboxAddress?.trim();
+    if (explicit != null && explicit.contains('@')) return explicit;
+    final user = configuration.username.trim();
+    if (user.contains('@')) return user;
+    final query = user.contains(r'\') ? user.split(r'\').last.trim() : user;
+    if (query.isNotEmpty) {
+      final xml = await operation.post(
+        client,
+        'ResolveNames',
+        _soap.resolveNames(query),
+      );
+      final resolved = _soap.resolvedNames(xml);
+      for (final contact in resolved) {
+        final email = contact.fields[EwsContactField.email1]?.trim();
+        if (email != null && email.contains('@')) return email;
+      }
+    }
+    throw const EwsException(MailProblemCode.invalidInput);
+  }
+
+  @override
+  Future<MailResult<MailOofSettings>> getOutOfOffice({
+    bool html = false,
+    required MailOperationLease lease,
+  }) => _run(lease, (client, operation) async {
+    final address = await _oofMailboxAddress(client, operation);
+    final xml = await operation.post(
+      client,
+      'GetUserOofSettings',
+      _soap.getUserOofSettings(address),
+    );
+    return _soap.oofSettings(xml);
+  });
+
+  @override
+  Future<MailResult<MailUnit>> setOutOfOffice(
+    MailOofSettings settings, {
+    required MailOperationLease lease,
+  }) async {
+    if (settings.state == MailOofState.scheduled &&
+        (settings.startTime == null ||
+            settings.endTime == null ||
+            !settings.endTime!.isAfter(settings.startTime!))) {
+      return _failure(MailProblemCode.invalidInput);
+    }
+    return _run(lease, (client, operation) async {
+      final address = await _oofMailboxAddress(client, operation);
+      final xml = await operation.post(
+        client,
+        'SetUserOofSettings',
+        _soap.setUserOofSettings(address, settings),
+        mutation: true,
+      );
+      _soap.setOofAck(xml);
+      return MailUnit.value;
+    });
+  }
+
+  @override
+  Future<MailResult<String?>> respondToMeetingMessage(
+    MailRemoteIdentity message,
+    EwsMeetingResponse response, {
+    required MailOperationLease lease,
+  }) async {
+    if (!_identityValid(message)) {
+      return _failure(MailProblemCode.invalidInput);
+    }
+    final id = (message as MailOpaqueIdentity).value;
+    return _run(lease, (client, operation) async {
+      final item = (await _items(client, operation, [
+        id,
+      ], allowMissing: true)).single;
+      if (item == null) throw const EwsException(MailProblemCode.conflict);
+      final xml = await operation.post(
+        client,
+        'CreateItem',
+        _soap.respondToMeetingInvite(item.id, item.changeKey, response),
+        mutation: true,
+      );
+      _soap.meetingResponseResult(xml);
+      return null;
+    });
+  }
+
+  @override
+  Future<MailResult<MailPushNotification>> waitForFolderChanges(
+    MailMailboxId mailbox, {
+    int heartbeatSeconds = 480,
+    required MailOperationLease lease,
+  }) async {
+    if (!_mailboxValid(mailbox)) {
+      return _failure(MailProblemCode.invalidInput);
+    }
+    final minutes = (heartbeatSeconds / 60).ceil().clamp(1, 4);
+    final effectiveTimeout = Duration(seconds: minutes * 60 + 20);
+    return _run(lease, (client, operation) async {
+      final subXml = await operation.post(
+        client,
+        'Subscribe',
+        _soap.subscribeStreaming(mailbox.value),
+      );
+      final subId = _soap.subscriptionId(subXml);
+      try {
+        final eventsXml = await operation.post(
+          client,
+          'GetStreamingEvents',
+          _soap.getStreamingEvents(subId, connectionTimeoutMinutes: minutes),
+        );
+        final parsed = _soap.streamingEvents(eventsXml);
+        return (
+          hasChanges: parsed.hasChanges,
+          changedFolderIds: parsed.changedFolderIds.isEmpty && parsed.hasChanges
+              ? [mailbox.value]
+              : parsed.changedFolderIds,
+          recommendedHeartbeatSeconds: minutes * 60,
+        );
+      } finally {
+        // Best-effort cleanup so Exchange releases the streaming subscription.
+        if (lease.isCurrent && !operation.stopped) {
+          try {
+            await client.post('Unsubscribe', _soap.unsubscribe(subId));
+          } on Object {
+            // Ignore cleanup errors on already-closed connections.
+          }
+        }
+      }
+    }, timeoutOverride: effectiveTimeout);
+  }
+
+  @override
+  Future<MailResult<List<MailServerRule>>> listInboxRules({
+    required MailOperationLease lease,
+  }) => _run(lease, (client, operation) async {
+    final xml = await operation.post(
+      client,
+      'GetInboxRules',
+      _soap.getInboxRules(mailboxAddress: configuration.mailboxAddress),
+    );
+    return _soap.inboxRules(xml);
+  });
+
+  @override
+  Future<MailResult<MailServerRule>> createInboxRule(
+    MailServerRule rule, {
+    required MailOperationLease lease,
+  }) async {
+    final name = rule.displayName.trim();
+    if (name.isEmpty ||
+        name.length > 255 ||
+        name.contains(RegExp(r'[\x00-\x1f\x7f]'))) {
+      return _failure(MailProblemCode.invalidInput);
+    }
+    return _run(lease, (client, operation) async {
+      final xml = await operation.post(
+        client,
+        'UpdateInboxRules',
+        _soap.createInboxRule(
+          rule,
+          mailboxAddress: configuration.mailboxAddress,
+        ),
+        mutation: true,
+      );
+      _soap.updateInboxRulesAck(xml);
+      final listed = await operation.post(
+        client,
+        'GetInboxRules',
+        _soap.getInboxRules(mailboxAddress: configuration.mailboxAddress),
+      );
+      final rules = _soap.inboxRules(listed);
+      return rules.where((r) => r.displayName == name).firstOrNull ?? rule;
+    });
+  }
+
+  @override
+  Future<MailResult<MailUnit>> deleteInboxRule(
+    String ruleId, {
+    required MailOperationLease lease,
+  }) async {
+    if (!_validId(ruleId)) return _failure(MailProblemCode.invalidInput);
+    return _run(lease, (client, operation) async {
+      final xml = await operation.post(
+        client,
+        'UpdateInboxRules',
+        _soap.deleteInboxRule(
+          ruleId,
+          mailboxAddress: configuration.mailboxAddress,
+        ),
+        mutation: true,
+      );
+      _soap.updateInboxRulesAck(xml);
+      return MailUnit.value;
+    });
+  }
+
+  @override
+  Future<MailResult<List<MailMailbox>>> listPublicFolders({
+    String? parentFolderId,
+    required MailOperationLease lease,
+  }) => _run(lease, (client, operation) async {
+    final result = <MailMailbox>[];
+    var offset = 0;
+    while (result.length < limits.maxMailboxes) {
+      final xml = await operation.post(
+        client,
+        'FindFolder',
+        _soap.findPublicFolders(
+          parentFolderId: parentFolderId,
+          offset: offset,
+          limit: limits.maxPageSize,
+        ),
+      );
+      final page = _soap.folders(xml, 'FindFolder');
+      for (final folder in page.folders) {
+        result.add(
+          MailMailbox(
+            id: MailMailboxId(folder.id, account: account),
+            displayName: folder.displayName,
+            totalCount: folder.totalCount,
+          ),
+        );
+      }
+      if (page.lastPage || page.nextOffset == null) break;
+      offset = page.nextOffset!;
+    }
+    return List.unmodifiable(result);
+  });
+
+  @override
+  Future<MailResult<MailHeaderPage>> fetchPublicFolderHeaders(
+    MailMailboxId folder, {
+    MailCursor? cursor,
+    required int limit,
+    required MailOperationLease lease,
+  }) => fetchHeaders(folder, cursor: cursor, limit: limit, lease: lease);
 }

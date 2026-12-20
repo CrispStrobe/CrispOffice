@@ -4,7 +4,8 @@ import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:flutter/services.dart'
+    show LogicalKeyboardKey, MethodCall, MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_mail_mime/quds_mail_mime.dart';
@@ -166,8 +167,7 @@ final class _GatedDraftCleanup implements StudioMailDraftStore {
   }
 }
 
-final class _Provider extends Fake
-    implements MailEwsProvider, MailProviderSearch {
+class _Provider extends Fake implements MailEwsProvider, MailProviderSearch {
   _Provider(this.configuration, this.credentials);
   final MailEwsConfiguration configuration;
   final MailCredentialStore credentials;
@@ -188,6 +188,7 @@ final class _Provider extends Fake
   Future<MailResult<MailUnit>> Function(MailOperation, MailOperationLease)?
   mutationHandler;
   bool failConnection = false;
+  MailProblem? mailboxProblem;
   int connects = 0;
   int lists = 0;
   int reads = 0;
@@ -288,11 +289,17 @@ final class _Provider extends Fake
   ) async {
     lists++;
     lastLease = lease;
-    return MailSuccess([
-      MailMailbox(id: box('inbox'), displayName: 'Inbox'),
-      MailMailbox(id: box('archive'), displayName: 'Archive'),
-    ]);
+    if (mailboxProblem case final problem?) return MailFailure(problem);
+    return MailSuccess(
+      customMailboxes ??
+          [
+            MailMailbox(id: box('inbox'), displayName: 'Inbox'),
+            MailMailbox(id: box('archive'), displayName: 'Archive'),
+          ],
+    );
   }
+
+  List<MailMailbox>? customMailboxes;
 
   @override
   Future<MailResult<MailHeaderPage>> fetchHeaders(
@@ -610,7 +617,372 @@ final _openedRead = [
   isA<MailSetRead>().having((command) => command.read, 'read', true),
 ];
 
+final class _ActiveSyncRichProvider extends _Provider
+    implements
+        MailFolderPushProvider,
+        MailOofProvider,
+        MailFolderManagementProvider,
+        MailMeetingResponder,
+        MailSmartComposeProvider {
+  _ActiveSyncRichProvider(super.configuration, super.credentials) {
+    customMailboxes = [
+      MailMailbox(id: box('inbox'), displayName: 'Inbox', isInbox: true),
+      MailMailbox(id: box('archive'), displayName: 'Archive'),
+    ];
+  }
+
+  Completer<MailResult<MailPushNotification>>? pushGate;
+  int pushWaits = 0;
+  MailOofSettings oof = (
+    state: MailOofState.disabled,
+    startTime: null,
+    endTime: null,
+    internal: (enabled: false, body: '', html: false),
+    externalKnown: (enabled: false, body: '', html: false),
+    externalUnknown: (enabled: false, body: '', html: false),
+  );
+  MailOofSettings? savedOof;
+  final folderActions = <String>[];
+  final meetingResponses = <(String, EwsMeetingResponse)>[];
+  final smartCalls = <({bool forward, String source, bool replaceMime})>[];
+  bool inviteAttachment = false;
+
+  @override
+  MailMessage message() {
+    final base = super.message();
+    if (!inviteAttachment) return base;
+    return MailMessage(
+      raw: base.raw,
+      envelope: base.envelope,
+      body: base.body,
+      attachments: [
+        ...base.attachments,
+        MailAttachment(
+          partPath: '2',
+          mediaType: 'text/calendar; method=REQUEST',
+          displayName: 'invite.ics',
+          content: MailBytes(
+            utf8.encode(
+              'BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\n'
+              'SUMMARY:Budget Review\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n',
+            ),
+          ),
+        ),
+      ],
+      remoteIdentity: base.remoteIdentity,
+      localId: base.localId,
+    );
+  }
+
+  @override
+  Future<MailResult<String?>> respondToMeetingMessage(
+    MailRemoteIdentity message,
+    EwsMeetingResponse response, {
+    required MailOperationLease lease,
+  }) async {
+    meetingResponses.add(((message as MailOpaqueIdentity).value, response));
+    return const MailSuccess('cal-99');
+  }
+
+  @override
+  Future<MailSubmissionResult> sendSmartReplyOrForward({
+    required bool forward,
+    required MailRemoteIdentity source,
+    required MailPreparedMessage message,
+    required String attemptId,
+    required MailOperationLease lease,
+    bool replaceMime = false,
+  }) async {
+    smartCalls.add((
+      forward: forward,
+      source: (source as MailOpaqueIdentity).value,
+      replaceMime: replaceMime,
+    ));
+    submissions.add(message);
+    attempts.add(attemptId);
+    return MailSubmissionResult(
+      attemptId: attemptId,
+      outcome: MailSubmissionOutcome.accepted,
+      sentCopySaved: true,
+    );
+  }
+
+  @override
+  Future<MailResult<MailPushNotification>> waitForFolderChanges(
+    MailMailboxId mailbox, {
+    int heartbeatSeconds = 480,
+    required MailOperationLease lease,
+  }) async {
+    pushWaits++;
+    final gate = pushGate;
+    if (gate != null && !gate.isCompleted) {
+      return gate.future;
+    }
+    return const MailFailure(MailProblem(MailProblemCode.cancelled));
+  }
+
+  @override
+  Future<MailResult<MailOofSettings>> getOutOfOffice({
+    bool html = false,
+    required MailOperationLease lease,
+  }) async => MailSuccess(oof);
+
+  @override
+  Future<MailResult<MailUnit>> setOutOfOffice(
+    MailOofSettings settings, {
+    required MailOperationLease lease,
+  }) async {
+    oof = settings;
+    savedOof = settings;
+    return const MailSuccess(MailUnit.value);
+  }
+
+  @override
+  Future<MailResult<MailMailbox>> createMailFolder({
+    required String displayName,
+    String parentId = '0',
+    required MailOperationLease lease,
+  }) async {
+    folderActions.add('create:$displayName');
+    final created = MailMailbox(id: box('projects'), displayName: displayName);
+    customMailboxes = [...customMailboxes!, created];
+    return MailSuccess(created);
+  }
+
+  @override
+  Future<MailResult<MailUnit>> renameMailFolder({
+    required MailMailboxId mailbox,
+    required String displayName,
+    String parentId = '0',
+    required MailOperationLease lease,
+  }) async {
+    folderActions.add('rename:${mailbox.value}:$displayName');
+    customMailboxes = [
+      for (final item in customMailboxes!)
+        item.id == mailbox
+            ? MailMailbox(
+                id: item.id,
+                displayName: displayName,
+                isInbox: item.isInbox,
+              )
+            : item,
+    ];
+    return const MailSuccess(MailUnit.value);
+  }
+
+  @override
+  Future<MailResult<MailUnit>> deleteMailFolder({
+    required MailMailboxId mailbox,
+    required MailOperationLease lease,
+  }) async {
+    folderActions.add('delete:${mailbox.value}');
+    customMailboxes = [
+      for (final item in customMailboxes!)
+        if (item.id != mailbox) item,
+    ];
+    return const MailSuccess(MailUnit.value);
+  }
+}
+
 void main() {
+  testWidgets(
+    'ActiveSync push notifications, Out-of-Office dialog, and folder management work in Studio Mail',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      SharedPreferences.setMockInitialValues({});
+      late _ActiveSyncRichProvider provider;
+      final pushGate = Completer<MailResult<MailPushNotification>>();
+      await _show(
+        tester,
+        (configuration, credentials) =>
+            provider = _ActiveSyncRichProvider(configuration, credentials)
+              ..pushGate = pushGate,
+      );
+      await _connect(tester);
+      final initialFetches = provider.cursors.length;
+      expect(provider.pushWaits, 1);
+
+      // Push notification triggers an immediate inbox check without waiting.
+      pushGate.complete(
+        const MailSuccess((
+          hasChanges: true,
+          changedFolderIds: ['inbox'],
+          recommendedHeartbeatSeconds: 480,
+        )),
+      );
+      await _pump(tester);
+      expect(provider.cursors.length, greaterThan(initialFetches));
+
+      // Out-of-Office dialog loads and saves settings.
+      final oofBtn = _field('studio-mail-out-of-office');
+      expect(oofBtn, findsOneWidget);
+      await tester.tap(oofBtn);
+      await _pump(tester);
+      await tester.tap(find.text(_strings.mailOofOn));
+      await _pump(tester);
+      await tester.enterText(_field('mail-oof-internal'), 'Away until Monday');
+      await tester.tap(_field('mail-oof-save'));
+      await _pump(tester);
+      expect(provider.savedOof?.state, MailOofState.enabled);
+      expect(provider.savedOof?.internal?.body, 'Away until Monday');
+
+      // Folder management: create -> rename -> delete.
+      await tester.tap(_field('studio-mail-create-folder'));
+      await _pump(tester);
+      await tester.enterText(_field('mail-folder-name-input'), 'Projects');
+      await tester.tap(_field('mail-folder-confirm'));
+      await _pump(tester);
+      expect(provider.folderActions, contains('create:Projects'));
+      expect(find.text('Projects'), findsOneWidget);
+
+      await tester.tap(_field('studio-mail-folder-menu-projects'));
+      await _pump(tester);
+      await tester.tap(find.text(_strings.mailRenameFolder));
+      await _pump(tester);
+      await tester.enterText(_field('mail-folder-name-input'), 'Projects 2026');
+      await tester.tap(_field('mail-folder-confirm'));
+      await _pump(tester);
+      expect(provider.folderActions, contains('rename:projects:Projects 2026'));
+      expect(find.text('Projects 2026'), findsOneWidget);
+
+      await tester.tap(_field('studio-mail-folder-menu-projects'));
+      await _pump(tester);
+      await tester.tap(find.text(_strings.mailDeleteFolder));
+      await _pump(tester);
+      await tester.tap(_field('mail-folder-confirm'));
+      await _pump(tester);
+      expect(provider.folderActions, contains('delete:projects'));
+      expect(find.text('Projects 2026'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'inline Inbox meeting invite responses and SmartReply work in Studio Mail',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      SharedPreferences.setMockInitialValues({});
+      late _ActiveSyncRichProvider provider;
+      await _show(
+        tester,
+        (configuration, credentials) =>
+            provider = _ActiveSyncRichProvider(configuration, credentials)
+              ..inviteAttachment = true,
+      );
+      await _connect(tester);
+      await tester.tap(find.text('First Exchange message'));
+      await _pump(tester);
+
+      // Inline meeting invite banner renders Accept / Tentative / Decline.
+      expect(_field('studio-mail-meeting-banner'), findsOneWidget);
+      await tester.tap(_field('mail-meeting-accept'));
+      await _pump(tester);
+      expect(provider.meetingResponses, [('one', EwsMeetingResponse.accept)]);
+      expect(find.text(_strings.mailMeetingResponded), findsOneWidget);
+
+      // Replying uses SmartReply on MailSmartComposeProvider.
+      await tester.tap(_iconButton(_strings.reply));
+      await _pump(tester);
+      await tester.ensureVisible(
+        find.widgetWithText(FilledButton, _strings.send),
+      );
+      await tester.tap(find.widgetWithText(FilledButton, _strings.send));
+      await _pump(tester);
+      expect(provider.smartCalls, [
+        (forward: false, source: 'one', replaceMime: true),
+      ]);
+    },
+  );
+  testWidgets('a refused EWS connection can switch to ActiveSync explicitly', (
+    tester,
+  ) async {
+    final requests = <MailEwsConfiguration>[];
+    await _show(tester, (configuration, credentials) {
+      requests.add(configuration);
+      return _Provider(configuration, credentials)
+        ..mailboxProblem = configuration.usesActiveSync
+            ? null
+            : const MailProblem(MailProblemCode.permissionDenied);
+    });
+    await _connect(tester);
+    expect(find.text(_strings.ewsAccessFailed), findsOneWidget);
+    expect(requests, hasLength(1));
+
+    final useActiveSync = _field('ews-use-activesync');
+    await tester.ensureVisible(useActiveSync);
+    await tester.tap(useActiveSync);
+    await _pump(tester);
+    expect(requests, hasLength(1));
+    expect(
+      tester.widget<TextField>(_field('ews-endpoint')).controller!.text,
+      'https://mail.example.test/Microsoft-Server-ActiveSync',
+    );
+    expect(
+      tester.widget<TextField>(_field('ews-login')).controller!.text,
+      r'EXAMPLE\reader',
+    );
+    await tester.enterText(_field('ews-password'), 'test-password');
+    await tester.ensureVisible(_field('ews-connect'));
+    await tester.tap(_field('ews-connect'));
+    await _pump(tester);
+    expect(requests, hasLength(2));
+    expect(requests.last.usesActiveSync, isTrue);
+    expect(requests.last.authentication, MailEwsAuthentication.basic);
+    expect(requests.last.account, isNot(requests.first.account));
+    expect(find.text('First Exchange message'), findsOneWidget);
+  });
+
+  testWidgets(
+    'ActiveSync offers the device lock only after a policy requirement',
+    (tester) async {
+      const channel = MethodChannel('crispoffice/exchange-policy');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final calls = <MethodCall>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        return true;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await _show(
+        tester,
+        (configuration, credentials) =>
+            _Provider(configuration, credentials)
+              ..mailboxProblem = const MailProblem(
+                MailProblemCode.permissionDenied,
+                requiredDeviceInactivityLock: Duration(seconds: 900),
+              ),
+      );
+      final enable = _field('ews-enable-device-lock');
+      expect(enable, findsNothing);
+      await _settings(
+        tester,
+        endpoint: 'https://mail.example.test/Microsoft-Server-ActiveSync',
+      );
+      await tester.tap(_field('ews-connect'));
+      await _pump(tester);
+      expect(
+        find.text(_strings.ewsActiveSyncLockRequired(900)),
+        findsOneWidget,
+      );
+      expect(calls, isEmpty);
+      await tester.ensureVisible(enable);
+      await tester.tap(enable);
+      await _pump(tester);
+      expect(calls.single.method, 'applyInactivityLock');
+      expect(calls.single.arguments, 900);
+      expect(find.text(_strings.ewsActiveSyncLockReady), findsOneWidget);
+      expect(enable, findsNothing);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.windows,
+      TargetPlatform.macOS,
+      TargetPlatform.linux,
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    }),
+  );
   testWidgets(
     'Exchange checks at the configured interval and preserves the reader',
     (tester) async {

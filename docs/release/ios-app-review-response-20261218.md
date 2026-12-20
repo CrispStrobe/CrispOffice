@@ -5,7 +5,7 @@ Submission**, received for:
 
 - App: CrispOffice (Apple app ID `6837406661`, bundle id
   `com.crispstrobe.crispoffice`)
-- Platform/version: iOS 1.0, build **56** (build 56 is `VALID`; iOS listing and
+- Platform/version: iOS 1.0, build **57** (build 57 is `VALID`; iOS listing and
   screenshots are complete)
 - Submission ID: `e7b853f5-0a4b-4181-83f4-cbdbc2cb7d60`, submitted
   17 December 2026 3:21 PM PST
@@ -20,7 +20,7 @@ and in App Review Information → Notes.
 
 | # | Apple request | Status |
 | --- | --- | --- |
-| 1 | Screen recording on a physical device from launch through the typical flow (accounts, UGC reporting/blocking, paid content if present) | **Blocked — recording required.** No physical iPhone/iPad is connected to this Mac (`iPad (3)` and `iPhoneKE` are offline). A simulator recording from GitHub Actions does not satisfy Apple's explicit physical-device wording. Follow the recording script below on a real device with build 56. |
+| 1 | Screen recording on a physical device from launch through the typical flow (accounts, UGC reporting/blocking, paid content if present) | **Blocked — recording required.** No physical iPhone/iPad is connected to this Mac (`iPad (3)` and `iPhoneKE` are offline). A simulator recording from GitHub Actions does not satisfy Apple's explicit physical-device wording. Follow the recording script below on a real device with build 57. |
 | 2 | Purpose, target audience, problem solved, value | Ready in the reply text below. |
 | 3 | Setup and access instructions, demo account or sample files | Ready: no sign-up, sign-in or demo credentials; bundled sample DOCX/XLSX/PPTX/PDF open at launch. |
 | 4 | External services, tools, platforms | Ready: no CrispOffice backend, analytics, ads or tracking; optional AI, Tavily, Hugging Face, mail/calendar/task providers, Zotero and link-safety lists are listed below. |
@@ -33,7 +33,7 @@ and in App Review Information → Notes.
 Do not send the Resolution Center reply until the physical-device recording is
 attached and the App Review Information notes name it.
 
-1. Record the video on a physical iPhone/iPad running **build 56** using the
+1. Record the video on a physical iPhone/iPad running **build 57** using the
    script below. Use the built-in iOS Screen Recording control from Control
    Center and start from the Home Screen so the launch is visible. Keep the
    video continuous (no cuts) and avoid notifications, personal documents,
@@ -47,8 +47,8 @@ attached and the App Review Information notes name it.
    gh workflow run macos-app-weekly.yml \
      --repo CrispStrobe/CrispOffice --ref ci/apple-store-20261217 \
      -f sign=attach-review \
-     -f review_attachment_url='https://example.invalid/CrispOffice-iOS-1.0-build56-physical-iPhone.mp4' \
-     -f review_attachment_name='CrispOffice-iOS-1.0-build56-physical-iPhone.mp4'
+     -f review_attachment_url='https://example.invalid/CrispOffice-iOS-1.0-build57-physical-iPad.mp4' \
+     -f review_attachment_name='CrispOffice-iOS-1.0-build57-physical-iPad.mp4'
    ```
 
    The attachment filename in the notes comes from the uploaded file. If you
@@ -88,7 +88,7 @@ attached and the App Review Information notes name it.
 ## Physical-device recording script (2–4 minutes)
 
 Requirements: a physical iPhone or iPad on a current iOS/iPadOS version with
-CrispOffice 1.0 build 56 installed (internal TestFlight or a release build).
+CrispOffice 1.0 build 57 installed (internal TestFlight or a release build).
 Use only the built-in sample documents. Network is optional; local editing
 works offline.
 
@@ -110,34 +110,34 @@ CrispOffice icon so the recording includes launch.
 
 Do not show notification banners, personal files, email addresses, API keys or
 provider passwords. Name the finished file consistently, for example
-`CrispOffice-iOS-1.0-build56-physical-iPhone.mp4`, and verify it plays before
+`CrispOffice-iOS-1.0-build57-physical-iPad.mp4`, and verify it plays before
 uploading. If the upload rejects the size, trim pauses or record at 1080p/30 fps.
 
 ## Reply / App Review Information notes (paste after recording is attached)
 
 The same text is stored in `.github/apple_release.py` (`IOS_REVIEW_RESPONSE`)
 and written to App Review Information by `prepare-ios`, `ios-review-notes` and
-`attach-review`. Replace `CrispOffice-iOS-1.0-build56-physical-iPhone.mp4` with
+`attach-review`. Replace `CrispOffice-iOS-1.0-build57-physical-iPad.mp4` with
 the actual attached filename if different. The text is kept under Apple's
 4000-byte Notes-field limit.
 
 ```text
-Response to Guideline 2.1 - Information Needed (iOS 1.0, build 56)
+Response to Guideline 2.1 - Information Needed (iOS 1.0, build 57)
 
 1. Device screen recording
-Attached: CrispOffice-iOS-1.0-build56-physical-iPhone.mp4, a continuous screen recording made on a physical iPhone or iPad with build 56, starting at app launch from the Home Screen. It shows the complete local workflow below and contains no sign-in, purchase or UGC flow.
+Attached: CrispOffice-iOS-1.0-build57-physical-iPad.mp4, a continuous screen recording made on a physical iPhone or iPad with build 57, starting at app launch from the Home Screen. It shows the complete local workflow below and contains no sign-in, purchase or UGC flow.
 
 2. Purpose, audience, value
 CrispOffice is a local-first document, spreadsheet, presentation and PDF workspace for iPhone and iPad. Users open, view and edit .docx, .xlsx, .pptx and PDF files and save or export copies, with no sign-up or sign-in. Audience: individuals, students and small teams doing quick reviews and edits on iPhone/iPad. Value: files stay where the user chooses (device or Files); editing and layout run locally; proofing and AI are optional.
 
 3. Setup and testing
-No account, registration, login, demo credentials or subscription is needed. At launch the app opens bundled samples: "CrispOffice product brief.docx" (Documents), "Budget.xlsx" (Spreadsheets), "Studio deck.pptx" (Presentations) and a sample PDF. Use the Documents/Spreadsheets/Presentations/PDF buttons in the title bar to switch. The File menu (document icon) has New, Open..., Save, Save As..., Share..., Print..., Export PDF... and, in Word, Export ODT. Open/Save use the iOS Files picker. The gear opens Settings; Settings > Downloads installs optional spelling, grammar, language and OCR packs. The person icon is only "Local account" and About; there is no sign-up, login or account deletion. The sparkle opens the optional AI assistant, inactive until the user configures an OpenAI-compatible endpoint, model and key (or local Ollama). First Send asks permission, naming provider and data scope; edits are reviewed before applying. Web search is off by default and needs a separate Tavily key. Local editing needs no AI.
+No account, registration, login, demo credentials or subscription is needed. At launch the app opens bundled samples: "CrispOffice product brief.docx" (Documents), "Budget.xlsx" (Spreadsheets), "Studio deck.pptx" (Presentations) and a sample PDF. Use the Documents/Spreadsheets/Presentations/PDF buttons in the title bar to switch. The File menu (document icon) has New, Open..., Save, Save As..., Share..., Print..., Export PDF... and, in Documents, Export ODT. Open/Save use the iOS Files picker. The gear opens Settings; Settings > Downloads installs optional spelling, grammar, language and OCR packs. The person icon is only "Local account" and About; there is no sign-up, login or account deletion. The sparkle opens the optional AI assistant, inactive until the user configures an OpenAI-compatible endpoint, model and key (or local Ollama). First Send asks permission, naming provider and data scope; edits are reviewed before applying. Web search is off by default and needs a separate Tavily key. Local editing needs no AI.
 
 4. External services/tools/platforms
 No CrispOffice backend, analytics, advertising or tracking. Network access occurs only on user action or to user-configured services:
 - AI assistant: user-chosen OpenAI-compatible endpoint (presets: Nebius, Scaleway, Hetzner, OpenAI, Mistral, OpenRouter, Groq, Together AI, Cerebras, Google Gemini, Cohere, Hugging Face, Requesty, local Ollama, or custom URL), called directly with the user's key. Optional web search calls Tavily (api.tavily.com).
 - On-demand downloads from Hugging Face (huggingface.co) for spelling, grammar, language and OCR packs; optional link-safety lists from raw.githubusercontent.com (phishdestroy/destroylist) and hole.cert.pl (CERT Polska).
-- Optional Mail, Calendar, Tasks and Contacts: only accounts the user adds with their own providers (IMAP/SMTP, Gmail, Exchange or compatible servers), connected directly from the device.
+- Optional Mail, Calendar, Tasks, Contacts and Notes: only accounts the user adds with their own providers (IMAP/SMTP, POP3, ManageSieve, Gmail, Exchange or compatible servers), connected directly from the device.
 - Optional Zotero library access for citations.
 - Links open crispstro.be (support/privacy) or github.com (source).
 No analytics, crash, advertising or social SDKs. System services: Files picker, share sheet, printing, photo picker only when inserting a photo (Info.plist).

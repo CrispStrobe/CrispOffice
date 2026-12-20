@@ -18,6 +18,7 @@ import 'package:quds_tasks_core/quds_tasks_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'credentials/keychain_interaction.dart';
+import 'credentials/secure_storage_service.dart';
 import 'credentials/utils/async_lock.dart';
 import 'studio_live_productivity.dart';
 import 'studio_productivity_export.dart';
@@ -108,9 +109,57 @@ final class StudioCalendarPage extends StatefulWidget {
   State<StudioCalendarPage> createState() => _StudioCalendarPageState();
 }
 
-enum _EventAction { followUp, edit, delete }
+enum _EventAction { followUp, edit, delete, accept, tentative, decline }
 
 typedef _CalendarKey = ({TaskAccountId account, String id});
+typedef _ExchangeCalendarMailbox = ({
+  String origin,
+  String mailbox,
+  String login,
+});
+
+({bool activeSync, _ExchangeCalendarMailbox mailbox})? _exchangeCalendarRoute(
+  TaskAccountId account,
+  Map<String, Object?> record,
+) {
+  if (account.provider != 'ews' ||
+      record['url'] is! String ||
+      record['login'] is! String ||
+      (record['mailbox'] != null && record['mailbox'] is! String) ||
+      (record['domain'] != null && record['domain'] is! String)) {
+    return null;
+  }
+  final uri = Uri.tryParse(record['url'] as String);
+  if (uri == null ||
+      uri.scheme != 'https' ||
+      uri.host.isEmpty ||
+      uri.userInfo.isNotEmpty ||
+      uri.hasQuery ||
+      uri.hasFragment) {
+    return null;
+  }
+  final activeSync = uri.path.toLowerCase() == '/microsoft-server-activesync';
+  if (!activeSync && uri.path.toLowerCase() != '/ews/exchange.asmx') {
+    return null;
+  }
+  final mailbox = studioExchangeMailbox(record);
+  if (mailbox == null) return null;
+  var login = (record['login'] as String).trim();
+  if (login.isEmpty) return null;
+  final domain = (record['domain'] as String? ?? '').trim();
+  if (domain.isNotEmpty && !login.contains(r'\') && !login.contains('@')) {
+    login = '$domain\\$login';
+  }
+  return (
+    activeSync: activeSync,
+    mailbox: (
+      origin: uri.origin,
+      mailbox: mailbox.toLowerCase(),
+      login: login.toLowerCase(),
+    ),
+  );
+}
+
 typedef _CalendarWrite =
     Future<TaskResult<TaskUnit>> Function(
       CalDavEventFields fields,
@@ -133,6 +182,8 @@ typedef _CalendarWrites = ({
   bool canEditCategories,
   bool Function(CalDavEvent) hasRevision,
   Future<TaskResult<_EditableAppointment>> Function(CalDavEvent) open,
+  Future<TaskResult<TaskUnit>> Function(CalDavEvent, EwsMeetingResponse)?
+  respondToMeeting,
 });
 typedef _CalendarSource = ({
   _CalendarKey key,
@@ -469,26 +520,60 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
         _closeConnections();
         _discovered = false;
 
-        final (vault, catalog) = await withoutStudioKeychainPrompt(() async {
-          final vault = await _storage.storage;
-          return (vault, await StudioTaskAccountCatalog.load(vault));
-        });
+        SecureStorage? vault;
+        var catalog = StudioTaskAccountCatalog({}, null);
+        var vaultFailed = false;
+        try {
+          final loaded = await withoutStudioKeychainPrompt(() async {
+            final store = await _storage.storage;
+            return (store, await StudioTaskAccountCatalog.load(store));
+          });
+          vault = loaded.$1;
+          catalog = loaded.$2;
+        } on Object {
+          // A locked or inaccessible credential store must not block an
+          // already-connected Exchange session held in memory by Mail.
+          vaultFailed = true;
+        }
         final exchange = await loadStudioOrganizerExchange(
           _storage,
           catalog,
           directory: widget.mailAccountStore,
         );
         if (!current()) return;
+        if (vaultFailed && exchange.isEmpty) {
+          throw StateError('Credential store unavailable.');
+        }
         final records = {
           ...catalog.records,
           for (final entry in exchange.entries)
             entry.key: entry.value.taskRecord,
         };
+        Future<Set<StudioProductivityService>> servicesOf(
+          TaskAccountId id,
+          Map<String, Object?> record,
+        ) async {
+          if (vault == null) return studioDefaultServices(id, record);
+          try {
+            return await withoutStudioKeychainPrompt(
+              () => studioAccountServices(vault!, id, record),
+            );
+          } on Object {
+            return studioDefaultServices(id, record);
+          }
+        }
+
         final accounts = [
           for (final entry in records.entries)
-            if (const {'caldav', 'ews'}.contains(entry.key.provider) &&
-                (await withoutStudioKeychainPrompt(
-                  () => studioAccountServices(vault, entry.key, entry.value),
+            if (const {
+                  'caldav',
+                  'ews',
+                  'graph',
+                  'google',
+                }.contains(entry.key.provider) &&
+                (await servicesOf(
+                  entry.key,
+                  entry.value,
                 )).contains(StudioProductivityService.calendar))
               entry,
         ];
@@ -509,12 +594,13 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
           final discoveries = await _loadBatches(accounts, (entry) async {
             final account = entry.key;
             var label = 'Calendar account';
+            final exchangeRoute = _exchangeCalendarRoute(account, entry.value);
             try {
               label = studioTaskAccountLabel(account, entry.value);
               Future<String?> password() async {
-                if (!authorized()) return null;
+                if (!authorized() || vault == null) return null;
                 final fresh = await withoutStudioKeychainPrompt(
-                  () => StudioTaskAccountCatalog.load(vault),
+                  () => StudioTaskAccountCatalog.load(vault!),
                 );
                 if (!authorized()) return null;
                 final record = fresh.records[account];
@@ -533,25 +619,37 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
               }
 
               final route = exchange[account];
-              final result = account.provider == 'ews'
-                  ? await _discoverEws(
-                      account,
-                      entry.value,
-                      label,
-                      route?.readPassword ?? password,
-                      route: route,
-                    )
-                  : await _discoverDav(
-                      account,
-                      entry.value,
-                      label,
-                      client!,
-                      password,
-                    );
-              return (label: label, result: result);
+              final result = switch (account.provider) {
+                'ews' => await _discoverEws(
+                  account,
+                  entry.value,
+                  label,
+                  route?.readPassword ?? password,
+                  route: route,
+                ),
+                'graph' || 'google' => await _discoverCloudCalendar(
+                  account,
+                  entry.value,
+                  label,
+                  vault,
+                ),
+                _ => await _discoverDav(
+                  account,
+                  entry.value,
+                  label,
+                  client!,
+                  password,
+                ),
+              };
+              return (
+                label: label,
+                exchangeRoute: exchangeRoute,
+                result: result,
+              );
             } on Object {
               return (
                 label: label,
+                exchangeRoute: exchangeRoute,
                 result: const TaskFailure<List<_CalendarSource>>(
                   TaskProblem(TaskProblemCode.invalidInput),
                 ),
@@ -559,6 +657,17 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
             }
           }, current);
           if (!current()) return;
+          final availableActiveSync = <_ExchangeCalendarMailbox>{
+            for (final discovery in discoveries)
+              if (discovery.exchangeRoute case (
+                activeSync: true,
+                :final mailbox,
+              ))
+                if (discovery.result case TaskSuccess(
+                  :final value,
+                ) when value.isNotEmpty)
+                  mailbox,
+          };
           for (final discovery in discoveries) {
             switch (discovery.result) {
               case TaskSuccess(:final value):
@@ -566,6 +675,12 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
                   value.map((source) => MapEntry(source.key, source)),
                 );
               case TaskFailure(:final problem):
+                if (discovery.exchangeRoute
+                    case (activeSync: false, :final mailbox)
+                    when problem.code == TaskProblemCode.permissionDenied &&
+                        availableActiveSync.contains(mailbox)) {
+                  continue;
+                }
                 issues.add('${discovery.label} · ${_problem(problem.code)}');
             }
           }
@@ -656,6 +771,110 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
     }
   }
 
+  Future<TaskResult<List<_CalendarSource>>> _discoverCloudCalendar(
+    TaskAccountId account,
+    Map<String, Object?> record,
+    String label,
+    SecureStorage? vault,
+  ) async {
+    if (vault == null) {
+      return const TaskFailure(
+        TaskProblem(TaskProblemCode.authenticationRequired),
+      );
+    }
+    final refreshKey = 'crispoffice.tasks.refresh.${account.value}';
+    final refreshToken = await withoutStudioKeychainPrompt(
+      () => vault.read(refreshKey),
+    );
+    if (refreshToken == null || refreshToken.isEmpty) {
+      return const TaskFailure(
+        TaskProblem(TaskProblemCode.authenticationRequired),
+      );
+    }
+    final microsoft = account.provider == 'graph';
+    final mail = MailAccountId(
+      account.value,
+      profile: MailProfileId('calendar', hostId: 'crispoffice'),
+    );
+    final session = MailAccountSession(mail);
+    _ewsSessions.add(session);
+    final config = MailOAuthConfiguration(
+      service: microsoft
+          ? MailCloudService.microsoft365
+          : MailCloudService.gmail,
+      clientId: record['client'] as String? ?? '',
+      clientSecret: record['googleDesktopSecret'] as String?,
+      tasksOnly: record['tasksOnly'] != false,
+      googleTaskWrites: !microsoft && record['writes'] == true,
+      includeCalendar: true,
+      includeContacts: record['includeContacts'] == true,
+      includeMailboxSettings:
+          microsoft && record['includeMailboxSettings'] == true,
+    );
+    final tokens = restoreTasksCloud(
+      configuration: config,
+      account: mail,
+      refreshToken: refreshToken,
+      saveRefreshToken: (next) async {
+        await withoutStudioKeychainPrompt(() => vault.write(refreshKey, next));
+      },
+    );
+    final EwsCalendarWriter reader = microsoft
+        ? createGraphCalendarReader(
+            account: account,
+            mailAccount: mail,
+            tokens: tokens,
+          )
+        : createGoogleCalendarReader(
+            account: account,
+            mailAccount: mail,
+            tokens: tokens,
+            mailboxAddress: record['mailbox'] as String?,
+          );
+    final calendars = await reader.calendars(session.begin());
+    if (session.isDisposed) {
+      tokens.dispose();
+      return const TaskFailure(TaskProblem(TaskProblemCode.staleOperation));
+    }
+    if (calendars case TaskFailure(:final problem)) return TaskFailure(problem);
+    final entries = (calendars as TaskSuccess<List<EwsCalendar>>).value;
+    final queue = AsyncLock();
+    final observations = Expando<EwsCalendarEvent>();
+    CalDavEvent observe(EwsCalendarEvent original) {
+      final display = _ewsEvent(original);
+      observations[display] = original;
+      return display;
+    }
+
+    return TaskSuccess([
+      for (final calendar in entries)
+        _source(
+          key: (account: account, id: calendar.id.value),
+          name: calendar.name,
+          label: label,
+          load: (start, end) => queue.synchronized(() async {
+            if (session.isDisposed) {
+              return const TaskFailure(
+                TaskProblem(TaskProblemCode.staleOperation),
+              );
+            }
+            return switch (await reader.agenda(
+              calendar.id,
+              start: start,
+              end: end,
+              lease: session.begin(),
+            )) {
+              TaskFailure(:final problem) => TaskFailure(problem),
+              TaskSuccess(:final value) => TaskSuccess(
+                CalDavAgenda(value.map(observe).toList(), unexpandedSeries: 0),
+              ),
+            };
+          }),
+          writes: _ewsWrites(reader, calendar, observations, session, queue),
+        ),
+    ]);
+  }
+
   Future<TaskResult<List<_CalendarSource>>> _discoverDav(
     TaskAccountId account,
     Map<String, Object?> record,
@@ -699,6 +918,7 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
       requiresEnd: false,
       canDeleteEvent: (_) => calendar.canDelete,
       canEditCategories: true,
+      respondToMeeting: null,
       hasRevision: (event) =>
           !event.isRecurring &&
           event.recurrenceId == null &&
@@ -751,6 +971,8 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
     final configuration =
         route?.configuration(reference) ??
         MailEwsConfiguration(
+          verifyActiveSyncInactivityLock: verifyStudioExchangeInactivityLock,
+          activeSyncStateStore: studioActiveSyncStateStore,
           account: mail,
           endpoint: Uri.parse(record['url'] as String),
           username: record['login'] as String,
@@ -952,6 +1174,11 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
       );
     }
 
+    final EwsCalendarMeetingResponder? meetingResponder =
+        writer is EwsCalendarMeetingResponder
+        ? writer as EwsCalendarMeetingResponder
+        : null;
+
     return (
       canCreate: true,
       canUpdate: true,
@@ -962,6 +1189,28 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
           !event.isMeeting &&
           !event.isRecurring,
       canEditCategories: writer is EwsCalendarCategoryWriter,
+      respondToMeeting: meetingResponder == null
+          ? null
+          : (event, response) async {
+              final snapshot = observations[event];
+              if (snapshot == null) {
+                return const TaskFailure(
+                  TaskProblem(TaskProblemCode.staleOperation),
+                );
+              }
+              final result = await run(
+                (lease) => meetingResponder.respondToMeetingInvite(
+                  calendar.id,
+                  snapshot,
+                  response,
+                  lease,
+                ),
+              );
+              return switch (result) {
+                TaskSuccess() => const TaskSuccess(TaskUnit.value),
+                TaskFailure(:final problem) => TaskFailure(problem),
+              };
+            },
       hasRevision: (event) => observations[event]?.appointmentRevision != null,
       create: (fields, current) => save(fields, current),
       open: (event) async {
@@ -1129,6 +1378,14 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
     final target = _mutationTarget(event);
     final canEdit = target?.writes.canUpdate == true;
     final canDelete = target?.writes.canDeleteEvent(event) == true;
+    final meetingTarget =
+        source == null || !event.isMeeting || event.isRecurring
+        ? null
+        : _targetFor(source);
+    final respondToMeeting =
+        meetingTarget != null && _currentTarget(meetingTarget)
+        ? meetingTarget.writes.respondToMeeting
+        : null;
     final attendeeLabels = [
       for (final attendee in event.attendees)
         if (attendee.participationStatus case final status?)
@@ -1210,6 +1467,37 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
                   if (event.description case final description?
                       when description.trim().isNotEmpty)
                     detail(strings.calendarDescription, description),
+                  if (respondToMeeting != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6, bottom: 10),
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          OutlinedButton.icon(
+                            key: const ValueKey('calendar-meeting-accept'),
+                            onPressed: () =>
+                                Navigator.pop(context, _EventAction.accept),
+                            icon: const Icon(Icons.check_outlined, size: 18),
+                            label: Text(strings.calendarAccept),
+                          ),
+                          OutlinedButton.icon(
+                            key: const ValueKey('calendar-meeting-tentative'),
+                            onPressed: () =>
+                                Navigator.pop(context, _EventAction.tentative),
+                            icon: const Icon(Icons.help_outline, size: 18),
+                            label: Text(strings.calendarTentative),
+                          ),
+                          OutlinedButton.icon(
+                            key: const ValueKey('calendar-meeting-decline'),
+                            onPressed: () =>
+                                Navigator.pop(context, _EventAction.decline),
+                            icon: const Icon(Icons.close_outlined, size: 18),
+                            label: Text(strings.calendarDecline),
+                          ),
+                        ],
+                      ),
+                    ),
                   if (!canEdit) Text(strings.calendarReadOnly),
                 ],
               ),
@@ -1243,6 +1531,29 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
       },
     );
     if (!mounted || action == null) return;
+    if (action == _EventAction.accept ||
+        action == _EventAction.tentative ||
+        action == _EventAction.decline) {
+      if (meetingTarget != null &&
+          respondToMeeting != null &&
+          _currentTarget(meetingTarget)) {
+        final response = switch (action) {
+          _EventAction.accept => EwsMeetingResponse.accept,
+          _EventAction.tentative => EwsMeetingResponse.tentative,
+          _EventAction.decline => EwsMeetingResponse.decline,
+          _ => EwsMeetingResponse.tentative,
+        };
+        final problem = await _saveEvent(
+          meetingTarget,
+          () => respondToMeeting(event, response),
+          success: strings.calendarMeetingResponded,
+        );
+        if (_currentTarget(meetingTarget) && problem != null) {
+          setState(() => _notice = _writeProblem(problem));
+        }
+      }
+      return;
+    }
     if (action != _EventAction.followUp) {
       if (target != null && _currentTarget(target)) {
         if (action == _EventAction.edit) {

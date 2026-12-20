@@ -15,6 +15,16 @@ offline after the first visit. Local document, spreadsheet, presentation and
 PDF work runs in the browser; native integrations such as direct mail account
 connections remain desktop-only.
 
+**Nightly downloads:** [GitHub Releases](https://github.com/CrispStrobe/CrispOffice/releases)
+contains automated development prereleases for new `main` revisions. The nightly
+workflow checks daily at 02:17 UTC and skips already-published revisions. Each
+successful nightly includes macOS, Windows x64, Linux x64, Android arm64 and Web
+packages with `SHA256SUMS`. The five newest published nightlies are retained;
+older nightly releases and their matching tags are removed, while beta and other
+releases are untouched. Temporary nightly build artifacts expire after three days.
+If a build fails, no incomplete prerelease is published. Nightlies are for testing,
+not production or App Store distribution.
+
 ## What you can do
 
 | Area | What you can do |
@@ -23,14 +33,14 @@ connections remain desktop-only.
 | **Spreadsheets** | Edit XLSX, import XLS, and exchange ODS files. Use formulas, cell formatting, charts, validation, conditional formatting, filters, frozen panes, and print layouts. |
 | **Presentations** | Edit PPTX slides, text, shapes, images, and notes. Use transitions, animations, and presenter view. |
 | **PDF** | Read and search pages, add annotations and bookmarks, fill forms, organise and rotate pages, review redactions, and use local OCR where supported. |
-| **Mail** | Work with multiple account inboxes and the unified inbox. Search cached mail, read conversations, use folders and tags, compose formatted messages, and manage drafts and the Outbox. Account capabilities vary across IMAP/SMTP, Exchange, Gmail, and Microsoft 365. |
-| **Calendar** | Browse day, week, and month ranges, combine visible calendars, and create or edit appointments on writable accounts. Calendar tools also support ICS exchange and holiday data. |
-| **Tasks and Contacts** | Manage device and connected task lists, completion, and due dates. Browse and search connected Exchange contacts and start email from a contact. |
+| **Mail** | Work with multiple account inboxes and the unified inbox. Search cached and server mail, read conversations, use folders (including create/rename/delete on Exchange) and tags, manage Automatic Replies (Out of Office), compose formatted messages, and manage drafts and the Outbox. Supports IMAP/SMTP, Exchange (EWS and ActiveSync with push notifications), Gmail, and Microsoft 365. |
+| **Calendar** | Browse day, week, and month ranges, combine visible calendars, create or edit appointments on writable accounts, and respond to Exchange meeting invites (Accept / Tentative / Decline). Calendar tools also support ICS exchange and holiday data. |
+| **Tasks, Contacts, and Notes** | Manage device and connected task lists, completion, and due dates. Browse, edit, and search connected Exchange contacts (including GAL directory search) and synced Exchange notes (notebooks, categories, create/edit/delete), or start email from a contact. |
 | **Reports** | Design banded reports and export them as PDF, XLSX, or DOCX in [Report Studio](apps/quds_report_studio). |
 
 On desktop, **File** is in the top bar. The first editor ribbon tab is named
 **Document**, **Workbook**, **Presentation**, or **PDF**. Open Mail, Calendar,
-Tasks, or Contacts from the organizer menu beside the editor switchers. Open
+Tasks, Contacts, or Notes from the organizer menu beside the editor switchers. Open
 editor sessions, their edits, and their undo history stay available when you
 switch workspaces.
 

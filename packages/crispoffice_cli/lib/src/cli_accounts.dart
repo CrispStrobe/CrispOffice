@@ -18,8 +18,9 @@ Map<String, String> parseEnvironmentFile(String source) {
 }
 
 const _environmentHelp =
-    'File with EWS_SERVER, EWS_LOGIN, EWS_PW and optionally EWS_DOMAIN and '
-    'EWS_MAIL, or with CALDAV_URL, CALDAV_LOGIN and CALDAV_PW.';
+    'File with EWS_SERVER/EWS_LOGIN/EWS_PW, CALDAV_URL/CALDAV_LOGIN/CALDAV_PW, '
+    'CARDDAV_URL/CARDDAV_LOGIN/CARDDAV_PW, JMAP_URL/JMAP_LOGIN/JMAP_TOKEN, or '
+    'IMAP_HOST/IMAP_LOGIN/IMAP_PW.';
 
 Future<Account> _accountFromFile(
   String path, {
@@ -27,8 +28,8 @@ Future<Account> _accountFromFile(
   String? label,
 }) async {
   final values = parseEnvironmentFile(await File(path).readAsString());
-  String need(String key) {
-    final value = values[key];
+  String need(String key, [String? alt]) {
+    final value = values[key] ?? (alt == null ? null : values[alt]);
     if (value == null || value.isEmpty) {
       throw CliException('$key is missing in the environment file.');
     }
@@ -36,22 +37,56 @@ Future<Account> _accountFromFile(
   }
 
   final kind =
-      provider ?? (values.containsKey('EWS_SERVER') ? 'ews' : 'caldav');
-  return kind == 'ews'
-      ? Account.ews(
-          server: need('EWS_SERVER'),
-          login: need('EWS_LOGIN'),
-          password: need('EWS_PW'),
-          domain: values['EWS_DOMAIN'] ?? '',
-          mailbox: values['EWS_MAIL'],
-          label: label ?? values['EWS_MAIL'],
-        )
-      : Account.caldav(
-          url: need('CALDAV_URL'),
-          login: need('CALDAV_LOGIN'),
-          password: need('CALDAV_PW'),
-          label: label,
-        );
+      provider ??
+      (values.containsKey('EWS_SERVER')
+          ? 'ews'
+          : values.containsKey('CARDDAV_URL')
+          ? 'carddav'
+          : values.containsKey('JMAP_URL')
+          ? 'jmap'
+          : values.containsKey('IMAP_HOST')
+          ? 'imap'
+          : 'caldav');
+  return switch (kind) {
+    'ews' => Account.ews(
+      server: need('EWS_SERVER'),
+      login: need('EWS_LOGIN', 'EWS_ACCOUNT'),
+      password: need('EWS_PW'),
+      domain: values['EWS_DOMAIN'] ?? '',
+      mailbox: values['EWS_MAIL'],
+      label: label ?? values['EWS_MAIL'],
+    ),
+    'carddav' => Account.carddav(
+      url: need('CARDDAV_URL'),
+      login: need('CARDDAV_LOGIN', 'MBOX_LOGIN'),
+      password: need('CARDDAV_PW', 'MBOX_PW'),
+      label: label,
+    ),
+    'jmap' => Account.jmap(
+      url: need('JMAP_URL'),
+      login: need('JMAP_LOGIN'),
+      secret: need('JMAP_TOKEN', 'JMAP_PW'),
+      authentication: values['JMAP_AUTH'] ?? 'bearer',
+      mailbox: values['JMAP_MAIL'],
+      label: label,
+    ),
+    'imap' => Account.imap(
+      host: need('IMAP_HOST'),
+      port: int.tryParse(values['IMAP_PORT'] ?? '993') ?? 993,
+      tls: values['IMAP_TLS'] ?? 'implicitTls',
+      login: need('IMAP_LOGIN', 'MBOX_LOGIN'),
+      password: need('IMAP_PW', 'MBOX_PW'),
+      authentication: values['IMAP_AUTH'] ?? 'password',
+      mailbox: values['IMAP_MAIL'],
+      label: label,
+    ),
+    _ => Account.caldav(
+      url: need('CALDAV_URL'),
+      login: need('CALDAV_LOGIN'),
+      password: need('CALDAV_PW'),
+      label: label,
+    ),
+  };
 }
 
 Map<String, Object?> _accountJson(Account account, Set<String> services) => {
@@ -98,19 +133,46 @@ final class _AccountsAdd extends _Command {
     argParser
       ..addOption(
         'provider',
-        allowed: ['ews', 'caldav', 'google', 'microsoft'],
+        allowed: [
+          'ews',
+          'caldav',
+          'carddav',
+          'jmap',
+          'imap',
+          'google',
+          'microsoft',
+        ],
         allowedHelp: {
-          'ews': 'Exchange Server: mail, calendar and tasks',
+          'ews':
+              'Exchange Server (EWS or ActiveSync): mail, calendar, contacts, tasks',
           'caldav': 'CalDAV server: calendar and tasks',
-          'google': 'Google Tasks, with a browser sign-in',
-          'microsoft': 'Microsoft To Do, with a browser sign-in',
+          'carddav': 'CardDAV server: contacts (RFC 6352)',
+          'jmap': 'JMAP server: mail (RFC 8620/8621)',
+          'imap': 'IMAP server: mail (with IDLE & folder management)',
+          'google': 'Google Tasks/Calendar/Contacts/Mail with browser OAuth',
+          'microsoft': 'Microsoft 365 Graph with browser OAuth',
         },
       )
       ..addOption('env-file', help: _environmentHelp)
-      ..addOption('url', help: 'CalDAV address, or Exchange host or EWS URL.')
+      ..addOption(
+        'url',
+        help: 'CalDAV/CardDAV/JMAP URL, Exchange host/URL, or IMAP host.',
+      )
+      ..addOption('port', help: 'Port for IMAP (default 993).')
+      ..addOption(
+        'tls',
+        defaultsTo: 'implicitTls',
+        allowed: ['implicitTls', 'startTls'],
+        help: 'TLS mode for IMAP.',
+      )
+      ..addOption(
+        'auth',
+        help:
+            'Authentication mode (password, basic, bearer, xoauth2, oauthbearer).',
+      )
       ..addOption('login')
       ..addOption('domain', help: 'Windows domain (Exchange).')
-      ..addOption('mailbox', help: 'Mailbox email address (Exchange).')
+      ..addOption('mailbox', help: 'Mailbox email address.')
       ..addOption(
         'dav-profile',
         defaultsTo: CalDavServerProfile.generic.id,
@@ -128,6 +190,21 @@ final class _AccountsAdd extends _Command {
         'write-tasks',
         negatable: false,
         help: 'Let CrispOffice change Google or Microsoft tasks.',
+      )
+      ..addFlag(
+        'calendar',
+        negatable: false,
+        help: 'Opt into Google/Microsoft Calendar OAuth scopes.',
+      )
+      ..addFlag(
+        'contacts',
+        negatable: false,
+        help: 'Opt into Google/Microsoft Contacts/People OAuth scopes.',
+      )
+      ..addFlag(
+        'mailbox-settings',
+        negatable: false,
+        help: 'Opt into Microsoft MailboxSettings (Out-of-Office) OAuth scope.',
       )
       ..addOption('label', help: 'Name shown in CrispOffice.')
       ..addFlag(
@@ -169,22 +246,47 @@ final class _AccountsAdd extends _Command {
     final login = required('login');
     final password = _password();
     if (password.isEmpty) throw const CliException('A password is required.');
-    return provider == 'ews'
-        ? Account.ews(
-            server: url,
-            login: login,
-            password: password,
-            domain: option('domain') ?? '',
-            mailbox: option('mailbox'),
-            label: option('label'),
-          )
-        : Account.caldav(
-            url: url,
-            login: login,
-            password: password,
-            profile: option('dav-profile')!,
-            label: option('label'),
-          );
+    return switch (provider) {
+      'ews' => Account.ews(
+        server: url,
+        login: login,
+        password: password,
+        domain: option('domain') ?? '',
+        mailbox: option('mailbox'),
+        label: option('label'),
+      ),
+      'carddav' => Account.carddav(
+        url: url,
+        login: login,
+        password: password,
+        label: option('label'),
+      ),
+      'jmap' => Account.jmap(
+        url: url,
+        login: login,
+        secret: password,
+        authentication: option('auth') ?? 'bearer',
+        mailbox: option('mailbox'),
+        label: option('label'),
+      ),
+      'imap' => Account.imap(
+        host: url.contains('://') ? Uri.parse(url).host : url,
+        port: int.tryParse(option('port') ?? '993') ?? 993,
+        tls: option('tls') ?? 'implicitTls',
+        login: login,
+        password: password,
+        authentication: option('auth') ?? 'password',
+        mailbox: option('mailbox'),
+        label: option('label'),
+      ),
+      _ => Account.caldav(
+        url: url,
+        login: login,
+        password: password,
+        profile: option('dav-profile')!,
+        label: option('label'),
+      ),
+    };
   }
 
   @override
@@ -195,11 +297,27 @@ final class _AccountsAdd extends _Command {
     }
     final account = await _account();
     if (argResults!.flag('check')) {
-      final client = context.connect(account);
-      try {
-        await client.calendars();
-      } finally {
-        client.close();
+      if (account.provider == 'carddav') {
+        final conn = context.connectContacts(account);
+        try {
+          _mailValue(await conn.provider.contacts(conn.session.begin()));
+        } finally {
+          conn.close();
+        }
+      } else if (account.provider == 'imap' || account.provider == 'jmap') {
+        final conn = context.connectMail(account);
+        try {
+          _mailValue(await conn.provider.listMailboxes(conn.session.begin()));
+        } finally {
+          conn.close();
+        }
+      } else {
+        final client = context.connect(account);
+        try {
+          await client.calendars();
+        } finally {
+          client.close();
+        }
       }
     }
     await _save(account);
@@ -214,6 +332,9 @@ final class _AccountsAdd extends _Command {
           ? null
           : (await File(secretFile).readAsString()).trim(),
       writes: argResults!.flag('write-tasks'),
+      includeCalendar: argResults!.flag('calendar'),
+      includeContacts: argResults!.flag('contacts'),
+      includeMailboxSettings: argResults!.flag('mailbox-settings'),
       label: option('label'),
     );
     final grant = await context.signIn(
@@ -409,5 +530,82 @@ final class _AccountsRemove extends _Command {
     await (await context.catalog).remove(account);
     if (asJson) return context.json({'removed': account.id});
     context.out.writeln('Removed ${account.label}.');
+  }
+}
+
+final class _AccountsDiscover extends _Command {
+  _AccountsDiscover(super.context) {
+    argParser
+      ..addFlag(
+        'autoconfig',
+        defaultsTo: true,
+        help: 'Probe Thunderbird Autoconfig XML endpoints.',
+      )
+      ..addFlag(
+        'autodiscover',
+        defaultsTo: true,
+        help: 'Probe Exchange Autodiscover v2 JSON endpoints.',
+      )
+      ..addFlag(
+        'srv',
+        negatable: false,
+        help: 'Probe RFC 6186 / 6764 DNS SRV records.',
+      );
+  }
+  @override
+  final name = 'discover';
+  @override
+  final description =
+      'Discover HTTPS/TLS mail, calendar, and contacts endpoints for an email address without sending passwords.';
+  @override
+  String get invocation => 'crispoffice accounts discover <email>';
+
+  @override
+  Future<void> run() async {
+    final email = onlyArgument;
+    final result = _mailValue(
+      await context.discover(
+        emailAddress: email,
+        queryAutoconfig: argResults!.flag('autoconfig'),
+        queryAutodiscover: argResults!.flag('autodiscover'),
+        querySrv: argResults!.flag('srv'),
+      ),
+    );
+    if (asJson) {
+      return context.json({
+        'emailAddress': result.emailAddress,
+        'domain': result.domain,
+        'displayName': ?result.displayName,
+        'requiresUserConfirmation': result.requiresUserConfirmation,
+        'sources': [for (final s in result.sourcesConsulted) s.name],
+        'endpoints': [
+          for (final ep in result.endpoints)
+            {
+              'protocol': ep.protocol.name,
+              'host': ep.host,
+              'port': ep.port,
+              'tlsMode': ep.tlsMode.name,
+              'source': ep.source.name,
+              'url': ?ep.url?.toString(),
+              'username': ?ep.username,
+            },
+        ],
+      });
+    }
+    if (result.displayName != null) {
+      context.out.writeln('Provider: ${result.displayName}');
+    }
+    if (result.endpoints.isEmpty) {
+      context.out.writeln(
+        'No endpoints discovered for ${result.emailAddress}.',
+      );
+      return;
+    }
+    for (final ep in result.endpoints) {
+      final loc = ep.url?.toString() ?? '${ep.host}:${ep.port}';
+      context.out.writeln(
+        '${ep.protocol.name.padRight(10)}  ${ep.tlsMode.name.padRight(11)}  $loc  (${ep.source.name})',
+      );
+    }
   }
 }
