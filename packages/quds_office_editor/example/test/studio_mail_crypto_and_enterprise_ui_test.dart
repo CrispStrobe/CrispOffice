@@ -8,7 +8,10 @@ import 'package:quds_mail_transport/quds_mail_transport.dart';
 import 'package:quds_office_studio/studio_background_sync.dart';
 import 'package:quds_office_studio/studio_mail_compose.dart';
 import 'package:quds_office_studio/studio_mail_crypto_keyring.dart';
+import 'package:quds_office_studio/studio_mail_ews.dart';
+import 'package:quds_office_studio/studio_productivity_accounts.dart';
 import 'package:quds_office_studio/studio_strings.dart';
+import 'package:quds_tasks_core/quds_tasks_core.dart';
 
 void main() {
   testWidgets(
@@ -194,6 +197,83 @@ void main() {
           },
         );
     expect(wakes, 1);
+    expect(response, isNotNull);
+    expect(codec.decodeEnvelope(response!), isTrue);
+  });
+
+  test('Phase 4: studioAvailableServices exposes JMAP calendar & POP3 mail', () {
+    final jmapId = TaskAccountId('jmap-1', provider: 'jmap');
+    expect(
+      studioAvailableServices(jmapId, {'includeCalendar': true}),
+      containsAll([
+        StudioProductivityService.mail,
+        StudioProductivityService.calendar,
+      ]),
+    );
+    expect(
+      studioAvailableServices(jmapId, const {}),
+      equals({StudioProductivityService.mail}),
+    );
+
+    final pop3Id = TaskAccountId('pop3-1', provider: 'pop3');
+    expect(
+      studioAvailableServices(pop3Id, const {}),
+      equals({StudioProductivityService.mail}),
+    );
+  });
+
+  testWidgets('Phase 4: StudioMailEwsDialog.pop3 renders POP3 setup form', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StudioMailEwsDialog.pop3(
+            strings: StudioStrings(StudioLanguage.en),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.byKey(const ValueKey('pop3-endpoint')), findsOneWidget);
+    expect(find.byKey(const ValueKey('pop3-login')), findsOneWidget);
+    expect(find.byKey(const ValueKey('pop3-secret')), findsOneWidget);
+    expect(find.byKey(const ValueKey('pop3-connect')), findsOneWidget);
+  });
+
+  test('Phase 4: StudioBackgroundSyncService dispatches onBackgroundFetch', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    const channel = MethodChannel('crispoffice/background_sync_service_test');
+    final service = StudioBackgroundSyncService(
+      channel: StudioBackgroundSyncChannel(channel: channel),
+    );
+    await service.ensureStarted();
+    addTearDown(() {
+      service.channel.detach();
+      service.dispatcher.dispose();
+    });
+
+    final acc = MailAccountId(
+      'acc-bg-svc',
+      profile: MailProfileId('imap', hostId: 'imap.example.com'),
+    );
+    var fetched = 0;
+    service.registerAccount(acc, (lease, {folderId}) async {
+      fetched++;
+      return 3;
+    });
+
+    final codec = const StandardMethodCodec();
+    ByteData? response;
+    await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .handlePlatformMessage(
+          channel.name,
+          codec.encodeMethodCall(const MethodCall('onBackgroundFetch')),
+          (ByteData? data) {
+            response = data;
+          },
+        );
+    expect(fetched, 1);
     expect(response, isNotNull);
     expect(codec.decodeEnvelope(response!), isTrue);
   });

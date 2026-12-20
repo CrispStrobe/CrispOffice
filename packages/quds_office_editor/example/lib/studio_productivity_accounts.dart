@@ -137,16 +137,21 @@ Set<StudioProductivityService> studioAvailableServices(
 ) => {
   if (id.provider != 'carddav' &&
       id.provider != 'jmap' &&
-      id.provider != 'imap')
+      id.provider != 'imap' &&
+      id.provider != 'pop3')
     StudioProductivityService.tasks,
   if (id.provider == 'caldav' ||
       id.provider == 'ews' ||
-      ((id.provider == 'graph' || id.provider == 'google') &&
-          record['includeCalendar'] == true))
+      ((id.provider == 'graph' ||
+              id.provider == 'google' ||
+              id.provider == 'jmap') &&
+          (record['includeCalendar'] == true ||
+              ((record['services'] as List?)?.contains('calendar') ?? false))))
     StudioProductivityService.calendar,
   if ((id.provider == 'ews' && studioExchangeMailbox(record) != null) ||
       id.provider == 'jmap' ||
-      id.provider == 'imap')
+      id.provider == 'imap' ||
+      id.provider == 'pop3')
     StudioProductivityService.mail,
 };
 

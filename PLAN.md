@@ -1,6 +1,6 @@
 # CrispOffice Active Plan
 
-Lean, actionable todo list. All completed Phases 1–3 tasks (Tasks 1–24) are archived in [HISTORY.md](HISTORY.md).
+Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are archived in [HISTORY.md](HISTORY.md).
 
 **Status legend:** `[ ]` Planned · `[~]` In progress · `[x]` Done (move to [HISTORY.md](HISTORY.md) upon completion)
 

@@ -1,9 +1,13 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_mail_transport/quds_mail_transport.dart';
 
+import 'studio_mail_multi_account_sync.dart';
+
 /// Flutter platform-channel bridge connecting native iOS (`BGTaskScheduler` /
-/// APNs) and Android (`WorkManager` / FCM) background wakeups to
-/// [MailBackgroundSyncDispatcher].
+/// APNs) and Android (`JobScheduler` / `WorkManager` / FCM) background wakeups
+/// to [MailBackgroundSyncDispatcher].
 final class StudioBackgroundSyncChannel implements MailBackgroundPlatformAdapter {
   StudioBackgroundSyncChannel({
     MethodChannel? channel,
@@ -36,6 +40,11 @@ final class StudioBackgroundSyncChannel implements MailBackgroundPlatformAdapter
           return null;
       }
     });
+  }
+
+  /// Detaches the method-call handler (useful in tests or shutdown).
+  void detach() {
+    _channel.setMethodCallHandler(null);
   }
 
   @override
@@ -77,5 +86,59 @@ final class StudioBackgroundSyncChannel implements MailBackgroundPlatformAdapter
     } on PlatformException {
       return null;
     }
+  }
+}
+
+/// App-wide singleton wiring native mobile background-sync/push wakeups into
+/// [MailBackgroundSyncDispatcher] and [StudioMailMultiAccountSyncCoordinator].
+final class StudioBackgroundSyncService {
+  StudioBackgroundSyncService({
+    StudioBackgroundSyncChannel? channel,
+    StudioMailMultiAccountSyncCoordinator? coordinator,
+  }) : channel = channel ?? StudioBackgroundSyncChannel(),
+       coordinator = coordinator ?? StudioMailMultiAccountSyncCoordinator() {
+    dispatcher = MailBackgroundSyncDispatcher(platformAdapter: this.channel);
+  }
+
+  static final StudioBackgroundSyncService instance =
+      StudioBackgroundSyncService();
+
+  static const defaultTaskIdentifier = 'com.crispoffice.studio.mail_sync';
+
+  final StudioBackgroundSyncChannel channel;
+  final StudioMailMultiAccountSyncCoordinator coordinator;
+  late final MailBackgroundSyncDispatcher dispatcher;
+  bool _started = false;
+
+  bool get isStarted => _started;
+
+  /// Attaches the platform channel handler and registers periodic background
+  /// sync on mobile platforms (safely no-oping on Desktop/Web/tests).
+  Future<void> ensureStarted({
+    Duration minimumInterval = const Duration(minutes: 15),
+  }) async {
+    if (_started) return;
+    _started = true;
+    channel.attachDispatcher(dispatcher);
+    if (!kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.iOS ||
+            defaultTargetPlatform == TargetPlatform.android)) {
+      await dispatcher.enablePeriodicSync(
+        MailBackgroundSyncSchedule(
+          taskIdentifier: defaultTaskIdentifier,
+          minimumInterval: minimumInterval,
+        ),
+      );
+    }
+  }
+
+  /// Registers an account sync callback for native background/push wakes.
+  void registerAccount(MailAccountId account, MailBackgroundSyncWorker worker) {
+    dispatcher.registerAccount(account, worker);
+  }
+
+  /// Unregisters an account from native background/push wakes.
+  void unregisterAccount(MailAccountId account) {
+    dispatcher.unregisterAccount(account);
   }
 }

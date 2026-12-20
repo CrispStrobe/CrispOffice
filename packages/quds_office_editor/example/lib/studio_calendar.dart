@@ -570,6 +570,7 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
                   'ews',
                   'graph',
                   'google',
+                  'jmap',
                 }.contains(entry.key.provider) &&
                 (await servicesOf(
                   entry.key,
@@ -632,6 +633,12 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
                   entry.value,
                   label,
                   vault,
+                ),
+                'jmap' => await _discoverJmapCalendar(
+                  account,
+                  entry.value,
+                  label,
+                  password,
                 ),
                 _ => await _discoverDav(
                   account,
@@ -834,6 +841,84 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
     final calendars = await reader.calendars(session.begin());
     if (session.isDisposed) {
       tokens.dispose();
+      return const TaskFailure(TaskProblem(TaskProblemCode.staleOperation));
+    }
+    if (calendars case TaskFailure(:final problem)) return TaskFailure(problem);
+    final entries = (calendars as TaskSuccess<List<EwsCalendar>>).value;
+    final queue = AsyncLock();
+    final observations = Expando<EwsCalendarEvent>();
+    CalDavEvent observe(EwsCalendarEvent original) {
+      final display = _ewsEvent(original);
+      observations[display] = original;
+      return display;
+    }
+
+    return TaskSuccess([
+      for (final calendar in entries)
+        _source(
+          key: (account: account, id: calendar.id.value),
+          name: calendar.name,
+          label: label,
+          load: (start, end) => queue.synchronized(() async {
+            if (session.isDisposed) {
+              return const TaskFailure(
+                TaskProblem(TaskProblemCode.staleOperation),
+              );
+            }
+            return switch (await reader.agenda(
+              calendar.id,
+              start: start,
+              end: end,
+              lease: session.begin(),
+            )) {
+              TaskFailure(:final problem) => TaskFailure(problem),
+              TaskSuccess(:final value) => TaskSuccess(
+                CalDavAgenda(value.map(observe).toList(), unexpandedSeries: 0),
+              ),
+            };
+          }),
+          writes: _ewsWrites(reader, calendar, observations, session, queue),
+        ),
+    ]);
+  }
+
+  Future<TaskResult<List<_CalendarSource>>> _discoverJmapCalendar(
+    TaskAccountId account,
+    Map<String, Object?> record,
+    String label,
+    Future<String?> Function() password,
+  ) async {
+    final mail = MailAccountId(
+      account.value,
+      profile: MailProfileId('calendar', hostId: 'crispoffice'),
+    );
+    final session = MailAccountSession(mail);
+    _ewsSessions.add(session);
+    final reference = MailCredentialReference(
+      account: mail,
+      key: 'jmap-calendar',
+    );
+    final credentials = StudioEwsCredentials(
+      reference,
+      () async => session.isDisposed ? null : await password(),
+    );
+    final auth = (record['auth'] as String? ?? '').toLowerCase() == 'basic'
+        ? MailJmapAuthentication.basic
+        : MailJmapAuthentication.bearer;
+    final reader = createJmapCalendarReader(
+      taskAccount: account,
+      configuration: MailJmapConfiguration(
+        account: mail,
+        sessionEndpoint: Uri.parse(record['url'] as String),
+        username: record['login'] as String,
+        credential: reference,
+        authentication: auth,
+        mailboxAddress: record['mailbox'] as String?,
+      ),
+      credentialStore: credentials,
+    );
+    final calendars = await reader.calendars(session.begin());
+    if (session.isDisposed) {
       return const TaskFailure(TaskProblem(TaskProblemCode.staleOperation));
     }
     if (calendars case TaskFailure(:final problem)) return TaskFailure(problem);

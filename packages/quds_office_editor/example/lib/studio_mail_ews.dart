@@ -109,6 +109,12 @@ typedef StudioJmapProviderFactory =
       MailCredentialStore credentials,
     );
 
+typedef StudioPop3ProviderFactory =
+    MailProvider Function(
+      MailPop3Configuration configuration,
+      MailCredentialStore credentials,
+    );
+
 typedef StudioCloudAuthorizer =
     Future<MailResult<MailCloudTokenSource>> Function({
       required MailOAuthConfiguration configuration,
@@ -196,6 +202,8 @@ class StudioMailEwsDialog extends StatefulWidget {
   }) : cloudService = null,
        jmapMode = false,
        jmapProviderFactory = null,
+       pop3Mode = false,
+       pop3ProviderFactory = null,
        cloudAuthorizer = null,
        cloudProviderFactory = null,
        offlineCloudProviderFactory = null,
@@ -236,6 +244,8 @@ class StudioMailEwsDialog extends StatefulWidget {
        cloudService = service,
        jmapMode = false,
        jmapProviderFactory = null,
+       pop3Mode = false,
+       pop3ProviderFactory = null,
        providerFactory = null,
        contactProviderFactory = null;
 
@@ -265,6 +275,46 @@ class StudioMailEwsDialog extends StatefulWidget {
     this.workspaceAccountHeader,
   }) : cloudService = null,
        jmapMode = true,
+       pop3Mode = false,
+       pop3ProviderFactory = null,
+       providerFactory = null,
+       contactProviderFactory = null,
+       cloudAuthorizer = null,
+       cloudProviderFactory = null,
+       offlineCloudProviderFactory = null,
+       openBrowser = null,
+       mobileRedirectUri = null,
+       mobileAuthenticate = null,
+       initialClientId = null;
+
+  /// Foreground POP3 (RFC 1939 TLS/STLS) mailbox host reusing the guarded
+  /// inbox session and crypto reader pipeline.
+  const StudioMailEwsDialog.pop3({
+    super.key,
+    required this.strings,
+    this.registerNewItem,
+    this.pop3ProviderFactory,
+    this.archiveWriter,
+    this.archiveFolderWriter,
+    this.draftStoreFactory,
+    this.localAccountStore,
+    this.initialAccount,
+    this.openConnections,
+    this.onClose,
+    this.autoConnectSaved = false,
+    this.sharedCredentialStorage,
+    this.onAccountNavigation,
+    this.inboxTab = false,
+    this.closeInboxTab = false,
+    this.inboxActive = true,
+    this.unifiedInboxSource,
+    this.unifiedInboxScheduler,
+    this.claimWorkspaceAccount,
+    this.workspaceAccountHeader,
+  }) : cloudService = null,
+       jmapMode = false,
+       jmapProviderFactory = null,
+       pop3Mode = true,
        providerFactory = null,
        contactProviderFactory = null,
        cloudAuthorizer = null,
@@ -294,6 +344,8 @@ class StudioMailEwsDialog extends StatefulWidget {
   final StudioContactProviderFactory? contactProviderFactory;
   final bool jmapMode;
   final StudioJmapProviderFactory? jmapProviderFactory;
+  final bool pop3Mode;
+  final StudioPop3ProviderFactory? pop3ProviderFactory;
   final MailCloudService? cloudService;
   final StudioCloudAuthorizer? cloudAuthorizer;
   final StudioCloudProviderFactory? cloudProviderFactory;
@@ -1104,8 +1156,11 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
 
   bool get _cloud => widget.cloudService != null;
   bool get _jmap => widget.jmapMode;
+  bool get _pop3 => widget.pop3Mode;
   MailProviderKind get _providerKind => _jmap
       ? MailProviderKind.jmap
+      : _pop3
+      ? MailProviderKind.pop3
       : switch (widget.cloudService) {
           MailCloudService.gmail => MailProviderKind.gmail,
           MailCloudService.microsoft365 => MailProviderKind.graph,
@@ -1113,6 +1168,8 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         };
   String get _title => _jmap
       ? 'JMAP'
+      : _pop3
+      ? 'POP3'
       : switch (widget.cloudService) {
           MailCloudService.gmail => 'Gmail',
           MailCloudService.microsoft365 => 'Microsoft 365 / Outlook',
@@ -1130,6 +1187,11 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       storage.addListener(_sharedAccountsChanged);
       _savedExchangeAccounts = _jmap
           ? StudioMailAccountNavigationTarget.savedJmap(
+              storage,
+              allowKeychainPrompt: false,
+            )
+          : _pop3
+          ? StudioMailAccountNavigationTarget.savedPop3(
               storage,
               allowKeychainPrompt: false,
             )
@@ -1270,7 +1332,8 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         _endpoint.text = target.identity.endpoint;
         _domain.text = target.ewsDomain ?? '';
         _login.text = target.ewsLogin ?? '';
-      } else if (target.provider == MailProviderKind.jmap) {
+      } else if (target.provider == MailProviderKind.jmap ||
+          target.provider == MailProviderKind.pop3) {
         _endpoint.text = target.identity.endpoint;
         _login.text = target.identity.login;
       } else if (target.provider == MailProviderKind.graph) {
@@ -1294,6 +1357,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         !identical(oldWidget.draftStoreFactory, widget.draftStoreFactory) ||
         oldWidget.cloudService != widget.cloudService ||
         oldWidget.jmapMode != widget.jmapMode ||
+        oldWidget.pop3Mode != widget.pop3Mode ||
         oldWidget.initialClientId != widget.initialClientId) {
       // The host replaced a routing or storage dependency. Retire pending
       // callbacks and keep a late owner in the release queue before allowing
@@ -1867,6 +1931,10 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       await _connectJmap(quietIfMissing: quietIfMissing);
       return;
     }
+    if (_pop3) {
+      await _connectPop3(quietIfMissing: quietIfMissing);
+      return;
+    }
     _activeSyncLock = null;
     final target = _expectedAccount;
     final sharedAccount = _useSavedPassword ? target?.sharedExchangeId : null;
@@ -2371,6 +2439,112 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     setState(() {
       _provider = provider;
       _submission = provider;
+      _session = session;
+      _credentials = credentials;
+      _draftIdentity = identity;
+      _busy = true;
+      _error = null;
+      _notice = null;
+    });
+    await _establish(provider, session, lease, emailText);
+  }
+
+  Future<void> _connectPop3({bool quietIfMissing = false}) async {
+    final target = _expectedAccount;
+    final sharedAccount = _useSavedPassword ? target?.sharedExchangeId : null;
+    final sharedStorage = _sharedStorage;
+    final sharedRevision = sharedStorage?.revision;
+    var secret = _password.text;
+    if (quietIfMissing && sharedAccount == null && secret.isEmpty) return;
+    final endpointText = _endpoint.text.trim();
+    final loginText = _login.text.trim();
+    final emailText = _email.text.trim().isNotEmpty
+        ? _email.text.trim()
+        : loginText;
+    late final StudioMailDraftAccount identity;
+    late final MailPop3Configuration configuration;
+    try {
+      final parsed = endpointText.contains('://')
+          ? Uri.parse(endpointText)
+          : Uri.parse('pop3s://$endpointText');
+      final host = parsed.host.trim();
+      if (host.isEmpty || loginText.isEmpty) throw const FormatException();
+      final port = parsed.hasPort ? parsed.port : 995;
+      final tls = parsed.scheme == 'pop3' || port == 110
+          ? MailTlsMode.startTls
+          : MailTlsMode.implicitTls;
+      identity = StudioMailDraftAccount(
+        provider: 'pop3',
+        endpoint: '${tls == MailTlsMode.startTls ? 'pop3' : 'pop3s'}://$host:$port',
+        login: loginText,
+        sender: emailText,
+      );
+      configuration = MailPop3Configuration(
+        account: identity.account,
+        endpoint: MailServerEndpoint(host: host, port: port, tls: tls),
+        username: loginText,
+        credential: MailCredentialReference(
+          account: identity.account,
+          key: 'pop3-session',
+        ),
+      );
+      if (sharedAccount == null && secret.isEmpty) {
+        throw const FormatException();
+      }
+    } on Object {
+      setState(() => _error = widget.strings.ewsInvalidSettings);
+      return;
+    }
+    if (!await _prepareConnection(identity)) return;
+    if (sharedAccount != null) {
+      try {
+        secret = await target!.loadSharedExchangePassword();
+        if (!mounted || sharedStorage?.revision != sharedRevision) {
+          return;
+        }
+      } on Object {
+        if (mounted) {
+          setState(() {
+            _busy = false;
+            _error = widget.strings.mailAccountNavigationChanged;
+          });
+        }
+        return;
+      }
+    }
+    _usingSharedAccount = target?.sharedExchangeId;
+    _sharedVaultRevision = sharedRevision;
+    final credentials = _SessionCredentials(
+      MailCredentialRecord(
+        reference: configuration.credential,
+        opaqueData: MailBytes(utf8.encode(secret)),
+      ),
+    );
+    final session = MailAccountSession(configuration.account);
+    final MailProvider provider;
+    try {
+      provider =
+          widget.pop3ProviderFactory?.call(configuration, credentials) ??
+          createMailPop3Provider(
+            configuration: configuration,
+            credentialStore: credentials,
+          );
+      if (provider.account != configuration.account) {
+        throw const FormatException();
+      }
+    } on Object {
+      credentials.clear();
+      session.dispose();
+      setState(() {
+        _busy = false;
+        _error = widget.strings.mailConnectionFailed;
+      });
+      return;
+    }
+    final lease = session.begin();
+    setState(() {
+      _provider = provider;
+      _submission = null;
       _session = session;
       _credentials = credentials;
       _draftIdentity = identity;
@@ -6864,7 +7038,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
                 ? null
                 : _forCurrentConnection(_openPublicFolders),
           ),
-        if (!_cloud && !_jmap && _readerConfiguration != null)
+        if (!_cloud && !_jmap && !_pop3 && _readerConfiguration != null)
           IconButton(
             key: const ValueKey('studio-mail-shared-mailbox'),
             tooltip: 'Open Shared Mailbox',
@@ -6921,6 +7095,8 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         ? _cloudSetup()
         : _jmap
         ? _jmapSetup()
+        : _pop3
+        ? _pop3Setup()
         : _savedSignIn != null
         ? _openingSavedAccount()
         : _setup();
@@ -7266,6 +7442,63 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
                     )
                   : const Icon(Icons.login),
               label: const Text('Connect JMAP'),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+
+  Widget _pop3Setup() => Center(
+    child: SingleChildScrollView(
+      padding: const EdgeInsets.all(24),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 500),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (widget.workspaceAccountHeader case final header?)
+              header(_email.text),
+            if (_localAccounts != null) _localAccountsButton(),
+            const Icon(Icons.mark_email_read_outlined, size: 40),
+            const SizedBox(height: 12),
+            const Text(
+              'Connect to a POP3 (RFC 1939) mail server over TLS (995) or STARTTLS (110).',
+              textAlign: TextAlign.center,
+            ),
+            _field(
+              _endpoint,
+              'pop3-endpoint',
+              'POP3 Host / URL',
+              hint: 'pop3s://pop3.mailbox.org:995',
+            ),
+            _field(_login, 'pop3-login', 'Username / Email'),
+            _field(
+              _password,
+              'pop3-secret',
+              'Password',
+              secret: true,
+            ),
+            const SizedBox(height: 12),
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Text(
+                  _error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ),
+            FilledButton.icon(
+              key: const ValueKey('pop3-connect'),
+              onPressed: _blocked ? null : _connect,
+              icon: _busy
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.login),
+              label: const Text('Connect POP3'),
             ),
           ],
         ),

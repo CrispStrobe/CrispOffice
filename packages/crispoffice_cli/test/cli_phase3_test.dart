@@ -672,6 +672,172 @@ void main() {
       expect(readJson['plainText'] as String, contains('Secret CLI note'));
     },
   );
+
+  test(
+    'Task 25: CLI POP3 account, IMAP ManageSieve mail rules create/list/delete, and JMAP contacts/calendar factories',
+    () async {
+      final store = _MemorySecretStore();
+      final catalog = AccountCatalog(store);
+      final pop3 = Account.pop3(
+        host: 'pop3.example.com',
+        login: 'alice@example.com',
+        password: 'pw',
+        label: 'POP3 Box',
+      );
+      final imap = Account.imap(
+        host: 'imap.example.com',
+        login: 'alice@example.com',
+        password: 'pw',
+        sieveHost: 'sieve.example.com',
+        sievePort: 4190,
+        label: 'IMAP Box',
+      );
+      final jmap = Account.jmap(
+        url: 'https://api.fastmail.com/jmap/session',
+        login: 'alice@example.com',
+        secret: 'tok',
+        includeCalendar: true,
+        includeContacts: true,
+        label: 'JMAP Box',
+      );
+      await catalog.save(pop3);
+      await catalog.save(imap);
+      await catalog.save(jmap);
+
+      // Verify service flags & native factory wiring
+      expect(pop3.hasMail, isTrue);
+      expect(pop3.hasCalendar, isFalse);
+      expect(jmap.hasCalendar, isTrue);
+      expect(jmap.hasContacts, isTrue);
+
+      final pop3Conn = openMailClient(pop3);
+      expect(pop3Conn.provider.account.value, pop3.id);
+      pop3Conn.close();
+
+      final sieveConn = openServerRulesClient(imap);
+      expect(sieveConn.provider, isA<MailSieveClient>());
+      sieveConn.close();
+
+      final jmapContacts = openContactClient(jmap);
+      jmapContacts.close();
+
+      final jmapCal = openCalendarClient(jmap);
+      jmapCal.close();
+
+      // Verify CLI `mail rules` create, list, delete over connectRules hook
+      final fakeRules = _FakeRulesProvider();
+      CliRulesConnection connectRules(
+        Account a, {
+        String? refreshToken,
+        Future<void> Function(String)? saveRefreshToken,
+        String? sieveHostOverride,
+        int? sievePortOverride,
+        MailTlsMode? sieveTlsOverride,
+      }) {
+        final session = MailAccountSession(cliMailAccountId(a));
+        return (
+          provider: fakeRules,
+          session: session,
+          close: session.dispose,
+        );
+      }
+
+      final createOut = StringBuffer();
+      expect(
+        await runCrispOffice(
+          [
+            '--json',
+            'mail',
+            'rules',
+            '--account',
+            imap.id,
+            '--create-name',
+            'Receipts',
+            '--sender',
+            'billing@',
+            '--move-to',
+            'Archive',
+            '--mark-read',
+          ],
+          output: createOut,
+          openStore: () => store,
+          connectRules: connectRules,
+        ),
+        0,
+      );
+      final created = jsonDecode(createOut.toString()) as Map<String, Object?>;
+      expect(created['displayName'], 'Receipts');
+
+      final listOut = StringBuffer();
+      expect(
+        await runCrispOffice(
+          ['--json', 'mail', 'rules', '--account', imap.id],
+          output: listOut,
+          openStore: () => store,
+          connectRules: connectRules,
+        ),
+        0,
+      );
+      final listed = jsonDecode(listOut.toString()) as List<Object?>;
+      expect(listed, hasLength(1));
+
+      expect(
+        await runCrispOffice(
+          [
+            'mail',
+            'rules',
+            '--account',
+            imap.id,
+            '--delete',
+            created['id'] as String,
+          ],
+          output: StringBuffer(),
+          openStore: () => store,
+          connectRules: connectRules,
+        ),
+        0,
+      );
+      expect(fakeRules.rules, isEmpty);
+    },
+  );
+}
+
+final class _FakeRulesProvider implements MailServerRulesProvider {
+  final List<MailServerRule> rules = [];
+  int _nextId = 1;
+
+  @override
+  Future<MailResult<List<MailServerRule>>> listInboxRules({
+    required MailOperationLease lease,
+  }) async => MailSuccess(List.unmodifiable(rules));
+
+  @override
+  Future<MailResult<MailServerRule>> createInboxRule(
+    MailServerRule rule, {
+    required MailOperationLease lease,
+  }) async {
+    final created = MailServerRule(
+      id: 'rule-${_nextId++}',
+      displayName: rule.displayName,
+      enabled: rule.enabled,
+      sequence: rules.length + 1,
+      senderContains: rule.senderContains,
+      subjectContains: rule.subjectContains,
+      moveToFolderId: rule.moveToFolderId,
+      markAsRead: rule.markAsRead,
+    );
+    rules.add(created);
+    return MailSuccess(created);
+  }
+
+  @override
+  Future<MailResult<MailUnit>> deleteInboxRule(
+    String ruleId, {
+    required MailOperationLease lease,
+  }) async {
+    rules.removeWhere((r) => r.id == ruleId);
+    return const MailSuccess(MailUnit.value);
+  }
 }
 
 final class _RawWireMailProvider extends _FakeMailAndSubmitProvider {

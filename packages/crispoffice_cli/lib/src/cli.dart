@@ -69,6 +69,15 @@ Future<int> runCrispOffice(
       })
       connectSubmission =
       openMailSubmissionClient,
+  CliRulesConnection Function(
+        Account, {
+        String? refreshToken,
+        Future<void> Function(String)? saveRefreshToken,
+        String? sieveHostOverride,
+        int? sievePortOverride,
+        MailTlsMode? sieveTlsOverride,
+      })?
+      connectRules,
   CliTasksClient Function(
         Account, {
         String? refreshToken,
@@ -101,6 +110,7 @@ Future<int> runCrispOffice(
     connectMail,
     connectContacts,
     connectSubmission,
+    connectRules,
     connectTasks,
     connectNotes,
     discover,
@@ -291,6 +301,7 @@ final class _Context {
     this.connectMail,
     this.connectContacts,
     this.connectSubmission,
+    this.connectRules,
     this.connectTasks,
     this.connectNotes,
     this.discover,
@@ -325,6 +336,15 @@ final class _Context {
     bool? smtpStartTlsOverride,
   })
   connectSubmission;
+  final CliRulesConnection Function(
+    Account, {
+    String? refreshToken,
+    Future<void> Function(String)? saveRefreshToken,
+    String? sieveHostOverride,
+    int? sievePortOverride,
+    MailTlsMode? sieveTlsOverride,
+  })?
+  connectRules;
   final CliTasksClient Function(
     Account, {
     String? refreshToken,

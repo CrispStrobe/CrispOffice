@@ -19,8 +19,8 @@ Map<String, String> parseEnvironmentFile(String source) {
 
 const _environmentHelp =
     'File with EWS_SERVER/EWS_LOGIN/EWS_PW, CALDAV_URL/CALDAV_LOGIN/CALDAV_PW, '
-    'CARDDAV_URL/CARDDAV_LOGIN/CARDDAV_PW, JMAP_URL/JMAP_LOGIN/JMAP_TOKEN, or '
-    'IMAP_HOST/IMAP_LOGIN/IMAP_PW.';
+    'CARDDAV_URL/CARDDAV_LOGIN/CARDDAV_PW, JMAP_URL/JMAP_LOGIN/JMAP_TOKEN, '
+    'IMAP_HOST/IMAP_LOGIN/IMAP_PW, or POP3_HOST/POP3_LOGIN/POP3_PW.';
 
 Future<Account> _accountFromFile(
   String path, {
@@ -46,6 +46,8 @@ Future<Account> _accountFromFile(
           ? 'jmap'
           : values.containsKey('IMAP_HOST')
           ? 'imap'
+          : values.containsKey('POP3_HOST')
+          ? 'pop3'
           : 'caldav');
   return switch (kind) {
     'ews' => Account.ews(
@@ -78,6 +80,18 @@ Future<Account> _accountFromFile(
       password: need('IMAP_PW', 'MBOX_PW'),
       authentication: values['IMAP_AUTH'] ?? 'password',
       mailbox: values['IMAP_MAIL'],
+      label: label,
+      sieveHost: values['SIEVE_HOST'],
+      sievePort: int.tryParse(values['SIEVE_PORT'] ?? ''),
+      sieveTls: values['SIEVE_TLS'],
+    ),
+    'pop3' => Account.pop3(
+      host: need('POP3_HOST'),
+      port: int.tryParse(values['POP3_PORT'] ?? '995') ?? 995,
+      tls: values['POP3_TLS'] ?? 'implicitTls',
+      login: need('POP3_LOGIN', 'MBOX_LOGIN'),
+      password: need('POP3_PW', 'MBOX_PW'),
+      mailbox: values['POP3_MAIL'],
       label: label,
     ),
     _ => Account.caldav(
@@ -139,6 +153,7 @@ final class _AccountsAdd extends _Command {
           'carddav',
           'jmap',
           'imap',
+          'pop3',
           'google',
           'microsoft',
         ],
@@ -147,8 +162,11 @@ final class _AccountsAdd extends _Command {
               'Exchange Server (EWS or ActiveSync): mail, calendar, contacts, tasks',
           'caldav': 'CalDAV server: calendar and tasks',
           'carddav': 'CardDAV server: contacts (RFC 6352)',
-          'jmap': 'JMAP server: mail (RFC 8620/8621)',
-          'imap': 'IMAP server: mail (with IDLE & folder management)',
+          'jmap':
+              'JMAP server: mail (RFC 8621), calendars (RFC 8984), contacts (RFC 9610)',
+          'imap':
+              'IMAP server: mail (with IDLE, folder management & ManageSieve rules)',
+          'pop3': 'POP3 server: mail over TLS/STARTTLS (RFC 1939)',
           'google': 'Google Tasks/Calendar/Contacts/Mail with browser OAuth',
           'microsoft': 'Microsoft 365 Graph with browser OAuth',
         },
@@ -156,14 +174,23 @@ final class _AccountsAdd extends _Command {
       ..addOption('env-file', help: _environmentHelp)
       ..addOption(
         'url',
-        help: 'CalDAV/CardDAV/JMAP URL, Exchange host/URL, or IMAP host.',
+        help:
+            'CalDAV/CardDAV/JMAP URL, Exchange host/URL, or IMAP/POP3 host.',
       )
-      ..addOption('port', help: 'Port for IMAP (default 993).')
+      ..addOption('port', help: 'Port for IMAP (default 993) or POP3 (995).')
       ..addOption(
         'tls',
         defaultsTo: 'implicitTls',
         allowed: ['implicitTls', 'startTls'],
-        help: 'TLS mode for IMAP.',
+        help: 'TLS mode for IMAP or POP3.',
+      )
+      ..addOption(
+        'sieve-host',
+        help: 'Optional ManageSieve host for IMAP accounts (defaults to IMAP host).',
+      )
+      ..addOption(
+        'sieve-port',
+        help: 'Optional ManageSieve port for IMAP accounts (default 4190).',
       )
       ..addOption(
         'auth',
@@ -266,6 +293,8 @@ final class _AccountsAdd extends _Command {
         login: login,
         secret: password,
         authentication: option('auth') ?? 'bearer',
+        includeCalendar: argResults!.flag('calendar'),
+        includeContacts: argResults!.flag('contacts'),
         mailbox: option('mailbox'),
         label: option('label'),
       ),
@@ -276,6 +305,17 @@ final class _AccountsAdd extends _Command {
         login: login,
         password: password,
         authentication: option('auth') ?? 'password',
+        mailbox: option('mailbox'),
+        label: option('label'),
+        sieveHost: option('sieve-host'),
+        sievePort: int.tryParse(option('sieve-port') ?? ''),
+      ),
+      'pop3' => Account.pop3(
+        host: url.contains('://') ? Uri.parse(url).host : url,
+        port: int.tryParse(option('port') ?? '995') ?? 995,
+        tls: option('tls') ?? 'implicitTls',
+        login: login,
+        password: password,
         mailbox: option('mailbox'),
         label: option('label'),
       ),
@@ -304,7 +344,9 @@ final class _AccountsAdd extends _Command {
         } finally {
           conn.close();
         }
-      } else if (account.provider == 'imap' || account.provider == 'jmap') {
+      } else if (account.provider == 'imap' ||
+          account.provider == 'pop3' ||
+          account.provider == 'jmap') {
         final conn = context.connectMail(account);
         try {
           _mailValue(await conn.provider.listMailboxes(conn.session.begin()));

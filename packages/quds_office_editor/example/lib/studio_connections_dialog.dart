@@ -335,72 +335,118 @@ class _ConnectionsDialogState extends State<_ConnectionsDialog> {
 
   Future<void> _addCardDavOrJmap(String provider) async {
     final isJmap = provider == 'jmap';
+    final isPop3 = provider == 'pop3';
     final urlCtrl = TextEditingController();
+    final portCtrl = TextEditingController(text: '995');
     final loginCtrl = TextEditingController();
     final secretCtrl = TextEditingController();
     final labelCtrl = TextEditingController();
+    var includeJmapCalendar = true;
+    var includeJmapContacts = true;
     final saved = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(isJmap ? 'Add JMAP account' : 'Add CardDAV contacts'),
-        content: SizedBox(
-          width: 400,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: urlCtrl,
-                decoration: InputDecoration(
-                  labelText: isJmap ? 'JMAP session URL' : 'CardDAV URL',
-                  hintText: isJmap
-                      ? 'https://api.fastmail.com/jmap/session'
-                      : 'https://dav.mailbox.org/',
-                ),
-              ),
-              TextField(
-                controller: loginCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Username / Email',
-                ),
-              ),
-              TextField(
-                controller: secretCtrl,
-                obscureText: true,
-                decoration: InputDecoration(
-                  labelText: isJmap ? 'API Token / Password' : 'Password',
-                ),
-              ),
-              TextField(
-                controller: labelCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Label (optional)',
-                ),
-              ),
-            ],
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: Text(
+            isJmap
+                ? 'Add JMAP account'
+                : isPop3
+                ? 'Add POP3 mail account'
+                : 'Add CardDAV contacts',
           ),
+          content: SizedBox(
+            width: 400,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: urlCtrl,
+                  decoration: InputDecoration(
+                    labelText: isJmap
+                        ? 'JMAP session URL'
+                        : isPop3
+                        ? 'POP3 host'
+                        : 'CardDAV URL',
+                    hintText: isJmap
+                        ? 'https://api.fastmail.com/jmap/session'
+                        : isPop3
+                        ? 'pop3.mailbox.org'
+                        : 'https://dav.mailbox.org/',
+                  ),
+                ),
+                if (isPop3)
+                  TextField(
+                    controller: portCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Port (995 TLS / 110 STARTTLS)',
+                    ),
+                  ),
+                TextField(
+                  controller: loginCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Username / Email',
+                  ),
+                ),
+                TextField(
+                  controller: secretCtrl,
+                  obscureText: true,
+                  decoration: InputDecoration(
+                    labelText: isJmap ? 'API Token / Password' : 'Password',
+                  ),
+                ),
+                TextField(
+                  controller: labelCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Label (optional)',
+                  ),
+                ),
+                if (isJmap) ...[
+                  CheckboxListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    value: includeJmapCalendar,
+                    title: const Text('Enable JMAP Calendars (RFC 8984)'),
+                    onChanged: (v) =>
+                        setDialogState(() => includeJmapCalendar = v ?? false),
+                  ),
+                  CheckboxListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    value: includeJmapContacts,
+                    title: const Text('Enable JMAP Contacts (RFC 9610)'),
+                    onChanged: (v) =>
+                        setDialogState(() => includeJmapContacts = v ?? false),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Save'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Save'),
-          ),
-        ],
       ),
     );
-    final url = urlCtrl.text.trim();
+    final rawUrl = urlCtrl.text.trim();
+    final port = int.tryParse(portCtrl.text.trim()) ?? 995;
     final login = loginCtrl.text.trim();
     final secret = secretCtrl.text;
     final label = labelCtrl.text.trim();
     urlCtrl.dispose();
+    portCtrl.dispose();
     loginCtrl.dispose();
     secretCtrl.dispose();
     labelCtrl.dispose();
     if (saved != true ||
-        url.isEmpty ||
+        rawUrl.isEmpty ||
         login.isEmpty ||
         secret.isEmpty ||
         !mounted) {
@@ -413,14 +459,35 @@ class _ConnectionsDialogState extends State<_ConnectionsDialog> {
     try {
       final vault = await _storage.storage;
       final catalog = await StudioTaskAccountCatalog.load(vault);
+      final host = rawUrl.contains('://') ? Uri.parse(rawUrl).host : rawUrl;
+      final url = isPop3 ? 'pop3s://$host:$port' : rawUrl;
       final id = sha256
-          .convert(utf8.encode(jsonEncode([provider, url, login])))
+          .convert(
+            utf8.encode(
+              jsonEncode(
+                isPop3 ? [provider, host, '$port', login] : [provider, url, login],
+              ),
+            ),
+          )
           .toString();
       final record = <String, Object?>{
         'provider': provider,
-        'services': isJmap ? ['mail'] : ['contacts'],
+        'services': isJmap
+            ? [
+                'mail',
+                if (includeJmapCalendar) 'calendar',
+                if (includeJmapContacts) 'contacts',
+              ]
+            : isPop3
+            ? ['mail']
+            : ['contacts'],
+        if (isJmap && includeJmapCalendar) 'includeCalendar': true,
+        if (isJmap && includeJmapContacts) 'includeContacts': true,
         if (label.isNotEmpty) 'label': label,
         'url': url,
+        if (isPop3) 'host': host,
+        if (isPop3) 'port': port,
+        if (isPop3) 'tls': port == 110 ? 'startTls' : 'implicitTls',
         'login': login,
         'secret': secret,
         if (isJmap) 'auth': 'bearer',
@@ -568,15 +635,19 @@ class _ConnectionsDialogState extends State<_ConnectionsDialog> {
       PopupMenuButton<String>(
         key: const ValueKey('studio-connections-add-more'),
         enabled: !_saving,
-        tooltip: 'Add CardDAV or JMAP',
+        tooltip: 'Add CardDAV, JMAP, or POP3',
         onSelected: (provider) => unawaited(_addCardDavOrJmap(provider)),
         itemBuilder: (_) => const [
           PopupMenuItem(value: 'carddav', child: Text('Add CardDAV contacts')),
-          PopupMenuItem(value: 'jmap', child: Text('Add JMAP mail')),
+          PopupMenuItem(
+            value: 'jmap',
+            child: Text('Add JMAP (mail, calendar, contacts)'),
+          ),
+          PopupMenuItem(value: 'pop3', child: Text('Add POP3 mail')),
         ],
         child: const Padding(
           padding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-          child: Text('Add CardDAV / JMAP'),
+          child: Text('Add CardDAV / JMAP / POP3'),
         ),
       ),
       TextButton(

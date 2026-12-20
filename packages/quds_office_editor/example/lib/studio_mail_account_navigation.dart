@@ -72,6 +72,10 @@ final class StudioMailAccountNavigationTarget {
         if (endpoint.scheme != 'https' || identity.login.trim().isEmpty) {
           _invalid();
         }
+      case MailProviderKind.pop3:
+        if (endpoint.host.trim().isEmpty || identity.login.trim().isEmpty) {
+          _invalid();
+        }
       default:
         _invalid();
     }
@@ -121,6 +125,8 @@ final class StudioMailAccountNavigationTarget {
     }
     if (provider == MailProviderKind.jmap) {
       requireMatches(_jmapIdentity(row));
+    } else if (provider == MailProviderKind.pop3) {
+      requireMatches(_pop3Identity(row));
     } else {
       requireMatches(_exchangeIdentity(row));
     }
@@ -221,6 +227,111 @@ final class StudioMailAccountNavigationTarget {
         : trimmedUser;
     return StudioMailDraftAccount(
       provider: 'jmap',
+      endpoint: endpoint,
+      login: trimmedUser,
+      sender: sender,
+    );
+  }
+
+  static Future<List<StudioMailAccountNavigationTarget>> savedPop3(
+    StudioCredentialStorage? storage, {
+    bool allowKeychainPrompt = true,
+  }) async => (await savedPop3Status(
+    storage,
+    allowKeychainPrompt: allowKeychainPrompt,
+  )).accounts;
+
+  static Future<StudioSavedExchangeAccounts> savedPop3Status(
+    StudioCredentialStorage? storage, {
+    required bool allowKeychainPrompt,
+  }) => allowKeychainPrompt
+      ? _readSavedPop3(storage)
+      : withoutStudioKeychainPrompt(() => _readSavedPop3(storage));
+
+  static Future<StudioSavedExchangeAccounts> _readSavedPop3(
+    StudioCredentialStorage? storage,
+  ) async {
+    if (storage == null) {
+      return (
+        accounts: const <StudioMailAccountNavigationTarget>[],
+        unavailable: false,
+      );
+    }
+    final revision = storage.revision;
+    try {
+      final vault = await storage.storage;
+      final catalog = await StudioTaskAccountCatalog.load(vault);
+      final result = <StudioMailAccountNavigationTarget>[];
+      for (final MapEntry(:key, :value) in catalog.records.entries) {
+        if (key.provider != 'pop3') continue;
+        try {
+          final identity = _pop3Identity(value);
+          result.add(
+            _fromRecord(
+              MailLocalAccountRecord(
+                id: identity.account.value,
+                provider: identity.provider,
+                endpoint: identity.endpoint,
+                login: identity.login,
+                sender: identity.sender,
+                lastConnectedAt: DateTime.fromMillisecondsSinceEpoch(
+                  0,
+                  isUtc: true,
+                ),
+              ),
+              shared: (
+                id: key,
+                label: studioTaskAccountLabel(key, value),
+                storage: storage,
+                revision: revision,
+              ),
+            ),
+          );
+        } on FormatException {
+          continue;
+        } on StudioMailDraftStoreException {
+          continue;
+        }
+      }
+      if (revision == storage.revision) {
+        return (
+          accounts: List<StudioMailAccountNavigationTarget>.unmodifiable(
+            result,
+          ),
+          unavailable: false,
+        );
+      }
+    } on Object {
+      // The selected store may be locked or inaccessible.
+    }
+    return (
+      accounts: const <StudioMailAccountNavigationTarget>[],
+      unavailable: true,
+    );
+  }
+
+  static StudioMailDraftAccount _pop3Identity(Map<String, Object?> row) {
+    final rawUrl = row['url'] as String?;
+    final rawHost = (row['host'] as String?)?.trim();
+    final port = (row['port'] as int?) ?? 995;
+    final endpoint = (rawUrl != null && rawUrl.trim().isNotEmpty)
+        ? rawUrl.trim()
+        : (rawHost != null && rawHost.isNotEmpty
+              ? 'pop3s://$rawHost:$port'
+              : '');
+    final username = row['login'];
+    final mailbox = (row['mailbox'] as String?)?.trim();
+    if (endpoint.isEmpty ||
+        username is! String ||
+        username.trim().isEmpty) {
+      _invalid();
+    }
+    final trimmedUser = username.trim();
+    final sender = mailbox != null && mailbox.isNotEmpty
+        ? mailbox
+        : trimmedUser;
+    return StudioMailDraftAccount(
+      provider: 'pop3',
       endpoint: endpoint,
       login: trimmedUser,
       sender: sender,
@@ -341,6 +452,7 @@ final class StudioMailAccountNavigationTarget {
     MailProviderKind.gmail => 'Gmail',
     MailProviderKind.graph => 'Microsoft 365 / Outlook',
     MailProviderKind.jmap => 'JMAP',
+    MailProviderKind.pop3 => 'POP3',
     _ => throw const StudioMailDraftStoreException(
       MailProblemCode.invalidInput,
     ),

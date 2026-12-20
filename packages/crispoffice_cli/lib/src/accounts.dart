@@ -79,11 +79,19 @@ final class Account {
     required String login,
     required String secret,
     String authentication = 'bearer',
+    bool includeCalendar = false,
+    bool includeContacts = false,
     String? mailbox,
     String? label,
   }) => Account({
     'provider': 'jmap',
-    'services': ['mail'],
+    'services': [
+      'mail',
+      if (includeCalendar) 'calendar',
+      if (includeContacts) 'contacts',
+    ],
+    if (includeCalendar) 'includeCalendar': true,
+    if (includeContacts) 'includeContacts': true,
     'label': ?label,
     'url': url,
     'login': login,
@@ -102,6 +110,9 @@ final class Account {
     String authentication = 'password',
     String? mailbox,
     String? label,
+    String? sieveHost,
+    int? sievePort,
+    String? sieveTls,
   }) => Account({
     'provider': 'imap',
     'services': ['mail'],
@@ -114,7 +125,32 @@ final class Account {
     'secret': password,
     'auth': authentication,
     'mailbox': ?mailbox,
+    'sieveHost': ?sieveHost,
+    'sievePort': ?sievePort,
+    'sieveTls': ?sieveTls,
     'id': _id(['imap', host, '$port', login]),
+  });
+
+  factory Account.pop3({
+    required String host,
+    int port = 995,
+    String tls = 'implicitTls',
+    required String login,
+    required String password,
+    String? mailbox,
+    String? label,
+  }) => Account({
+    'provider': 'pop3',
+    'services': ['mail'],
+    'label': ?label,
+    'url': 'pop3s://$host:$port',
+    'host': host,
+    'port': port,
+    'tls': tls,
+    'login': login,
+    'secret': password,
+    'mailbox': ?mailbox,
+    'id': _id(['pop3', host, '$port', login]),
   });
 
   // The desktop app derives the same ID, so adding an account twice updates it.
@@ -142,24 +178,30 @@ final class Account {
   bool get hasCalendar =>
       provider == 'ews' ||
       provider == 'caldav' ||
-      (provider == 'graph' && record['includeCalendar'] == true) ||
-      (provider == 'google' && record['includeCalendar'] == true);
+      ((provider == 'graph' || provider == 'google' || provider == 'jmap') &&
+          (record['includeCalendar'] == true ||
+              ((record['services'] as List?)?.contains('calendar') ?? false)));
 
   bool get hasContacts =>
       provider == 'ews' ||
       provider == 'carddav' ||
-      (provider == 'graph' && record['includeContacts'] == true) ||
-      (provider == 'google' && record['includeContacts'] == true);
+      ((provider == 'graph' || provider == 'google' || provider == 'jmap') &&
+          (record['includeContacts'] == true ||
+              ((record['services'] as List?)?.contains('contacts') ?? false)));
 
   bool get hasMail =>
       (provider == 'ews' && (mailbox ?? login).contains('@')) ||
       provider == 'imap' ||
+      provider == 'pop3' ||
       provider == 'jmap' ||
       provider == 'graph' ||
       provider == 'google';
 
   Set<String> get availableServices => {
-    if (provider != 'carddav' && provider != 'imap' && provider != 'jmap')
+    if (provider != 'carddav' &&
+        provider != 'imap' &&
+        provider != 'pop3' &&
+        provider != 'jmap')
       'tasks',
     if (hasCalendar) 'calendar',
     if (hasContacts) 'contacts',

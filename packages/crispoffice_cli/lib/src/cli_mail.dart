@@ -601,62 +601,156 @@ final class _MailRules extends _Command {
   _MailRules(super.context) {
     argParser
       ..addOption('account', help: 'Account ID, label, or login.')
-      ..addOption('delete', help: 'Delete server inbox rule by ID.');
+      ..addOption('delete', help: 'Delete server inbox rule by ID.')
+      ..addOption('create-name', help: 'Create a server inbox rule with this name.')
+      ..addOption('sender', help: 'Match sender substring when creating a rule.')
+      ..addOption('subject', help: 'Match subject substring when creating a rule.')
+      ..addOption('move-to', help: 'Move matching messages to this folder.')
+      ..addFlag(
+        'mark-read',
+        negatable: false,
+        help: 'Mark matching messages as read when creating a rule.',
+      )
+      ..addOption('sieve-host', help: 'Override ManageSieve host for IMAP accounts.')
+      ..addOption('sieve-port', help: 'Override ManageSieve port (default 4190).');
   }
   @override
   final name = 'rules';
   @override
   final description =
-      'List or delete server-side inbox rules (Exchange EWS / Microsoft Graph).';
+      'List, create, or delete server-side inbox rules (EWS, Graph, or IMAP ManageSieve).';
 
   @override
-  Future<void> run() =>
-      _withMail(context, option('account'), (provider, session) async {
-        if (provider is! MailServerRulesProvider) {
-          throw const CliException(
-            'This account does not support server-side inbox rules.',
-          );
-        }
-        final rulesProvider = provider as MailServerRulesProvider;
-        if (option('delete') case final id?) {
-          _mailValue(
-            await rulesProvider.deleteInboxRule(id, lease: session.begin()),
-            write: true,
-          );
-          if (asJson) return context.json({'deleted': id});
-          context.out.writeln('Deleted inbox rule $id.');
-          return;
-        }
-        final rules = _mailValue(
-          await rulesProvider.listInboxRules(lease: session.begin()),
+  Future<void> run() async {
+    final catalog = await context.catalog;
+    final account = await catalog.findForService(option('account'), 'mail');
+    final refresh = account.provider == 'graph' || account.provider == 'google'
+        ? await catalog.refreshToken(account)
+        : null;
+    Future<void> saveRefresh(String token) =>
+        catalog.setRefreshToken(account, token);
+
+    final sieveHost = option('sieve-host');
+    final sievePort = int.tryParse(option('sieve-port') ?? '');
+
+    late final MailServerRulesProvider rulesProvider;
+    late final MailAccountSession session;
+    late final void Function() close;
+
+    if (context.connectRules != null) {
+      final conn = context.connectRules!(
+        account,
+        refreshToken: refresh,
+        saveRefreshToken: saveRefresh,
+        sieveHostOverride: sieveHost,
+        sievePortOverride: sievePort,
+      );
+      rulesProvider = conn.provider;
+      session = conn.session;
+      close = conn.close;
+    } else if (account.provider == 'imap') {
+      final conn = openServerRulesClient(
+        account,
+        refreshToken: refresh,
+        saveRefreshToken: saveRefresh,
+        sieveHostOverride: sieveHost,
+        sievePortOverride: sievePort,
+      );
+      rulesProvider = conn.provider;
+      session = conn.session;
+      close = conn.close;
+    } else {
+      final conn = context.connectMail(
+        account,
+        refreshToken: refresh,
+        saveRefreshToken: saveRefresh,
+      );
+      if (conn.provider is! MailServerRulesProvider) {
+        conn.close();
+        throw const CliException(
+          'This account does not support server-side inbox rules.',
+        );
+      }
+      rulesProvider = conn.provider as MailServerRulesProvider;
+      session = conn.session;
+      close = conn.close;
+    }
+
+    try {
+      if (option('delete') case final id?) {
+        _mailValue(
+          await rulesProvider.deleteInboxRule(id, lease: session.begin()),
+          write: true,
+        );
+        if (asJson) return context.json({'deleted': id});
+        context.out.writeln('Deleted inbox rule $id.');
+        return;
+      }
+      if (option('create-name') case final createName?) {
+        final created = _mailValue(
+          await rulesProvider.createInboxRule(
+            MailServerRule(
+              displayName: createName,
+              senderContains: [
+                if (option('sender') case final s? when s.trim().isNotEmpty)
+                  s.trim(),
+              ],
+              subjectContains: [
+                if (option('subject') case final s? when s.trim().isNotEmpty)
+                  s.trim(),
+              ],
+              moveToFolderId: option('move-to'),
+              markAsRead: argResults!.flag('mark-read'),
+            ),
+            lease: session.begin(),
+          ),
+          write: true,
         );
         if (asJson) {
-          return context.json([
-            for (final r in rules)
-              {
-                'id': ?r.id,
-                'displayName': r.displayName,
-                'enabled': r.enabled,
-                'sequence': r.sequence,
-                'senderContains': r.senderContains,
-                'subjectContains': r.subjectContains,
-                'moveToFolderId': ?r.moveToFolderId,
-                'markAsRead': r.markAsRead,
-                'stopProcessingRules': r.stopProcessingRules,
-              },
-          ]);
+          return context.json({
+            'id': ?created.id,
+            'displayName': created.displayName,
+            'enabled': created.enabled,
+          });
         }
-        if (rules.isEmpty) {
-          context.out.writeln('No server-side inbox rules configured.');
-          return;
-        }
-        for (final r in rules) {
-          final state = r.enabled ? 'on ' : 'off';
-          context.out.writeln(
-            '${r.sequence}. [$state] ${r.displayName}  [${r.id ?? ''}]',
-          );
-        }
-      });
+        context.out.writeln(
+          'Created inbox rule "${created.displayName}" [${created.id ?? ''}].',
+        );
+        return;
+      }
+      final rules = _mailValue(
+        await rulesProvider.listInboxRules(lease: session.begin()),
+      );
+      if (asJson) {
+        return context.json([
+          for (final r in rules)
+            {
+              'id': ?r.id,
+              'displayName': r.displayName,
+              'enabled': r.enabled,
+              'sequence': r.sequence,
+              'senderContains': r.senderContains,
+              'subjectContains': r.subjectContains,
+              'moveToFolderId': ?r.moveToFolderId,
+              'markAsRead': r.markAsRead,
+              'stopProcessingRules': r.stopProcessingRules,
+            },
+        ]);
+      }
+      if (rules.isEmpty) {
+        context.out.writeln('No server-side inbox rules configured.');
+        return;
+      }
+      for (final r in rules) {
+        final state = r.enabled ? 'on ' : 'off';
+        context.out.writeln(
+          '${r.sequence}. [$state] ${r.displayName}  [${r.id ?? ''}]',
+        );
+      }
+    } finally {
+      close();
+    }
+  }
 }
 
 List<String> _parseAddressList(String? raw) {

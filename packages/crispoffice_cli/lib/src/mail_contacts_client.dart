@@ -184,8 +184,74 @@ CliSubmissionConnection openMailSubmissionClient(
   );
 }
 
-/// Opens a native [MailProvider] for an EWS, ActiveSync, IMAP, JMAP, Graph,
-/// or Google account.
+typedef CliRulesConnection = ({
+  MailServerRulesProvider provider,
+  MailAccountSession session,
+  void Function() close,
+});
+
+/// Opens a native [MailServerRulesProvider] for Exchange EWS, Microsoft Graph,
+/// or IMAP ManageSieve (RFC 5804).
+CliRulesConnection openServerRulesClient(
+  Account account, {
+  String? refreshToken,
+  Future<void> Function(String)? saveRefreshToken,
+  String? sieveHostOverride,
+  int? sievePortOverride,
+  MailTlsMode? sieveTlsOverride,
+}) {
+  if (account.provider == 'imap') {
+    final secret = account.secret ?? '';
+    if (secret.isEmpty) {
+      throw const CliException('The IMAP account has no saved password.');
+    }
+    final mailAcct = cliMailAccountId(account);
+    final session = MailAccountSession(mailAcct);
+    final ref = MailCredentialReference(account: mailAcct, key: 'cli-sieve');
+    final imapHost =
+        account.record['host'] as String? ?? Uri.parse(account.url).host;
+    final host =
+        sieveHostOverride ??
+        (account.record['sieveHost'] as String?) ??
+        imapHost;
+    final tls =
+        sieveTlsOverride ??
+        ((account.record['sieveTls'] as String?) == 'implicitTls'
+            ? MailTlsMode.implicitTls
+            : MailTlsMode.startTls);
+    final port =
+        sievePortOverride ?? (account.record['sievePort'] as int?) ?? 4190;
+    final client = createMailSieveClient(
+      configuration: MailSieveConfiguration(
+        account: mailAcct,
+        endpoint: MailServerEndpoint(host: host, port: port, tls: tls),
+        username: account.login,
+        credential: ref,
+      ),
+      credentialStore: _AccountSecretStore(ref, secret),
+    );
+    return (provider: client, session: session, close: session.dispose);
+  }
+  final mailConn = openMailClient(
+    account,
+    refreshToken: refreshToken,
+    saveRefreshToken: saveRefreshToken,
+  );
+  if (mailConn.provider is! MailServerRulesProvider) {
+    mailConn.close();
+    throw const CliException(
+      'This account does not support server-side inbox rules.',
+    );
+  }
+  return (
+    provider: mailConn.provider as MailServerRulesProvider,
+    session: mailConn.session,
+    close: mailConn.close,
+  );
+}
+
+/// Opens a native [MailProvider] for an EWS, ActiveSync, IMAP, POP3, JMAP,
+/// Graph, or Google account.
 CliMailConnection openMailClient(
   Account account, {
   String? refreshToken,
@@ -252,6 +318,29 @@ CliMailConnection openMailClient(
           username: account.login,
           credential: ref,
           authentication: auth,
+        ),
+        credentialStore: _AccountSecretStore(ref, secret),
+      );
+      return (provider: provider, session: session, close: session.dispose);
+
+    case 'pop3':
+      if (secret.isEmpty) {
+        throw const CliException('The POP3 account has no saved password.');
+      }
+      final host =
+          account.record['host'] as String? ?? Uri.parse(account.url).host;
+      final port =
+          account.record['port'] as int? ??
+          (Uri.parse(account.url).hasPort ? Uri.parse(account.url).port : 995);
+      final tls = (account.record['tls'] as String?) == 'startTls'
+          ? MailTlsMode.startTls
+          : MailTlsMode.implicitTls;
+      final provider = createMailPop3Provider(
+        configuration: MailPop3Configuration(
+          account: mailAcct,
+          endpoint: MailServerEndpoint(host: host, port: port, tls: tls),
+          username: account.login,
+          credential: ref,
         ),
         credentialStore: _AccountSecretStore(ref, secret),
       );
@@ -363,6 +452,27 @@ CliContactConnection openContactClient(
       );
       return (provider: provider, session: session, close: session.dispose);
 
+    case 'jmap':
+      if (secret.isEmpty) {
+        throw const CliException('The JMAP account has no saved token.');
+      }
+      final auth =
+          (account.record['auth'] as String? ?? '').toLowerCase() == 'basic'
+          ? MailJmapAuthentication.basic
+          : MailJmapAuthentication.bearer;
+      final provider = createJmapContactProvider(
+        configuration: MailJmapConfiguration(
+          account: mailAcct,
+          sessionEndpoint: Uri.parse(account.url),
+          username: account.login,
+          credential: ref,
+          authentication: auth,
+          mailboxAddress: account.mailbox,
+        ),
+        credentialStore: _AccountSecretStore(ref, secret),
+      );
+      return (provider: provider, session: session, close: session.dispose);
+
     case 'graph':
       final tokens = _cloudTokenSource(
         account,
@@ -410,7 +520,8 @@ CliContactConnection openContactClient(
   }
 }
 
-/// Opens a native Graph or Google [EwsCalendarWriter] for CLI calendar commands.
+/// Opens a native Graph, Google, or JMAP [EwsCalendarWriter] for CLI calendar
+/// commands.
 ({EwsCalendarWriter reader, MailAccountSession session, void Function() close})
 openCloudCalendarReader(
   Account account, {
@@ -420,6 +531,31 @@ openCloudCalendarReader(
   final mailAcct = cliMailAccountId(account);
   final taskAcct = TaskAccountId(account.id, provider: account.provider);
   final session = MailAccountSession(mailAcct);
+  if (account.provider == 'jmap') {
+    final secret = account.secret ?? '';
+    if (secret.isEmpty) {
+      session.dispose();
+      throw const CliException('The JMAP account has no saved token.');
+    }
+    final ref = MailCredentialReference(account: mailAcct, key: 'cli-jmap-cal');
+    final auth =
+        (account.record['auth'] as String? ?? '').toLowerCase() == 'basic'
+        ? MailJmapAuthentication.basic
+        : MailJmapAuthentication.bearer;
+    final reader = createJmapCalendarReader(
+      taskAccount: taskAcct,
+      configuration: MailJmapConfiguration(
+        account: mailAcct,
+        sessionEndpoint: Uri.parse(account.url),
+        username: account.login,
+        credential: ref,
+        authentication: auth,
+        mailboxAddress: account.mailbox,
+      ),
+      credentialStore: _AccountSecretStore(ref, secret),
+    );
+    return (reader: reader, session: session, close: session.dispose);
+  }
   final tokens = _cloudTokenSource(
     account,
     mailAcct,

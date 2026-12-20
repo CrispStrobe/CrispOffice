@@ -77,3 +77,18 @@ Archive of completed tasks moved out of [PLAN.md](PLAN.md) so the active plan re
   - Implemented iOS `ASWebAuthenticationSession`, `BGTaskScheduler`, and APNs remote-notification wake bridge in `ios/Runner/AppDelegate.swift` + `ios/Runner/Info.plist`, and Android Custom Tabs OAuth callback + `JobScheduler` (`CrispOfficeBackgroundSyncJobService`) in `android/.../MainActivity.kt` + `AndroidManifest.xml`.
 - **[x] Expanded Real-World Read-Only Live Qualification**
   - Verified live read-only suites (`CRISPOFFICE_LIVE_TESTS=1`) across `mailbox.org` (IMAP TLS `993`, SMTP TLS `465`, POP3 TLS `995`, ManageSieve STARTTLS `4190`, CardDAV `dav.mailbox.org`, CalDAV Calendar & VTODO Tasks `dav.mailbox.org`), corporate Exchange ActiveSync (Mail, Calendar, Contacts, Tasks, Notes) + EWS Rules/Public Folders probe, and Microsoft 365 Autodiscover v2 (`phase3_live_smoke_test.dart` `7/7`, `carddav_test.dart` `3/3`, `mailbox_live_smoke_test.dart` `1/1`).
+
+---
+
+## Phase 4 — Full CLI & Studio End-to-End Wiring (Completed 20 December 2026)
+
+- **[x] Task 25 — CLI Wiring for POP3, ManageSieve Rules, JMAP Contacts & JMAP Calendars**
+  - Added `Account.pop3` + `--provider pop3` + `POP3_HOST`/`SIEVE_HOST` env support in `crispoffice_cli`, wired `openServerRulesClient` (ManageSieve RFC 5804 + `--create-name`/`--sender`/`--subject`/`--move-to`/`--mark-read`/`--delete`) into `mail rules`, and wired `createJmapContactProvider` (RFC 9610) & `createJmapCalendarReader` (RFC 8984) into `contacts` & `calendar`.
+- **[x] Task 26 — Studio Calendar & Contacts for JMAP + POP3 Account Support**
+  - Wired `createJmapCalendarReader` into `studio_calendar.dart`, `createJmapContactProvider` into `studio_contacts.dart`, updated `studio_productivity_accounts.dart` & `studio_connections_dialog.dart` (Add CardDAV / JMAP with Calendar+Contacts toggles / POP3), and added `StudioMailEwsDialog.pop3` + `MailProviderKind.pop3` navigation in `studio_mail_account_navigation.dart`, `studio_mail_ews.dart`, and `studio_mail_native.dart`.
+- **[x] Task 27 — Studio IMAP Crypto (Keyring/Sign/Encrypt/Verify/Decrypt) & ManageSieve Rules UI**
+  - Wired `showStudioMailKeyringDialog`, automatic `verifyOrDecryptStudioMessage`, outbound `applyStudioOutboundCrypto` (outbox + direct send), and ManageSieve `showStudioServerRulesDialog` into `studio_mail_native.dart`.
+- **[x] Task 28 — Studio Background Sync Lifecycle Wiring**
+  - Added `StudioBackgroundSyncService.instance` in `studio_background_sync.dart` and started it in `main.dart` to connect native iOS `BGTaskScheduler`/APNs and Android `JobScheduler` wakes to `MailBackgroundSyncDispatcher` & `StudioMailMultiAccountSyncCoordinator`.
+- **[x] Task 29 — Verification & Native Lint**
+  - Verified `crispoffice_cli` unit + live read-only `mailbox.org` tests (`6/6`), Studio UI tests (`7/7`), `dart analyze` (`0` issues), and iOS/Android native syntax checks.

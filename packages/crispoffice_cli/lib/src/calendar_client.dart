@@ -127,7 +127,7 @@ CalendarClient openCalendarClient(
 }) => switch (account.provider) {
   'ews' => _EwsClient(account),
   'caldav' => _CalDavClient(account, allowLoopbackHttp: allowLoopbackHttp),
-  'graph' || 'google' => _CloudCalendarClient(
+  'graph' || 'google' || 'jmap' => _CloudCalendarClient(
     account,
     refreshToken: refreshToken,
     saveRefreshToken: saveRefreshToken ?? (_) async {},

@@ -216,8 +216,13 @@ class _StudioContactsPageState extends State<StudioContactsPage> {
           if (entry.key.provider == 'ews' ||
               entry.key.provider == 'carddav' ||
               ((entry.key.provider == 'graph' ||
-                      entry.key.provider == 'google') &&
-                  entry.value['includeContacts'] == true))
+                      entry.key.provider == 'google' ||
+                      entry.key.provider == 'jmap') &&
+                  (entry.value['includeContacts'] == true ||
+                      ((entry.value['services'] as List?)?.contains(
+                            'contacts',
+                          ) ??
+                          false))))
             entry.key: entry.value,
         for (final entry in routes.entries) entry.key: entry.value.taskRecord,
       };
@@ -360,6 +365,30 @@ class _StudioContactsPageState extends State<StudioContactsPage> {
         studioTaskAccountLabel(id, record),
         createCardDavContactProvider(
           configuration: cardDavConfig,
+          credentialStore: credentials,
+        ),
+        session,
+        readOnly: false,
+      );
+    }
+    if (id.provider == 'jmap') {
+      final auth =
+          (record['auth'] as String? ?? '').toLowerCase() == 'basic'
+          ? MailJmapAuthentication.basic
+          : MailJmapAuthentication.bearer;
+      final jmapConfig = MailJmapConfiguration(
+        account: account,
+        sessionEndpoint: Uri.parse(record['url'] as String),
+        username: record['login'] as String,
+        credential: reference,
+        authentication: auth,
+        mailboxAddress: record['mailbox'] as String?,
+      );
+      return _ContactAccount(
+        id,
+        studioTaskAccountLabel(id, record),
+        createJmapContactProvider(
+          configuration: jmapConfig,
           credentialStore: credentials,
         ),
         session,

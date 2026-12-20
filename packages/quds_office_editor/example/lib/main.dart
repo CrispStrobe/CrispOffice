@@ -4,6 +4,7 @@ import 'package:crisp_link_safety_flutter/crisp_link_safety_flutter.dart';
 import 'package:flutter/material.dart';
 
 import 'sample_library.dart';
+import 'studio_background_sync.dart';
 import 'studio_data_root.dart';
 import 'studio_diagnostics.dart';
 import 'studio_fonts.dart';
@@ -42,6 +43,7 @@ class _QudsOfficeStudioAppState extends State<QudsOfficeStudioApp> {
   void initState() {
     super.initState();
     unawaited(LinkSafetyController.instance.start());
+    unawaited(StudioBackgroundSyncService.instance.ensureStarted());
     _lifecycle = AppLifecycleListener(
       onResume: () => unawaited(LinkSafetyController.instance.resume()),
       onPause: LinkSafetyController.instance.pause,
