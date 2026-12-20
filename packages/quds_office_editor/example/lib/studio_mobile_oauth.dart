@@ -7,9 +7,10 @@ import 'package:flutter/services.dart';
 typedef StudioMobileOAuthAuthenticate =
     Future<Uri?> Function(Uri authorizationUri, String callbackScheme);
 
-/// Default reverse-DNS custom callback URI for CrispOffice mobile OAuth2 PKCE.
+/// Default reverse-DNS custom callback URI for CrispOffice mobile OAuth2 PKCE
+/// (uses `://` to satisfy Microsoft Entra ID as well as iOS/Android handlers).
 final Uri studioDefaultMobileOAuthRedirectUri = Uri.parse(
-  'com.crispoffice.studio:/oauth2redirect',
+  'com.crispoffice.studio://oauth2redirect',
 );
 
 /// Returns true on iOS and Android native builds where RFC 8252 custom-scheme
