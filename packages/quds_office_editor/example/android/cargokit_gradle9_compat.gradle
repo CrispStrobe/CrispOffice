@@ -1,0 +1,26 @@
+import org.gradle.api.Action
+import org.gradle.api.Project
+import org.gradle.process.ExecOperations
+import org.gradle.process.ExecSpec
+import javax.inject.Inject
+
+// Gradle 9 removed Project.exec(Closure), which older CargoKit-based Flutter
+// plugins (irondash_engine_context 0.5.5, super_native_extensions 0.9.1) still
+// invoke inside CargoKitBuildTask. Bridge it to Gradle's ExecOperations service.
+abstract class Gradle9ExecHelper {
+    @Inject
+    abstract ExecOperations getExecOperations()
+}
+
+subprojects { Project sub ->
+    if (!sub.metaClass.respondsTo(sub, 'exec', Closure)) {
+        def helper = sub.objects.newInstance(Gradle9ExecHelper)
+        sub.metaClass.exec = { Closure closure ->
+            helper.execOperations.exec({ ExecSpec spec ->
+                closure.delegate = spec
+                closure.resolveStrategy = Closure.DELEGATE_FIRST
+                closure.call(spec)
+            } as Action<ExecSpec>)
+        }
+    }
+}

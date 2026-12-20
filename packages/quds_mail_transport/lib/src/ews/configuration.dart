@@ -166,3 +166,20 @@ final class MailEwsLimits {
 /// EWS mail and submission share account/vault ownership and lifecycle rules.
 abstract interface class MailEwsProvider
     implements MailProvider, MailSubmissionProvider {}
+
+/// Result of one long-lived push notification wait (e.g. ActiveSync Ping).
+typedef MailPushNotification = ({
+  bool hasChanges,
+  List<String> changedFolderIds,
+  int? recommendedHeartbeatSeconds,
+});
+
+/// Optional push notification port for providers that support instant change
+/// notifications without polling (such as Exchange ActiveSync Ping).
+abstract interface class MailFolderPushProvider {
+  Future<MailResult<MailPushNotification>> waitForFolderChanges(
+    MailMailboxId mailbox, {
+    int heartbeatSeconds = 480,
+    required MailOperationLease lease,
+  });
+}

@@ -360,6 +360,8 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
   final _pollLog = ValueNotifier<List<String>>(const []);
   final _inboxChecks = StudioMailInboxChecks();
   Timer? _mailPollTimer;
+  MailCancellationSource? _pushCancellation;
+  int _pushGeneration = 0;
   MailMailbox? _pollInboxMailbox;
   DateTime? _pollRetryAfter;
   int _pollMinutes = StudioMailPollPreferences.defaultMinutes;
@@ -3041,6 +3043,9 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     widget.unifiedInboxSource?.detach();
     _mailPollTimer?.cancel();
     _mailPollTimer = null;
+    _pushGeneration++;
+    _pushCancellation?.cancel(MailCancellationReason.accountChanged);
+    _pushCancellation = null;
     _pollInboxMailbox = null;
     _pollAttempt = null;
     _pollRetryAfter = null;
@@ -3070,6 +3075,9 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
 
   void _scheduleMailPolling(int minutes) {
     _mailPollTimer?.cancel();
+    _pushGeneration++;
+    _pushCancellation?.cancel(MailCancellationReason.accountChanged);
+    _pushCancellation = null;
     _pollMinutes = minutes;
     _mailPollTimer = minutes == 0
         ? null
@@ -3080,6 +3088,70 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
               unawaited(_pollInbox());
             }
           });
+    if (minutes > 0 &&
+        _provider is MailFolderPushProvider &&
+        _pollInboxMailbox != null) {
+      unawaited(_runMailPushLoop(++_pushGeneration));
+    }
+  }
+
+  Future<void> _runMailPushLoop(int generation) async {
+    var heartbeat = 480;
+    while (mounted && generation == _pushGeneration && _pollMinutes > 0) {
+      final provider = _provider;
+      final session = _session;
+      final inbox = _pollInboxMailbox;
+      if (provider is! MailFolderPushProvider ||
+          session == null ||
+          session.isDisposed ||
+          inbox == null ||
+          _blocked) {
+        return;
+      }
+      final cancellation = MailCancellationSource();
+      _pushCancellation = cancellation;
+      final MailOperationLease pushLease;
+      try {
+        pushLease = session.begin(cancellation: cancellation.token);
+      } on MailCancelled {
+        return;
+      }
+      final result = await provider.waitForFolderChanges(
+        inbox,
+        heartbeatSeconds: heartbeat,
+        lease: pushLease,
+      );
+      if (identical(_pushCancellation, cancellation)) {
+        _pushCancellation = null;
+      }
+      if (!mounted || generation != _pushGeneration || !pushLease.isCurrent) {
+        return;
+      }
+      switch (result) {
+        case MailSuccess(:final value):
+          if (value.recommendedHeartbeatSeconds case final next?
+              when next >= 60 && next <= 3540) {
+            heartbeat = next;
+          }
+          if (value.hasChanges) {
+            _recordMailPoll('push-change');
+            final source = widget.unifiedInboxSource;
+            if (source == null ||
+                widget.unifiedInboxScheduler?.schedule(source) != true) {
+              unawaited(_pollInbox());
+            }
+          }
+        case MailFailure(:final problem):
+          if (problem.code == MailProblemCode.cancelled ||
+              problem.code == MailProblemCode.staleOperation ||
+              problem.code == MailProblemCode.authenticationRequired ||
+              problem.code == MailProblemCode.permissionDenied ||
+              problem.code == MailProblemCode.unsupported) {
+            return;
+          }
+          await Future<void>.delayed(const Duration(seconds: 30));
+      }
+    }
   }
 
   void _recordMailPoll(String event) {

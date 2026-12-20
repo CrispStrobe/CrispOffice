@@ -11,7 +11,10 @@ import 'mail.dart';
 import 'wbxml.dart';
 
 final class ActiveSyncCalendarReader
-    implements EwsCalendarCategoryWriter, EwsCategoryListReader {
+    implements
+        EwsCalendarCategoryWriter,
+        EwsCategoryListReader,
+        EwsCalendarMeetingResponder {
   ActiveSyncCalendarReader(
     this.account,
     this.transport, {
@@ -621,6 +624,31 @@ final class ActiveSyncCalendarReader
       ),
     ),
   );
+
+  @override
+  Future<TaskResult<String?>> respondToMeetingInvite(
+    TaskListId calendar,
+    EwsCalendarEvent observed,
+    EwsMeetingResponse response,
+    MailOperationLease lease,
+  ) => _tasksResult(() async {
+    if (calendar.account != account || observed.id.isEmpty) {
+      throw const EasException(MailProblemCode.invalidInput);
+    }
+    final code = switch (response) {
+      EwsMeetingResponse.accept => 1,
+      EwsMeetingResponse.tentative => 2,
+      EwsMeetingResponse.decline => 3,
+    };
+    return transport.run(
+      lease,
+      (session) => session.respondToMeeting(
+        folderId: calendar.value,
+        requestId: observed.id,
+        userResponse: code,
+      ),
+    );
+  });
 }
 
 final class ActiveSyncContacts implements EwsContactProvider {

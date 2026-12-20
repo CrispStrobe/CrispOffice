@@ -15,6 +15,7 @@ final class ActiveSyncMailProvider
         MailMembershipObserver,
         MailMutationReceiptProvider,
         MailServerDraftProvider,
+        MailFolderPushProvider,
         MailProviderSearch {
   ActiveSyncMailProvider(this.transport, this.codec);
 
@@ -513,6 +514,30 @@ final class ActiveSyncMailProvider
       exclusive: false,
     ),
   );
+
+  @override
+  Future<MailResult<MailPushNotification>> waitForFolderChanges(
+    MailMailboxId mailbox, {
+    int heartbeatSeconds = 480,
+    required MailOperationLease lease,
+  }) async {
+    if (mailbox.account != account) {
+      return const MailFailure(MailProblem(MailProblemCode.invalidInput));
+    }
+    final result = await pingFolders(
+      [(id: mailbox.value, itemClass: 'Email')],
+      heartbeatSeconds: heartbeatSeconds,
+      lease: lease,
+    );
+    return switch (result) {
+      MailSuccess(:final value) => MailSuccess((
+        hasChanges: value.status == 2 || value.status == 7,
+        changedFolderIds: value.changedFolderIds,
+        recommendedHeartbeatSeconds: value.heartbeatSeconds,
+      )),
+      MailFailure(:final problem) => MailFailure(problem),
+    };
+  }
 
   /// Creates a mail folder (FolderType 12 by default) via FolderCreate.
   Future<MailResult<MailMailbox>> createFolder({

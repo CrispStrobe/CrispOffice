@@ -109,7 +109,7 @@ final class StudioCalendarPage extends StatefulWidget {
   State<StudioCalendarPage> createState() => _StudioCalendarPageState();
 }
 
-enum _EventAction { followUp, edit, delete }
+enum _EventAction { followUp, edit, delete, accept, tentative, decline }
 
 typedef _CalendarKey = ({TaskAccountId account, String id});
 typedef _ExchangeCalendarMailbox = ({
@@ -182,6 +182,8 @@ typedef _CalendarWrites = ({
   bool canEditCategories,
   bool Function(CalDavEvent) hasRevision,
   Future<TaskResult<_EditableAppointment>> Function(CalDavEvent) open,
+  Future<TaskResult<TaskUnit>> Function(CalDavEvent, EwsMeetingResponse)?
+  respondToMeeting,
 });
 typedef _CalendarSource = ({
   _CalendarKey key,
@@ -800,6 +802,7 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
       requiresEnd: false,
       canDeleteEvent: (_) => calendar.canDelete,
       canEditCategories: true,
+      respondToMeeting: null,
       hasRevision: (event) =>
           !event.isRecurring &&
           event.recurrenceId == null &&
@@ -1054,6 +1057,10 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
       );
     }
 
+    final meetingResponder = writer is EwsCalendarMeetingResponder
+        ? writer
+        : null;
+
     return (
       canCreate: true,
       canUpdate: true,
@@ -1064,6 +1071,28 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
           !event.isMeeting &&
           !event.isRecurring,
       canEditCategories: writer is EwsCalendarCategoryWriter,
+      respondToMeeting: meetingResponder == null
+          ? null
+          : (event, response) async {
+              final snapshot = observations[event];
+              if (snapshot == null) {
+                return const TaskFailure(
+                  TaskProblem(TaskProblemCode.staleOperation),
+                );
+              }
+              final result = await run(
+                (lease) => meetingResponder.respondToMeetingInvite(
+                  calendar.id,
+                  snapshot,
+                  response,
+                  lease,
+                ),
+              );
+              return switch (result) {
+                TaskSuccess() => const TaskSuccess(TaskUnit.value),
+                TaskFailure(:final problem) => TaskFailure(problem),
+              };
+            },
       hasRevision: (event) => observations[event]?.appointmentRevision != null,
       create: (fields, current) => save(fields, current),
       open: (event) async {
@@ -1231,6 +1260,14 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
     final target = _mutationTarget(event);
     final canEdit = target?.writes.canUpdate == true;
     final canDelete = target?.writes.canDeleteEvent(event) == true;
+    final meetingTarget =
+        source == null || !event.isMeeting || event.isRecurring
+        ? null
+        : _targetFor(source);
+    final respondToMeeting =
+        meetingTarget != null && _currentTarget(meetingTarget)
+        ? meetingTarget.writes.respondToMeeting
+        : null;
     final attendeeLabels = [
       for (final attendee in event.attendees)
         if (attendee.participationStatus case final status?)
@@ -1312,6 +1349,37 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
                   if (event.description case final description?
                       when description.trim().isNotEmpty)
                     detail(strings.calendarDescription, description),
+                  if (respondToMeeting != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6, bottom: 10),
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          OutlinedButton.icon(
+                            key: const ValueKey('calendar-meeting-accept'),
+                            onPressed: () =>
+                                Navigator.pop(context, _EventAction.accept),
+                            icon: const Icon(Icons.check_outlined, size: 18),
+                            label: Text(strings.calendarAccept),
+                          ),
+                          OutlinedButton.icon(
+                            key: const ValueKey('calendar-meeting-tentative'),
+                            onPressed: () =>
+                                Navigator.pop(context, _EventAction.tentative),
+                            icon: const Icon(Icons.help_outline, size: 18),
+                            label: Text(strings.calendarTentative),
+                          ),
+                          OutlinedButton.icon(
+                            key: const ValueKey('calendar-meeting-decline'),
+                            onPressed: () =>
+                                Navigator.pop(context, _EventAction.decline),
+                            icon: const Icon(Icons.close_outlined, size: 18),
+                            label: Text(strings.calendarDecline),
+                          ),
+                        ],
+                      ),
+                    ),
                   if (!canEdit) Text(strings.calendarReadOnly),
                 ],
               ),
@@ -1345,6 +1413,29 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
       },
     );
     if (!mounted || action == null) return;
+    if (action == _EventAction.accept ||
+        action == _EventAction.tentative ||
+        action == _EventAction.decline) {
+      if (meetingTarget != null &&
+          respondToMeeting != null &&
+          _currentTarget(meetingTarget)) {
+        final response = switch (action) {
+          _EventAction.accept => EwsMeetingResponse.accept,
+          _EventAction.tentative => EwsMeetingResponse.tentative,
+          _EventAction.decline => EwsMeetingResponse.decline,
+          _ => EwsMeetingResponse.tentative,
+        };
+        final problem = await _saveEvent(
+          meetingTarget,
+          () => respondToMeeting(event, response),
+          success: strings.calendarMeetingResponded,
+        );
+        if (_currentTarget(meetingTarget) && problem != null) {
+          setState(() => _notice = _writeProblem(problem));
+        }
+      }
+      return;
+    }
     if (action != _EventAction.followUp) {
       if (target != null && _currentTarget(target)) {
         if (action == _EventAction.edit) {

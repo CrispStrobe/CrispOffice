@@ -136,3 +136,16 @@ abstract interface class EwsCalendarCategoryWriter
     List<String>? categories,
   });
 }
+
+/// User response to a meeting invitation.
+enum EwsMeetingResponse { accept, tentative, decline }
+
+/// Optional capability for responding to Exchange meeting invitations.
+abstract interface class EwsCalendarMeetingResponder {
+  Future<TaskResult<String?>> respondToMeetingInvite(
+    TaskListId calendar,
+    EwsCalendarEvent observed,
+    EwsMeetingResponse response,
+    MailOperationLease lease,
+  );
+}
