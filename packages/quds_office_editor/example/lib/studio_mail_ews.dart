@@ -14,6 +14,7 @@ import 'package:quds_office_engine/quds_productivity_automation.dart'
         ProductivityMailText,
         ProductivitySnapshot;
 import 'package:quds_mail_core/quds_mail_core.dart';
+import 'package:quds_mail_mime/quds_mail_mime.dart';
 import 'package:quds_mail_store/quds_mail_store.dart';
 import 'package:quds_mail_transport/quds_mail_transport.dart';
 import 'package:quds_mail_ui/quds_mail_ui.dart';
@@ -89,12 +90,20 @@ import 'studio_mail_sync_dialog.dart';
 import 'studio_mail_sync_strings.dart';
 import 'studio_strings.dart';
 import 'studio_mail_reader_labels.dart';
+import 'studio_mail_rules_dialog.dart';
 import 'studio_mail_unified_inbox.dart';
 import 'studio_mail_remote_message_view.dart';
+import 'studio_mobile_oauth.dart';
 
 typedef StudioEwsProviderFactory =
     MailEwsProvider Function(
       MailEwsConfiguration configuration,
+      MailCredentialStore credentials,
+    );
+
+typedef StudioJmapProviderFactory =
+    MailJmapProvider Function(
+      MailJmapConfiguration configuration,
       MailCredentialStore credentials,
     );
 
@@ -183,10 +192,14 @@ class StudioMailEwsDialog extends StatefulWidget {
     this.claimWorkspaceAccount,
     this.workspaceAccountHeader,
   }) : cloudService = null,
+       jmapMode = false,
+       jmapProviderFactory = null,
        cloudAuthorizer = null,
        cloudProviderFactory = null,
        offlineCloudProviderFactory = null,
        openBrowser = null,
+       mobileRedirectUri = null,
+       mobileAuthenticate = null,
        initialClientId = null;
 
   const StudioMailEwsDialog.cloud({
@@ -198,6 +211,8 @@ class StudioMailEwsDialog extends StatefulWidget {
     this.cloudProviderFactory,
     this.offlineCloudProviderFactory,
     this.openBrowser,
+    this.mobileRedirectUri,
+    this.mobileAuthenticate,
     this.initialClientId,
     this.archiveWriter,
     this.archiveFolderWriter,
@@ -217,8 +232,46 @@ class StudioMailEwsDialog extends StatefulWidget {
     this.workspaceAccountHeader,
   }) : autoConnectSaved = false,
        cloudService = service,
+       jmapMode = false,
+       jmapProviderFactory = null,
        providerFactory = null,
        contactProviderFactory = null;
+
+  /// Foreground JMAP (RFC 8620/8621) mailbox host reusing the guarded mailbox
+  /// session, folder management, SSE push, search, and submission flow.
+  const StudioMailEwsDialog.jmap({
+    super.key,
+    required this.strings,
+    this.registerNewItem,
+    this.jmapProviderFactory,
+    this.archiveWriter,
+    this.archiveFolderWriter,
+    this.draftStoreFactory,
+    this.localAccountStore,
+    this.initialAccount,
+    this.openConnections,
+    this.onClose,
+    this.autoConnectSaved = false,
+    this.sharedCredentialStorage,
+    this.onAccountNavigation,
+    this.inboxTab = false,
+    this.closeInboxTab = false,
+    this.inboxActive = true,
+    this.unifiedInboxSource,
+    this.unifiedInboxScheduler,
+    this.claimWorkspaceAccount,
+    this.workspaceAccountHeader,
+  }) : cloudService = null,
+       jmapMode = true,
+       providerFactory = null,
+       contactProviderFactory = null,
+       cloudAuthorizer = null,
+       cloudProviderFactory = null,
+       offlineCloudProviderFactory = null,
+       openBrowser = null,
+       mobileRedirectUri = null,
+       mobileAuthenticate = null,
+       initialClientId = null;
 
   final bool inboxTab;
   final bool closeInboxTab;
@@ -237,11 +290,15 @@ class StudioMailEwsDialog extends StatefulWidget {
 
   /// Without it, an injected [providerFactory] has no contacts.
   final StudioContactProviderFactory? contactProviderFactory;
+  final bool jmapMode;
+  final StudioJmapProviderFactory? jmapProviderFactory;
   final MailCloudService? cloudService;
   final StudioCloudAuthorizer? cloudAuthorizer;
   final StudioCloudProviderFactory? cloudProviderFactory;
   final StudioCloudProviderFactory? offlineCloudProviderFactory;
   final Future<bool> Function(Uri)? openBrowser;
+  final Uri? mobileRedirectUri;
+  final StudioMobileOAuthAuthenticate? mobileAuthenticate;
   final String? initialClientId;
   final StudioMailArchiveWriter? archiveWriter;
   final StudioMailArchiveFolderWriter? archiveFolderWriter;
@@ -283,6 +340,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
   final _confirmedRead = <MailRemoteIdentity, bool>{};
   final _confirmedFlagged = <MailRemoteIdentity, bool>{};
   MailEwsAuthentication _authentication = MailEwsAuthentication.ntlm;
+  MailJmapAuthentication _jmapAuthentication = MailJmapAuthentication.bearer;
   MailProvider? _provider;
   MailSubmissionProvider? _submission;
   MailCloudProvider? _cloudProvider;
@@ -293,6 +351,9 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
   final _clientId = TextEditingController();
   final _tenant = TextEditingController(text: 'common');
   final _clientSecret = TextEditingController();
+  bool _includeCalendarScope = false;
+  bool _includeContactsScope = false;
+  bool _includeMailboxSettingsScope = false;
   bool _diagnostics = false;
   bool _meetingResponseBusy = false;
   ({MailRemoteIdentity source, bool forward, bool replaceMime})?
@@ -650,16 +711,31 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     return false;
   }
 
+  MailCalendarInvite? _itipInvite(MailMessage? message) {
+    if (message == null) return null;
+    final invite = extractCalendarInvite(message);
+    if (invite == null ||
+        !invite.isRequest ||
+        invite.organizerEmail == null ||
+        invite.organizerEmail!.trim().isEmpty) {
+      return null;
+    }
+    return invite;
+  }
+
   Future<void> _respondToMeetingMessage(
     MailHeaderRecord selected,
-    EwsMeetingResponse response,
-  ) async {
+    EwsMeetingResponse response, {
+    MailMessage? message,
+  }) async {
     final provider = _provider;
     final MailMeetingResponder? responder = provider is MailMeetingResponder
         ? provider as MailMeetingResponder
         : null;
+    final submission = _submission;
+    final itip = responder == null ? _itipInvite(message) : null;
     final session = _session;
-    if (responder == null ||
+    if ((responder == null && (itip == null || submission == null)) ||
         provider == null ||
         session == null ||
         session.isDisposed ||
@@ -675,33 +751,95 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       _notice = null;
     });
     try {
-      final result = await responder.respondToMeetingMessage(
-        selected.remote,
-        response,
-        lease: lease,
-      );
-      if (!mounted || !_current(provider, lease)) return;
-      switch (result) {
-        case MailSuccess():
-          final mailbox = _mailbox;
-          if (mailbox != null) {
-            await _loadHeaders(mailbox, more: false, keepOutbox: true);
-          }
-          if (mounted &&
-              accountEpoch == _accountEpoch &&
-              identical(_provider, provider)) {
-            setState(() {
-              _notice = widget.strings.mailMeetingResponded;
-              _error = null;
-            });
-          }
-        case MailFailure():
+      bool succeeded = false;
+      if (responder != null) {
+        final result = await responder.respondToMeetingMessage(
+          selected.remote,
+          response,
+          lease: lease,
+        );
+        if (!mounted || !_current(provider, lease)) return;
+        succeeded = result is MailSuccess<String?>;
+      } else if (itip != null && submission != null) {
+        final mapped = switch (response) {
+          EwsMeetingResponse.accept => MailCalendarInviteResponse.accept,
+          EwsMeetingResponse.tentative => MailCalendarInviteResponse.tentative,
+          EwsMeetingResponse.decline => MailCalendarInviteResponse.decline,
+        };
+        final attendee = _sender.trim().isNotEmpty
+            ? _sender.trim()
+            : _email.text.trim();
+        final replyWire = buildCalendarInviteReplyMime(
+          itip,
+          attendeeEmail: attendee,
+          response: mapped,
+        );
+        final prepared = MailPreparedMessage(
+          account: provider.account,
+          draftId: 'itip-rsvp-${++_serial}',
+          draftRevision: _serial,
+          wire: MailBytes(replyWire),
+          envelope: MailTransportEnvelope(
+            sender: attendee,
+            recipients: [itip.organizerEmail!.trim()],
+          ),
+        );
+        final submitted = await submission.submit(
+          prepared,
+          attemptId: 'itip-rsvp-$_serial',
+          lease: lease,
+        );
+        if (!mounted || !_current(provider, lease)) return;
+        succeeded = submitted.outcome == MailSubmissionOutcome.accepted;
+      }
+      if (succeeded) {
+        final mailbox = _mailbox;
+        if (mailbox != null) {
+          await _loadHeaders(mailbox, more: false, keepOutbox: true);
+        }
+        if (mounted &&
+            accountEpoch == _accountEpoch &&
+            identical(_provider, provider)) {
           setState(() {
-            _error = widget.strings.mailMeetingRespondFailed;
+            _notice = widget.strings.mailMeetingResponded;
+            _error = null;
           });
+        }
+      } else {
+        setState(() {
+          _error = widget.strings.mailMeetingRespondFailed;
+        });
       }
     } finally {
       if (mounted) setState(() => _meetingResponseBusy = false);
+    }
+  }
+
+  Future<void> _openServerRules() async {
+    final provider = _provider;
+    final MailServerRulesProvider? rulesProvider =
+        provider is MailServerRulesProvider
+        ? provider as MailServerRulesProvider
+        : null;
+    final session = _session;
+    if (rulesProvider == null ||
+        provider == null ||
+        session == null ||
+        session.isDisposed ||
+        _blocked) {
+      return;
+    }
+    setState(() => _dialogOpen = true);
+    try {
+      await showStudioServerRulesDialog(
+        context,
+        strings: widget.strings,
+        provider: rulesProvider,
+        beginLease: session.begin,
+        mailboxes: _mailboxes,
+      );
+    } finally {
+      if (mounted) setState(() => _dialogOpen = false);
     }
   }
 
@@ -796,16 +934,21 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
   int _serial = 0;
 
   bool get _cloud => widget.cloudService != null;
-  MailProviderKind get _providerKind => switch (widget.cloudService) {
-    MailCloudService.gmail => MailProviderKind.gmail,
-    MailCloudService.microsoft365 => MailProviderKind.graph,
-    null => MailProviderKind.ews,
-  };
-  String get _title => switch (widget.cloudService) {
-    MailCloudService.gmail => 'Gmail',
-    MailCloudService.microsoft365 => 'Microsoft 365 / Outlook',
-    null => widget.strings.ewsTitle,
-  };
+  bool get _jmap => widget.jmapMode;
+  MailProviderKind get _providerKind => _jmap
+      ? MailProviderKind.jmap
+      : switch (widget.cloudService) {
+          MailCloudService.gmail => MailProviderKind.gmail,
+          MailCloudService.microsoft365 => MailProviderKind.graph,
+          null => MailProviderKind.ews,
+        };
+  String get _title => _jmap
+      ? 'JMAP'
+      : switch (widget.cloudService) {
+          MailCloudService.gmail => 'Gmail',
+          MailCloudService.microsoft365 => 'Microsoft 365 / Outlook',
+          null => widget.strings.ewsTitle,
+        };
 
   @override
   void initState() {
@@ -816,10 +959,15 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     if (!_cloud && storage != null) {
       studioProductivityAccountChanges.addListener(_sharedAccountsChanged);
       storage.addListener(_sharedAccountsChanged);
-      _savedExchangeAccounts = StudioMailAccountNavigationTarget.savedExchange(
-        storage,
-        allowKeychainPrompt: false,
-      );
+      _savedExchangeAccounts = _jmap
+          ? StudioMailAccountNavigationTarget.savedJmap(
+              storage,
+              allowKeychainPrompt: false,
+            )
+          : StudioMailAccountNavigationTarget.savedExchange(
+              storage,
+              allowKeychainPrompt: false,
+            );
     }
     _scheduleSavedSignIn();
   }
@@ -953,6 +1101,9 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         _endpoint.text = target.identity.endpoint;
         _domain.text = target.ewsDomain ?? '';
         _login.text = target.ewsLogin ?? '';
+      } else if (target.provider == MailProviderKind.jmap) {
+        _endpoint.text = target.identity.endpoint;
+        _login.text = target.identity.login;
       } else if (target.provider == MailProviderKind.graph) {
         _tenant.text = target.graphTenant ?? 'common';
       }
@@ -973,6 +1124,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         !identical(oldWidget.localAccountStore, widget.localAccountStore) ||
         !identical(oldWidget.draftStoreFactory, widget.draftStoreFactory) ||
         oldWidget.cloudService != widget.cloudService ||
+        oldWidget.jmapMode != widget.jmapMode ||
         oldWidget.initialClientId != widget.initialClientId) {
       // The host replaced a routing or storage dependency. Retire pending
       // callbacks and keep a late owner in the release queue before allowing
@@ -1542,6 +1694,10 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       await _connectCloud();
       return;
     }
+    if (_jmap) {
+      await _connectJmap(quietIfMissing: quietIfMissing);
+      return;
+    }
     _activeSyncLock = null;
     final target = _expectedAccount;
     final sharedAccount = _useSavedPassword ? target?.sharedExchangeId : null;
@@ -1956,6 +2112,106 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     totalCount: mailbox.totalCount,
   );
 
+  Future<void> _connectJmap({bool quietIfMissing = false}) async {
+    final target = _expectedAccount;
+    final sharedAccount = _useSavedPassword ? target?.sharedExchangeId : null;
+    final sharedStorage = _sharedStorage;
+    final sharedRevision = sharedStorage?.revision;
+    var secret = _password.text;
+    if (quietIfMissing && sharedAccount == null && secret.isEmpty) return;
+    final endpointText = _endpoint.text.trim();
+    final loginText = _login.text.trim();
+    final emailText = _email.text.trim().isNotEmpty
+        ? _email.text.trim()
+        : loginText;
+    late final StudioMailDraftAccount identity;
+    late final MailJmapConfiguration configuration;
+    try {
+      final endpoint = Uri.parse(endpointText);
+      identity = StudioMailDraftAccount(
+        provider: 'jmap',
+        endpoint: endpoint.toString(),
+        login: loginText,
+        sender: emailText,
+      );
+      configuration = MailJmapConfiguration(
+        account: identity.account,
+        sessionEndpoint: endpoint,
+        username: loginText,
+        credential: MailCredentialReference(
+          account: identity.account,
+          key: 'jmap-session',
+        ),
+        authentication: _jmapAuthentication,
+        mailboxAddress: emailText,
+      );
+      if (sharedAccount == null && secret.isEmpty) {
+        throw const FormatException();
+      }
+    } on Object {
+      setState(() => _error = widget.strings.ewsInvalidSettings);
+      return;
+    }
+    if (!await _prepareConnection(identity)) return;
+    if (sharedAccount != null) {
+      try {
+        secret = await target!.loadSharedExchangePassword();
+        if (!mounted || sharedStorage?.revision != sharedRevision) {
+          return;
+        }
+      } on Object {
+        if (mounted) {
+          setState(() {
+            _busy = false;
+            _error = widget.strings.mailAccountNavigationChanged;
+          });
+        }
+        return;
+      }
+    }
+    _usingSharedAccount = target?.sharedExchangeId;
+    _sharedVaultRevision = sharedRevision;
+    final credentials = _SessionCredentials(
+      MailCredentialRecord(
+        reference: configuration.credential,
+        opaqueData: MailBytes(utf8.encode(secret)),
+      ),
+    );
+    final session = MailAccountSession(configuration.account);
+    final MailJmapProvider provider;
+    try {
+      provider =
+          widget.jmapProviderFactory?.call(configuration, credentials) ??
+          createMailJmapProvider(
+            configuration: configuration,
+            credentialStore: credentials,
+          );
+      if (provider.account != configuration.account) {
+        throw const FormatException();
+      }
+    } on Object {
+      credentials.clear();
+      session.dispose();
+      setState(() {
+        _busy = false;
+        _error = widget.strings.mailConnectionFailed;
+      });
+      return;
+    }
+    final lease = session.begin();
+    setState(() {
+      _provider = provider;
+      _submission = provider;
+      _session = session;
+      _credentials = credentials;
+      _draftIdentity = identity;
+      _busy = true;
+      _error = null;
+      _notice = null;
+    });
+    await _establish(provider, session, lease, emailText);
+  }
+
   Future<void> _connectCloud() async {
     final sender = _email.text.trim();
     late final StudioMailDraftAccount identity;
@@ -1967,6 +2223,11 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         clientId: _clientId.text.trim(),
         tenant: _tenant.text.trim(),
         clientSecret: _clientSecret.text.isEmpty ? null : _clientSecret.text,
+        includeCalendar: _includeCalendarScope,
+        includeContacts: _includeContactsScope,
+        includeMailboxSettings:
+            widget.cloudService == MailCloudService.microsoft365 &&
+            _includeMailboxSettingsScope,
       );
       identity = StudioMailDraftAccount(
         provider: widget.cloudService == MailCloudService.gmail
@@ -2010,15 +2271,31 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       _notice = null;
     });
     try {
-      final result = await (widget.cloudAuthorizer ?? authorizeMailCloud)(
-        configuration: authorization,
-        account: configuration.account,
-        openBrowser:
-            widget.openBrowser ??
-            (uri) => launchUrl(uri, mode: LaunchMode.externalApplication),
-        lease: lease,
-        log: log,
-      );
+      final useMobileAuth =
+          widget.mobileAuthenticate != null ||
+          (widget.cloudAuthorizer == null && studioUsesMobileOAuth);
+      final result = useMobileAuth
+          ? await authorizeMobileMailCloud(
+              configuration: authorization,
+              account: configuration.account,
+              redirectUri:
+                  widget.mobileRedirectUri ??
+                  studioDefaultMobileOAuthRedirectUri,
+              authenticate:
+                  widget.mobileAuthenticate ?? studioInvokeMobileWebAuth,
+              lease: lease,
+              log: log,
+            )
+          : await (widget.cloudAuthorizer ?? authorizeMailCloud)(
+              configuration: authorization,
+              account: configuration.account,
+              openBrowser:
+                  widget.openBrowser ??
+                  (uri) =>
+                      launchUrl(uri, mode: LaunchMode.externalApplication),
+              lease: lease,
+              log: log,
+            );
       if (!current()) {
         if (result case MailSuccess<MailCloudTokenSource>(:final value)) {
           try {
@@ -3126,11 +3403,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     bool continuing = true,
   }) {
     final next = page.next;
-    final kind = switch (widget.cloudService) {
-      MailCloudService.gmail => MailProviderKind.gmail,
-      MailCloudService.microsoft365 => MailProviderKind.graph,
-      null => MailProviderKind.ews,
-    };
+    final kind = _providerKind;
     if (page.messages.length > limit ||
         continuing && _usedHeaderCursors.length >= _maxHeaders) {
       throw const _EwsUiFailure(MailProblem(MailProblemCode.quotaExceeded));
@@ -5676,11 +5949,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         builder: (_) => StudioMailLocalAccountsDialog(
           strings: widget.strings,
           store: directory,
-          provider: switch (widget.cloudService) {
-            MailCloudService.gmail => MailProviderKind.gmail,
-            MailCloudService.microsoft365 => MailProviderKind.graph,
-            null => MailProviderKind.ews,
-          },
+          provider: _providerKind,
           isCurrent: current,
           draftStoreFactory: widget.draftStoreFactory,
         ),
@@ -5893,11 +6162,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
           onReconcile: studioMailFlagRecovery(
             store: store,
             observer: provider,
-            provider: switch (widget.cloudService) {
-              MailCloudService.gmail => MailProviderKind.gmail,
-              MailCloudService.microsoft365 => MailProviderKind.graph,
-              null => MailProviderKind.ews,
-            },
+            provider: _providerKind,
             isCurrent: current,
             onChecked: () => setState(() {
               _needsRefresh = true;
@@ -5907,11 +6172,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
           onReconcileMembership: studioMailMembershipRecovery(
             store: store,
             observer: provider,
-            provider: switch (widget.cloudService) {
-              MailCloudService.gmail => MailProviderKind.gmail,
-              MailCloudService.microsoft365 => MailProviderKind.graph,
-              null => MailProviderKind.ews,
-            },
+            provider: _providerKind,
             isCurrent: current,
             onChecked: () => setState(() {
               _needsRefresh = true;
@@ -6395,6 +6656,15 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
                 ? null
                 : _forCurrentConnection(_openOutOfOffice),
           ),
+        if (_provider is MailServerRulesProvider)
+          IconButton(
+            key: const ValueKey('studio-mail-server-rules'),
+            tooltip: 'Server Inbox Rules',
+            icon: const Icon(Icons.rule_folder_outlined),
+            onPressed: _blocked
+                ? null
+                : _forCurrentConnection(_openServerRules),
+          ),
         if (_draft != null)
           IconButton(
             tooltip: widget.strings.mailDiscardDraft,
@@ -6433,6 +6703,8 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         ? _inbox()
         : _cloud
         ? _cloudSetup()
+        : _jmap
+        ? _jmapSetup()
         : _savedSignIn != null
         ? _openingSavedAccount()
         : _setup();
@@ -6603,6 +6875,47 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
               style: Theme.of(context).textTheme.bodySmall,
             ),
             CheckboxListTile(
+              key: const ValueKey('cloud-scope-calendar'),
+              contentPadding: EdgeInsets.zero,
+              value: _includeCalendarScope,
+              title: const Text('Include Calendar access'),
+              subtitle: const Text(
+                'Opt-in scope for reading and managing calendars.',
+              ),
+              onChanged: _blocked
+                  ? null
+                  : (value) =>
+                        setState(() => _includeCalendarScope = value ?? false),
+            ),
+            CheckboxListTile(
+              key: const ValueKey('cloud-scope-contacts'),
+              contentPadding: EdgeInsets.zero,
+              value: _includeContactsScope,
+              title: const Text('Include Contacts access'),
+              subtitle: const Text(
+                'Opt-in scope for reading and managing contacts.',
+              ),
+              onChanged: _blocked
+                  ? null
+                  : (value) =>
+                        setState(() => _includeContactsScope = value ?? false),
+            ),
+            if (widget.cloudService == MailCloudService.microsoft365)
+              CheckboxListTile(
+                key: const ValueKey('cloud-scope-mailbox-settings'),
+                contentPadding: EdgeInsets.zero,
+                value: _includeMailboxSettingsScope,
+                title: const Text('Include Mailbox Settings (Out of Office)'),
+                subtitle: const Text(
+                  'Opt-in scope for Microsoft 365 automatic replies.',
+                ),
+                onChanged: _blocked
+                    ? null
+                    : (value) => setState(
+                        () => _includeMailboxSettingsScope = value ?? false,
+                      ),
+              ),
+            CheckboxListTile(
               key: const ValueKey('cloud-diagnostics'),
               contentPadding: EdgeInsets.zero,
               value: _diagnostics,
@@ -6649,6 +6962,94 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
               widget.strings.ewsSessionNotice,
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+
+  Widget _jmapSetup() => Center(
+    child: SingleChildScrollView(
+      padding: const EdgeInsets.all(24),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 500),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (widget.workspaceAccountHeader case final header?)
+              header(_email.text),
+            if (_localAccounts != null) _localAccountsButton(),
+            const Icon(Icons.alternate_email, size: 40),
+            const SizedBox(height: 12),
+            const Text(
+              'Connect to a JMAP (RFC 8620/8621) mail server over HTTPS.',
+              textAlign: TextAlign.center,
+            ),
+            _field(
+              _endpoint,
+              'jmap-endpoint',
+              'JMAP Session URL',
+              hint: 'https://api.fastmail.com/jmap/session',
+            ),
+            _field(_login, 'jmap-login', 'Username / Email'),
+            _field(_email, 'jmap-mailbox', 'Sender Email (optional)'),
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: DropdownButtonFormField<MailJmapAuthentication>(
+                key: const ValueKey('jmap-auth'),
+                initialValue: _jmapAuthentication,
+                decoration: const InputDecoration(
+                  labelText: 'Authentication',
+                  border: OutlineInputBorder(),
+                ),
+                items: const [
+                  DropdownMenuItem(
+                    value: MailJmapAuthentication.bearer,
+                    child: Text('Bearer API Token / OAuth2'),
+                  ),
+                  DropdownMenuItem(
+                    value: MailJmapAuthentication.basic,
+                    child: Text('Basic (App Password)'),
+                  ),
+                ],
+                onChanged: _blocked
+                    ? null
+                    : (value) {
+                        if (value != null) {
+                          setState(() => _jmapAuthentication = value);
+                        }
+                      },
+              ),
+            ),
+            _field(
+              _password,
+              'jmap-secret',
+              _jmapAuthentication == MailJmapAuthentication.bearer
+                  ? 'API Token'
+                  : 'Password',
+              secret: true,
+            ),
+            const SizedBox(height: 12),
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Text(
+                  _error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ),
+            FilledButton.icon(
+              key: const ValueKey('jmap-connect'),
+              onPressed: _blocked ? null : _connect,
+              icon: _busy
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.login),
+              label: const Text('Connect JMAP'),
             ),
           ],
         ),
@@ -7435,10 +7836,11 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
           messageSubject: selected?.envelope.subject,
         );
         final showMeetingBar =
-            _provider is MailMeetingResponder &&
             selected != null &&
             message != null &&
-            _isMeetingInviteMessage(message);
+            ((_provider is MailMeetingResponder &&
+                    _isMeetingInviteMessage(message)) ||
+                (_submission != null && _itipInvite(message) != null));
         if (!showMeetingBar) return viewer;
         final scheme = Theme.of(context).colorScheme;
         final disabled = _blocked || _meetingResponseBusy;
@@ -7483,6 +7885,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
                         : () => _respondToMeetingMessage(
                             selected,
                             EwsMeetingResponse.accept,
+                            message: message,
                           ),
                     child: Text(widget.strings.mailMeetingAccept),
                   ),
@@ -7493,6 +7896,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
                         : () => _respondToMeetingMessage(
                             selected,
                             EwsMeetingResponse.tentative,
+                            message: message,
                           ),
                     child: Text(widget.strings.mailMeetingTentative),
                   ),
@@ -7503,6 +7907,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
                         : () => _respondToMeetingMessage(
                             selected,
                             EwsMeetingResponse.decline,
+                            message: message,
                           ),
                     child: Text(widget.strings.mailMeetingDecline),
                   ),

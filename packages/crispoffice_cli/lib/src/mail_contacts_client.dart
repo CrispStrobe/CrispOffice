@@ -93,6 +93,97 @@ typedef CliContactConnection = ({
   void Function() close,
 });
 
+typedef CliSubmissionConnection = ({
+  MailSubmissionProvider provider,
+  MailAccountSession session,
+  String sender,
+  void Function() close,
+});
+
+/// Opens a native [MailSubmissionProvider] for sending mail across EWS,
+/// ActiveSync, JMAP, Microsoft Graph, Gmail, and IMAP/SMTP (`PLAIN`,
+/// `XOAUTH2`, or `OAUTHBEARER`).
+CliSubmissionConnection openMailSubmissionClient(
+  Account account, {
+  String? refreshToken,
+  Future<void> Function(String)? saveRefreshToken,
+  String? smtpHostOverride,
+  int? smtpPortOverride,
+  bool? smtpStartTlsOverride,
+}) {
+  final sender = (account.mailbox != null && account.mailbox!.contains('@'))
+      ? account.mailbox!
+      : account.login;
+  if (account.provider == 'imap') {
+    final secret = account.secret ?? '';
+    if (secret.isEmpty) {
+      throw const CliException('The IMAP/SMTP account has no saved secret.');
+    }
+    final mailAcct = cliMailAccountId(account);
+    final session = MailAccountSession(mailAcct);
+    final ref = MailCredentialReference(account: mailAcct, key: 'cli-smtp');
+    final imapHost =
+        account.record['host'] as String? ?? Uri.parse(account.url).host;
+    final defaultSmtpHost = imapHost.startsWith('imap.')
+        ? 'smtp.${imapHost.substring(5)}'
+        : imapHost;
+    final host =
+        smtpHostOverride ??
+        (account.record['smtpHost'] as String?) ??
+        defaultSmtpHost;
+    final tls = smtpStartTlsOverride != null
+        ? (smtpStartTlsOverride
+              ? MailTlsMode.startTls
+              : MailTlsMode.implicitTls)
+        : (account.record['smtpTls'] as String?) == 'startTls'
+        ? MailTlsMode.startTls
+        : MailTlsMode.implicitTls;
+    final port =
+        smtpPortOverride ??
+        (account.record['smtpPort'] as int?) ??
+        (tls == MailTlsMode.startTls ? 587 : 465);
+    final auth = switch ((account.record['auth'] as String? ?? '')
+        .toLowerCase()) {
+      'xoauth2' => MailImapAuthentication.xoauth2,
+      'oauthbearer' => MailImapAuthentication.oauthBearer,
+      _ => MailImapAuthentication.password,
+    };
+    final provider = createMailSmtpSubmissionProvider(
+      configuration: MailSmtpConfiguration(
+        account: mailAcct,
+        endpoint: MailServerEndpoint(host: host, port: port, tls: tls),
+        username: account.login,
+        credential: ref,
+        authentication: auth,
+      ),
+      credentialStore: _AccountSecretStore(ref, secret),
+    );
+    return (
+      provider: provider,
+      session: session,
+      sender: sender,
+      close: session.dispose,
+    );
+  }
+  final mailConn = openMailClient(
+    account,
+    refreshToken: refreshToken,
+    saveRefreshToken: saveRefreshToken,
+  );
+  if (mailConn.provider is! MailSubmissionProvider) {
+    mailConn.close();
+    throw CliException(
+      '${account.provider} accounts do not support mail submission.',
+    );
+  }
+  return (
+    provider: mailConn.provider as MailSubmissionProvider,
+    session: mailConn.session,
+    sender: sender,
+    close: mailConn.close,
+  );
+}
+
 /// Opens a native [MailProvider] for an EWS, ActiveSync, IMAP, JMAP, Graph,
 /// or Google account.
 CliMailConnection openMailClient(

@@ -600,3 +600,465 @@ final class _MailRules extends _Command {
         }
       });
 }
+
+List<String> _parseAddressList(String? raw) {
+  if (raw == null || raw.trim().isEmpty) return const [];
+  return [
+    for (final part in raw.split(RegExp(r'[,;]')))
+      if (part.trim().isNotEmpty) part.trim(),
+  ];
+}
+
+String _sanitizeHeaderValue(String value) =>
+    value.replaceAll(RegExp(r'[\r\n]+'), ' ').trim();
+
+Uint8List _buildSimpleMime({
+  required String from,
+  required List<String> to,
+  List<String> cc = const [],
+  required String subject,
+  required String body,
+  String? inReplyTo,
+  String? references,
+}) {
+  final now = DateTime.now().toUtc();
+  final msgId = '<crispoffice-${now.microsecondsSinceEpoch}@local>';
+  final buf = StringBuffer()
+    ..write('From: ${_sanitizeHeaderValue(from)}\r\n')
+    ..write('To: ${to.map(_sanitizeHeaderValue).join(', ')}\r\n');
+  if (cc.isNotEmpty) {
+    buf.write('Cc: ${cc.map(_sanitizeHeaderValue).join(', ')}\r\n');
+  }
+  buf
+    ..write('Subject: ${_sanitizeHeaderValue(subject)}\r\n')
+    ..write('Message-ID: $msgId\r\n');
+  if (inReplyTo != null && inReplyTo.trim().isNotEmpty) {
+    buf.write('In-Reply-To: ${_sanitizeHeaderValue(inReplyTo)}\r\n');
+  }
+  if (references != null && references.trim().isNotEmpty) {
+    buf.write('References: ${_sanitizeHeaderValue(references)}\r\n');
+  }
+  buf
+    ..write('MIME-Version: 1.0\r\n')
+    ..write('Content-Type: text/plain; charset=UTF-8\r\n')
+    ..write('Content-Transfer-Encoding: 8bit\r\n\r\n')
+    ..write(body.replaceAll('\r\n', '\n').replaceAll('\n', '\r\n'));
+  if (!body.endsWith('\n')) buf.write('\r\n');
+  return Uint8List.fromList(utf8.encode(buf.toString()));
+}
+
+Future<T> _withSubmission<T>(
+  _Context context,
+  String? accountQuery, {
+  String? smtpHost,
+  int? smtpPort,
+  bool? smtpStartTls,
+  required Future<T> Function(
+    MailSubmissionProvider provider,
+    MailAccountSession session,
+    String sender,
+  )
+  action,
+}) async {
+  final catalog = await context.catalog;
+  final account = await catalog.findForService(accountQuery, 'mail');
+  final refresh = await catalog.refreshToken(account);
+  final conn = context.connectSubmission(
+    account,
+    refreshToken: refresh,
+    saveRefreshToken: (tok) => catalog.setRefreshToken(account, tok),
+    smtpHostOverride: smtpHost,
+    smtpPortOverride: smtpPort,
+    smtpStartTlsOverride: smtpStartTls,
+  );
+  try {
+    return await action(conn.provider, conn.session, conn.sender);
+  } finally {
+    conn.close();
+  }
+}
+
+final class _MailSend extends _Command {
+  _MailSend(super.context) {
+    argParser
+      ..addOption('account', help: 'Account ID, label, or login.')
+      ..addOption('to', mandatory: true, help: 'Comma-separated To recipients.')
+      ..addOption('cc', help: 'Comma-separated Cc recipients.')
+      ..addOption('bcc', help: 'Comma-separated Bcc recipients.')
+      ..addOption('from', help: 'Override From address.')
+      ..addOption('subject', mandatory: true, help: 'Message subject.')
+      ..addOption('body', defaultsTo: '', help: 'Plain-text body.')
+      ..addOption('smtp-host', help: 'Override SMTP host for IMAP accounts.')
+      ..addOption('smtp-port', help: 'Override SMTP port for IMAP accounts.')
+      ..addFlag(
+        'smtp-starttls',
+        negatable: false,
+        help: 'Use STARTTLS instead of implicit TLS for SMTP.',
+      );
+  }
+  @override
+  final name = 'send';
+  @override
+  final description =
+      'Send an email via SMTP/XOAUTH2, EWS, ActiveSync, Graph, Gmail, or JMAP.';
+
+  @override
+  Future<void> run() async {
+    final to = _parseAddressList(option('to'));
+    final cc = _parseAddressList(option('cc'));
+    final bcc = _parseAddressList(option('bcc'));
+    if (to.isEmpty) usageException('Provide at least one --to address.');
+    final smtpPort = option('smtp-port') == null
+        ? null
+        : int.tryParse(option('smtp-port')!);
+    if (option('smtp-port') != null && smtpPort == null) {
+      usageException('--smtp-port must be an integer.');
+    }
+    await _withSubmission(
+      context,
+      option('account'),
+      smtpHost: option('smtp-host'),
+      smtpPort: smtpPort,
+      smtpStartTls: argResults!.flag('smtp-starttls') ? true : null,
+      action: (provider, session, defaultSender) async {
+        final from = (option('from') ?? defaultSender).trim();
+        final subject = option('subject')!.trim();
+        final body = option('body') ?? '';
+        final wire = _buildSimpleMime(
+          from: from,
+          to: to,
+          cc: cc,
+          subject: subject,
+          body: body,
+        );
+        final prepared = MailPreparedMessage(
+          account: provider.account,
+          draftId: 'cli-send-${DateTime.now().microsecondsSinceEpoch}',
+          draftRevision: 1,
+          wire: MailBytes(wire),
+          envelope: MailTransportEnvelope(
+            sender: from,
+            recipients: [...to, ...cc, ...bcc],
+          ),
+        );
+        final result = await provider.submit(
+          prepared,
+          attemptId: 'cli-send-${DateTime.now().microsecondsSinceEpoch}',
+          lease: session.begin(),
+        );
+        if (result.outcome != MailSubmissionOutcome.accepted) {
+          throw CliException(
+            'Message submission failed (${result.outcome.name}).',
+          );
+        }
+        if (asJson) {
+          return context.json({
+            'outcome': result.outcome.name,
+            'sentCopySaved': ?result.sentCopySaved,
+            'to': to,
+            'subject': subject,
+          });
+        }
+        context.out.writeln('Sent message "$subject" to ${to.join(', ')}.');
+      },
+    );
+  }
+}
+
+final class _MailReply extends _Command {
+  _MailReply(super.context) {
+    argParser
+      ..addOption('account', help: 'Account ID, label, or login.')
+      ..addOption('folder', defaultsTo: 'INBOX', help: 'Folder name or ID.')
+      ..addOption('body', mandatory: true, help: 'Plain-text reply body.')
+      ..addOption('subject', help: 'Override reply subject.')
+      ..addFlag('all', negatable: false, help: 'Reply to all recipients.');
+  }
+  @override
+  final name = 'reply';
+  @override
+  final description = 'Reply to an existing message with threading headers.';
+
+  @override
+  Future<void> run() async {
+    final rest = argResults!.rest;
+    if (rest.length != 1) usageException('Pass one message ID to reply to.');
+    final targetId = rest.single;
+    final replyAll = argResults!.flag('all');
+    final catalog = await context.catalog;
+    final account = await catalog.findForService(option('account'), 'mail');
+    final refresh = await catalog.refreshToken(account);
+    final mailConn = context.connectMail(
+      account,
+      refreshToken: refresh,
+      saveRefreshToken: (tok) => catalog.setRefreshToken(account, tok),
+    );
+    late final MailMessage original;
+    try {
+      final folder = await _resolveMailFolder(
+        mailConn.provider,
+        mailConn.session,
+        option('folder')!,
+      );
+      final page = _mailValue(
+        await mailConn.provider.fetchHeaders(
+          folder.id,
+          limit: 50,
+          lease: mailConn.session.begin(),
+        ),
+      );
+      final header =
+          page.messages
+              .where(
+                (m) =>
+                    m.id.value == targetId ||
+                    (m.remote is MailOpaqueIdentity &&
+                        (m.remote as MailOpaqueIdentity).value == targetId),
+              )
+              .firstOrNull ??
+          (throw CliException('No message matches "$targetId".'));
+      original = _mailValue(
+        await mailConn.provider.fetchMessage(
+          header.remote,
+          budget: const MailReadBudget(),
+          lease: mailConn.session.begin(),
+        ),
+      );
+    } finally {
+      mailConn.close();
+    }
+
+    final subConn = context.connectSubmission(
+      account,
+      refreshToken: refresh,
+      saveRefreshToken: (tok) => catalog.setRefreshToken(account, tok),
+    );
+    try {
+      final self = subConn.sender.trim().toLowerCase();
+      final replyToList = [
+        for (final a in original.envelope.from)
+          if (a.address.trim().isNotEmpty) a.address.trim(),
+      ];
+      if (replyToList.isEmpty) {
+        throw const CliException('Original message has no From address.');
+      }
+      final ccList = <String>[];
+      if (replyAll) {
+        for (final a in [...original.envelope.to, ...original.envelope.cc]) {
+          final addr = a.address.trim();
+          if (addr.isEmpty) continue;
+          final lower = addr.toLowerCase();
+          if (lower == self ||
+              replyToList.any((r) => r.toLowerCase() == lower) ||
+              ccList.any((r) => r.toLowerCase() == lower)) {
+            continue;
+          }
+          ccList.add(addr);
+        }
+      }
+      final baseSubject = original.envelope.subject;
+      final subject =
+          option('subject')?.trim() ??
+          (baseSubject.toLowerCase().startsWith('re:')
+              ? baseSubject
+              : 'Re: $baseSubject');
+      final parentId = original.envelope.messageId;
+      final wire = _buildSimpleMime(
+        from: subConn.sender,
+        to: replyToList,
+        cc: ccList,
+        subject: subject,
+        body: option('body')!,
+        inReplyTo: parentId,
+        references: parentId,
+      );
+      final prepared = MailPreparedMessage(
+        account: subConn.provider.account,
+        draftId: 'cli-reply-${DateTime.now().microsecondsSinceEpoch}',
+        draftRevision: 1,
+        wire: MailBytes(wire),
+        envelope: MailTransportEnvelope(
+          sender: subConn.sender,
+          recipients: [...replyToList, ...ccList],
+        ),
+      );
+      final result = await subConn.provider.submit(
+        prepared,
+        attemptId: 'cli-reply-${DateTime.now().microsecondsSinceEpoch}',
+        lease: subConn.session.begin(),
+      );
+      if (result.outcome != MailSubmissionOutcome.accepted) {
+        throw CliException('Reply submission failed (${result.outcome.name}).');
+      }
+      if (asJson) {
+        return context.json({
+          'outcome': result.outcome.name,
+          'to': replyToList,
+          'cc': ccList,
+          'subject': subject,
+        });
+      }
+      context.out.writeln('Replied "$subject" to ${replyToList.join(', ')}.');
+    } finally {
+      subConn.close();
+    }
+  }
+}
+
+final class _MailRsvp extends _Command {
+  _MailRsvp(super.context) {
+    argParser
+      ..addOption('account', help: 'Account ID, label, or login.')
+      ..addOption('folder', defaultsTo: 'INBOX', help: 'Folder name or ID.')
+      ..addOption(
+        'response',
+        mandatory: true,
+        allowed: const ['accept', 'tentative', 'decline'],
+        help: 'Meeting response: accept, tentative, or decline.',
+      );
+  }
+  @override
+  final name = 'rsvp';
+  @override
+  final description =
+      'Respond to a meeting invitation (Exchange/Graph native or .ics iTIP).';
+
+  @override
+  Future<void> run() async {
+    final rest = argResults!.rest;
+    if (rest.length != 1) usageException('Pass one message ID to RSVP to.');
+    final targetId = rest.single;
+    final respName = option('response')!;
+    final catalog = await context.catalog;
+    final account = await catalog.findForService(option('account'), 'mail');
+    final refresh = await catalog.refreshToken(account);
+    final mailConn = context.connectMail(
+      account,
+      refreshToken: refresh,
+      saveRefreshToken: (tok) => catalog.setRefreshToken(account, tok),
+    );
+    MailHeaderRecord? header;
+    MailMessage? message;
+    var usedNative = false;
+    try {
+      final folder = await _resolveMailFolder(
+        mailConn.provider,
+        mailConn.session,
+        option('folder')!,
+      );
+      final page = _mailValue(
+        await mailConn.provider.fetchHeaders(
+          folder.id,
+          limit: 50,
+          lease: mailConn.session.begin(),
+        ),
+      );
+      header =
+          page.messages
+              .where(
+                (m) =>
+                    m.id.value == targetId ||
+                    (m.remote is MailOpaqueIdentity &&
+                        (m.remote as MailOpaqueIdentity).value == targetId),
+              )
+              .firstOrNull ??
+          (throw CliException('No message matches "$targetId".'));
+      if (mailConn.provider is MailMeetingResponder) {
+        final mapped = switch (respName) {
+          'accept' => EwsMeetingResponse.accept,
+          'tentative' => EwsMeetingResponse.tentative,
+          _ => EwsMeetingResponse.decline,
+        };
+        _mailValue(
+          await (mailConn.provider as MailMeetingResponder)
+              .respondToMeetingMessage(
+                header.remote,
+                mapped,
+                lease: mailConn.session.begin(),
+              ),
+          write: true,
+        );
+        usedNative = true;
+      } else {
+        message = _mailValue(
+          await mailConn.provider.fetchMessage(
+            header.remote,
+            budget: const MailReadBudget(),
+            lease: mailConn.session.begin(),
+          ),
+        );
+      }
+    } finally {
+      mailConn.close();
+    }
+
+    if (usedNative) {
+      if (asJson) {
+        return context.json({
+          'id': targetId,
+          'response': respName,
+          'mode': 'native',
+        });
+      }
+      context.out.writeln('Sent $respName response for $targetId.');
+      return;
+    }
+
+    final invite = message == null ? null : extractCalendarInvite(message);
+    if (invite == null ||
+        invite.organizerEmail == null ||
+        invite.organizerEmail!.trim().isEmpty) {
+      throw const CliException(
+        'Message does not contain a parseable .ics invitation with an organizer.',
+      );
+    }
+    final subConn = context.connectSubmission(
+      account,
+      refreshToken: refresh,
+      saveRefreshToken: (tok) => catalog.setRefreshToken(account, tok),
+    );
+    try {
+      final mapped = switch (respName) {
+        'accept' => MailCalendarInviteResponse.accept,
+        'tentative' => MailCalendarInviteResponse.tentative,
+        _ => MailCalendarInviteResponse.decline,
+      };
+      final wire = buildCalendarInviteReplyMime(
+        invite,
+        attendeeEmail: subConn.sender,
+        response: mapped,
+      );
+      final prepared = MailPreparedMessage(
+        account: subConn.provider.account,
+        draftId: 'cli-rsvp-${DateTime.now().microsecondsSinceEpoch}',
+        draftRevision: 1,
+        wire: MailBytes(wire),
+        envelope: MailTransportEnvelope(
+          sender: subConn.sender,
+          recipients: [invite.organizerEmail!.trim()],
+        ),
+      );
+      final result = await subConn.provider.submit(
+        prepared,
+        attemptId: 'cli-rsvp-${DateTime.now().microsecondsSinceEpoch}',
+        lease: subConn.session.begin(),
+      );
+      if (result.outcome != MailSubmissionOutcome.accepted) {
+        throw CliException('RSVP submission failed (${result.outcome.name}).');
+      }
+      if (asJson) {
+        return context.json({
+          'id': targetId,
+          'response': respName,
+          'mode': 'itip',
+          'organizer': invite.organizerEmail,
+        });
+      }
+      context.out.writeln(
+        'Sent iTIP $respName response to ${invite.organizerEmail}.',
+      );
+    } finally {
+      subConn.close();
+    }
+  }
+}

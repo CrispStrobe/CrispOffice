@@ -19,6 +19,8 @@ dependencies:
   path: ^1.9.1
   quds_mail_core:
     path: ../quds_mail_core
+  quds_mail_mime:
+    path: ../quds_mail_mime
   quds_mail_transport:
     path: ../quds_mail_transport
   quds_tasks_caldav: ^0.1.0

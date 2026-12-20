@@ -9,8 +9,10 @@ import 'package:crispoffice_doc/crispoffice_doc.dart';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'package:quds_mail_core/quds_mail_core.dart';
+import 'package:quds_mail_mime/quds_mail_mime.dart';
 import 'package:quds_mail_transport/quds_mail_transport.dart';
 import 'package:quds_tasks_caldav/quds_tasks_caldav.dart';
+import 'package:quds_tasks_core/quds_tasks_core.dart';
 
 import 'accounts.dart';
 import 'calendar_client.dart';
@@ -20,6 +22,7 @@ import 'holidays.dart';
 import 'ics.dart';
 import 'mail_contacts_client.dart';
 import 'secret_store.dart';
+import 'tasks_notes_client.dart';
 
 part 'cli_accounts.dart';
 part 'cli_calendar.dart';
@@ -27,6 +30,8 @@ part 'cli_contacts.dart';
 part 'cli_credentials.dart';
 part 'cli_doc.dart';
 part 'cli_mail.dart';
+part 'cli_notes.dart';
+part 'cli_tasks.dart';
 
 /// Runs one command. Returns 0 on success, 1 on failure, 64 on wrong usage.
 /// `doc` commands return the exit codes of their contract (see
@@ -53,6 +58,24 @@ Future<int> runCrispOffice(
       })
       connectContacts =
       openContactClient,
+  CliSubmissionConnection Function(
+        Account, {
+        String? refreshToken,
+        Future<void> Function(String)? saveRefreshToken,
+        String? smtpHostOverride,
+        int? smtpPortOverride,
+        bool? smtpStartTlsOverride,
+      })
+      connectSubmission =
+      openMailSubmissionClient,
+  CliTasksClient Function(
+        Account, {
+        String? refreshToken,
+        Future<void> Function(String)? saveRefreshToken,
+      })
+      connectTasks =
+      openTasksClient,
+  CliNotesConnection Function(Account) connectNotes = openNotesClient,
   Future<MailResult<MailDiscoveryResult>> Function({
         required String emailAddress,
         Duration timeout,
@@ -76,6 +99,9 @@ Future<int> runCrispOffice(
     connect,
     connectMail,
     connectContacts,
+    connectSubmission,
+    connectTasks,
+    connectNotes,
     discover,
     signIn,
     now,
@@ -116,8 +142,29 @@ Future<int> runCrispOffice(
               _MailFolderDelete(context),
               _MailWatch(context),
               _MailRules(context),
+              _MailSend(context),
+              _MailReply(context),
+              _MailRsvp(context),
             ],
           ),
+        )
+        ..addCommand(
+          _Group('tasks', 'List, create, complete, and delete tasks.', [
+            _TasksLists(context),
+            _TasksList(context),
+            _TasksAdd(context),
+            _TasksDone(context),
+            _TasksDelete(context),
+          ]),
+        )
+        ..addCommand(
+          _Group('notes', 'List, read, create, and delete Exchange notes.', [
+            _NotesNotebooks(context),
+            _NotesList(context),
+            _NotesRead(context),
+            _NotesAdd(context),
+            _NotesDelete(context),
+          ]),
         )
         ..addCommand(
           _Group('contacts', 'List, search, add, and delete contacts.', [
@@ -232,6 +279,9 @@ final class _Context {
     this.connect,
     this.connectMail,
     this.connectContacts,
+    this.connectSubmission,
+    this.connectTasks,
+    this.connectNotes,
     this.discover,
     this.signIn,
     this.now,
@@ -255,6 +305,22 @@ final class _Context {
     Future<void> Function(String)? saveRefreshToken,
   })
   connectContacts;
+  final CliSubmissionConnection Function(
+    Account, {
+    String? refreshToken,
+    Future<void> Function(String)? saveRefreshToken,
+    String? smtpHostOverride,
+    int? smtpPortOverride,
+    bool? smtpStartTlsOverride,
+  })
+  connectSubmission;
+  final CliTasksClient Function(
+    Account, {
+    String? refreshToken,
+    Future<void> Function(String)? saveRefreshToken,
+  })
+  connectTasks;
+  final CliNotesConnection Function(Account) connectNotes;
   final Future<MailResult<MailDiscoveryResult>> Function({
     required String emailAddress,
     Duration timeout,
