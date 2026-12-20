@@ -86,15 +86,20 @@ final class EasTransport {
     MailOperationLease lease,
     Future<T> Function(EasSession) read, {
     Duration? timeout,
+    bool exclusive = true,
   }) async {
     final effectiveTimeout = timeout ?? limits.operationTimeout;
     if (lease.account != configuration.account) {
       throw const EasException(MailProblemCode.invalidInput);
     }
     lease.checkCurrent();
-    final previous = _pending[deviceId];
-    final finished = Completer<void>();
-    _pending[deviceId] = finished.future;
+    Future<void>? previous;
+    Completer<void>? finished;
+    if (exclusive) {
+      previous = _pending[deviceId];
+      finished = Completer<void>();
+      _pending[deviceId] = finished.future;
+    }
     try {
       await previous;
       lease.checkCurrent();
@@ -157,10 +162,12 @@ final class EasTransport {
         client.close(force: true);
       }
     } finally {
-      if (identical(_pending[deviceId], finished.future)) {
-        _pending.remove(deviceId);
+      if (finished != null) {
+        if (identical(_pending[deviceId], finished.future)) {
+          _pending.remove(deviceId);
+        }
+        finished.complete();
       }
-      finished.complete();
     }
   }
 }

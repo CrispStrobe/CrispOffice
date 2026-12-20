@@ -510,6 +510,7 @@ final class ActiveSyncMailProvider
       lease,
       (session) => session.ping(folders, heartbeatSeconds: heartbeatSeconds),
       timeout: Duration(seconds: heartbeatSeconds + 30),
+      exclusive: false,
     ),
   );
 

@@ -1369,8 +1369,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
               contacts(configuration, credentials),
               session,
             );
-      _bodyPrefetchConfiguration =
-          widget.providerFactory == null && !configuration.usesActiveSync
+      _bodyPrefetchConfiguration = widget.providerFactory == null
           ? configuration
           : null;
       _draftIdentity = identity;
