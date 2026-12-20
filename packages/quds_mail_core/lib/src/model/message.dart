@@ -142,6 +142,7 @@ final class MailCryptoStatus {
     this.signerIdentity,
     this.keyId,
     this.algorithm,
+    this.details,
   });
 
   static const none = MailCryptoStatus();
@@ -170,6 +171,9 @@ final class MailCryptoStatus {
 
   /// Observed digest or public-key algorithm (e.g. `SHA-256`, `RSA/SHA-256`).
   final String? algorithm;
+
+  /// Human-readable cryptographic verification or decryption summary.
+  final String? details;
 
   bool get isSigned =>
       kind == MailCryptoKind.smimeSigned ||

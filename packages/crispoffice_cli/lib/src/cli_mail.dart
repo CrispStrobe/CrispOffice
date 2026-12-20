@@ -185,7 +185,17 @@ final class _MailRead extends _Command {
   _MailRead(super.context) {
     argParser
       ..addOption('account', help: 'Account ID, label, or login.')
-      ..addOption('folder', defaultsTo: 'INBOX', help: 'Folder name or ID.');
+      ..addOption('folder', defaultsTo: 'INBOX', help: 'Folder name or ID.')
+      ..addFlag(
+        'verify',
+        negatable: false,
+        help: 'Verify S/MIME or OpenPGP signature using the local keyring.',
+      )
+      ..addFlag(
+        'decrypt',
+        negatable: false,
+        help: 'Decrypt S/MIME or OpenPGP message using the local keyring.',
+      );
   }
   @override
   final name = 'read';
@@ -226,7 +236,22 @@ final class _MailRead extends _Command {
         lease: session.begin(),
       ),
     );
-    final crypto = msg.cryptoStatus;
+    var crypto = msg.cryptoStatus;
+    String? decryptedText;
+    if ((argResults!.flag('verify') || argResults!.flag('decrypt')) &&
+        msg.raw.bytes.isNotEmpty) {
+      final stored = await _StoredCryptoKeyring.load(await context.store);
+      final res = verifyAndDecryptMailMime(
+        msg.raw.bytes,
+        stored.toCryptoKeyring(),
+      );
+      if (res.status.kind != MailCryptoKind.none) {
+        crypto = res.status;
+      }
+      if (res.decryptedMime case final dec?) {
+        decryptedText = utf8.decode(dec, allowMalformed: true);
+      }
+    }
     if (asJson) {
       return context.json({
         'subject': msg.envelope.subject,
@@ -241,6 +266,7 @@ final class _MailRead extends _Command {
           'signerIdentity': ?crypto.signerIdentity,
           'keyId': ?crypto.keyId,
           'algorithm': ?crypto.algorithm,
+          'details': ?crypto.details,
         },
         'attachments': [
           for (final a in msg.attachments)
@@ -250,7 +276,7 @@ final class _MailRead extends _Command {
               'size': a.observedSize,
             },
         ],
-        'plainText': ?msg.body.plainText,
+        'plainText': ?(decryptedText ?? msg.body.plainText),
       });
     }
     context.out.writeln('Subject: ${msg.envelope.subject}');
@@ -694,6 +720,16 @@ final class _MailSend extends _Command {
         'smtp-starttls',
         negatable: false,
         help: 'Use STARTTLS instead of implicit TLS for SMTP.',
+      )
+      ..addOption(
+        'sign',
+        allowed: const ['smime', 'pgp'],
+        help: 'Sign outbound MIME with a local S/MIME or OpenPGP identity.',
+      )
+      ..addOption(
+        'encrypt',
+        allowed: const ['smime', 'pgp'],
+        help: 'Encrypt outbound MIME for the first --to recipient.',
       );
   }
   @override
@@ -724,13 +760,102 @@ final class _MailSend extends _Command {
         final from = (option('from') ?? defaultSender).trim();
         final subject = option('subject')!.trim();
         final body = option('body') ?? '';
-        final wire = _buildSimpleMime(
-          from: from,
-          to: to,
-          cc: cc,
-          subject: subject,
-          body: body,
-        );
+        final signMode = option('sign');
+        final encryptMode = option('encrypt');
+        Uint8List wire;
+        if (signMode != null || encryptMode != null) {
+          final stored = await _StoredCryptoKeyring.load(await context.store);
+          final ring = stored.toCryptoKeyring();
+          var payload = Uint8List.fromList(
+            utf8.encode(
+              'Content-Type: text/plain; charset=UTF-8\r\n\r\n'
+              '${body.replaceAll('\r\n', '\n').replaceAll('\n', '\r\n')}',
+            ),
+          );
+          if (signMode == 'smime') {
+            final id =
+                ring.smimeIdentities
+                    .where(
+                      (i) =>
+                          i.certificate.identity.toLowerCase() ==
+                          from.toLowerCase(),
+                    )
+                    .firstOrNull ??
+                ring.smimeIdentities.firstOrNull ??
+                (throw const CliException(
+                  'No S/MIME identity in keyring. Run "mail keys generate --type smime".',
+                ));
+            payload = signSmimeMime(
+              payload,
+              identity: id,
+              from: encryptMode == null ? from : null,
+              to: encryptMode == null ? to.join(', ') : null,
+              subject: encryptMode == null ? subject : null,
+            );
+          } else if (signMode == 'pgp') {
+            final id =
+                ring.pgpIdentities
+                    .where(
+                      (i) => i.publicKey.userId.toLowerCase().contains(
+                        from.toLowerCase(),
+                      ),
+                    )
+                    .firstOrNull ??
+                ring.pgpIdentities.firstOrNull ??
+                (throw const CliException(
+                  'No OpenPGP identity in keyring. Run "mail keys generate --type pgp".',
+                ));
+            payload = signOpenPgpMime(
+              payload,
+              identity: id,
+              from: encryptMode == null ? from : null,
+              to: encryptMode == null ? to.join(', ') : null,
+              subject: encryptMode == null ? subject : null,
+            );
+          }
+          if (encryptMode == 'smime') {
+            final rcpt = to.first.toLowerCase();
+            final cert =
+                ring.trustedCertificates
+                    .where((c) => c.identity.toLowerCase() == rcpt)
+                    .firstOrNull ??
+                (throw CliException(
+                  'No trusted S/MIME certificate found for $rcpt.',
+                ));
+            payload = encryptSmimeMime(
+              payload,
+              recipientCert: cert,
+              from: from,
+              to: to.join(', '),
+              subject: subject,
+            );
+          } else if (encryptMode == 'pgp') {
+            final rcpt = to.first.toLowerCase();
+            final pub =
+                ring.pgpPublicKeys
+                    .where((k) => k.userId.toLowerCase().contains(rcpt))
+                    .firstOrNull ??
+                (throw CliException(
+                  'No trusted OpenPGP public key found for $rcpt.',
+                ));
+            payload = encryptOpenPgpMime(
+              payload,
+              recipientKey: pub,
+              from: from,
+              to: to.join(', '),
+              subject: subject,
+            );
+          }
+          wire = payload;
+        } else {
+          wire = _buildSimpleMime(
+            from: from,
+            to: to,
+            cc: cc,
+            subject: subject,
+            body: body,
+          );
+        }
         final prepared = MailPreparedMessage(
           account: provider.account,
           draftId: 'cli-send-${DateTime.now().microsecondsSinceEpoch}',

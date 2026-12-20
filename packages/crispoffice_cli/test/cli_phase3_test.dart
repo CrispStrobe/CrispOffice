@@ -551,4 +551,158 @@ void main() {
     );
     expect(fakeNotes.notes, isEmpty);
   });
+
+  test(
+    'Task 19: CLI mail keys generate + mail send --sign/--encrypt + mail read --verify/--decrypt',
+    () async {
+      final seeded = await _seedAccountStore();
+      final store = seeded.store;
+
+      // Generate S/MIME identity (1024-bit for fast test)
+      final genOut = StringBuffer();
+      expect(
+        await runCrispOffice(
+          [
+            '--json',
+            'mail',
+            'keys',
+            'generate',
+            '--type',
+            'smime',
+            '--email',
+            'me@example.com',
+            '--name',
+            'Me',
+            '--bits',
+            '1024',
+          ],
+          output: genOut,
+          openStore: () => store,
+        ),
+        0,
+      );
+      final genJson = jsonDecode(genOut.toString()) as Map<String, Object?>;
+      expect(genJson['type'], 'smime');
+
+      final listOut = StringBuffer();
+      expect(
+        await runCrispOffice(
+          ['--json', 'mail', 'keys', 'list'],
+          output: listOut,
+          openStore: () => store,
+        ),
+        0,
+      );
+      final listed = jsonDecode(listOut.toString()) as Map<String, Object?>;
+      expect((listed['smimeIdentities'] as List), hasLength(1));
+
+      final mailAcct = MailAccountId(
+        seeded.jmap.id,
+        profile: MailProfileId('jmap', hostId: 'api.fastmail.com'),
+      );
+      final fake = _FakeMailAndSubmitProvider(mailAcct);
+
+      // Send signed & encrypted S/MIME message to self
+      expect(
+        await runCrispOffice(
+          [
+            '--json',
+            'mail',
+            'send',
+            '--account',
+            seeded.jmap.id,
+            '--to',
+            'me@example.com',
+            '--subject',
+            'Encrypted',
+            '--body',
+            'Secret CLI note',
+            '--sign',
+            'smime',
+            '--encrypt',
+            'smime',
+          ],
+          output: StringBuffer(),
+          openStore: () => store,
+          connectSubmission:
+              (
+                a, {
+                refreshToken,
+                saveRefreshToken,
+                smtpHostOverride,
+                smtpPortOverride,
+                smtpStartTlsOverride,
+              }) {
+                final session = MailAccountSession(mailAcct);
+                return (
+                  provider: fake,
+                  session: session,
+                  sender: 'me@example.com',
+                  close: session.dispose,
+                );
+              },
+        ),
+        0,
+      );
+      final sentWire = fake.submitted.single.wire.bytes;
+      expect(latin1.decode(sentWire), isNot(contains('Secret CLI note')));
+
+      // Verify & decrypt via mail read --verify --decrypt on a provider returning that raw wire
+      final readOut = StringBuffer();
+      expect(
+        await runCrispOffice(
+          [
+            '--json',
+            'mail',
+            'read',
+            '--account',
+            seeded.jmap.id,
+            '--verify',
+            '--decrypt',
+            'm-1',
+          ],
+          output: readOut,
+          openStore: () => store,
+          connectMail: (a, {refreshToken, saveRefreshToken}) {
+            final session = MailAccountSession(mailAcct);
+            return (
+              provider: _RawWireMailProvider(mailAcct, sentWire),
+              session: session,
+              close: session.dispose,
+            );
+          },
+        ),
+        0,
+      );
+      final readJson = jsonDecode(readOut.toString()) as Map<String, Object?>;
+      final cryptoJson = readJson['crypto'] as Map<String, Object?>;
+      expect(cryptoJson['kind'], 'smimeSigned');
+      expect(cryptoJson['verified'], isTrue);
+      expect(readJson['plainText'] as String, contains('Secret CLI note'));
+    },
+  );
+}
+
+final class _RawWireMailProvider extends _FakeMailAndSubmitProvider {
+  _RawWireMailProvider(super.account, this.rawWire);
+  final Uint8List rawWire;
+
+  @override
+  Future<MailResult<MailMessage>> fetchMessage(
+    MailRemoteIdentity identity, {
+    required MailReadBudget budget,
+    required MailOperationLease lease,
+  }) async => MailSuccess(
+    MailMessage(
+      localId: MailMessageId('m-1'),
+      remoteIdentity: identity,
+      envelope: MailEnvelope(
+        subject: 'Encrypted',
+        from: const [MailAddress('me@example.com')],
+        to: const [MailAddress('me@example.com')],
+        sentAt: DateTime.utc(2026, 12, 20),
+      ),
+      raw: MailBytes(rawWire),
+    ),
+  );
 }

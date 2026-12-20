@@ -28,6 +28,7 @@ part 'cli_accounts.dart';
 part 'cli_calendar.dart';
 part 'cli_contacts.dart';
 part 'cli_credentials.dart';
+part 'cli_crypto_keys.dart';
 part 'cli_doc.dart';
 part 'cli_mail.dart';
 part 'cli_notes.dart';
@@ -145,6 +146,16 @@ Future<int> runCrispOffice(
               _MailSend(context),
               _MailReply(context),
               _MailRsvp(context),
+              _Group(
+                'keys',
+                'Manage local S/MIME certificates and OpenPGP keys.',
+                [
+                  _MailKeysList(context),
+                  _MailKeysGenerate(context),
+                  _MailKeysImport(context),
+                  _MailKeysDelete(context),
+                ],
+              ),
             ],
           ),
         )
@@ -339,6 +350,8 @@ final class _Context {
 
   late final stores = _stores();
   late final Future<AccountCatalog> catalog = AccountCatalog.open(currentStore);
+
+  Future<SecretStore> get store => currentStore();
 
   Future<SecretStore> currentStore() async =>
       _openStore?.call() ?? await stores.open(await choice(), askPassword);

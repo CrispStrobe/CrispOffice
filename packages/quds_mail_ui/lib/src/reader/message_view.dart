@@ -565,6 +565,7 @@ class _MailMessageViewState extends State<MailMessageView> {
       if (status.algorithm != null) status.algorithm!,
       if (status.protocol != null) status.protocol!,
       if (status.micalg != null) 'micalg=${status.micalg!}',
+      if (status.details != null) status.details!,
     ].join(' · ');
     final icon = status.isEncrypted
         ? Icons.lock_outline
