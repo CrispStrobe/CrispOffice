@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
 
+import '../../ews/configuration.dart';
 import '../configuration.dart';
 
 const _capCore = 'urn:ietf:params:jmap:core';
@@ -25,6 +26,7 @@ final class _JmapSession {
     required this.downloadUrlTemplate,
     required this.uploadUrlTemplate,
     required this.supportsSubmission,
+    this.eventSourceUrlTemplate,
   });
 
   final String accountId;
@@ -32,6 +34,7 @@ final class _JmapSession {
   final String downloadUrlTemplate;
   final String uploadUrlTemplate;
   final bool supportsSubmission;
+  final String? eventSourceUrlTemplate;
 }
 
 /// Native JMAP (RFC 8620 / RFC 8621) mail, search, folder management, and
@@ -107,8 +110,9 @@ final class NativeMailJmapProvider implements MailJmapProvider {
 
   Future<MailResult<T>> _run<T>(
     MailOperationLease lease,
-    Future<T> Function(HttpClient client, String authHeader) action,
-  ) async {
+    Future<T> Function(HttpClient client, String authHeader) action, {
+    Duration? timeoutOverride,
+  }) async {
     if (lease.account != account) return _failure(MailProblemCode.invalidInput);
     if (_busy) return _failure(MailProblemCode.unavailable);
     _busy = true;
@@ -142,22 +146,20 @@ final class NativeMailJmapProvider implements MailJmapProvider {
           'Basic ${base64Encode(utf8.encode('${configuration.username}:$secret'))}',
       };
 
+      final effectiveTimeout = timeoutOverride ?? limits.operationTimeout;
       final client = HttpClient()
         ..findProxy = ((_) => 'DIRECT')
-        ..connectionTimeout = limits.operationTimeout
-        ..idleTimeout = limits.operationTimeout;
+        ..connectionTimeout = effectiveTimeout
+        ..idleTimeout = effectiveTimeout;
       final poll = Timer.periodic(limits.cancellationPollInterval, (_) {
         if (!lease.isCurrent) client.close(force: true);
       });
-      final deadline = Timer(
-        limits.operationTimeout,
-        () => client.close(force: true),
-      );
+      final deadline = Timer(effectiveTimeout, () => client.close(force: true));
       try {
         final value = await action(
           client,
           authHeader,
-        ).timeout(limits.operationTimeout);
+        ).timeout(effectiveTimeout);
         lease.checkCurrent();
         return MailSuccess(value);
       } finally {
@@ -324,12 +326,17 @@ final class NativeMailJmapProvider implements MailJmapProvider {
         uploadUrl.isEmpty) {
       throw const _JmapError(MailProblemCode.providerFailure);
     }
+    final eventSourceUrl = decoded['eventSourceUrl'] as String?;
     final session = _JmapSession(
       accountId: accountId,
       apiUrl: apiUri,
       downloadUrlTemplate: downloadUrl,
       uploadUrlTemplate: uploadUrl,
       supportsSubmission: caps.containsKey(_capSubmission),
+      eventSourceUrlTemplate:
+          eventSourceUrl != null && eventSourceUrl.isNotEmpty
+          ? eventSourceUrl
+          : null,
     );
     _session = session;
     return session;
@@ -1144,6 +1151,108 @@ final class NativeMailJmapProvider implements MailJmapProvider {
       }
       return MailUnit.value;
     });
+  }
+
+  @override
+  Future<MailResult<MailPushNotification>> waitForFolderChanges(
+    MailMailboxId mailbox, {
+    int heartbeatSeconds = 480,
+    required MailOperationLease lease,
+  }) async {
+    if (!_mailboxValid(mailbox)) return _failure(MailProblemCode.invalidInput);
+    final clamped = heartbeatSeconds.clamp(1, 240);
+    return _run(lease, (client, authHeader) async {
+      final session = await _ensureSession(client, authHeader);
+      final tpl = session.eventSourceUrlTemplate;
+      if (tpl == null) {
+        throw const _JmapError(MailProblemCode.unsupported);
+      }
+      final urlStr = tpl
+          .replaceAll('{types}', 'Email')
+          .replaceAll('{closeafter}', 'state')
+          .replaceAll('{ping}', '$clamped');
+      final uri = Uri.tryParse(urlStr);
+      if (uri == null || !_isSecureUri(uri)) {
+        throw const _JmapError(MailProblemCode.providerFailure);
+      }
+      final req = await client.getUrl(uri);
+      req.followRedirects = false;
+      req.headers.set(HttpHeaders.authorizationHeader, authHeader);
+      req.headers.set(HttpHeaders.acceptHeader, 'text/event-stream');
+      req.headers.set(HttpHeaders.userAgentHeader, 'CrispOffice JMAP');
+      final res = await req.close();
+      if (res.statusCode == 401) {
+        throw const _JmapError(MailProblemCode.authenticationRequired);
+      }
+      if (res.statusCode == 403) {
+        throw const _JmapError(MailProblemCode.permissionDenied);
+      }
+      if (res.statusCode != 200) {
+        throw const _JmapError(MailProblemCode.providerFailure);
+      }
+
+      var hasChanges = false;
+      var currentEvent = '';
+      final dataBuf = StringBuffer();
+      final done = Completer<bool>();
+      late final StreamSubscription<String> sub;
+      sub = res
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .listen(
+            (line) {
+              if (done.isCompleted) return;
+              if (line.isEmpty) {
+                if (currentEvent == 'state' && dataBuf.isNotEmpty) {
+                  try {
+                    final obj = jsonDecode(dataBuf.toString());
+                    if (obj is Map<String, Object?> &&
+                        obj['changed'] is Map<String, Object?>) {
+                      final acctChanges =
+                          (obj['changed']!
+                              as Map<String, Object?>)[session.accountId];
+                      if (acctChanges is Map<String, Object?> &&
+                          acctChanges.containsKey('Email')) {
+                        hasChanges = true;
+                        done.complete(true);
+                      }
+                    }
+                  } on Object {
+                    // Ignore malformed SSE frame.
+                  }
+                }
+                currentEvent = '';
+                dataBuf.clear();
+                return;
+              }
+              if (line.startsWith('event:')) {
+                currentEvent = line.substring(6).trim();
+              } else if (line.startsWith('data:')) {
+                dataBuf.writeln(line.substring(5).trim());
+              }
+            },
+            onDone: () {
+              if (!done.isCompleted) done.complete(hasChanges);
+            },
+            onError: (Object err) {
+              if (!done.isCompleted) done.completeError(err);
+            },
+            cancelOnError: true,
+          );
+      try {
+        final changed = await done.future.timeout(
+          Duration(seconds: clamped),
+          onTimeout: () => false,
+        );
+        return (
+          hasChanges: changed,
+          changedFolderIds: changed ? [mailbox.value] : const <String>[],
+          recommendedHeartbeatSeconds: clamped,
+        );
+      } finally {
+        await sub.cancel();
+      }
+    }, timeoutOverride: Duration(seconds: clamped + 15));
   }
 
   @override

@@ -29,5 +29,8 @@ export 'src/ews/unsupported.dart'
 export 'src/jmap/configuration.dart';
 export 'src/jmap/unsupported.dart'
     if (dart.library.io) 'src/jmap/native/factory.dart';
+export 'src/smtp/configuration.dart';
+export 'src/smtp/unsupported.dart'
+    if (dart.library.io) 'src/smtp/native/factory.dart';
 export 'src/unsupported/provider.dart'
     if (dart.library.io) 'src/native/factory.dart';

@@ -111,7 +111,7 @@ platforms while keeping browser entry points Web-safe.
 ---
 
 ## Task 8 — iCalendar `.ics` iTIP Invites, JMAP `EventSource` Push & SMTP `XOAUTH2`
-**Status:** `[~]`
+**Status:** `[x]`
 
 - **Scope:**
   - Add RFC 5545/6047 iTIP invite parser & `METHOD:REPLY` generator in `quds_mail_mime` (`src/ical_invite.dart`) so IMAP/JMAP/Gmail accounts can read `.ics` `METHOD:REQUEST` invites and generate `ACCEPTED`/`TENTATIVE`/`DECLINED` replies.
@@ -123,7 +123,7 @@ platforms while keeping browser entry points Web-safe.
 ---
 
 ## Task 9 — Studio GUI Wiring: Calendar, Contacts, Crypto Badge, Discovery & JMAP/CardDAV Setup
-**Status:** `[ ]`
+**Status:** `[~]`
 
 - **Scope:**
   - Surface `MailCryptoStatus` in `quds_mail_ui` (`MailReaderPresentation` + `MailMessageView`) with honest unverified/details badges for S/MIME and OpenPGP.

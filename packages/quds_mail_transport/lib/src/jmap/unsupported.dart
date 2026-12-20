@@ -1,6 +1,7 @@
 import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_mail_mime/quds_mail_mime.dart';
 
+import '../ews/configuration.dart';
 import 'configuration.dart';
 
 /// Web fallback: returns a typed unsupported JMAP provider.
@@ -101,6 +102,13 @@ final class _UnsupportedJmapProvider implements MailJmapProvider {
   @override
   Future<MailResult<MailProviderSearchResult>> search(
     MailProviderSearchRequest request, {
+    required MailOperationLease lease,
+  }) async => _unsupported;
+
+  @override
+  Future<MailResult<MailPushNotification>> waitForFolderChanges(
+    MailMailboxId mailbox, {
+    int heartbeatSeconds = 480,
     required MailOperationLease lease,
   }) async => _unsupported;
 }

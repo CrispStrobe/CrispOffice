@@ -100,4 +100,5 @@ abstract interface class MailJmapProvider
         MailProvider,
         MailSubmissionProvider,
         MailFolderManagementProvider,
+        MailFolderPushProvider,
         MailProviderSearch {}

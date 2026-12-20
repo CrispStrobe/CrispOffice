@@ -2,4 +2,5 @@
 library;
 
 export 'src/codec.dart';
+export 'src/ical_invite.dart';
 export 'src/mbox.dart';
