@@ -342,13 +342,10 @@ final class _EwsClient implements CalendarClient {
     _session = MailAccountSession(mail);
     final MailEwsConfiguration configuration;
     try {
-      configuration = MailEwsConfiguration(
-        account: mail,
-        endpoint: Uri.parse(account.url),
-        username: account.login,
-        domain: account.domain,
+      configuration = cliEwsConfiguration(
+        account,
+        mailAccount: mail,
         credential: reference,
-        mailboxAddress: account.mailbox,
       );
     } on Object {
       throw const CliException(

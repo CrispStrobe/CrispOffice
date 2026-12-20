@@ -31,6 +31,7 @@ part 'cli_credentials.dart';
 part 'cli_crypto_keys.dart';
 part 'cli_doc.dart';
 part 'cli_mail.dart';
+part 'cli_mcp_productivity.dart';
 part 'cli_notes.dart';
 part 'cli_tasks.dart';
 

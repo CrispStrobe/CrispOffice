@@ -95,3 +95,14 @@ Archive of completed tasks moved out of [PLAN.md](PLAN.md) so the active plan re
 - **[x] Phase 4b — Live Background Sync Auto-Registration, POP3 Store Validation, Pure-Web Mobile OAuth & iOS SDK Typecheck**
   - Fixed `MailLocalAccountRecord.isValid` in `quds_mail_store/lib/src/models.dart` for `MailProviderKind.pop3` (`pop3`/`pop3s`), added `JMAP`/`POP3` labels to `studio_mail_local_accounts_dialog.dart`, removed `dart:io` from `studio_mobile_oauth.dart` for Wasm/Web cleanliness, and cleaned all remaining `quds_mail_ui` analyzer infos (`0` issues across all 7 mail/tasks/CLI packages).
   - Auto-registered live connected accounts in `studio_mail_ews.dart` and `studio_mail_native.dart` with `StudioBackgroundSyncService.instance` & `StudioMailMultiAccountSyncCoordinator` (with guaranteed unregistration on disconnect/dispose) and verified `AppDelegate.swift` against the real iOS Simulator SDK (`swiftc -typecheck -parse-as-library`).
+
+---
+
+## Phase 5 — Productivity MCP Server & Real-World Scale Hardening (Completed 20 December 2026)
+
+- **[x] Read-Only Productivity MCP Tools (`crispoffice mcp --productivity`)**
+  - Added 16 bounded, read-only MCP tools in `packages/crispoffice_cli/lib/src/cli_mcp_productivity.dart` (`accounts_list`, `accounts_discover`, `mail_folders`, `mail_list`, `mail_read` with S/MIME & OpenPGP verify/decrypt, `mail_search`, `mail_rules_list`, `calendar_list`, `calendar_events`, `contacts_list`, `contacts_search`, `tasks_lists`, `tasks_list`, `notes_notebooks`, `notes_list`, `notes_read`), opt-in via `crispoffice mcp --root <dir> --productivity` with strict secret redaction and unit + live read-only JSON-RPC 2.0 tests (`mcp_productivity_test.dart` passing live against `mailbox.org` IMAP/CalDAV/CardDAV and all 5 Exchange ActiveSync services).
+- **[x] Real-World Scale & ActiveSync CLI Fixes**
+  - Raised CLI IMAP `MailTransportLimits` (`maxProtocolLineBytes: 1 MiB`, `maxDiscoveredUids: 100000`, `boundedSyncDiscovery: true`) for large real-world inboxes, wired `maxContacts` through `openContactClient` for fast bounded CardDAV reads, and unified `cliEwsConfiguration` (ActiveSync basic auth + inactivity-lock attestation across CLI Mail, Calendar, Contacts, Tasks, Notes).
+- **[x] Opt-In Live Qualification Harnesses for Graph, Google & JMAP**
+  - Added ready-to-run opt-in read-only live suites in `packages/quds_mail_transport/test/phase3_live_smoke_test.dart` for Microsoft 365 Graph (`CRISPOFFICE_LIVE_GRAPH_*`), Google (`CRISPOFFICE_LIVE_GOOGLE_*`), and JMAP (`JMAP_URL`/`JMAP_LOGIN`/`JMAP_TOKEN`).

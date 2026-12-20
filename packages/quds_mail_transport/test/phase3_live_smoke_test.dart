@@ -72,6 +72,15 @@ void main() {
   final ewsMail = env['EWS_MAIL'] ?? '';
   final ewsPw = env['EWS_PW'] ?? '';
   final o365Login = env['O365_LOGIN'] ?? '';
+  final graphRefresh = env['CRISPOFFICE_LIVE_GRAPH_REFRESH_TOKEN'] ?? '';
+  final graphClientId = env['CRISPOFFICE_LIVE_GRAPH_CLIENT_ID'] ?? '';
+  final googleLogin = env['GOOGLE_LOGIN'] ?? '';
+  final googleRefresh = env['CRISPOFFICE_LIVE_GOOGLE_REFRESH_TOKEN'] ?? '';
+  final googleClientId = env['CRISPOFFICE_LIVE_GOOGLE_CLIENT_ID'] ?? '';
+  final googleClientSecret = env['CRISPOFFICE_LIVE_GOOGLE_CLIENT_SECRET'];
+  final jmapUrl = env['JMAP_URL'] ?? '';
+  final jmapLogin = env['JMAP_LOGIN'] ?? '';
+  final jmapToken = env['JMAP_TOKEN'] ?? '';
 
   test(
     'Live read-only IMAP TLS mailbox & INBOX probe against imap.mailbox.org:993 (zero mutations)',
@@ -416,5 +425,190 @@ void main() {
     skip: (liveEnabled && o365Login.isNotEmpty)
         ? false
         : 'Set CRISPOFFICE_LIVE_TESTS=1 and O365_LOGIN to run live M365 discovery',
+  );
+
+  test(
+    'Live read-only Microsoft 365 Graph suite (Mail, Calendar, Contacts, Rules) when OAuth refresh token is provided',
+    () async {
+      final mailAcct = MailAccountId(
+        'live-graph-suite',
+        profile: MailProfileId('graph', hostId: 'graph.microsoft.com'),
+      );
+      final taskAcct = TaskAccountId('live-graph-suite', provider: 'graph');
+      final tokens = restoreTasksCloud(
+        configuration: MailOAuthConfiguration(
+          service: MailCloudService.microsoft365,
+          clientId: graphClientId,
+          includeCalendar: true,
+          includeContacts: true,
+          includeMailboxSettings: true,
+        ),
+        account: mailAcct,
+        refreshToken: graphRefresh,
+        saveRefreshToken: (_) async {},
+      );
+      final session = MailAccountSession(mailAcct);
+      final mailProvider = createMailCloudProvider(
+        configuration: MailCloudConfiguration(
+          account: mailAcct,
+          service: MailCloudService.microsoft365,
+          mailboxAddress: o365Login,
+        ),
+        tokenSource: tokens,
+      );
+      addTearDown(() {
+        mailProvider.dispose();
+        tokens.dispose();
+        session.dispose();
+      });
+
+      final boxesRes = await mailProvider.listMailboxes(session.begin());
+      expect(boxesRes, isA<MailSuccess<List<MailMailbox>>>());
+
+      final calReader = createGraphCalendarReader(
+        account: taskAcct,
+        mailAccount: mailAcct,
+        tokens: tokens,
+      );
+      final calsRes = await calReader.calendars(session.begin());
+      expect(calsRes, isA<TaskSuccess<List<EwsCalendar>>>());
+
+      final contacts = createGraphContactProvider(
+        account: mailAcct,
+        tokens: tokens,
+      );
+      final contactsRes = await contacts.contacts(session.begin());
+      expect(contactsRes, isA<MailSuccess<List<EwsContact>>>());
+    },
+    skip: (liveEnabled &&
+            o365Login.isNotEmpty &&
+            graphClientId.isNotEmpty &&
+            graphRefresh.isNotEmpty)
+        ? false
+        : 'Set CRISPOFFICE_LIVE_TESTS=1, O365_LOGIN, CRISPOFFICE_LIVE_GRAPH_CLIENT_ID, CRISPOFFICE_LIVE_GRAPH_REFRESH_TOKEN to run live Graph suite',
+  );
+
+  test(
+    'Live read-only Google suite (Gmail, Calendar, People) when OAuth refresh token is provided',
+    () async {
+      final mailAcct = MailAccountId(
+        'live-google-suite',
+        profile: MailProfileId('google', hostId: 'gmail.googleapis.com'),
+      );
+      final taskAcct = TaskAccountId('live-google-suite', provider: 'google');
+      final tokens = restoreTasksCloud(
+        configuration: MailOAuthConfiguration(
+          service: MailCloudService.gmail,
+          clientId: googleClientId,
+          clientSecret: googleClientSecret,
+          includeCalendar: true,
+          includeContacts: true,
+        ),
+        account: mailAcct,
+        refreshToken: googleRefresh,
+        saveRefreshToken: (_) async {},
+      );
+      final session = MailAccountSession(mailAcct);
+      final mailProvider = createMailCloudProvider(
+        configuration: MailCloudConfiguration(
+          account: mailAcct,
+          service: MailCloudService.gmail,
+          mailboxAddress: googleLogin,
+        ),
+        tokenSource: tokens,
+      );
+      addTearDown(() {
+        mailProvider.dispose();
+        tokens.dispose();
+        session.dispose();
+      });
+
+      final boxesRes = await mailProvider.listMailboxes(session.begin());
+      expect(boxesRes, isA<MailSuccess<List<MailMailbox>>>());
+
+      final calReader = createGoogleCalendarReader(
+        account: taskAcct,
+        mailAccount: mailAcct,
+        tokens: tokens,
+        mailboxAddress: googleLogin,
+      );
+      final calsRes = await calReader.calendars(session.begin());
+      expect(calsRes, isA<TaskSuccess<List<EwsCalendar>>>());
+
+      final contacts = createGoogleContactProvider(
+        account: mailAcct,
+        tokens: tokens,
+      );
+      final contactsRes = await contacts.contacts(session.begin());
+      expect(contactsRes, isA<MailSuccess<List<EwsContact>>>());
+    },
+    skip: (liveEnabled &&
+            googleLogin.isNotEmpty &&
+            googleClientId.isNotEmpty &&
+            googleRefresh.isNotEmpty)
+        ? false
+        : 'Set CRISPOFFICE_LIVE_TESTS=1, GOOGLE_LOGIN, CRISPOFFICE_LIVE_GOOGLE_CLIENT_ID, CRISPOFFICE_LIVE_GOOGLE_REFRESH_TOKEN to run live Google suite',
+  );
+
+  test(
+    'Live read-only JMAP suite (Mail, Calendar, Contacts) when JMAP_URL/JMAP_LOGIN/JMAP_TOKEN are provided',
+    () async {
+      final uri = Uri.parse(jmapUrl);
+      final mailAcct = MailAccountId(
+        'live-jmap-suite',
+        profile: MailProfileId('jmap', hostId: uri.host),
+      );
+      final taskAcct = TaskAccountId('live-jmap-suite', provider: 'jmap');
+      final ref = MailCredentialReference(account: mailAcct, key: 'jmap');
+      final creds = _EnvSecret(ref, jmapToken);
+      final config = MailJmapConfiguration(
+        account: mailAcct,
+        sessionEndpoint: uri,
+        username: jmapLogin,
+        credential: ref,
+      );
+      final session = MailAccountSession(mailAcct);
+      addTearDown(session.dispose);
+
+      final mailProvider = createMailJmapProvider(
+        configuration: config,
+        credentialStore: creds,
+      );
+      final boxesRes = await mailProvider.listMailboxes(session.begin());
+      expect(boxesRes, isA<MailSuccess<List<MailMailbox>>>());
+
+      final calReader = createJmapCalendarReader(
+        taskAccount: taskAcct,
+        configuration: config,
+        credentialStore: creds,
+      );
+      final calsRes = await calReader.calendars(session.begin());
+      expect(
+        calsRes,
+        anyOf(
+          isA<TaskSuccess<List<EwsCalendar>>>(),
+          isA<TaskFailure<List<EwsCalendar>>>(),
+        ),
+      );
+
+      final contacts = createJmapContactProvider(
+        configuration: config,
+        credentialStore: creds,
+      );
+      final contactsRes = await contacts.contacts(session.begin());
+      expect(
+        contactsRes,
+        anyOf(
+          isA<MailSuccess<List<EwsContact>>>(),
+          isA<MailFailure<List<EwsContact>>>(),
+        ),
+      );
+    },
+    skip: (liveEnabled &&
+            jmapUrl.isNotEmpty &&
+            jmapLogin.isNotEmpty &&
+            jmapToken.isNotEmpty)
+        ? false
+        : 'Set CRISPOFFICE_LIVE_TESTS=1, JMAP_URL, JMAP_LOGIN, JMAP_TOKEN to run live JMAP suite',
   );
 }

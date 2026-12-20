@@ -3,7 +3,7 @@ library;
 
 export 'src/accounts.dart';
 export 'src/calendar_client.dart';
-export 'src/cli.dart' show runCrispOffice;
+export 'src/cli.dart' show buildProductivityMcpTools, runCrispOffice;
 export 'src/cloud_accounts.dart' show CloudGrant, CloudSignIn;
 export 'src/credential_stores.dart';
 export 'src/holidays.dart';

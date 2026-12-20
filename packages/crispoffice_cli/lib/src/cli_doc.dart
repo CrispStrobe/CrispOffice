@@ -554,6 +554,12 @@ final class _Mcp extends _Command {
         help: 'Opt in to the Zotero network tools.',
       )
       ..addFlag(
+        'productivity',
+        negatable: false,
+        help:
+            'Opt in to read-only Mail, Calendar, Contacts, Tasks, and Notes MCP tools.',
+      )
+      ..addFlag(
         'split-workspace',
         negatable: false,
         help: 'Read inputs/ and outputs/. Create files under outputs/.',
@@ -585,6 +591,7 @@ final class _Mcp extends _Command {
       return int.tryParse(value) ?? usageException('--$name must be a number.');
     }
 
+    final productivity = argResults!.flag('productivity');
     final DocMcpServer server;
     try {
       server = DocMcpServer(
@@ -598,6 +605,7 @@ final class _Mcp extends _Command {
           timeoutMs: number('timeout-ms'),
         ),
         fontFiles: argResults!.multiOption('font'),
+        extraTools: productivity ? _buildProductivityMcpTools(context) : const [],
       );
     } on DocException catch (error) {
       usageException(error.message);
@@ -607,7 +615,8 @@ final class _Mcp extends _Command {
       (true, false) => 'create-only',
       _ => 'read-only',
     };
-    context.errors.writeln('crispoffice mcp: serving ${server.root} ($mode)');
+    final scope = productivity ? '$mode + productivity' : mode;
+    context.errors.writeln('crispoffice mcp: serving ${server.root} ($scope)');
     await serveDocMcp(server);
   }
 }

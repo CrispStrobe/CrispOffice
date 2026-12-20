@@ -447,12 +447,9 @@ CliTasksClient openTasksClient(
       final ref = MailCredentialReference(account: mailAcct, key: 'cli-tasks');
       final provider = createEwsTaskReader(
         account: taskAcct,
-        configuration: MailEwsConfiguration(
-          account: mailAcct,
-          endpoint: Uri.parse(account.url),
-          username: account.login,
-          domain: account.domain,
-          mailboxAddress: account.mailbox,
+        configuration: cliEwsConfiguration(
+          account,
+          mailAccount: mailAcct,
           credential: ref,
         ),
         credentialStore: _InlineSecretStore(ref, secret),
@@ -538,12 +535,9 @@ CliNotesConnection openNotesClient(Account account) {
   final ref = MailCredentialReference(account: mailAcct, key: 'cli-notes');
   final provider = createEwsNotesProvider(
     account: taskAcct,
-    configuration: MailEwsConfiguration(
-      account: mailAcct,
-      endpoint: Uri.parse(account.url),
-      username: account.login,
-      domain: account.domain,
-      mailboxAddress: account.mailbox,
+    configuration: cliEwsConfiguration(
+      account,
+      mailAccount: mailAcct,
       credential: ref,
     ),
     credentialStore: _InlineSecretStore(ref, secret),

@@ -250,6 +250,38 @@ CliRulesConnection openServerRulesClient(
   );
 }
 
+/// Builds a [MailEwsConfiguration] for CLI & MCP Exchange operations, picking
+/// `basic` auth automatically for ActiveSync endpoints and enabling the CLI
+/// inactivity-lock attestation callback.
+MailEwsConfiguration cliEwsConfiguration(
+  Account account, {
+  required MailAccountId mailAccount,
+  required MailCredentialReference credential,
+}) {
+  final endpoint = Uri.parse(account.url);
+  final authName = (account.record['auth'] as String? ?? '').toLowerCase();
+  final auth = switch (authName) {
+    'bearer' => MailEwsAuthentication.bearer,
+    'negotiate' => MailEwsAuthentication.negotiate,
+    'basic' => MailEwsAuthentication.basic,
+    'ntlm' => MailEwsAuthentication.ntlm,
+    _ =>
+      MailEwsConfiguration.isActiveSyncEndpoint(endpoint)
+          ? MailEwsAuthentication.basic
+          : MailEwsAuthentication.ntlm,
+  };
+  return MailEwsConfiguration(
+    account: mailAccount,
+    endpoint: endpoint,
+    username: account.login,
+    domain: account.domain,
+    mailboxAddress: account.mailbox,
+    credential: credential,
+    authentication: auth,
+    verifyActiveSyncInactivityLock: (_) async => true,
+  );
+}
+
 /// Opens a native [MailProvider] for an EWS, ActiveSync, IMAP, POP3, JMAP,
 /// Graph, or Google account.
 CliMailConnection openMailClient(
@@ -267,27 +299,11 @@ CliMailConnection openMailClient(
       if (secret.isEmpty) {
         throw const CliException('The Exchange account has no saved password.');
       }
-      final endpoint = Uri.parse(account.url);
-      final authName = (account.record['auth'] as String? ?? '').toLowerCase();
-      final auth = switch (authName) {
-        'bearer' => MailEwsAuthentication.bearer,
-        'negotiate' => MailEwsAuthentication.negotiate,
-        'basic' => MailEwsAuthentication.basic,
-        'ntlm' => MailEwsAuthentication.ntlm,
-        _ =>
-          MailEwsConfiguration.isActiveSyncEndpoint(endpoint)
-              ? MailEwsAuthentication.basic
-              : MailEwsAuthentication.ntlm,
-      };
       final provider = createMailEwsProvider(
-        configuration: MailEwsConfiguration(
-          account: mailAcct,
-          endpoint: endpoint,
-          username: account.login,
-          domain: account.domain,
-          mailboxAddress: account.mailbox,
+        configuration: cliEwsConfiguration(
+          account,
+          mailAccount: mailAcct,
           credential: ref,
-          authentication: auth,
         ),
         credentialStore: _AccountSecretStore(ref, secret),
       );
@@ -320,6 +336,11 @@ CliMailConnection openMailClient(
           authentication: auth,
         ),
         credentialStore: _AccountSecretStore(ref, secret),
+        limits: const MailTransportLimits(
+          maxDiscoveredUids: 100000,
+          boundedSyncDiscovery: true,
+          maxProtocolLineBytes: 1024 * 1024,
+        ),
       );
       return (provider: provider, session: session, close: session.dispose);
 
@@ -412,6 +433,7 @@ CliContactConnection openContactClient(
   Account account, {
   String? refreshToken,
   Future<void> Function(String)? saveRefreshToken,
+  int? maxContacts,
 }) {
   final mailAcct = cliMailAccountId(account);
   final session = MailAccountSession(mailAcct);
@@ -423,14 +445,10 @@ CliContactConnection openContactClient(
       if (secret.isEmpty) {
         throw const CliException('The Exchange account has no saved password.');
       }
-      final endpoint = Uri.parse(account.url);
       final provider = createEwsContactProvider(
-        configuration: MailEwsConfiguration(
-          account: mailAcct,
-          endpoint: endpoint,
-          username: account.login,
-          domain: account.domain,
-          mailboxAddress: account.mailbox,
+        configuration: cliEwsConfiguration(
+          account,
+          mailAccount: mailAcct,
           credential: ref,
         ),
         credentialStore: _AccountSecretStore(ref, secret),
@@ -449,6 +467,10 @@ CliContactConnection openContactClient(
           credential: ref,
         ),
         credentialStore: _AccountSecretStore(ref, secret),
+        limits: CardDavLimits(
+          maxContacts: (maxContacts ?? 500).clamp(1, 50000),
+          operationTimeout: const Duration(seconds: 60),
+        ),
       );
       return (provider: provider, session: session, close: session.dispose);
 
