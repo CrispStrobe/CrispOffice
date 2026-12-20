@@ -10,6 +10,7 @@ import '../configuration.dart';
 import '../contacts.dart';
 import '../cursor.dart';
 import '../errors.dart';
+import '../notes.dart';
 import '../soap.dart';
 import '../tasks.dart';
 
@@ -18,6 +19,7 @@ import 'time_zone.dart';
 
 part 'calendar_reader.dart';
 part 'contact_provider.dart';
+part 'notes_reader.dart';
 part 'task_reader.dart';
 part 'provider_search.dart';
 

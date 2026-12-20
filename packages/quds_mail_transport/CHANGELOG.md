@@ -15,10 +15,12 @@
   Android, and iOS.
 
 - Add EWS parity for folder management (`CreateFolder`, `UpdateFolder` rename,
-  `DeleteFolder`), calendar meeting responses (`AcceptItem`,
+  `DeleteFolder`), calendar and inbox meeting responses (`AcceptItem`,
   `TentativelyAcceptItem`, `DeclineItem`), Out-of-Office settings
-  (`GetUserOofSettings` / `SetUserOofSettings`), and skipping non-mail items in
-  mixed-item folders such as Drafts and Deleted Items.
+  (`GetUserOofSettings` / `SetUserOofSettings`), Exchange Notes CRUD
+  (`EwsNotesProvider` / `createEwsNotesProvider` over `IPF.StickyNote` /
+  `IPM.StickyNote`), and skipping non-mail items in mixed-item folders such as
+  Drafts and Deleted Items.
 
 - Keep all-day EWS appointments on their civil dates. Calendar writes now name
   the device time zone; before, Exchange rounded the bounds out to UTC midnight,

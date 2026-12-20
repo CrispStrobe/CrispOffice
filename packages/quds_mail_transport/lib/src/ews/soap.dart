@@ -10,9 +10,11 @@ import 'calendar.dart';
 import 'configuration.dart';
 import 'contacts.dart';
 import 'errors.dart';
+import 'notes.dart';
 
 part 'calendar_soap.dart';
 part 'contact_soap.dart';
+part 'notes_soap.dart';
 part 'task_soap.dart';
 
 const _soap = 'http://schemas.xmlsoap.org/soap/envelope/';

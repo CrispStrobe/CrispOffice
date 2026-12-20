@@ -14,8 +14,8 @@ interrupted work.
 | Area | Status |
 | --- | --- |
 | Native IMAP/SMTP | Implemented; explicit foreground sync and resumable folder headers |
-| Exchange EWS | Native mail/submission/calendar/contacts/tasks provider; Folder CRUD, Out-of-Office (`GetUserOofSettings`/`SetUserOofSettings`), inline Inbox + Calendar `MeetingResponse`, and mixed-item folders (`Drafts`/`Deleted Items`) skipping non-Message items cleanly |
-| Exchange ActiveSync | Full native EAS 16.1 read/write Mail, Calendar (persistent on-disk `PolicyKey` + incremental `SyncKey` delta caching, recurrence + exceptions + categories + inline Inbox & Calendar `MeetingResponse`), Contacts (+ GAL search), Tasks, and Notes; `SmartReply`/`SmartForward`, Ping push, Out-of-Office dialog, Folder CRUD, server drafts, MoveItems receipts, offline body prefetch, and 5-platform inactivity-lock verification (Windows/macOS/Linux/Android/iOS) |
+| Exchange EWS | Native mail/submission/calendar/contacts/tasks/notes provider; Folder CRUD, Out-of-Office (`GetUserOofSettings`/`SetUserOofSettings`), inline Inbox + Calendar `MeetingResponse`, Exchange Notes (`IPF.StickyNote`), and mixed-item folders (`Drafts`/`Deleted Items`) skipping non-Message items cleanly |
+| Exchange ActiveSync | Full native EAS 16.1 read/write Mail, Calendar (persistent on-disk `PolicyKey` + incremental `SyncKey` delta caching, recurrence + exceptions + categories + inline Inbox & Calendar `MeetingResponse`), Contacts (+ GAL search), Tasks, and Notes (with Studio Notes workspace); `SmartReply`/`SmartForward`, Ping push, Out-of-Office dialog, Folder CRUD, server drafts, MoveItems receipts, offline body prefetch, and 5-platform inactivity-lock verification (Windows/macOS/Linux/Android/iOS) |
 | Gmail / Microsoft 365 | Implemented through provider presets; live-account acceptance open |
 | Offline store | Durable drafts, Outbox, cached headers/bodies, search journal |
 | Scheduled send | Foreground only; UTC deadlines and a short Undo window |

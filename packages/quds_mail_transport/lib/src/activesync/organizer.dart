@@ -5,6 +5,7 @@ import 'package:quds_tasks_core/quds_tasks_core.dart';
 
 import '../ews/calendar.dart';
 import '../ews/contacts.dart';
+import '../ews/notes.dart';
 import '../ews/tasks.dart';
 import 'client.dart';
 import 'mail.dart';
@@ -1142,36 +1143,35 @@ String _formatTaskDate(TaskDateValue value) => switch (value) {
 };
 
 /// One Exchange Notes item synced via ActiveSync code page 23 (Notes).
-typedef ActiveSyncNote = ({
-  String id,
-  String subject,
-  String body,
-  List<String> categories,
-  DateTime? lastModified,
-});
+typedef ActiveSyncNote = EwsNote;
 
 /// ActiveSync Notes folder reader/writer (FolderType 10 default, 17 user).
-final class ActiveSyncNotesReader {
+final class ActiveSyncNotesReader implements EwsNotesProvider {
   ActiveSyncNotesReader(this.account, this.transport);
 
+  @override
   final TaskAccountId account;
   final EasTransport transport;
   final _snapshots = <String, EasSnapshotCache>{};
 
-  Future<TaskResult<List<({TaskListId id, String name})>>> notebooks(
-    MailOperationLease lease,
-  ) => _tasksResult(
-    () => transport.run(
-      lease,
-      (session) async => [
-        for (final folder in await session.folders())
-          if (folder.type == 10 || folder.type == 17)
-            (id: TaskListId(folder.id, account: account), name: folder.name),
-      ],
-    ),
-  );
+  @override
+  Future<TaskResult<List<EwsNotebook>>> notebooks(MailOperationLease lease) =>
+      _tasksResult(
+        () => transport.run(
+          lease,
+          (session) async => [
+            for (final folder in await session.folders())
+              if (folder.type == 10 || folder.type == 17)
+                (
+                  id: TaskListId(folder.id, account: account),
+                  name: folder.name,
+                ),
+          ],
+        ),
+      );
 
-  Future<TaskResult<List<ActiveSyncNote>>> readNotes(
+  @override
+  Future<TaskResult<List<EwsNote>>> readNotes(
     TaskListId notebook,
     MailOperationLease lease,
   ) => _tasksResult(() async {
@@ -1203,6 +1203,7 @@ final class ActiveSyncNotesReader {
     });
   });
 
+  @override
   Future<TaskResult<String?>> createNote(
     TaskListId notebook, {
     required String subject,
@@ -1226,6 +1227,7 @@ final class ActiveSyncNotesReader {
     });
   });
 
+  @override
   Future<TaskResult<TaskUnit>> updateNote(
     TaskListId notebook, {
     required String id,
@@ -1250,6 +1252,7 @@ final class ActiveSyncNotesReader {
     return TaskUnit.value;
   });
 
+  @override
   Future<TaskResult<TaskUnit>> deleteNote(
     TaskListId notebook, {
     required String id,

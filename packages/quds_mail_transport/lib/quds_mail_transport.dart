@@ -15,6 +15,7 @@ export 'src/cloud/unsupported.dart'
 export 'src/ews/calendar.dart';
 export 'src/ews/configuration.dart' hide validEwsAddress;
 export 'src/ews/contacts.dart';
+export 'src/ews/notes.dart';
 export 'src/ews/tasks.dart';
 export 'src/ews/unsupported.dart'
     if (dart.library.io) 'src/ews/native/factory.dart';

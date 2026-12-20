@@ -158,10 +158,10 @@ CrispOffice verifies compliance over `crispoffice/exchange-policy` on
 `ActiveSyncStateStore` (still re-verifying OS lock compliance on every session).
 Additional MDM controls (`DevicePasswordEnabled=1`, encryption, remote wipe)
 continue to fail closed. Studio Mail also wires inline Inbox meeting-invite
-responses (`MailMeetingResponder` on both EWS and ActiveSync) and server-backed
-`SmartReply` / `SmartForward` (`MailSmartComposeProvider`). Remaining
-follow-ups include a Studio UI pane for Exchange Notes and optional proxy
-support.
+responses (`MailMeetingResponder` on both EWS and ActiveSync), server-backed
+`SmartReply` / `SmartForward` (`MailSmartComposeProvider`), and a dedicated
+Studio Notes workspace (`EwsNotesProvider` across both ActiveSync and EWS).
+Remaining follow-ups include live-device acceptance and optional proxy support.
 
 ## Bounds and deployment requirements
 

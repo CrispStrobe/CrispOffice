@@ -893,5 +893,78 @@ void main() {
         ),
       );
     });
+
+    test('EWS Notes SOAP requests and response parsers round-trip', () {
+      final codec = _codec();
+      expect(codec.getNotesFolder(), contains('Id="notes"'));
+      expect(codec.findNoteIds('notes-1', offset: 0), contains('Id="notes-1"'));
+
+      final idPage = codec.noteIdPage(
+        _response(
+          'FindItem',
+          _success(
+            'FindItem',
+            '<m:RootFolder IncludesLastItemInRange="true">'
+                '<t:Items><t:Message><t:ItemId Id="note-1" ChangeKey="nck-1"/>'
+                '</t:Message></t:Items></m:RootFolder>',
+          ),
+        ),
+      );
+      expect(idPage.items.single.id, 'note-1');
+      expect(idPage.lastPage, isTrue);
+
+      final getXml = codec.getNotes(['note-1']);
+      expect(getXml, contains('FieldURI="item:Categories"'));
+      final keys = <String, String>{};
+      final notes = codec.noteItems(
+        _response(
+          'GetItem',
+          _success(
+            'GetItem',
+            '<m:Items><t:Message>'
+                '<t:ItemId Id="note-1" ChangeKey="nck-1"/>'
+                '<t:Subject>Sprint Notes</t:Subject>'
+                '<t:Body BodyType="Text">Ship Exchange Notes</t:Body>'
+                '<t:Categories><t:String>Work</t:String></t:Categories>'
+                '<t:LastModifiedTime>2026-12-20T09:00:00Z</t:LastModifiedTime>'
+                '</t:Message></m:Items>',
+          ),
+        ),
+        changeKeys: keys,
+      );
+      expect(notes.single.subject, 'Sprint Notes');
+      expect(notes.single.body, 'Ship Exchange Notes');
+      expect(notes.single.categories, ['Work']);
+      expect(keys['note-1'], 'nck-1');
+
+      final createXml = codec.createNote(
+        'notes-1',
+        subject: 'New Note',
+        body: 'Hello',
+        categories: ['QA'],
+      );
+      expect(createXml, contains('<t:ItemClass>IPM.StickyNote</t:ItemClass>'));
+      final createdId = codec.createdNoteId(
+        _response(
+          'CreateItem',
+          _success(
+            'CreateItem',
+            '<m:Items><t:Message><t:ItemId Id="note-2" ChangeKey="nck-2"/>'
+                '</t:Message></m:Items>',
+          ),
+        ),
+      );
+      expect(createdId, 'note-2');
+
+      final updateXml = codec.updateNote(
+        'note-2',
+        'nck-2',
+        subject: 'Updated',
+        body: 'World',
+        categories: const [],
+      );
+      expect(updateXml, contains('<t:DeleteItemField>'));
+      expect(updateXml, contains('FieldURI="item:Categories"'));
+    });
   });
 }

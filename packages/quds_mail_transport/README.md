@@ -54,7 +54,8 @@ and supports:
   and `MeetingResponse` Accept / Tentative / Decline
   (`EwsCalendarMeetingResponder`).
 - **Contacts, Tasks, and Notes**: contact CRUD plus Global Address List (GAL)
-  directory search, task CRUD, and Exchange Notes CRUD (`ActiveSyncNotesReader`).
+  directory search, task CRUD, and Exchange Notes CRUD via `EwsNotesProvider` /
+  `createEwsNotesProvider` (implemented for both ActiveSync and EWS).
   Provisioned `PolicyKey` values and organizer snapshots persist across restarts
   when an `ActiveSyncStateStore` is supplied, while OS device-lock compliance
   continues to be re-verified on every session.

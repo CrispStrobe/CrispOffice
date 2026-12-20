@@ -5,6 +5,7 @@ import 'package:quds_tasks_core/quds_tasks_core.dart';
 import 'calendar.dart';
 import 'configuration.dart';
 import 'contacts.dart';
+import 'notes.dart';
 import 'tasks.dart';
 
 /// Browsers cannot provide this native integrated-auth transport. The fallback
@@ -236,4 +237,62 @@ final class _UnsupportedEwsContactProvider implements EwsContactProvider {
     EwsContact observed,
     MailOperationLease lease,
   ) async => _unsupported();
+}
+
+/// Notes notebooks and sticky notes of one Exchange mailbox.
+EwsNotesProvider createEwsNotesProvider({
+  required TaskAccountId account,
+  required MailEwsConfiguration configuration,
+  required MailCredentialStore credentialStore,
+  MailEwsLimits limits = const MailEwsLimits(maxPageSize: 100),
+}) {
+  limits.validate();
+  return _UnsupportedEwsNotesProvider(account);
+}
+
+final class _UnsupportedEwsNotesProvider implements EwsNotesProvider {
+  const _UnsupportedEwsNotesProvider(this.account);
+
+  @override
+  final TaskAccountId account;
+
+  TaskResult<T> _unsupported<T>() =>
+      const TaskFailure(TaskProblem(TaskProblemCode.unsupported));
+
+  @override
+  Future<TaskResult<List<EwsNotebook>>> notebooks(
+    MailOperationLease lease,
+  ) async => _unsupported();
+
+  @override
+  Future<TaskResult<List<EwsNote>>> readNotes(
+    TaskListId notebook,
+    MailOperationLease lease,
+  ) async => _unsupported();
+
+  @override
+  Future<TaskResult<String?>> createNote(
+    TaskListId notebook, {
+    required String subject,
+    required String body,
+    List<String> categories = const [],
+    required MailOperationLease lease,
+  }) async => _unsupported();
+
+  @override
+  Future<TaskResult<TaskUnit>> updateNote(
+    TaskListId notebook, {
+    required String id,
+    required String subject,
+    required String body,
+    List<String> categories = const [],
+    required MailOperationLease lease,
+  }) async => _unsupported();
+
+  @override
+  Future<TaskResult<TaskUnit>> deleteNote(
+    TaskListId notebook, {
+    required String id,
+    required MailOperationLease lease,
+  }) async => _unsupported();
 }

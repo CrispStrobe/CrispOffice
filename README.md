@@ -35,12 +35,12 @@ not production or App Store distribution.
 | **PDF** | Read and search pages, add annotations and bookmarks, fill forms, organise and rotate pages, review redactions, and use local OCR where supported. |
 | **Mail** | Work with multiple account inboxes and the unified inbox. Search cached and server mail, read conversations, use folders (including create/rename/delete on Exchange) and tags, manage Automatic Replies (Out of Office), compose formatted messages, and manage drafts and the Outbox. Supports IMAP/SMTP, Exchange (EWS and ActiveSync with push notifications), Gmail, and Microsoft 365. |
 | **Calendar** | Browse day, week, and month ranges, combine visible calendars, create or edit appointments on writable accounts, and respond to Exchange meeting invites (Accept / Tentative / Decline). Calendar tools also support ICS exchange and holiday data. |
-| **Tasks and Contacts** | Manage device and connected task lists, completion, and due dates. Browse, edit, and search connected Exchange contacts (including GAL directory search) and start email from a contact. |
+| **Tasks, Contacts, and Notes** | Manage device and connected task lists, completion, and due dates. Browse, edit, and search connected Exchange contacts (including GAL directory search) and synced Exchange notes (notebooks, categories, create/edit/delete), or start email from a contact. |
 | **Reports** | Design banded reports and export them as PDF, XLSX, or DOCX in [Report Studio](apps/quds_report_studio). |
 
 On desktop, **File** is in the top bar. The first editor ribbon tab is named
 **Document**, **Workbook**, **Presentation**, or **PDF**. Open Mail, Calendar,
-Tasks, or Contacts from the organizer menu beside the editor switchers. Open
+Tasks, Contacts, or Notes from the organizer menu beside the editor switchers. Open
 editor sessions, their edits, and their undo history stay available when you
 switch workspaces.
 

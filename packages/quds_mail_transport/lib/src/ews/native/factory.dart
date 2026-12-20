@@ -8,6 +8,7 @@ import '../../activesync/organizer.dart';
 import '../calendar.dart';
 import '../configuration.dart';
 import '../contacts.dart';
+import '../notes.dart';
 import '../tasks.dart';
 import 'provider.dart';
 
@@ -91,6 +92,27 @@ EwsContactProvider createEwsContactProvider({
     ? ActiveSyncContacts(EasTransport(configuration, credentialStore, limits))
     : NativeEwsContactProvider(
         NativeMailEwsProvider(
+          configuration: configuration,
+          credentialStore: credentialStore,
+          codec: const QudsMimeCodec(),
+          limits: limits,
+        ),
+      );
+
+/// Notes notebooks and sticky notes of one Exchange mailbox (ActiveSync or EWS).
+EwsNotesProvider createEwsNotesProvider({
+  required TaskAccountId account,
+  required MailEwsConfiguration configuration,
+  required MailCredentialStore credentialStore,
+  MailEwsLimits limits = const MailEwsLimits(maxPageSize: 100),
+}) => configuration.usesActiveSync
+    ? ActiveSyncNotesReader(
+        account,
+        EasTransport(configuration, credentialStore, limits),
+      )
+    : NativeEwsNotesReader(
+        account: account,
+        connection: NativeMailEwsProvider(
           configuration: configuration,
           credentialStore: credentialStore,
           codec: const QudsMimeCodec(),
