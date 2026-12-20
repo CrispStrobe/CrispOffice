@@ -29,10 +29,17 @@ T _mailValue<T>(MailResult<T> result, {bool write = false}) {
 Future<T> _withMail<T>(
   _Context context,
   String? accountQuery,
-  Future<T> Function(MailProvider provider, MailAccountSession session) action,
-) async {
+  Future<T> Function(MailProvider provider, MailAccountSession session) action, {
+  String? mailboxOverride,
+}) async {
   final catalog = await context.catalog;
-  final account = await catalog.findForService(accountQuery, 'mail');
+  var account = await catalog.findForService(accountQuery, 'mail');
+  if (mailboxOverride != null && mailboxOverride.trim().isNotEmpty) {
+    account = Account({
+      ...account.record,
+      'mailbox': mailboxOverride.trim(),
+    });
+  }
   final refresh = await catalog.refreshToken(account);
   final conn = context.connectMail(
     account,
@@ -98,33 +105,58 @@ Map<String, Object?> _headerJson(MailHeaderRecord record) => {
 
 final class _MailFolders extends _Command {
   _MailFolders(super.context) {
-    argParser.addOption('account', help: 'Account ID, label, or login.');
+    argParser
+      ..addOption('account', help: 'Account ID, label, or login.')
+      ..addOption('mailbox', help: 'Delegated/shared mailbox SMTP address.')
+      ..addFlag(
+        'public-folders',
+        negatable: false,
+        help: 'List Exchange Public Folders instead of personal mailbox folders.',
+      );
   }
   @override
   final name = 'folders';
   @override
-  final description = 'List mail folders for an account.';
+  final description = 'List mail folders (or Exchange Public Folders) for an account.';
 
   @override
-  Future<void> run() =>
-      _withMail(context, option('account'), (provider, session) async {
-        final boxes = _mailValue(await provider.listMailboxes(session.begin()));
-        if (asJson) {
-          return context.json([
-            for (final b in boxes)
-              {
-                'id': b.id.value,
-                'name': b.displayName,
-                'isInbox': b.isInbox,
-                'totalCount': ?b.totalCount,
-              },
-          ]);
+  Future<void> run() => _withMail(
+    context,
+    option('account'),
+    mailboxOverride: option('mailbox'),
+    (provider, session) async {
+      final List<MailMailbox> boxes;
+      if (argResults!.flag('public-folders')) {
+        if (provider is! EwsPublicFolderProvider) {
+          throw const CliException(
+            'This account does not support Exchange Public Folders.',
+          );
         }
-        for (final b in boxes) {
-          final count = b.totalCount == null ? '' : ' (${b.totalCount})';
-          context.out.writeln('${b.displayName}$count  [${b.id.value}]');
-        }
-      });
+        boxes = _mailValue(
+          await (provider as EwsPublicFolderProvider).listPublicFolders(
+            lease: session.begin(),
+          ),
+        );
+      } else {
+        boxes = _mailValue(await provider.listMailboxes(session.begin()));
+      }
+      if (asJson) {
+        return context.json([
+          for (final b in boxes)
+            {
+              'id': b.id.value,
+              'name': b.displayName,
+              'isInbox': b.isInbox,
+              'totalCount': ?b.totalCount,
+            },
+        ]);
+      }
+      for (final b in boxes) {
+        final count = b.totalCount == null ? '' : ' (${b.totalCount})';
+        context.out.writeln('${b.displayName}$count  [${b.id.value}]');
+      }
+    },
+  );
 }
 
 final class _MailList extends _Command {

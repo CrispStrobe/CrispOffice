@@ -280,6 +280,37 @@ final class EwsSoap {
     );
   }, attributes: const {'Traversal': 'Deep'});
 
+  /// Builds a `FindFolder` request over Exchange Public Folders
+  /// (`publicfoldersroot` or a child folder ID) using `Shallow` traversal.
+  String findPublicFolders({
+    String? parentFolderId,
+    required int offset,
+    required int limit,
+  }) => _request('FindFolder', (builder) {
+    _folderShape(builder);
+    builder.element(
+      'm:IndexedPageFolderView',
+      attributes: {
+        'MaxEntriesReturned': '$limit',
+        'Offset': '$offset',
+        'BasePoint': 'Beginning',
+      },
+    );
+    builder.element(
+      'm:ParentFolderIds',
+      nest: () {
+        if (parentFolderId == null || parentFolderId.isEmpty) {
+          builder.element(
+            't:DistinguishedFolderId',
+            attributes: const {'Id': 'publicfoldersroot'},
+          );
+        } else {
+          builder.element('t:FolderId', attributes: {'Id': parentFolderId});
+        }
+      },
+    );
+  }, attributes: const {'Traversal': 'Shallow'});
+
   static bool supportsIndexedSearchLiteral(String query) =>
       !query.contains(RegExp(r'["\*?]'));
 

@@ -5,7 +5,13 @@ import 'calendar.dart';
 
 /// NTLM means NTLMv2 over verified HTTPS. There is no NTLMv1 fallback.
 /// Bearer tokens are acquired/refreshed by the host, including on-prem AD FS.
-enum MailEwsAuthentication { ntlm, basic, bearer }
+/// Negotiate supplies SPNEGO/Kerberos tokens via a host GSSAPI/SSPI callback
+/// or stored Negotiate token over verified HTTPS.
+enum MailEwsAuthentication { ntlm, basic, bearer, negotiate }
+
+/// Host-provided SPNEGO/Kerberos token generator for HTTP `Negotiate` SSO.
+typedef EwsNegotiateTokenProvider =
+    Future<String?> Function(Uri endpoint, String? serverChallenge);
 
 /// EWS schema versions, not claims about a server's product support lifecycle.
 enum MailEwsServerVersion {
@@ -31,11 +37,14 @@ final class MailEwsConfiguration {
     this.domain = '',
     this.workstation = '',
     this.mailboxAddress,
+    List<String> sharedMailboxes = const [],
+    this.negotiateTokenProvider,
     this.verifyActiveSyncInactivityLock,
     this.activeSyncStateStore,
     MailEwsAuthentication? authentication,
     this.serverVersion = MailEwsServerVersion.exchange2013Sp1,
-  }) : authentication =
+  }) : sharedMailboxes = List.unmodifiable(sharedMailboxes),
+       authentication =
            authentication ??
            (isActiveSyncEndpoint(endpoint)
                ? MailEwsAuthentication.basic
@@ -54,6 +63,7 @@ final class MailEwsConfiguration {
         credential.account != account ||
         !_validText(credential.key, 1024) ||
         (mailboxAddress != null && !validEwsAddress(mailboxAddress!)) ||
+        sharedMailboxes.any((m) => !validEwsAddress(m)) ||
         (this.authentication == MailEwsAuthentication.basic &&
             username.contains(':'))) {
       throw ArgumentError('Invalid account-scoped HTTPS EWS configuration.');
@@ -76,8 +86,35 @@ final class MailEwsConfiguration {
   /// Optional mailbox SMTP address for explicitly delegated distinguished
   /// folders. Access still depends on Exchange permissions; no impersonation.
   final String? mailboxAddress;
+
+  /// Additional delegated/shared mailbox SMTP addresses configured on this
+  /// Exchange account for multi-mailbox and shared-calendar mounting.
+  final List<String> sharedMailboxes;
+
+  /// Optional host callback producing base64 SPNEGO/Kerberos tokens when
+  /// [authentication] is [MailEwsAuthentication.negotiate].
+  final EwsNegotiateTokenProvider? negotiateTokenProvider;
   final MailEwsAuthentication authentication;
   final MailEwsServerVersion serverVersion;
+
+  /// Returns a configuration targeting an explicitly delegated [sharedAddress]
+  /// while preserving endpoint, credentials, and authentication settings.
+  MailEwsConfiguration forSharedMailbox(String sharedAddress) =>
+      MailEwsConfiguration(
+        account: account,
+        endpoint: endpoint,
+        username: username,
+        credential: credential,
+        domain: domain,
+        workstation: workstation,
+        mailboxAddress: sharedAddress.trim(),
+        sharedMailboxes: sharedMailboxes,
+        negotiateTokenProvider: negotiateTokenProvider,
+        verifyActiveSyncInactivityLock: verifyActiveSyncInactivityLock,
+        activeSyncStateStore: activeSyncStateStore,
+        authentication: authentication,
+        serverVersion: serverVersion,
+      );
 
   /// Asks the host to verify the effective operating-system lock policy.
   final Future<bool> Function(Duration)? verifyActiveSyncInactivityLock;
@@ -313,6 +350,22 @@ abstract interface class MailServerRulesProvider {
 
   Future<MailResult<MailUnit>> deleteInboxRule(
     String ruleId, {
+    required MailOperationLease lease,
+  });
+}
+
+/// Optional Exchange Public Folders browsing port (`FindFolder` over
+/// `publicfoldersroot` and `FindItem` header listing).
+abstract interface class EwsPublicFolderProvider {
+  Future<MailResult<List<MailMailbox>>> listPublicFolders({
+    String? parentFolderId,
+    required MailOperationLease lease,
+  });
+
+  Future<MailResult<MailHeaderPage>> fetchPublicFolderHeaders(
+    MailMailboxId folder, {
+    MailCursor? cursor,
+    required int limit,
     required MailOperationLease lease,
   });
 }

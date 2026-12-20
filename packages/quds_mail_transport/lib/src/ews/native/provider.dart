@@ -78,6 +78,7 @@ final class NativeMailEwsProvider
         MailOofProvider,
         MailMeetingResponder,
         MailServerRulesProvider,
+        EwsPublicFolderProvider,
         MailProviderSearch {
   NativeMailEwsProvider({
     required this.configuration,
@@ -1306,4 +1307,45 @@ final class NativeMailEwsProvider
       return MailUnit.value;
     });
   }
+
+  @override
+  Future<MailResult<List<MailMailbox>>> listPublicFolders({
+    String? parentFolderId,
+    required MailOperationLease lease,
+  }) => _run(lease, (client, operation) async {
+    final result = <MailMailbox>[];
+    var offset = 0;
+    while (result.length < limits.maxMailboxes) {
+      final xml = await operation.post(
+        client,
+        'FindFolder',
+        _soap.findPublicFolders(
+          parentFolderId: parentFolderId,
+          offset: offset,
+          limit: limits.maxPageSize,
+        ),
+      );
+      final page = _soap.folders(xml, 'FindFolder');
+      for (final folder in page.folders) {
+        result.add(
+          MailMailbox(
+            id: MailMailboxId(folder.id, account: account),
+            displayName: folder.displayName,
+            totalCount: folder.totalCount,
+          ),
+        );
+      }
+      if (page.lastPage || page.nextOffset == null) break;
+      offset = page.nextOffset!;
+    }
+    return List.unmodifiable(result);
+  });
+
+  @override
+  Future<MailResult<MailHeaderPage>> fetchPublicFolderHeaders(
+    MailMailboxId folder, {
+    MailCursor? cursor,
+    required int limit,
+    required MailOperationLease lease,
+  }) => fetchHeaders(folder, cursor: cursor, limit: limit, lease: lease);
 }

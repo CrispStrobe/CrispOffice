@@ -205,6 +205,7 @@ CliMailConnection openMailClient(
       final authName = (account.record['auth'] as String? ?? '').toLowerCase();
       final auth = switch (authName) {
         'bearer' => MailEwsAuthentication.bearer,
+        'negotiate' => MailEwsAuthentication.negotiate,
         'basic' => MailEwsAuthentication.basic,
         'ntlm' => MailEwsAuthentication.ntlm,
         _ =>
