@@ -958,7 +958,10 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                               ? 3
                               : (_tasksOpen ? 2 : (_mailOpen ? 1 : 0)),
                           children: <Widget>[
-                            _editorPane(dark),
+                            TickerMode(
+                              enabled: !_productivityActive,
+                              child: _editorPane(dark),
+                            ),
                             if (_mailEverOpened)
                               _organizerPane(_mailOpen, _mailPane())
                             else
@@ -13867,7 +13870,10 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
 
   Widget _organizerPane(bool visible, Widget child) => ExcludeFocus(
     excluding: !visible,
-    child: RepaintBoundary(child: child),
+    child: TickerMode(
+      enabled: visible,
+      child: RepaintBoundary(child: child),
+    ),
   );
 
   Widget _editorPane(bool dark) => ExcludeFocus(
