@@ -2,12 +2,43 @@
 
 ## Gmail and Microsoft 365 / Outlook
 
-`createMailCloudProvider` provides native Gmail API and Microsoft Graph mail.
+`createMailCloudProvider` provides native Gmail API and Microsoft Graph mail
+(including Graph Out-of-Office via `MailOofProvider`, folder CRUD via
+`MailFolderManagementProvider`, and meeting invite RSVP via
+`MailMeetingResponder`). `createGraphCalendarReader`, `createGraphContactProvider`,
+`createGoogleCalendarReader`, and `createGoogleContactProvider` provide native
+Calendar and Contacts / People directory parity with explicit opt-in OAuth
+scopes (`includeCalendar`, `includeContacts`, `includeMailboxSettings`).
 `authorizeMailCloud` supplies desktop browser PKCE and an in-memory refreshable
 token source; embedding hosts can supply their own platform-vault token source.
 Both adapters implement bounded mail reads/sync, confirmed actions, MIME
 submission and structured redacted diagnostics. Studio also has Yahoo, iCloud
 and Fastmail IMAP/SMTP presets.
+
+## CardDAV Contacts, JMAP Mail, IMAP IDLE, and Account Discovery
+
+- **CardDAV (`RFC 6352`)**: `createCardDavContactProvider` implements
+  `EwsContactProvider` over verified HTTPS with `/.well-known/carddav`
+  discovery, two-phase `PROPFIND Depth: 1` + batched `addressbook-multiget`
+  with ETag caching, lossless vCard 3.0/4.0 parsing/serialization, and
+  conditional `If-Match` / `If-None-Match` CRUD.
+- **JMAP (`RFC 8620` / `RFC 8621`)**: `createMailJmapProvider` implements
+  `MailProvider`, `MailSubmissionProvider`, `MailFolderManagementProvider`, and
+  `MailProviderSearch` over `/.well-known/jmap` session discovery,
+  `Mailbox/get`/`set`, `Email/query`/`get`/`changes`/`set`/`import`,
+  `Blob/download`/`upload`, and `EmailSubmission/set`.
+- **IMAP Extensions**: `NativeMailImapProvider` supports RFC 2177 `IDLE` push
+  (`MailFolderPushProvider`), `CREATE`/`RENAME`/`DELETE` folder management
+  (`MailFolderManagementProvider` with `INBOX` protection), and SASL `XOAUTH2`
+  / `OAUTHBEARER`.
+- **Exchange Hybrid Modern Auth & EWS Streaming Push**: `EasTransport` accepts
+  `MailEwsAuthentication.bearer` over verified HTTPS, and
+  `NativeMailEwsProvider` implements `MailFolderPushProvider` via EWS
+  `Subscribe` (`StreamingSubscriptionRequest`) + `GetStreamingEvents` +
+  `Unsubscribe`.
+- **Account Discovery**: `discoverMailServer` supports HTTPS-only Thunderbird
+  Autoconfig XML, Exchange Autodiscover v2 JSON, and RFC 6186/6764 DNS SRV
+  hints without transmitting credentials.
 
 See the [cloud setup/API guide](../../docs/roadmaps/mail/cloud-providers.md) and
 [read-only probe](example/cloud_probe.dart). Browser cloud operation is explicitly

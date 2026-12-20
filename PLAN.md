@@ -81,7 +81,7 @@ platforms while keeping browser entry points Web-safe.
 ---
 
 ## Task 6 — JMAP Core Mail (`RFC 8620`/`8621`) & S/MIME / OpenPGP Foundation
-**Status:** `[~]`
+**Status:** `[x]`
 
 - **Scope:**
   - **JMAP Mail (`quds_mail_transport/lib/src/jmap/`):** Add Web-safe `MailJmapConfiguration` + `createMailJmapProvider` implementing `MailProvider`, `MailSubmissionProvider`, `MailFolderManagementProvider`, and `MailProviderSearch` over JMAP session discovery (`/.well-known/jmap`), `Mailbox/get`, `Mailbox/set`, `Email/query`, `Email/get`, `Email/changes` delta sync, `Email/set`, `Blob/download`, `Blob/upload`, and `EmailSubmission/set`.

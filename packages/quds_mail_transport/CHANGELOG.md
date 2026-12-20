@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+- Add CardDAV contacts (`RFC 6352`) via `createCardDavContactProvider`
+  implementing `EwsContactProvider` with lossless vCard 3.0/4.0 codec,
+  `/.well-known/carddav` discovery, two-phase `PROPFIND` + batched
+  `addressbook-multiget` ETag sync, and conditional CRUD (live-verified
+  read-only against `dav.mailbox.org`).
+
+- Add Microsoft 365 Graph parity (`createGraphCalendarReader`,
+  `createGraphContactProvider`, Graph `MailOofProvider`,
+  `MailFolderManagementProvider`, and `MailMeetingResponder`) and Google
+  Calendar v3 / People v1 parity (`createGoogleCalendarReader`,
+  `createGoogleContactProvider`) with explicit opt-in OAuth scopes
+  (`includeCalendar`, `includeContacts`, `includeMailboxSettings`) and
+  allowlisted HTTPS endpoints.
+
+- Add Exchange ActiveSync Hybrid Modern Auth (`MailEwsAuthentication.bearer`),
+  EWS streaming push (`MailFolderPushProvider` via `Subscribe` /
+  `GetStreamingEvents` / `Unsubscribe`), and HTTPS-only `discoverMailServer`
+  (Thunderbird Autoconfig XML, Exchange Autodiscover v2 JSON, and DNS SRV
+  hints, live-verified read-only against `mailbox.org` and `outlook.com`).
+
+- Add IMAP `IDLE` push (`MailFolderPushProvider`), IMAP folder CRUD
+  (`MailFolderManagementProvider` with `INBOX` protection), and `XOAUTH2`
+  verification (live-verified read-only against `imap.mailbox.org`).
+
+- Add JMAP core mail (`RFC 8620`/`8621`) via `createMailJmapProvider`
+  (`MailProvider`, `MailSubmissionProvider`, `MailFolderManagementProvider`,
+  `MailProviderSearch`), plus honest S/MIME and OpenPGP MIME cryptographic
+  envelope inspection (`MailCryptoStatus`) in `quds_mail_core` /
+  `quds_mail_mime`.
+
 - Add full native Exchange ActiveSync (EAS 14.1–16.1 WBXML over HTTPS) read/write
   support across Mail (delta sync, offline body prefetch, read/flag/move with
   authoritative `MoveItems` receipts, delete, `SendMail`, `SmartReply`/
