@@ -75,6 +75,8 @@ void main() {
   final graphRefresh = env['CRISPOFFICE_LIVE_GRAPH_REFRESH_TOKEN'] ?? '';
   final graphClientId = env['CRISPOFFICE_LIVE_GRAPH_CLIENT_ID'] ?? '';
   final googleLogin = env['GOOGLE_LOGIN'] ?? '';
+  final googleLogin3 = env['GOOGLE_LOGIN_3'] ?? '';
+  final googleAppPw3 = env['GOOGLE_APP_PW_3'] ?? '';
   final googleRefresh = env['CRISPOFFICE_LIVE_GOOGLE_REFRESH_TOKEN'] ?? '';
   final googleClientId = env['CRISPOFFICE_LIVE_GOOGLE_CLIENT_ID'] ?? '';
   final googleClientSecret = env['CRISPOFFICE_LIVE_GOOGLE_CLIENT_SECRET'];
@@ -486,6 +488,117 @@ void main() {
             graphRefresh.isNotEmpty)
         ? false
         : 'Set CRISPOFFICE_LIVE_TESTS=1, O365_LOGIN, CRISPOFFICE_LIVE_GRAPH_CLIENT_ID, CRISPOFFICE_LIVE_GRAPH_REFRESH_TOKEN to run live Graph suite',
+  );
+
+  test(
+    'Live read-only Gmail IMAP TLS + SMTP TLS + POP3 probe with GOOGLE_LOGIN_3 / GOOGLE_APP_PW_3 (zero mutations)',
+    () async {
+      final account = MailAccountId(
+        'live-gmail-imap',
+        profile: MailProfileId('imap', hostId: 'imap.gmail.com'),
+      );
+      final ref = MailCredentialReference(account: account, key: 'gmail-app');
+      final pw = googleAppPw3.replaceAll(' ', '');
+      final creds = _EnvSecret(ref, pw);
+      final session = MailAccountSession(account);
+      addTearDown(session.dispose);
+
+      // 1. IMAP TLS (imap.gmail.com:993) — list folders + fetch INBOX headers
+      final imapProvider = createMailImapProvider(
+        configuration: MailImapConfiguration(
+          account: account,
+          endpoint: MailServerEndpoint(
+            host: 'imap.gmail.com',
+            port: 993,
+            tls: MailTlsMode.implicitTls,
+          ),
+          username: googleLogin3,
+          credential: ref,
+        ),
+        credentialStore: creds,
+        limits: const MailTransportLimits(
+          maxDiscoveredUids: 100000,
+          boundedSyncDiscovery: true,
+          maxProtocolLineBytes: 1024 * 1024,
+        ),
+      );
+      final boxesRes = await imapProvider.listMailboxes(session.begin());
+      expect(
+        boxesRes,
+        isA<MailSuccess<List<MailMailbox>>>(),
+        reason: boxesRes is MailFailure<List<MailMailbox>>
+            ? 'Gmail IMAP listMailboxes failed: ${boxesRes.problem.code}'
+            : null,
+      );
+      final boxes = (boxesRes as MailSuccess<List<MailMailbox>>).value;
+      expect(boxes, isNotEmpty);
+      final inbox =
+          boxes
+              .where(
+                (b) => b.isInbox || b.displayName.toUpperCase() == 'INBOX',
+              )
+              .firstOrNull ??
+          boxes.first;
+      final headersRes = await imapProvider.fetchHeaders(
+        inbox.id,
+        limit: 3,
+        lease: session.begin(),
+      );
+      expect(headersRes, isA<MailSuccess<MailHeaderPage>>());
+
+      // 2. SMTP TLS (smtp.gmail.com:465) — EHLO capability probe (no mail sent)
+      final socket = await SecureSocket.connect(
+        'smtp.gmail.com',
+        465,
+        timeout: const Duration(seconds: 15),
+      );
+      try {
+        final chunks = <String>[];
+        final sub = socket.listen((c) => chunks.add(latin1.decode(c)));
+        await Future<void>.delayed(const Duration(milliseconds: 800));
+        socket.add(latin1.encode('EHLO crispoffice.local\r\n'));
+        await socket.flush();
+        await Future<void>.delayed(const Duration(milliseconds: 800));
+        socket.add(latin1.encode('QUIT\r\n'));
+        await socket.flush();
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        await sub.cancel();
+        final transcript = chunks.join();
+        expect(transcript, contains('220 '));
+        expect(transcript, contains('250'));
+        expect(transcript.toUpperCase(), contains('AUTH'));
+      } finally {
+        await socket.close();
+      }
+
+      // 3. POP3 TLS (pop.gmail.com:995) — typed probe (succeeds if POP enabled,
+      // or returns typed failure if POP is disabled on the Gmail account)
+      final pop3Provider = createMailPop3Provider(
+        configuration: MailPop3Configuration(
+          account: account,
+          endpoint: MailServerEndpoint(
+            host: 'pop.gmail.com',
+            port: 995,
+            tls: MailTlsMode.implicitTls,
+          ),
+          username: googleLogin3,
+          credential: ref,
+        ),
+        credentialStore: creds,
+      );
+      final pop3Res = await pop3Provider.listMailboxes(session.begin());
+      expect(
+        pop3Res,
+        anyOf(
+          isA<MailSuccess<List<MailMailbox>>>(),
+          isA<MailFailure<List<MailMailbox>>>(),
+        ),
+      );
+    },
+    skip: (liveEnabled && googleLogin3.isNotEmpty && googleAppPw3.isNotEmpty)
+        ? false
+        : 'Set CRISPOFFICE_LIVE_TESTS=1, GOOGLE_LOGIN_3, GOOGLE_APP_PW_3 to run live Gmail App Password probe',
+    timeout: const Timeout(Duration(seconds: 60)),
   );
 
   test(
