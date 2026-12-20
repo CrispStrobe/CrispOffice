@@ -5,7 +5,11 @@ import 'dart:io';
 import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_mail_mime/quds_mail_mime.dart';
 
+import '../../ews/calendar.dart';
+import '../../ews/contacts.dart';
 import '../configuration.dart';
+import '../graph_calendar.dart';
+import '../graph_contacts.dart';
 import '../oauth.dart';
 import '../task_reader.dart';
 import '../provider.dart';
@@ -96,4 +100,28 @@ GoogleTaskProvider createGoogleTaskReader({
   tokens: tokens,
   enableWrites: enableWrites,
   transport: NativeMailCloudHttpTransport(),
+);
+
+EwsCalendarCategoryWriter createGraphCalendarReader({
+  required TaskAccountId account,
+  required MailAccountId mailAccount,
+  required MailCloudTokenSource tokens,
+  MailCloudLimits limits = const MailCloudLimits(),
+}) => ApiGraphCalendarReader(
+  account: account,
+  mailAccount: mailAccount,
+  tokens: tokens,
+  transport: NativeMailCloudHttpTransport(),
+  limits: limits,
+);
+
+EwsContactProvider createGraphContactProvider({
+  required MailAccountId account,
+  required MailCloudTokenSource tokens,
+  MailCloudLimits limits = const MailCloudLimits(),
+}) => ApiGraphContactProvider(
+  account: account,
+  tokens: tokens,
+  transport: NativeMailCloudHttpTransport(),
+  limits: limits,
 );

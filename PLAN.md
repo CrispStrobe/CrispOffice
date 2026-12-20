@@ -26,7 +26,7 @@ platforms while keeping browser entry points Web-safe.
 ---
 
 ## Task 2 — Microsoft 365 Graph Parity (Calendar, Contacts, OOF, Folders)
-**Status:** `[~]`
+**Status:** `[x]`
 
 - **Scope:**
   - Expand `MailOAuthConfiguration` (`packages/quds_mail_transport/lib/src/cloud/configuration.dart`) with explicit opt-in scopes (`includeCalendar`, `includeContacts`, `includeMailboxSettings`) so existing minimal-scope mail grants stay unchanged.
@@ -39,7 +39,7 @@ platforms while keeping browser entry points Web-safe.
 ---
 
 ## Task 3 — Google Calendar & People (Contacts)
-**Status:** `[ ]`
+**Status:** `[~]`
 
 - **Scope:**
   - Add explicit opt-in scopes on `MailOAuthConfiguration` for Google Calendar (`calendar` / `calendar.readonly`) and Google People (`contacts` / `contacts.readonly`), plus allowlisted hosts `www.googleapis.com` and `people.googleapis.com` in `cloud/native/http.dart`.

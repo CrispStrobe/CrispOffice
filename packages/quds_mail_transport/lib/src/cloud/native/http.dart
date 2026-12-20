@@ -44,6 +44,7 @@ final class NativeMailCloudHttpTransport implements MailCloudHttpTransport {
       'graph.microsoft.com' =>
         uri.path == '/v1.0/me' ||
             uri.path.startsWith('/v1.0/me/') ||
+            uri.path == '/v1.0/users' ||
             uri.path.startsWith('/v1.0/users/') ||
             uri.path.startsWith('/v1.0/users('),
       'tasks.googleapis.com' =>
