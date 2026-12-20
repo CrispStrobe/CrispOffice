@@ -3099,9 +3099,13 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     var heartbeat = 480;
     while (mounted && generation == _pushGeneration && _pollMinutes > 0) {
       final provider = _provider;
+      final MailFolderPushProvider? pushProvider =
+          provider is MailFolderPushProvider
+          ? provider as MailFolderPushProvider
+          : null;
       final session = _session;
       final inbox = _pollInboxMailbox;
-      if (provider is! MailFolderPushProvider ||
+      if (pushProvider == null ||
           session == null ||
           session.isDisposed ||
           inbox == null ||
@@ -3116,8 +3120,8 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       } on MailCancelled {
         return;
       }
-      final result = await provider.waitForFolderChanges(
-        inbox,
+      final result = await pushProvider.waitForFolderChanges(
+        inbox.id,
         heartbeatSeconds: heartbeat,
         lease: pushLease,
       );

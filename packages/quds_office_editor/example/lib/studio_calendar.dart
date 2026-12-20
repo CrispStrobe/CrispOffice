@@ -1057,8 +1057,9 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
       );
     }
 
-    final meetingResponder = writer is EwsCalendarMeetingResponder
-        ? writer
+    final EwsCalendarMeetingResponder? meetingResponder =
+        writer is EwsCalendarMeetingResponder
+        ? writer as EwsCalendarMeetingResponder
         : null;
 
     return (
