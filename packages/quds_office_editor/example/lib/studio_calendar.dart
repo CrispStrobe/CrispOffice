@@ -565,7 +565,12 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
 
         final accounts = [
           for (final entry in records.entries)
-            if (const {'caldav', 'ews'}.contains(entry.key.provider) &&
+            if (const {
+                  'caldav',
+                  'ews',
+                  'graph',
+                  'google',
+                }.contains(entry.key.provider) &&
                 (await servicesOf(
                   entry.key,
                   entry.value,
@@ -614,21 +619,28 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
               }
 
               final route = exchange[account];
-              final result = account.provider == 'ews'
-                  ? await _discoverEws(
-                      account,
-                      entry.value,
-                      label,
-                      route?.readPassword ?? password,
-                      route: route,
-                    )
-                  : await _discoverDav(
-                      account,
-                      entry.value,
-                      label,
-                      client!,
-                      password,
-                    );
+              final result = switch (account.provider) {
+                'ews' => await _discoverEws(
+                  account,
+                  entry.value,
+                  label,
+                  route?.readPassword ?? password,
+                  route: route,
+                ),
+                'graph' || 'google' => await _discoverCloudCalendar(
+                  account,
+                  entry.value,
+                  label,
+                  vault,
+                ),
+                _ => await _discoverDav(
+                  account,
+                  entry.value,
+                  label,
+                  client!,
+                  password,
+                ),
+              };
               return (
                 label: label,
                 exchangeRoute: exchangeRoute,
@@ -757,6 +769,110 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
     } finally {
       if (current()) setState(() => _busy = false);
     }
+  }
+
+  Future<TaskResult<List<_CalendarSource>>> _discoverCloudCalendar(
+    TaskAccountId account,
+    Map<String, Object?> record,
+    String label,
+    SecureStorage? vault,
+  ) async {
+    if (vault == null) {
+      return const TaskFailure(
+        TaskProblem(TaskProblemCode.authenticationRequired),
+      );
+    }
+    final refreshKey = 'crispoffice.tasks.refresh.${account.value}';
+    final refreshToken = await withoutStudioKeychainPrompt(
+      () => vault.read(refreshKey),
+    );
+    if (refreshToken == null || refreshToken.isEmpty) {
+      return const TaskFailure(
+        TaskProblem(TaskProblemCode.authenticationRequired),
+      );
+    }
+    final microsoft = account.provider == 'graph';
+    final mail = MailAccountId(
+      account.value,
+      profile: MailProfileId('calendar', hostId: 'crispoffice'),
+    );
+    final session = MailAccountSession(mail);
+    _ewsSessions.add(session);
+    final config = MailOAuthConfiguration(
+      service: microsoft
+          ? MailCloudService.microsoft365
+          : MailCloudService.gmail,
+      clientId: record['client'] as String? ?? '',
+      clientSecret: record['googleDesktopSecret'] as String?,
+      tasksOnly: record['tasksOnly'] != false,
+      googleTaskWrites: !microsoft && record['writes'] == true,
+      includeCalendar: true,
+      includeContacts: record['includeContacts'] == true,
+      includeMailboxSettings:
+          microsoft && record['includeMailboxSettings'] == true,
+    );
+    final tokens = restoreTasksCloud(
+      configuration: config,
+      account: mail,
+      refreshToken: refreshToken,
+      saveRefreshToken: (next) async {
+        await withoutStudioKeychainPrompt(() => vault.write(refreshKey, next));
+      },
+    );
+    final EwsCalendarWriter reader = microsoft
+        ? createGraphCalendarReader(
+            account: account,
+            mailAccount: mail,
+            tokens: tokens,
+          )
+        : createGoogleCalendarReader(
+            account: account,
+            mailAccount: mail,
+            tokens: tokens,
+            mailboxAddress: record['mailbox'] as String?,
+          );
+    final calendars = await reader.calendars(session.begin());
+    if (session.isDisposed) {
+      tokens.dispose();
+      return const TaskFailure(TaskProblem(TaskProblemCode.staleOperation));
+    }
+    if (calendars case TaskFailure(:final problem)) return TaskFailure(problem);
+    final entries = (calendars as TaskSuccess<List<EwsCalendar>>).value;
+    final queue = AsyncLock();
+    final observations = Expando<EwsCalendarEvent>();
+    CalDavEvent observe(EwsCalendarEvent original) {
+      final display = _ewsEvent(original);
+      observations[display] = original;
+      return display;
+    }
+
+    return TaskSuccess([
+      for (final calendar in entries)
+        _source(
+          key: (account: account, id: calendar.id.value),
+          name: calendar.name,
+          label: label,
+          load: (start, end) => queue.synchronized(() async {
+            if (session.isDisposed) {
+              return const TaskFailure(
+                TaskProblem(TaskProblemCode.staleOperation),
+              );
+            }
+            return switch (await reader.agenda(
+              calendar.id,
+              start: start,
+              end: end,
+              lease: session.begin(),
+            )) {
+              TaskFailure(:final problem) => TaskFailure(problem),
+              TaskSuccess(:final value) => TaskSuccess(
+                CalDavAgenda(value.map(observe).toList(), unexpandedSeries: 0),
+              ),
+            };
+          }),
+          writes: _ewsWrites(reader, calendar, observations, session, queue),
+        ),
+    ]);
   }
 
   Future<TaskResult<List<_CalendarSource>>> _discoverDav(

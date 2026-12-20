@@ -135,10 +135,18 @@ Set<StudioProductivityService> studioAvailableServices(
   TaskAccountId id,
   Map<String, Object?> record,
 ) => {
-  StudioProductivityService.tasks,
-  if (id.provider == 'caldav' || id.provider == 'ews')
+  if (id.provider != 'carddav' &&
+      id.provider != 'jmap' &&
+      id.provider != 'imap')
+    StudioProductivityService.tasks,
+  if (id.provider == 'caldav' ||
+      id.provider == 'ews' ||
+      ((id.provider == 'graph' || id.provider == 'google') &&
+          record['includeCalendar'] == true))
     StudioProductivityService.calendar,
-  if (id.provider == 'ews' && studioExchangeMailbox(record) != null)
+  if ((id.provider == 'ews' && studioExchangeMailbox(record) != null) ||
+      id.provider == 'jmap' ||
+      id.provider == 'imap')
     StudioProductivityService.mail,
 };
 

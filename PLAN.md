@@ -123,7 +123,7 @@ platforms while keeping browser entry points Web-safe.
 ---
 
 ## Task 9 — Studio GUI Wiring: Calendar, Contacts, Crypto Badge, Discovery & JMAP/CardDAV Setup
-**Status:** `[~]`
+**Status:** `[x]`
 
 - **Scope:**
   - Surface `MailCryptoStatus` in `quds_mail_ui` (`MailReaderPresentation` + `MailMessageView`) with honest unverified/details badges for S/MIME and OpenPGP.
@@ -135,7 +135,7 @@ platforms while keeping browser entry points Web-safe.
 ---
 
 ## Task 10 — Server-Side Inbox Rules (EWS + Graph) & Deep S/MIME / OpenPGP Metadata Parsing
-**Status:** `[ ]`
+**Status:** `[~]`
 
 - **Scope:**
   - Add `MailServerRulesProvider` (`listRules`, `createRule`, `deleteRule`) on Microsoft Graph (`/me/mailFolders/inbox/messageRules`) and Exchange EWS (`GetInboxRules` / `UpdateInboxRules`), plus `crispoffice mail rules` CLI subcommand.

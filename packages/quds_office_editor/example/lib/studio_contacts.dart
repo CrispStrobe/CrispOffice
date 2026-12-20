@@ -213,7 +213,11 @@ class _StudioContactsPageState extends State<StudioContactsPage> {
       }
       final records = {
         for (final entry in catalog.records.entries)
-          if (entry.key.provider == 'ews' || entry.key.provider == 'carddav')
+          if (entry.key.provider == 'ews' ||
+              entry.key.provider == 'carddav' ||
+              ((entry.key.provider == 'graph' ||
+                      entry.key.provider == 'google') &&
+                  entry.value['includeContacts'] == true))
             entry.key: entry.value,
         for (final entry in routes.entries) entry.key: entry.value.taskRecord,
       };
@@ -231,14 +235,19 @@ class _StudioContactsPageState extends State<StudioContactsPage> {
         }
 
         try {
-          accounts.add(
-            _open(
-              id,
-              record,
-              routes[id],
-              routes[id]?.readPassword ?? savedPassword,
-            ),
-          );
+          if (id.provider == 'graph' || id.provider == 'google') {
+            final opened = await _openCloud(id, record, vault);
+            if (opened != null) accounts.add(opened);
+          } else {
+            accounts.add(
+              _open(
+                id,
+                record,
+                routes[id],
+                routes[id]?.readPassword ?? savedPassword,
+              ),
+            );
+          }
         } on Object {
           // A damaged saved connection does not hide the other accounts.
         }
@@ -266,6 +275,56 @@ class _StudioContactsPageState extends State<StudioContactsPage> {
       _directory = null;
     }
     await _load();
+  }
+
+  Future<_ContactAccount?> _openCloud(
+    TaskAccountId id,
+    Map<String, Object?> record,
+    SecureStorage? vault,
+  ) async {
+    if (vault == null) return null;
+    final refreshKey = 'crispoffice.tasks.refresh.${id.value}';
+    final refreshToken = await withoutStudioKeychainPrompt(
+      () => vault.read(refreshKey),
+    );
+    if (refreshToken == null || refreshToken.isEmpty) return null;
+    final microsoft = id.provider == 'graph';
+    final account = MailAccountId(
+      id.value,
+      profile: MailProfileId('contacts', hostId: 'crispoffice'),
+    );
+    final session = MailAccountSession(account);
+    final config = MailOAuthConfiguration(
+      service: microsoft
+          ? MailCloudService.microsoft365
+          : MailCloudService.gmail,
+      clientId: record['client'] as String? ?? '',
+      clientSecret: record['googleDesktopSecret'] as String?,
+      tasksOnly: record['tasksOnly'] != false,
+      googleTaskWrites: !microsoft && record['writes'] == true,
+      includeCalendar: record['includeCalendar'] == true,
+      includeContacts: true,
+      includeMailboxSettings:
+          microsoft && record['includeMailboxSettings'] == true,
+    );
+    final tokens = restoreTasksCloud(
+      configuration: config,
+      account: account,
+      refreshToken: refreshToken,
+      saveRefreshToken: (next) async {
+        await withoutStudioKeychainPrompt(() => vault.write(refreshKey, next));
+      },
+    );
+    final provider = microsoft
+        ? createGraphContactProvider(account: account, tokens: tokens)
+        : createGoogleContactProvider(account: account, tokens: tokens);
+    return _ContactAccount(
+      id,
+      studioTaskAccountLabel(id, record),
+      provider,
+      session,
+      readOnly: false,
+    );
   }
 
   _ContactAccount _open(

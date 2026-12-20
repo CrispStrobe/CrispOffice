@@ -547,6 +547,66 @@ class _MailMessageViewState extends State<MailMessageView> {
     );
   }
 
+  Widget _cryptoBadge(BuildContext context, MailCryptoStatus status) {
+    final theme = Theme.of(context);
+    final suffix = status.verified ? 'verified' : 'unverified';
+    final label = switch (status.kind) {
+      MailCryptoKind.smimeSigned => 'S/MIME signed ($suffix)',
+      MailCryptoKind.smimeEncrypted => 'S/MIME encrypted',
+      MailCryptoKind.pgpMimeSigned ||
+      MailCryptoKind.pgpInlineSigned => 'OpenPGP signed ($suffix)',
+      MailCryptoKind.pgpMimeEncrypted ||
+      MailCryptoKind.pgpInlineEncrypted => 'OpenPGP encrypted',
+      MailCryptoKind.none => '',
+    };
+    final details = [
+      if (status.protocol != null) status.protocol!,
+      if (status.micalg != null) 'micalg=${status.micalg!}',
+    ].join(' · ');
+    final icon = status.isEncrypted
+        ? Icons.lock_outline
+        : status.verified
+        ? Icons.verified_user_outlined
+        : Icons.gpp_maybe_outlined;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: Tooltip(
+          message: details.isEmpty ? label : '$label ($details)',
+          child: Container(
+            key: const ValueKey('mail-crypto-badge'),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.secondaryContainer.withValues(
+                alpha: .55,
+              ),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: theme.colorScheme.outlineVariant),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  icon,
+                  size: 15,
+                  color: theme.colorScheme.onSecondaryContainer,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  label,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: theme.colorScheme.onSecondaryContainer,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _actionsBar(BuildContext context, List<MailReaderAction> actions) {
     final controller = widget.controller;
     final result = controller.result;
@@ -1029,6 +1089,10 @@ class _MailMessageViewState extends State<MailMessageView> {
                               ),
                             if (message != null && !presentation.rejected)
                               _metadata(context, message.envelope, labels),
+                            if (!presentation.rejected &&
+                                presentation.cryptoStatus.kind !=
+                                    MailCryptoKind.none)
+                              _cryptoBadge(context, presentation.cryptoStatus),
                             if ((_findVisible && !rich) ||
                                 controller.searchQuery.isNotEmpty)
                               Padding(
