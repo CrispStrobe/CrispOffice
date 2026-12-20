@@ -27,6 +27,18 @@ Future<MailResult<MailCloudTokenSource>> authorizeMailCloud({
   Duration timeout = const Duration(minutes: 5),
 }) async => const MailFailure(MailProblem(MailProblemCode.unsupported));
 
+Future<MailResult<MailCloudTokenSource>> authorizeMobileMailCloud({
+  required MailOAuthConfiguration configuration,
+  required MailAccountId account,
+  required Uri redirectUri,
+  required Future<Uri?> Function(Uri authorizationUri, String callbackScheme)
+  authenticate,
+  required MailOperationLease lease,
+  MailCloudLogSink? log,
+  Future<void> Function(String)? saveRefreshToken,
+  Duration timeout = const Duration(minutes: 5),
+}) async => const MailFailure(MailProblem(MailProblemCode.unsupported));
+
 Future<MailResult<MailCloudTokenSource>> authorizeTasksCloud({
   required MailOAuthConfiguration configuration,
   required MailAccountId account,

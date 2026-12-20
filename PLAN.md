@@ -146,7 +146,7 @@ platforms while keeping browser entry points Web-safe.
 ---
 
 ## Task 11 — Mobile OAuth2 Callback Hook (`iOS`/`Android`) & Full CLI + GUI + Live Verification
-**Status:** `[~]`
+**Status:** `[x]`
 
 - **Scope:**
   - Enable `authorizeMailCloud` on iOS/Android via an explicit host-provided `customRedirectUri` + `waitForCallback` hook (preserving PKCE S256, random state, and exact redirect verification for `ASWebAuthenticationSession` / Android Custom Tabs).

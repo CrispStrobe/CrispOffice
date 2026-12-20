@@ -56,6 +56,31 @@ Future<MailResult<MailCloudTokenSource>> authorizeMailCloud({
   );
 }
 
+/// Mobile (iOS / Android) PKCE S256 OAuth2 authorization using an explicit
+/// host-provided custom-scheme callback (e.g. `ASWebAuthenticationSession` /
+/// Android Custom Tabs).
+Future<MailResult<MailCloudTokenSource>> authorizeMobileMailCloud({
+  required MailOAuthConfiguration configuration,
+  required MailAccountId account,
+  required Uri redirectUri,
+  required Future<Uri?> Function(Uri authorizationUri, String callbackScheme)
+  authenticate,
+  required MailOperationLease lease,
+  MailCloudLogSink? log,
+  Future<void> Function(String)? saveRefreshToken,
+  Duration timeout = const Duration(minutes: 5),
+}) => authorizeMobileOAuthSession(
+  configuration: configuration,
+  account: account,
+  redirectUri: redirectUri,
+  authenticate: authenticate,
+  lease: lease,
+  transport: NativeMailCloudHttpTransport(),
+  log: log,
+  saveRefreshToken: saveRefreshToken,
+  timeout: timeout,
+);
+
 Future<MailResult<MailCloudTokenSource>> authorizeTasksCloud({
   required MailOAuthConfiguration configuration,
   required MailAccountId account,
