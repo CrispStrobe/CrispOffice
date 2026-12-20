@@ -1,0 +1,357 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:quds_mail_core/quds_mail_core.dart';
+import 'package:quds_mail_transport/quds_mail_transport.dart';
+import 'package:quds_tasks_core/quds_tasks_core.dart';
+
+import 'accounts.dart';
+import 'secret_store.dart';
+
+final class _AccountSecretStore implements MailCredentialStore {
+  _AccountSecretStore(this._reference, this._secret);
+  final MailCredentialReference _reference;
+  final String _secret;
+
+  @override
+  Future<MailResult<MailCredentialRecord?>> load(
+    MailCredentialReference reference,
+  ) async {
+    if (reference != _reference) return const MailSuccess(null);
+    return MailSuccess(
+      MailCredentialRecord(
+        reference: reference,
+        opaqueData: MailBytes(Uint8List.fromList(utf8.encode(_secret))),
+      ),
+    );
+  }
+
+  @override
+  Future<MailResult<MailUnit>> store(MailCredentialRecord record) async =>
+      const MailSuccess(MailUnit.value);
+
+  @override
+  Future<MailResult<MailUnit>> delete(
+    MailCredentialReference reference,
+  ) async => const MailSuccess(MailUnit.value);
+
+  @override
+  Future<MailResult<MailUnit>> deleteAccount(MailAccountId account) async =>
+      const MailSuccess(MailUnit.value);
+}
+
+MailAccountId cliMailAccountId(Account account) => MailAccountId(
+  account.id,
+  profile: MailProfileId(
+    account.provider,
+    hostId: Uri.tryParse(account.url)?.host.isNotEmpty == true
+        ? Uri.parse(account.url).host
+        : 'crispoffice',
+  ),
+);
+
+MailCloudTokenSource _cloudTokenSource(
+  Account account,
+  MailAccountId mailAccount, {
+  required String? refreshToken,
+  required Future<void> Function(String) saveRefreshToken,
+}) {
+  if (refreshToken == null || refreshToken.isEmpty) {
+    throw const CliException(
+      'Cloud account has no saved refresh token. Run "accounts add" again.',
+    );
+  }
+  final microsoft = account.provider == 'graph';
+  final config = MailOAuthConfiguration(
+    service: microsoft ? MailCloudService.microsoft365 : MailCloudService.gmail,
+    clientId: account.record['client'] as String? ?? '',
+    clientSecret: account.record['googleDesktopSecret'] as String?,
+    tasksOnly: account.record['tasksOnly'] != false,
+    googleTaskWrites: !microsoft && account.record['writes'] == true,
+    includeCalendar: account.record['includeCalendar'] == true,
+    includeContacts: account.record['includeContacts'] == true,
+    includeMailboxSettings:
+        microsoft && account.record['includeMailboxSettings'] == true,
+  );
+  return restoreTasksCloud(
+    configuration: config,
+    account: mailAccount,
+    refreshToken: refreshToken,
+    saveRefreshToken: saveRefreshToken,
+  );
+}
+
+typedef CliMailConnection = ({
+  MailProvider provider,
+  MailAccountSession session,
+  void Function() close,
+});
+
+typedef CliContactConnection = ({
+  EwsContactProvider provider,
+  MailAccountSession session,
+  void Function() close,
+});
+
+/// Opens a native [MailProvider] for an EWS, ActiveSync, IMAP, JMAP, Graph,
+/// or Google account.
+CliMailConnection openMailClient(
+  Account account, {
+  String? refreshToken,
+  Future<void> Function(String)? saveRefreshToken,
+}) {
+  final mailAcct = cliMailAccountId(account);
+  final session = MailAccountSession(mailAcct);
+  final ref = MailCredentialReference(account: mailAcct, key: 'cli');
+  final secret = account.secret ?? '';
+
+  switch (account.provider) {
+    case 'ews':
+      if (secret.isEmpty) {
+        throw const CliException('The Exchange account has no saved password.');
+      }
+      final endpoint = Uri.parse(account.url);
+      final authName = (account.record['auth'] as String? ?? '').toLowerCase();
+      final auth = switch (authName) {
+        'bearer' => MailEwsAuthentication.bearer,
+        'basic' => MailEwsAuthentication.basic,
+        'ntlm' => MailEwsAuthentication.ntlm,
+        _ =>
+          MailEwsConfiguration.isActiveSyncEndpoint(endpoint)
+              ? MailEwsAuthentication.basic
+              : MailEwsAuthentication.ntlm,
+      };
+      final provider = createMailEwsProvider(
+        configuration: MailEwsConfiguration(
+          account: mailAcct,
+          endpoint: endpoint,
+          username: account.login,
+          domain: account.domain,
+          mailboxAddress: account.mailbox,
+          credential: ref,
+          authentication: auth,
+        ),
+        credentialStore: _AccountSecretStore(ref, secret),
+      );
+      return (provider: provider, session: session, close: session.dispose);
+
+    case 'imap':
+      if (secret.isEmpty) {
+        throw const CliException('The IMAP account has no saved password.');
+      }
+      final host =
+          account.record['host'] as String? ?? Uri.parse(account.url).host;
+      final port =
+          account.record['port'] as int? ??
+          (Uri.parse(account.url).hasPort ? Uri.parse(account.url).port : 993);
+      final tls = (account.record['tls'] as String?) == 'startTls'
+          ? MailTlsMode.startTls
+          : MailTlsMode.implicitTls;
+      final auth = switch ((account.record['auth'] as String? ?? '')
+          .toLowerCase()) {
+        'xoauth2' => MailImapAuthentication.xoauth2,
+        'oauthbearer' => MailImapAuthentication.oauthBearer,
+        _ => MailImapAuthentication.password,
+      };
+      final provider = createMailImapProvider(
+        configuration: MailImapConfiguration(
+          account: mailAcct,
+          endpoint: MailServerEndpoint(host: host, port: port, tls: tls),
+          username: account.login,
+          credential: ref,
+          authentication: auth,
+        ),
+        credentialStore: _AccountSecretStore(ref, secret),
+      );
+      return (provider: provider, session: session, close: session.dispose);
+
+    case 'jmap':
+      if (secret.isEmpty) {
+        throw const CliException('The JMAP account has no saved token.');
+      }
+      final auth =
+          (account.record['auth'] as String? ?? '').toLowerCase() == 'basic'
+          ? MailJmapAuthentication.basic
+          : MailJmapAuthentication.bearer;
+      final provider = createMailJmapProvider(
+        configuration: MailJmapConfiguration(
+          account: mailAcct,
+          sessionEndpoint: Uri.parse(account.url),
+          username: account.login,
+          credential: ref,
+          authentication: auth,
+          mailboxAddress: account.mailbox,
+        ),
+        credentialStore: _AccountSecretStore(ref, secret),
+      );
+      return (provider: provider, session: session, close: session.dispose);
+
+    case 'graph':
+    case 'google':
+      final address = account.mailbox ?? account.login;
+      if (address.isEmpty || !address.contains('@')) {
+        throw const CliException(
+          'Cloud mail requires a mailbox email address on the saved account.',
+        );
+      }
+      final tokens = _cloudTokenSource(
+        account,
+        mailAcct,
+        refreshToken: refreshToken,
+        saveRefreshToken: saveRefreshToken ?? (_) async {},
+      );
+      final provider = createMailCloudProvider(
+        configuration: MailCloudConfiguration(
+          account: mailAcct,
+          service: account.provider == 'graph'
+              ? MailCloudService.microsoft365
+              : MailCloudService.gmail,
+          mailboxAddress: address,
+        ),
+        tokenSource: tokens,
+      );
+      return (
+        provider: provider,
+        session: session,
+        close: () {
+          provider.dispose();
+          tokens.dispose();
+          session.dispose();
+        },
+      );
+
+    default:
+      throw CliException('${account.provider} accounts have no mail service.');
+  }
+}
+
+/// Opens a native [EwsContactProvider] for EWS, ActiveSync, CardDAV, Graph,
+/// or Google People accounts.
+CliContactConnection openContactClient(
+  Account account, {
+  String? refreshToken,
+  Future<void> Function(String)? saveRefreshToken,
+}) {
+  final mailAcct = cliMailAccountId(account);
+  final session = MailAccountSession(mailAcct);
+  final ref = MailCredentialReference(account: mailAcct, key: 'cli');
+  final secret = account.secret ?? '';
+
+  switch (account.provider) {
+    case 'ews':
+      if (secret.isEmpty) {
+        throw const CliException('The Exchange account has no saved password.');
+      }
+      final endpoint = Uri.parse(account.url);
+      final provider = createEwsContactProvider(
+        configuration: MailEwsConfiguration(
+          account: mailAcct,
+          endpoint: endpoint,
+          username: account.login,
+          domain: account.domain,
+          mailboxAddress: account.mailbox,
+          credential: ref,
+        ),
+        credentialStore: _AccountSecretStore(ref, secret),
+      );
+      return (provider: provider, session: session, close: session.dispose);
+
+    case 'carddav':
+      if (secret.isEmpty) {
+        throw const CliException('The CardDAV account has no saved password.');
+      }
+      final provider = createCardDavContactProvider(
+        configuration: CardDavConfiguration(
+          account: mailAcct,
+          endpoint: Uri.parse(account.url),
+          username: account.login,
+          credential: ref,
+        ),
+        credentialStore: _AccountSecretStore(ref, secret),
+      );
+      return (provider: provider, session: session, close: session.dispose);
+
+    case 'graph':
+      final tokens = _cloudTokenSource(
+        account,
+        mailAcct,
+        refreshToken: refreshToken,
+        saveRefreshToken: saveRefreshToken ?? (_) async {},
+      );
+      final provider = createGraphContactProvider(
+        account: mailAcct,
+        tokens: tokens,
+      );
+      return (
+        provider: provider,
+        session: session,
+        close: () {
+          tokens.dispose();
+          session.dispose();
+        },
+      );
+
+    case 'google':
+      final tokens = _cloudTokenSource(
+        account,
+        mailAcct,
+        refreshToken: refreshToken,
+        saveRefreshToken: saveRefreshToken ?? (_) async {},
+      );
+      final provider = createGoogleContactProvider(
+        account: mailAcct,
+        tokens: tokens,
+      );
+      return (
+        provider: provider,
+        session: session,
+        close: () {
+          tokens.dispose();
+          session.dispose();
+        },
+      );
+
+    default:
+      throw CliException(
+        '${account.provider} accounts have no contacts service.',
+      );
+  }
+}
+
+/// Opens a native Graph or Google [EwsCalendarWriter] for CLI calendar commands.
+({EwsCalendarWriter reader, MailAccountSession session, void Function() close})
+openCloudCalendarReader(
+  Account account, {
+  required String? refreshToken,
+  required Future<void> Function(String) saveRefreshToken,
+}) {
+  final mailAcct = cliMailAccountId(account);
+  final taskAcct = TaskAccountId(account.id, provider: account.provider);
+  final session = MailAccountSession(mailAcct);
+  final tokens = _cloudTokenSource(
+    account,
+    mailAcct,
+    refreshToken: refreshToken,
+    saveRefreshToken: saveRefreshToken,
+  );
+  final reader = account.provider == 'graph'
+      ? createGraphCalendarReader(
+          account: taskAcct,
+          mailAccount: mailAcct,
+          tokens: tokens,
+        )
+      : createGoogleCalendarReader(
+          account: taskAcct,
+          mailAccount: mailAcct,
+          tokens: tokens,
+          mailboxAddress: account.mailbox ?? account.login,
+        );
+  return (
+    reader: reader,
+    session: session,
+    close: () {
+      tokens.dispose();
+      session.dispose();
+    },
+  );
+}

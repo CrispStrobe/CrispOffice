@@ -59,6 +59,64 @@ final class Account {
     'id': _id([url, login]),
   });
 
+  factory Account.carddav({
+    required String url,
+    required String login,
+    required String password,
+    String? label,
+  }) => Account({
+    'provider': 'carddav',
+    'services': ['contacts'],
+    'label': ?label,
+    'url': url,
+    'login': login,
+    'secret': password,
+    'id': _id(['carddav', url, login]),
+  });
+
+  factory Account.jmap({
+    required String url,
+    required String login,
+    required String secret,
+    String authentication = 'bearer',
+    String? mailbox,
+    String? label,
+  }) => Account({
+    'provider': 'jmap',
+    'services': ['mail'],
+    'label': ?label,
+    'url': url,
+    'login': login,
+    'secret': secret,
+    'auth': authentication,
+    'mailbox': ?mailbox,
+    'id': _id(['jmap', url, login]),
+  });
+
+  factory Account.imap({
+    required String host,
+    int port = 993,
+    String tls = 'implicitTls',
+    required String login,
+    required String password,
+    String authentication = 'password',
+    String? mailbox,
+    String? label,
+  }) => Account({
+    'provider': 'imap',
+    'services': ['mail'],
+    'label': ?label,
+    'url': 'imaps://$host:$port',
+    'host': host,
+    'port': port,
+    'tls': tls,
+    'login': login,
+    'secret': password,
+    'auth': authentication,
+    'mailbox': ?mailbox,
+    'id': _id(['imap', host, '$port', login]),
+  });
+
   // The desktop app derives the same ID, so adding an account twice updates it.
   static String _id(List<String?> route) =>
       sha256.convert(utf8.encode(jsonEncode(route))).toString();
@@ -81,12 +139,31 @@ final class Account {
         'graph' => 'Microsoft To Do',
         _ => login.isEmpty ? id : login,
       };
-  bool get hasCalendar => provider == 'ews' || provider == 'caldav';
+  bool get hasCalendar =>
+      provider == 'ews' ||
+      provider == 'caldav' ||
+      (provider == 'graph' && record['includeCalendar'] == true) ||
+      (provider == 'google' && record['includeCalendar'] == true);
+
+  bool get hasContacts =>
+      provider == 'ews' ||
+      provider == 'carddav' ||
+      (provider == 'graph' && record['includeContacts'] == true) ||
+      (provider == 'google' && record['includeContacts'] == true);
+
+  bool get hasMail =>
+      (provider == 'ews' && (mailbox ?? login).contains('@')) ||
+      provider == 'imap' ||
+      provider == 'jmap' ||
+      provider == 'graph' ||
+      provider == 'google';
 
   Set<String> get availableServices => {
-    'tasks',
+    if (provider != 'carddav' && provider != 'imap' && provider != 'jmap')
+      'tasks',
     if (hasCalendar) 'calendar',
-    if (provider == 'ews' && (mailbox ?? login).contains('@')) 'mail',
+    if (hasContacts) 'contacts',
+    if (hasMail) 'mail',
   };
 
   bool matches(String query) {
@@ -167,6 +244,29 @@ final class AccountCatalog {
     );
   }
 
+  Future<Account> findForService(String? query, String service) async {
+    final accounts = (await load()).accounts;
+    if (query == null) {
+      final matching = accounts
+          .where(
+            (row) => switch (service) {
+              'calendar' => row.hasCalendar,
+              'contacts' => row.hasContacts,
+              'mail' => row.hasMail,
+              _ => true,
+            },
+          )
+          .toList();
+      if (matching.length == 1) return matching.single;
+      throw CliException(
+        matching.isEmpty
+            ? 'No $service account is saved. Run "accounts add" first.'
+            : 'Several $service accounts are saved. Choose one with --account.',
+      );
+    }
+    return find(query);
+  }
+
   /// Adds the account, or updates a saved one with the same route.
   Future<bool> save(Account account, {String? refreshToken}) async {
     final (:accounts, :active) = await load();
@@ -222,6 +322,9 @@ final class AccountCatalog {
     required String clientId,
     String? clientSecret,
     bool writes = false,
+    bool includeCalendar = false,
+    bool includeContacts = false,
+    bool includeMailboxSettings = false,
     String? label,
   }) async {
     final known = (await load()).accounts
@@ -239,6 +342,9 @@ final class AccountCatalog {
       'label': ?label,
       'client': clientId,
       'writes': writes,
+      if (includeCalendar) 'includeCalendar': true,
+      if (includeContacts) 'includeContacts': true,
+      if (includeMailboxSettings) 'includeMailboxSettings': true,
       'googleDesktopSecret': ?clientSecret,
       'id': known?.id ?? List.generate(16, byte).join(),
     });
@@ -275,7 +381,8 @@ final class AccountCatalog {
       {
         account._servicesKey: null,
         account._tagRulesKey: null,
-        if (!account.hasCalendar) _refreshKey(account): null,
+        if (account.provider == 'google' || account.provider == 'graph')
+          _refreshKey(account): null,
       },
     );
   }

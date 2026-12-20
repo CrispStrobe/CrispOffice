@@ -28,6 +28,10 @@ Future<CloudGrant> signInToCloud(
 }) async {
   final microsoft = account.provider == 'graph';
   final writes = account.record['writes'] == true;
+  final includeCalendar = account.record['includeCalendar'] == true;
+  final includeContacts = account.record['includeContacts'] == true;
+  final includeMailboxSettings =
+      microsoft && account.record['includeMailboxSettings'] == true;
   final MailOAuthConfiguration configuration;
   try {
     configuration = MailOAuthConfiguration(
@@ -38,6 +42,9 @@ Future<CloudGrant> signInToCloud(
       clientSecret: account.record['googleDesktopSecret'] as String?,
       tasksOnly: true,
       googleTaskWrites: !microsoft && writes,
+      includeCalendar: includeCalendar,
+      includeContacts: includeContacts,
+      includeMailboxSettings: includeMailboxSettings,
     );
   } on ArgumentError {
     throw const CliException('The client ID or client secret is invalid.');

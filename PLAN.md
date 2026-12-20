@@ -89,3 +89,67 @@ platforms while keeping browser entry points Web-safe.
 - **Verification:**
   - Unit tests with a local TLS mock JMAP server (session discovery, mailboxes, delta sync, search, mutations, blob download/upload, submission).
   - Unit tests for S/MIME & OpenPGP MIME classification across signed, encrypted, malformed, and mixed messages.
+
+---
+
+# Phase 2 — CLI + Studio GUI Parity, Push/iTIP/SMTP, Rules & Crypto Details
+
+## Task 7 — CLI Parity: Discovery, Mail, Contacts & Multi-Provider Calendar (`crispoffice_cli`)
+**Status:** `[x]`
+
+- **Scope:**
+  - Extend `Account` / `AccountCatalog` (`packages/crispoffice_cli/lib/src/accounts.dart`) for `carddav`, `jmap`, `imap`, `graph`, and `google` accounts while preserving compatibility with Studio's shared `crispoffice.tasks.accounts.v2` catalog.
+  - Add `crispoffice accounts discover <email>` (HTTPS-only Autoconfig XML, Autodiscover v2, DNS SRV; human + `--json` output, never sending passwords).
+  - Add `crispoffice accounts add` support for `carddav`, `jmap`, and `imap` alongside `ews`, `caldav`, `google`, `graph`.
+  - Add `crispoffice contacts` command group (`list`, `search`, `add`, `delete`) across EWS, ActiveSync, CardDAV, Microsoft Graph, and Google People.
+  - Add `crispoffice mail` command group (`folders`, `list`, `read` with `cryptoStatus`, `search`, `oof`, `folder-create`, `folder-rename`, `folder-delete`, `watch` via ActiveSync `Ping`/EWS Streaming/IMAP `IDLE`/JMAP SSE) across EWS, ActiveSync, IMAP, and JMAP.
+  - Wire `graph` and `google` accounts into `crispoffice calendar` (`calendar_client.dart`).
+- **Verification:**
+  - Unit tests (`packages/crispoffice_cli/test/cli_parity_test.dart`) with local TLS mock servers.
+  - Opt-in live read-only CLI smoke tests (`CRISPOFFICE_LIVE_TESTS=1`) against `dav.mailbox.org`, `imap.mailbox.org`, `autoconfig.mailbox.org`, `O365_LOGIN`, and `EWS_SERVER`.
+
+---
+
+## Task 8 — iCalendar `.ics` iTIP Invites, JMAP `EventSource` Push & SMTP `XOAUTH2`
+**Status:** `[~]`
+
+- **Scope:**
+  - Add RFC 5545/6047 iTIP invite parser & `METHOD:REPLY` generator in `quds_mail_mime` (`src/ical_invite.dart`) so IMAP/JMAP/Gmail accounts can read `.ics` `METHOD:REQUEST` invites and generate `ACCEPTED`/`TENTATIVE`/`DECLINED` replies.
+  - Add JMAP `EventSource` SSE push (`MailFolderPushProvider`, RFC 8620 §7.3) on `NativeMailJmapProvider`.
+  - Add native SMTP submission provider (`createMailSmtpSubmissionProvider`) in `quds_mail_transport` supporting verified TLS/STARTTLS with `password`, `xoauth2`, and `oauthBearer` SASL auth.
+- **Verification:**
+  - Unit tests for `.ics` iTIP parsing & reply generation, JMAP `EventSource` push notification + cancellation, and loopback TLS SMTP `XOAUTH2` submission.
+
+---
+
+## Task 9 — Studio GUI Wiring: Calendar, Contacts, Crypto Badge, Discovery & JMAP/CardDAV Setup
+**Status:** `[ ]`
+
+- **Scope:**
+  - Surface `MailCryptoStatus` in `quds_mail_ui` (`MailReaderPresentation` + `MailMessageView`) with honest unverified/details badges for S/MIME and OpenPGP.
+  - Wire `'graph'` (Microsoft 365) and `'google'` (Gmail) into `studio_calendar.dart`, `studio_contacts.dart`, and `studio_productivity_accounts.dart`.
+  - Wire `discoverMailServer` ("Auto-detect settings" with explicit confirmation preview), CardDAV & JMAP account setup, and OAuth scope opt-ins (`includeCalendar`, `includeContacts`, `includeMailboxSettings`) into Studio account setup / connections dialogs.
+- **Verification:**
+  - Unit & widget tests in `packages/quds_mail_ui/test/` and `packages/quds_office_editor/example/test/`.
+
+---
+
+## Task 10 — Server-Side Inbox Rules (EWS + Graph) & Deep S/MIME / OpenPGP Metadata Parsing
+**Status:** `[ ]`
+
+- **Scope:**
+  - Add `MailServerRulesProvider` (`listRules`, `createRule`, `deleteRule`) on Microsoft Graph (`/me/mailFolders/inbox/messageRules`) and Exchange EWS (`GetInboxRules` / `UpdateInboxRules`), plus `crispoffice mail rules` CLI subcommand.
+  - Add ASN.1 DER CMS/PKCS#7 parser (signer certificate subject/issuer, digest algorithm, validity window) and RFC 4880 OpenPGP packet header parser (key ID, signature/cipher algorithm, hash algorithm) in `quds_mail_mime`, surfaced on `MailCryptoStatus` without fabricating CA/WoT trust.
+- **Verification:**
+  - Unit tests with DER PKCS#7 & RFC 4880 OpenPGP binary fixtures and mock Graph/EWS Inbox Rules responses.
+
+---
+
+## Task 11 — Mobile OAuth2 Callback Hook (`iOS`/`Android`) & Full CLI + GUI + Live Verification
+**Status:** `[ ]`
+
+- **Scope:**
+  - Enable `authorizeMailCloud` on iOS/Android via an explicit host-provided `customRedirectUri` + `waitForCallback` hook (preserving PKCE S256, random state, and exact redirect verification for `ASWebAuthenticationSession` / Android Custom Tabs).
+  - Run full regression tests across `quds_mail_core`, `quds_mail_mime`, `quds_mail_transport`, `quds_mail_ui`, `crispoffice_cli`, and Studio tests, plus live read-only CLI & transport verification against `.env` endpoints.
+- **Verification:**
+  - Mobile OAuth callback unit tests + full workspace test suite + live read-only smoke test pass.

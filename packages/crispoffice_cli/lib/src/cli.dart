@@ -8,6 +8,8 @@ import 'package:crispoffice_doc/crispoffice_device_policy.dart';
 import 'package:crispoffice_doc/crispoffice_doc.dart';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
+import 'package:quds_mail_core/quds_mail_core.dart';
+import 'package:quds_mail_transport/quds_mail_transport.dart';
 import 'package:quds_tasks_caldav/quds_tasks_caldav.dart';
 
 import 'accounts.dart';
@@ -16,12 +18,15 @@ import 'cloud_accounts.dart';
 import 'credential_stores.dart';
 import 'holidays.dart';
 import 'ics.dart';
+import 'mail_contacts_client.dart';
 import 'secret_store.dart';
 
 part 'cli_accounts.dart';
 part 'cli_calendar.dart';
+part 'cli_contacts.dart';
 part 'cli_credentials.dart';
 part 'cli_doc.dart';
+part 'cli_mail.dart';
 
 /// Runs one command. Returns 0 on success, 1 on failure, 64 on wrong usage.
 /// `doc` commands return the exit codes of their contract (see
@@ -34,6 +39,30 @@ Future<int> runCrispOffice(
   SecretStore Function()? openStore,
   AskPassword? askPassword,
   CalendarClient Function(Account) connect = openCalendarClient,
+  CliMailConnection Function(
+        Account, {
+        String? refreshToken,
+        Future<void> Function(String)? saveRefreshToken,
+      })
+      connectMail =
+      openMailClient,
+  CliContactConnection Function(
+        Account, {
+        String? refreshToken,
+        Future<void> Function(String)? saveRefreshToken,
+      })
+      connectContacts =
+      openContactClient,
+  Future<MailResult<MailDiscoveryResult>> Function({
+        required String emailAddress,
+        Duration timeout,
+        bool queryAutoconfig,
+        bool queryAutodiscover,
+        bool includeOutlookAutodiscover,
+        bool querySrv,
+      })
+      discover =
+      discoverMailServer,
   CloudSignIn signIn = signInToCloud,
   DateTime Function() now = DateTime.now,
   Future<String> Function()? readStdin,
@@ -45,6 +74,9 @@ Future<int> runCrispOffice(
     openStore,
     askPassword,
     connect,
+    connectMail,
+    connectContacts,
+    discover,
     signIn,
     now,
     readStdin ?? _readStdin,
@@ -52,16 +84,46 @@ Future<int> runCrispOffice(
   final runner =
       CommandRunner<void>(
           'crispoffice',
-          'Manage CrispOffice accounts, calendars and documents.',
+          'Manage CrispOffice accounts, mail, contacts, calendars and documents.',
         )
         ..addCommand(
-          _Group('accounts', 'List, add, check, and remove accounts.', [
-            _AccountsList(context),
-            _AccountsAdd(context),
-            _AccountsTest(context),
-            _AccountsServices(context),
-            _AccountsTags(context),
-            _AccountsRemove(context),
+          _Group(
+            'accounts',
+            'List, add, discover, check, and remove accounts.',
+            [
+              _AccountsList(context),
+              _AccountsDiscover(context),
+              _AccountsAdd(context),
+              _AccountsTest(context),
+              _AccountsServices(context),
+              _AccountsTags(context),
+              _AccountsRemove(context),
+            ],
+          ),
+        )
+        ..addCommand(
+          _Group(
+            'mail',
+            'Browse, read, search, manage folders, and watch mail.',
+            [
+              _MailFolders(context),
+              _MailList(context),
+              _MailRead(context),
+              _MailSearch(context),
+              _MailOof(context),
+              _MailFolderCreate(context),
+              _MailFolderRename(context),
+              _MailFolderDelete(context),
+              _MailWatch(context),
+            ],
+          ),
+        )
+        ..addCommand(
+          _Group('contacts', 'List, search, add, and delete contacts.', [
+            _ContactsList(context),
+            _ContactsSearch(context),
+            _ContactsAdd(context),
+            _ContactsDelete(context),
           ]),
         )
         ..addCommand(
@@ -167,6 +229,9 @@ final class _Context {
     this._openStore,
     this._askPassword,
     this.connect,
+    this.connectMail,
+    this.connectContacts,
+    this.discover,
     this.signIn,
     this.now,
     this.readStdin,
@@ -177,6 +242,27 @@ final class _Context {
   final SecretStore Function()? _openStore;
   final AskPassword? _askPassword;
   final CalendarClient Function(Account) connect;
+  final CliMailConnection Function(
+    Account, {
+    String? refreshToken,
+    Future<void> Function(String)? saveRefreshToken,
+  })
+  connectMail;
+  final CliContactConnection Function(
+    Account, {
+    String? refreshToken,
+    Future<void> Function(String)? saveRefreshToken,
+  })
+  connectContacts;
+  final Future<MailResult<MailDiscoveryResult>> Function({
+    required String emailAddress,
+    Duration timeout,
+    bool queryAutoconfig,
+    bool queryAutodiscover,
+    bool includeOutlookAutodiscover,
+    bool querySrv,
+  })
+  discover;
   final CloudSignIn signIn;
   final DateTime Function() now;
 
