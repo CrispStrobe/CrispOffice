@@ -135,7 +135,7 @@ platforms while keeping browser entry points Web-safe.
 ---
 
 ## Task 10 — Server-Side Inbox Rules (EWS + Graph) & Deep S/MIME / OpenPGP Metadata Parsing
-**Status:** `[~]`
+**Status:** `[x]`
 
 - **Scope:**
   - Add `MailServerRulesProvider` (`listRules`, `createRule`, `deleteRule`) on Microsoft Graph (`/me/mailFolders/inbox/messageRules`) and Exchange EWS (`GetInboxRules` / `UpdateInboxRules`), plus `crispoffice mail rules` CLI subcommand.
@@ -146,7 +146,7 @@ platforms while keeping browser entry points Web-safe.
 ---
 
 ## Task 11 — Mobile OAuth2 Callback Hook (`iOS`/`Android`) & Full CLI + GUI + Live Verification
-**Status:** `[ ]`
+**Status:** `[~]`
 
 - **Scope:**
   - Enable `authorizeMailCloud` on iOS/Android via an explicit host-provided `customRedirectUri` + `waitForCallback` hook (preserving PKCE S256, random state, and exact redirect verification for `ASWebAuthenticationSession` / Android Custom Tabs).

@@ -238,6 +238,9 @@ final class _MailRead extends _Command {
           'verified': crypto.verified,
           'protocol': ?crypto.protocol,
           'micalg': ?crypto.micalg,
+          'signerIdentity': ?crypto.signerIdentity,
+          'keyId': ?crypto.keyId,
+          'algorithm': ?crypto.algorithm,
         },
         'attachments': [
           for (final a in msg.attachments)
@@ -533,5 +536,67 @@ final class _MailWatch extends _Command {
               ? 'Changes detected in: ${note.changedFolderIds.join(', ')}'
               : 'No changes within ${seconds}s.',
         );
+      });
+}
+
+final class _MailRules extends _Command {
+  _MailRules(super.context) {
+    argParser
+      ..addOption('account', help: 'Account ID, label, or login.')
+      ..addOption('delete', help: 'Delete server inbox rule by ID.');
+  }
+  @override
+  final name = 'rules';
+  @override
+  final description =
+      'List or delete server-side inbox rules (Exchange EWS / Microsoft Graph).';
+
+  @override
+  Future<void> run() =>
+      _withMail(context, option('account'), (provider, session) async {
+        if (provider is! MailServerRulesProvider) {
+          throw const CliException(
+            'This account does not support server-side inbox rules.',
+          );
+        }
+        final rulesProvider = provider as MailServerRulesProvider;
+        if (option('delete') case final id?) {
+          _mailValue(
+            await rulesProvider.deleteInboxRule(id, lease: session.begin()),
+            write: true,
+          );
+          if (asJson) return context.json({'deleted': id});
+          context.out.writeln('Deleted inbox rule $id.');
+          return;
+        }
+        final rules = _mailValue(
+          await rulesProvider.listInboxRules(lease: session.begin()),
+        );
+        if (asJson) {
+          return context.json([
+            for (final r in rules)
+              {
+                'id': ?r.id,
+                'displayName': r.displayName,
+                'enabled': r.enabled,
+                'sequence': r.sequence,
+                'senderContains': r.senderContains,
+                'subjectContains': r.subjectContains,
+                'moveToFolderId': ?r.moveToFolderId,
+                'markAsRead': r.markAsRead,
+                'stopProcessingRules': r.stopProcessingRules,
+              },
+          ]);
+        }
+        if (rules.isEmpty) {
+          context.out.writeln('No server-side inbox rules configured.');
+          return;
+        }
+        for (final r in rules) {
+          final state = r.enabled ? 'on ' : 'off';
+          context.out.writeln(
+            '${r.sequence}. [$state] ${r.displayName}  [${r.id ?? ''}]',
+          );
+        }
       });
 }

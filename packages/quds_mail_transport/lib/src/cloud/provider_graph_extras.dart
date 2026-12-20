@@ -272,4 +272,106 @@ extension _ApiMailCloudGraphExtras on ApiMailCloudProvider {
     final trimmed = iso.endsWith('Z') ? iso.substring(0, iso.length - 1) : iso;
     return {'dateTime': trimmed, 'timeZone': 'UTC'};
   }
+
+  Future<MailResult<List<MailServerRule>>> _listInboxRules({
+    required MailOperationLease lease,
+  }) {
+    if (_gmail) return Future.value(_failure(MailProblemCode.unsupported));
+    return _run(lease, MailCloudOperation.inboxRules, (operation) async {
+      final data = await _json(
+        operation,
+        'GET',
+        _graphUri(['mailFolders', 'inbox', 'messageRules']),
+      );
+      final items = _array(data['value']);
+      return List.unmodifiable([
+        for (final raw in items)
+          if (raw is Map<String, Object?>) _parseGraphRule(raw),
+      ]);
+    });
+  }
+
+  Future<MailResult<MailServerRule>> _createInboxRule(
+    MailServerRule rule, {
+    required MailOperationLease lease,
+  }) {
+    if (_gmail) return Future.value(_failure(MailProblemCode.unsupported));
+    final name = rule.displayName.trim();
+    if (name.isEmpty ||
+        name.length > 255 ||
+        name.contains(RegExp(r'[\x00-\x1f\x7f]'))) {
+      return Future.value(_failure(MailProblemCode.invalidInput));
+    }
+    return _run(lease, MailCloudOperation.inboxRules, (operation) async {
+      final payload = <String, Object?>{
+        'displayName': name,
+        'sequence': rule.sequence.clamp(1, 999),
+        'isEnabled': rule.enabled,
+        'conditions': {
+          if (rule.senderContains.isNotEmpty)
+            'senderContains': rule.senderContains,
+          if (rule.subjectContains.isNotEmpty)
+            'subjectContains': rule.subjectContains,
+        },
+        'actions': {
+          'moveToFolder': ?rule.moveToFolderId,
+          'markAsRead': rule.markAsRead,
+          'stopProcessingRules': rule.stopProcessingRules,
+        },
+      };
+      final data = await _json(
+        operation,
+        'POST',
+        _graphUri(['mailFolders', 'inbox', 'messageRules']),
+        body: payload,
+        mutation: true,
+      );
+      return _parseGraphRule(data);
+    });
+  }
+
+  Future<MailResult<MailUnit>> _deleteInboxRule(
+    String ruleId, {
+    required MailOperationLease lease,
+  }) {
+    if (_gmail) return Future.value(_failure(MailProblemCode.unsupported));
+    if (!_validId(ruleId) || ruleId.contains('/')) {
+      return Future.value(_failure(MailProblemCode.invalidInput));
+    }
+    return _run(lease, MailCloudOperation.inboxRules, (operation) async {
+      final res = await _request(
+        operation,
+        'DELETE',
+        _graphUri(['mailFolders', 'inbox', 'messageRules', ruleId]),
+        mutation: true,
+      );
+      if (res.statusCode != 204 && res.statusCode != 200) {
+        _fail(MailProblemCode.conflict);
+      }
+      return MailUnit.value;
+    });
+  }
+
+  static MailServerRule _parseGraphRule(Map<String, Object?> raw) {
+    final cond = raw['conditions'] is Map<String, Object?>
+        ? raw['conditions']! as Map<String, Object?>
+        : const <String, Object?>{};
+    final act = raw['actions'] is Map<String, Object?>
+        ? raw['actions']! as Map<String, Object?>
+        : const <String, Object?>{};
+    List<String> strList(Object? v) => v is List<Object?>
+        ? v.whereType<String>().where((s) => s.isNotEmpty).toList()
+        : const [];
+    return MailServerRule(
+      id: raw['id'] as String?,
+      displayName: (raw['displayName'] as String?) ?? '',
+      enabled: raw['isEnabled'] != false,
+      sequence: raw['sequence'] is int ? raw['sequence']! as int : 1,
+      senderContains: strList(cond['senderContains']),
+      subjectContains: strList(cond['subjectContains']),
+      moveToFolderId: act['moveToFolder'] as String?,
+      markAsRead: act['markAsRead'] == true,
+      stopProcessingRules: act['stopProcessingRules'] == true,
+    );
+  }
 }

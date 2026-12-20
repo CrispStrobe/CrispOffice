@@ -83,7 +83,8 @@ final class ApiMailCloudProvider
         MailProviderSearch,
         MailOofProvider,
         MailFolderManagementProvider,
-        MailMeetingResponder {
+        MailMeetingResponder,
+        MailServerRulesProvider {
   ApiMailCloudProvider({
     required this.configuration,
     required this.tokenSource,
@@ -1920,4 +1921,21 @@ final class ApiMailCloudProvider
     EwsMeetingResponse response, {
     required MailOperationLease lease,
   }) => _respondToMeetingMessage(message, response, lease: lease);
+
+  @override
+  Future<MailResult<List<MailServerRule>>> listInboxRules({
+    required MailOperationLease lease,
+  }) => _listInboxRules(lease: lease);
+
+  @override
+  Future<MailResult<MailServerRule>> createInboxRule(
+    MailServerRule rule, {
+    required MailOperationLease lease,
+  }) => _createInboxRule(rule, lease: lease);
+
+  @override
+  Future<MailResult<MailUnit>> deleteInboxRule(
+    String ruleId, {
+    required MailOperationLease lease,
+  }) => _deleteInboxRule(ruleId, lease: lease);
 }

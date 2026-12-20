@@ -272,3 +272,47 @@ abstract interface class MailSmartComposeProvider {
     bool replaceMime = false,
   });
 }
+
+/// Server-side inbox rule model (Exchange EWS `GetInboxRules` / Microsoft
+/// Graph `messageRules`).
+final class MailServerRule {
+  MailServerRule({
+    this.id,
+    required this.displayName,
+    this.enabled = true,
+    this.sequence = 1,
+    List<String> senderContains = const [],
+    List<String> subjectContains = const [],
+    this.moveToFolderId,
+    this.markAsRead = false,
+    this.stopProcessingRules = false,
+  }) : senderContains = List.unmodifiable(senderContains),
+       subjectContains = List.unmodifiable(subjectContains);
+
+  final String? id;
+  final String displayName;
+  final bool enabled;
+  final int sequence;
+  final List<String> senderContains;
+  final List<String> subjectContains;
+  final String? moveToFolderId;
+  final bool markAsRead;
+  final bool stopProcessingRules;
+}
+
+/// Optional server-side Inbox Rules management port (Exchange EWS & Graph).
+abstract interface class MailServerRulesProvider {
+  Future<MailResult<List<MailServerRule>>> listInboxRules({
+    required MailOperationLease lease,
+  });
+
+  Future<MailResult<MailServerRule>> createInboxRule(
+    MailServerRule rule, {
+    required MailOperationLease lease,
+  });
+
+  Future<MailResult<MailUnit>> deleteInboxRule(
+    String ruleId, {
+    required MailOperationLease lease,
+  });
+}

@@ -139,6 +139,9 @@ final class MailCryptoStatus {
     this.protocol,
     this.micalg,
     this.partPath,
+    this.signerIdentity,
+    this.keyId,
+    this.algorithm,
   });
 
   static const none = MailCryptoStatus();
@@ -157,6 +160,16 @@ final class MailCryptoStatus {
 
   /// MIME part path where the cryptographic envelope was observed.
   final String? partPath;
+
+  /// Observed signer identity from embedded X.509 certificate CN/email (S/MIME)
+  /// or OpenPGP issuer metadata, when present. Never implies CA/WoT trust.
+  final String? signerIdentity;
+
+  /// Observed OpenPGP Key ID / fingerprint hex (or certificate identifier).
+  final String? keyId;
+
+  /// Observed digest or public-key algorithm (e.g. `SHA-256`, `RSA/SHA-256`).
+  final String? algorithm;
 
   bool get isSigned =>
       kind == MailCryptoKind.smimeSigned ||

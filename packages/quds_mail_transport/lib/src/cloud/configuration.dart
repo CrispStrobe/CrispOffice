@@ -255,6 +255,7 @@ enum MailCloudOperation {
   outOfOffice,
   manageFolders,
   meetingResponse,
+  inboxRules,
 }
 
 enum MailCloudLogStage {

@@ -706,6 +706,194 @@ final class EwsSoap {
     if (responses.length != 1) _invalid();
   });
 
+  String getInboxRules({String? mailboxAddress}) =>
+      _request('GetInboxRules', (builder) {
+        if (mailboxAddress != null && mailboxAddress.trim().isNotEmpty) {
+          builder.element('m:MailboxSmtpAddress', nest: mailboxAddress.trim());
+        }
+      });
+
+  XmlElement _directResponse(String xml, String action) {
+    final response = _responseBody(xml, action);
+    final code = _text(
+      _one(response, 'ResponseCode', _messages),
+      _HeaderBudget(256),
+    );
+    final responseClass = response.getAttribute('ResponseClass');
+    if (responseClass != 'Success' || code != 'NoError') {
+      throw EwsException(_errorCode(code), retryAfter: _retryAfter(response));
+    }
+    return response;
+  }
+
+  List<MailServerRule> inboxRules(String xml) => _guard(() {
+    final body = _directResponse(xml, 'GetInboxRules');
+    final rulesEl = _optional(body, 'InboxRules', _messages);
+    if (rulesEl == null) return const [];
+    final budget = _HeaderBudget(limits.maxHeaderBytes);
+    final out = <MailServerRule>[];
+    for (final rule in rulesEl.findElements('Rule', namespaceUri: _types)) {
+      final id = _optionalText(rule, 'RuleId', budget);
+      final name = _optionalText(rule, 'DisplayName', budget) ?? '';
+      final priority =
+          int.tryParse(_optionalText(rule, 'Priority', budget) ?? '1') ?? 1;
+      final enabledEl = _optional(rule, 'IsEnabled', _types);
+      final enabled = enabledEl == null ? true : _boolean(enabledEl);
+      final cond = _optional(rule, 'Conditions', _types);
+      final senders = <String>[];
+      final subjects = <String>[];
+      if (cond != null) {
+        final from = _optional(cond, 'ContainsSenderStrings', _types);
+        if (from != null) {
+          for (final s in from.findElements('String', namespaceUri: _types)) {
+            final v = _text(s, budget).trim();
+            if (v.isNotEmpty) senders.add(v);
+          }
+        }
+        final subj = _optional(cond, 'ContainsSubjectStrings', _types);
+        if (subj != null) {
+          for (final s in subj.findElements('String', namespaceUri: _types)) {
+            final v = _text(s, budget).trim();
+            if (v.isNotEmpty) subjects.add(v);
+          }
+        }
+      }
+      final actions = _optional(rule, 'Actions', _types);
+      String? moveToFolderId;
+      var markAsRead = false;
+      var stopProcessing = false;
+      if (actions != null) {
+        final moveTo = _optional(actions, 'MoveToFolder', _types);
+        final folderId = moveTo == null
+            ? null
+            : _optional(moveTo, 'FolderId', _types);
+        moveToFolderId = _optionalIdentifier(folderId?.getAttribute('Id'));
+        final markReadEl = _optional(actions, 'MarkAsRead', _types);
+        if (markReadEl != null) markAsRead = _boolean(markReadEl);
+        final stopEl = _optional(actions, 'StopProcessingRules', _types);
+        if (stopEl != null) stopProcessing = _boolean(stopEl);
+      }
+      out.add(
+        MailServerRule(
+          id: id,
+          displayName: name,
+          enabled: enabled,
+          sequence: priority,
+          senderContains: senders,
+          subjectContains: subjects,
+          moveToFolderId: moveToFolderId,
+          markAsRead: markAsRead,
+          stopProcessingRules: stopProcessing,
+        ),
+      );
+    }
+    return List.unmodifiable(out);
+  });
+
+  String createInboxRule(
+    MailServerRule rule, {
+    String? mailboxAddress,
+  }) => _request('UpdateInboxRules', (builder) {
+    if (mailboxAddress != null && mailboxAddress.trim().isNotEmpty) {
+      builder.element('m:MailboxSmtpAddress', nest: mailboxAddress.trim());
+    }
+    builder.element('m:RemoveOutlookRuleBlob', nest: 'false');
+    builder.element(
+      'm:Operations',
+      nest: () {
+        builder.element(
+          't:CreateRuleOperation',
+          nest: () {
+            builder.element(
+              't:Rule',
+              nest: () {
+                builder.element('t:DisplayName', nest: rule.displayName.trim());
+                builder.element(
+                  't:Priority',
+                  nest: '${rule.sequence.clamp(1, 999)}',
+                );
+                builder.element(
+                  't:IsEnabled',
+                  nest: rule.enabled ? 'true' : 'false',
+                );
+                if (rule.senderContains.isNotEmpty ||
+                    rule.subjectContains.isNotEmpty) {
+                  builder.element(
+                    't:Conditions',
+                    nest: () {
+                      if (rule.senderContains.isNotEmpty) {
+                        builder.element(
+                          't:ContainsSenderStrings',
+                          nest: () {
+                            for (final s in rule.senderContains) {
+                              builder.element('t:String', nest: s);
+                            }
+                          },
+                        );
+                      }
+                      if (rule.subjectContains.isNotEmpty) {
+                        builder.element(
+                          't:ContainsSubjectStrings',
+                          nest: () {
+                            for (final s in rule.subjectContains) {
+                              builder.element('t:String', nest: s);
+                            }
+                          },
+                        );
+                      }
+                    },
+                  );
+                }
+                builder.element(
+                  't:Actions',
+                  nest: () {
+                    if (rule.markAsRead) {
+                      builder.element('t:MarkAsRead', nest: 'true');
+                    }
+                    if (rule.moveToFolderId case final folderId?) {
+                      builder.element(
+                        't:MoveToFolder',
+                        nest: () {
+                          _folderId(builder, folderId);
+                        },
+                      );
+                    }
+                    if (rule.stopProcessingRules) {
+                      builder.element('t:StopProcessingRules', nest: 'true');
+                    }
+                  },
+                );
+              },
+            );
+          },
+        );
+      },
+    );
+  });
+
+  String deleteInboxRule(String ruleId, {String? mailboxAddress}) =>
+      _request('UpdateInboxRules', (builder) {
+        if (mailboxAddress != null && mailboxAddress.trim().isNotEmpty) {
+          builder.element('m:MailboxSmtpAddress', nest: mailboxAddress.trim());
+        }
+        builder.element('m:RemoveOutlookRuleBlob', nest: 'false');
+        builder.element(
+          'm:Operations',
+          nest: () {
+            builder.element(
+              't:DeleteRuleOperation',
+              nest: () {
+                builder.element('t:RuleId', nest: ruleId);
+              },
+            );
+          },
+        );
+      });
+
+  void updateInboxRulesAck(String xml) => _guard(() {
+    _directResponse(xml, 'UpdateInboxRules');
+  });
+
   String createFolder(String displayName, {String? parentFolderId}) =>
       _request('CreateFolder', (builder) {
         builder.element(

@@ -115,6 +115,7 @@ Future<int> runCrispOffice(
               _MailFolderRename(context),
               _MailFolderDelete(context),
               _MailWatch(context),
+              _MailRules(context),
             ],
           ),
         )

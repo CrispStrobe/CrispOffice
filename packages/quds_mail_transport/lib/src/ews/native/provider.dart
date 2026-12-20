@@ -77,6 +77,7 @@ final class NativeMailEwsProvider
         MailFolderPushProvider,
         MailOofProvider,
         MailMeetingResponder,
+        MailServerRulesProvider,
         MailProviderSearch {
   NativeMailEwsProvider({
     required this.configuration,
@@ -1239,5 +1240,70 @@ final class NativeMailEwsProvider
         }
       }
     }, timeoutOverride: effectiveTimeout);
+  }
+
+  @override
+  Future<MailResult<List<MailServerRule>>> listInboxRules({
+    required MailOperationLease lease,
+  }) => _run(lease, (client, operation) async {
+    final xml = await operation.post(
+      client,
+      'GetInboxRules',
+      _soap.getInboxRules(mailboxAddress: configuration.mailboxAddress),
+    );
+    return _soap.inboxRules(xml);
+  });
+
+  @override
+  Future<MailResult<MailServerRule>> createInboxRule(
+    MailServerRule rule, {
+    required MailOperationLease lease,
+  }) async {
+    final name = rule.displayName.trim();
+    if (name.isEmpty ||
+        name.length > 255 ||
+        name.contains(RegExp(r'[\x00-\x1f\x7f]'))) {
+      return _failure(MailProblemCode.invalidInput);
+    }
+    return _run(lease, (client, operation) async {
+      final xml = await operation.post(
+        client,
+        'UpdateInboxRules',
+        _soap.createInboxRule(
+          rule,
+          mailboxAddress: configuration.mailboxAddress,
+        ),
+        mutation: true,
+      );
+      _soap.updateInboxRulesAck(xml);
+      final listed = await operation.post(
+        client,
+        'GetInboxRules',
+        _soap.getInboxRules(mailboxAddress: configuration.mailboxAddress),
+      );
+      final rules = _soap.inboxRules(listed);
+      return rules.where((r) => r.displayName == name).firstOrNull ?? rule;
+    });
+  }
+
+  @override
+  Future<MailResult<MailUnit>> deleteInboxRule(
+    String ruleId, {
+    required MailOperationLease lease,
+  }) async {
+    if (!_validId(ruleId)) return _failure(MailProblemCode.invalidInput);
+    return _run(lease, (client, operation) async {
+      final xml = await operation.post(
+        client,
+        'UpdateInboxRules',
+        _soap.deleteInboxRule(
+          ruleId,
+          mailboxAddress: configuration.mailboxAddress,
+        ),
+        mutation: true,
+      );
+      _soap.updateInboxRulesAck(xml);
+      return MailUnit.value;
+    });
   }
 }

@@ -560,6 +560,9 @@ class _MailMessageViewState extends State<MailMessageView> {
       MailCryptoKind.none => '',
     };
     final details = [
+      if (status.signerIdentity != null) status.signerIdentity!,
+      if (status.keyId != null) 'key=${status.keyId!}',
+      if (status.algorithm != null) status.algorithm!,
       if (status.protocol != null) status.protocol!,
       if (status.micalg != null) 'micalg=${status.micalg!}',
     ].join(' · ');
