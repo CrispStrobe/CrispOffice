@@ -30,6 +30,12 @@ export 'src/ews/unsupported.dart'
 export 'src/jmap/configuration.dart';
 export 'src/jmap/unsupported.dart'
     if (dart.library.io) 'src/jmap/native/factory.dart';
+export 'src/pop3/configuration.dart';
+export 'src/pop3/unsupported.dart'
+    if (dart.library.io) 'src/pop3/native/provider.dart';
+export 'src/sieve/configuration.dart';
+export 'src/sieve/unsupported.dart'
+    if (dart.library.io) 'src/sieve/native/client.dart';
 export 'src/smtp/configuration.dart';
 export 'src/smtp/unsupported.dart'
     if (dart.library.io) 'src/smtp/native/factory.dart';
