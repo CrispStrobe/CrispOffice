@@ -167,8 +167,7 @@ final class _GatedDraftCleanup implements StudioMailDraftStore {
   }
 }
 
-final class _Provider extends Fake
-    implements MailEwsProvider, MailProviderSearch {
+class _Provider extends Fake implements MailEwsProvider, MailProviderSearch {
   _Provider(this.configuration, this.credentials);
   final MailEwsConfiguration configuration;
   final MailCredentialStore credentials;
@@ -291,11 +290,16 @@ final class _Provider extends Fake
     lists++;
     lastLease = lease;
     if (mailboxProblem case final problem?) return MailFailure(problem);
-    return MailSuccess([
-      MailMailbox(id: box('inbox'), displayName: 'Inbox'),
-      MailMailbox(id: box('archive'), displayName: 'Archive'),
-    ]);
+    return MailSuccess(
+      customMailboxes ??
+          [
+            MailMailbox(id: box('inbox'), displayName: 'Inbox'),
+            MailMailbox(id: box('archive'), displayName: 'Archive'),
+          ],
+    );
   }
+
+  List<MailMailbox>? customMailboxes;
 
   @override
   Future<MailResult<MailHeaderPage>> fetchHeaders(
@@ -613,7 +617,180 @@ final _openedRead = [
   isA<MailSetRead>().having((command) => command.read, 'read', true),
 ];
 
+final class _ActiveSyncRichProvider extends _Provider
+    implements
+        MailFolderPushProvider,
+        MailOofProvider,
+        MailFolderManagementProvider {
+  _ActiveSyncRichProvider(super.configuration, super.credentials) {
+    customMailboxes = [
+      MailMailbox(id: box('inbox'), displayName: 'Inbox', isInbox: true),
+      MailMailbox(id: box('archive'), displayName: 'Archive'),
+    ];
+  }
+
+  Completer<MailResult<MailPushNotification>>? pushGate;
+  int pushWaits = 0;
+  MailOofSettings oof = (
+    state: MailOofState.disabled,
+    startTime: null,
+    endTime: null,
+    internal: (enabled: false, body: '', html: false),
+    externalKnown: (enabled: false, body: '', html: false),
+    externalUnknown: (enabled: false, body: '', html: false),
+  );
+  MailOofSettings? savedOof;
+  final folderActions = <String>[];
+
+  @override
+  Future<MailResult<MailPushNotification>> waitForFolderChanges(
+    MailMailboxId mailbox, {
+    int heartbeatSeconds = 480,
+    required MailOperationLease lease,
+  }) async {
+    pushWaits++;
+    final gate = pushGate;
+    if (gate != null && !gate.isCompleted) {
+      return gate.future;
+    }
+    return const MailFailure(MailProblem(MailProblemCode.cancelled));
+  }
+
+  @override
+  Future<MailResult<MailOofSettings>> getOutOfOffice({
+    bool html = false,
+    required MailOperationLease lease,
+  }) async => MailSuccess(oof);
+
+  @override
+  Future<MailResult<MailUnit>> setOutOfOffice(
+    MailOofSettings settings, {
+    required MailOperationLease lease,
+  }) async {
+    oof = settings;
+    savedOof = settings;
+    return const MailSuccess(MailUnit.value);
+  }
+
+  @override
+  Future<MailResult<MailMailbox>> createMailFolder({
+    required String displayName,
+    String parentId = '0',
+    required MailOperationLease lease,
+  }) async {
+    folderActions.add('create:$displayName');
+    final created = MailMailbox(id: box('projects'), displayName: displayName);
+    customMailboxes = [...customMailboxes!, created];
+    return MailSuccess(created);
+  }
+
+  @override
+  Future<MailResult<MailUnit>> renameMailFolder({
+    required MailMailboxId mailbox,
+    required String displayName,
+    String parentId = '0',
+    required MailOperationLease lease,
+  }) async {
+    folderActions.add('rename:${mailbox.value}:$displayName');
+    customMailboxes = [
+      for (final item in customMailboxes!)
+        item.id == mailbox
+            ? MailMailbox(
+                id: item.id,
+                displayName: displayName,
+                isInbox: item.isInbox,
+              )
+            : item,
+    ];
+    return const MailSuccess(MailUnit.value);
+  }
+
+  @override
+  Future<MailResult<MailUnit>> deleteMailFolder({
+    required MailMailboxId mailbox,
+    required MailOperationLease lease,
+  }) async {
+    folderActions.add('delete:${mailbox.value}');
+    customMailboxes = [
+      for (final item in customMailboxes!)
+        if (item.id != mailbox) item,
+    ];
+    return const MailSuccess(MailUnit.value);
+  }
+}
+
 void main() {
+  testWidgets(
+    'ActiveSync push notifications, Out-of-Office dialog, and folder management work in Studio Mail',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      SharedPreferences.setMockInitialValues({});
+      late _ActiveSyncRichProvider provider;
+      final pushGate = Completer<MailResult<MailPushNotification>>();
+      await _show(
+        tester,
+        (configuration, credentials) =>
+            provider = _ActiveSyncRichProvider(configuration, credentials)
+              ..pushGate = pushGate,
+      );
+      await _connect(tester);
+      final initialFetches = provider.cursors.length;
+      expect(provider.pushWaits, 1);
+
+      // Push notification triggers an immediate inbox check without waiting.
+      pushGate.complete(
+        const MailSuccess((
+          hasChanges: true,
+          changedFolderIds: ['inbox'],
+          recommendedHeartbeatSeconds: 480,
+        )),
+      );
+      await _pump(tester);
+      expect(provider.cursors.length, greaterThan(initialFetches));
+
+      // Out-of-Office dialog loads and saves settings.
+      final oofBtn = _field('studio-mail-out-of-office');
+      expect(oofBtn, findsOneWidget);
+      await tester.tap(oofBtn);
+      await _pump(tester);
+      await tester.tap(find.text(_strings.mailOofOn));
+      await _pump(tester);
+      await tester.enterText(_field('mail-oof-internal'), 'Away until Monday');
+      await tester.tap(_field('mail-oof-save'));
+      await _pump(tester);
+      expect(provider.savedOof?.state, MailOofState.enabled);
+      expect(provider.savedOof?.internal?.body, 'Away until Monday');
+
+      // Folder management: create -> rename -> delete.
+      await tester.tap(_field('studio-mail-create-folder'));
+      await _pump(tester);
+      await tester.enterText(_field('mail-folder-name-input'), 'Projects');
+      await tester.tap(_field('mail-folder-confirm'));
+      await _pump(tester);
+      expect(provider.folderActions, contains('create:Projects'));
+      expect(find.text('Projects'), findsOneWidget);
+
+      await tester.tap(_field('studio-mail-folder-menu-projects'));
+      await _pump(tester);
+      await tester.tap(find.text(_strings.mailRenameFolder));
+      await _pump(tester);
+      await tester.enterText(_field('mail-folder-name-input'), 'Projects 2026');
+      await tester.tap(_field('mail-folder-confirm'));
+      await _pump(tester);
+      expect(provider.folderActions, contains('rename:projects:Projects 2026'));
+      expect(find.text('Projects 2026'), findsOneWidget);
+
+      await tester.tap(_field('studio-mail-folder-menu-projects'));
+      await _pump(tester);
+      await tester.tap(find.text(_strings.mailDeleteFolder));
+      await _pump(tester);
+      await tester.tap(_field('mail-folder-confirm'));
+      await _pump(tester);
+      expect(provider.folderActions, contains('delete:projects'));
+      expect(find.text('Projects 2026'), findsNothing);
+    },
+  );
   testWidgets('a refused EWS connection can switch to ActiveSync explicitly', (
     tester,
   ) async {

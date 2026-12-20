@@ -187,6 +187,48 @@ final class _ExchangeWriter extends _ExchangeReader
   }) async => throw StateError('Unexpected deletion');
 }
 
+final class _ExchangeMeetingResponder extends _ExchangeWriter
+    implements EwsCalendarMeetingResponder {
+  _ExchangeMeetingResponder(
+    super.account,
+    super.configuration,
+    super.credentials,
+  );
+
+  final responses = <(TaskListId, EwsCalendarEvent, EwsMeetingResponse)>[];
+
+  @override
+  Future<TaskResult<List<EwsCalendarEvent>>> agenda(
+    TaskListId calendar, {
+    required DateTime start,
+    required DateTime end,
+    required MailOperationLease lease,
+  }) async {
+    reads++;
+    return TaskSuccess([
+      EwsCalendarEvent(
+        id: 'meeting-invite-1',
+        title: 'Weekly Sync Invite',
+        start: DateTime.utc(2026, 11, 25, 14),
+        end: DateTime.utc(2026, 11, 25, 15),
+        location: 'Room A',
+        isMeeting: true,
+      ),
+    ]);
+  }
+
+  @override
+  Future<TaskResult<String?>> respondToMeetingInvite(
+    TaskListId calendar,
+    EwsCalendarEvent observed,
+    EwsMeetingResponse response,
+    MailOperationLease lease,
+  ) async {
+    responses.add((calendar, observed, response));
+    return const TaskSuccess('cal-accepted-1');
+  }
+}
+
 void main() {
   testWidgets(
     'matching ActiveSync calendars absorb only the refused EWS duplicate',
@@ -927,6 +969,78 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Calendar could not load.'), findsNothing);
       expect(find.text('Exchange appointment'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'responds to Exchange meeting invites from Calendar event details',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1200, 700));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      SharedPreferences.setMockInitialValues({});
+      final storage = StudioCredentialStorage(
+        systemStorageFactory: () async => InMemorySecureStorage(),
+      );
+      addTearDown(storage.dispose);
+      final identity = StudioMailDraftAccount(
+        provider: 'ews',
+        endpoint: 'https://exchange.example.test/Microsoft-Server-ActiveSync',
+        login: jsonEncode(['WORK', 'work-login']),
+        sender: 'work@example.test',
+      );
+      final release = registerStudioOrganizerExchange(
+        StudioOrganizerExchangeRoute(
+          identity,
+          'work-login',
+          'WORK',
+          MailEwsAuthentication.basic,
+          () async => 'exchange-secret',
+        ),
+      );
+      addTearDown(release);
+      late _ExchangeMeetingResponder responder;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: StudioCalendarPage(
+              title: 'Calendar',
+              chromeBuilder: (_) => const SizedBox.shrink(),
+              openConnections: () {},
+              credentialStorage: storage,
+              initialDate: DateTime(2026, 11, 25),
+              now: () => DateTime(2026, 11, 25),
+              openEwsReader: (account, configuration, credentials) =>
+                  responder = _ExchangeMeetingResponder(
+                    account,
+                    configuration,
+                    credentials,
+                  ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Weekly Sync Invite'), findsOneWidget);
+      await tester.tap(find.text('Weekly Sync Invite').first);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('calendar-meeting-accept')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('calendar-meeting-tentative')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('calendar-meeting-decline')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey('calendar-meeting-accept')));
+      await tester.pumpAndSettle();
+      expect(responder.responses, hasLength(1));
+      expect(responder.responses.single.$2.id, 'meeting-invite-1');
+      expect(responder.responses.single.$3, EwsMeetingResponse.accept);
+      expect(find.text('Meeting response sent.'), findsOneWidget);
     },
   );
 }

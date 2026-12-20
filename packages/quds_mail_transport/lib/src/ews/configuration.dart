@@ -183,3 +183,53 @@ abstract interface class MailFolderPushProvider {
     required MailOperationLease lease,
   });
 }
+
+/// Out-of-Office (Automatic Replies) activation state.
+enum MailOofState { disabled, enabled, scheduled }
+
+/// One Out-of-Office reply template.
+typedef MailOofReply = ({bool enabled, String body, bool html});
+
+/// Mailbox Out-of-Office settings (Web-safe model for Settings / OOF).
+typedef MailOofSettings = ({
+  MailOofState state,
+  DateTime? startTime,
+  DateTime? endTime,
+  MailOofReply? internal,
+  MailOofReply? externalKnown,
+  MailOofReply? externalUnknown,
+});
+
+/// Optional Out-of-Office (Automatic Replies) provider port.
+abstract interface class MailOofProvider {
+  Future<MailResult<MailOofSettings>> getOutOfOffice({
+    bool html = false,
+    required MailOperationLease lease,
+  });
+
+  Future<MailResult<MailUnit>> setOutOfOffice(
+    MailOofSettings settings, {
+    required MailOperationLease lease,
+  });
+}
+
+/// Optional folder hierarchy management port (Create / Rename / Delete).
+abstract interface class MailFolderManagementProvider {
+  Future<MailResult<MailMailbox>> createMailFolder({
+    required String displayName,
+    String parentId = '0',
+    required MailOperationLease lease,
+  });
+
+  Future<MailResult<MailUnit>> renameMailFolder({
+    required MailMailboxId mailbox,
+    required String displayName,
+    String parentId = '0',
+    required MailOperationLease lease,
+  });
+
+  Future<MailResult<MailUnit>> deleteMailFolder({
+    required MailMailboxId mailbox,
+    required MailOperationLease lease,
+  });
+}

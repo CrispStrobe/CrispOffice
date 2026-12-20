@@ -745,4 +745,51 @@ extension StudioMailFeedback on StudioStrings {
     'Das gespeicherte Konto konnte nicht aus dem gewählten Zugangsdaten-Speicher entfernt werden. „Gespeichertes Konto entfernen“ erneut versuchen.',
     'تعذر إزالة الحساب المحفوظ من مخزن بيانات الاعتماد المحدد. حاول نسيان الحساب المحفوظ مجددًا.',
   );
+  String get mailOutOfOffice => _mailText(
+    'Automatic replies (Out of Office)',
+    'Automatische Antworten (Abwesenheit)',
+    'الردود التلقائية (خارج المكتب)',
+  );
+  String get mailOofOff => _mailText('Off', 'Aus', 'متوقف');
+  String get mailOofOn => _mailText('On', 'Ein', 'مفعّل');
+  String get mailOofScheduled =>
+      _mailText('Scheduled', 'Zeitgesteuert', 'مجدول');
+  String get mailOofInternalMessage => _mailText(
+    'Internal reply message',
+    'Interne Antwortnachricht',
+    'رسالة الرد الداخلية',
+  );
+  String get mailOofExternalMessage => _mailText(
+    'External reply message (optional)',
+    'Externe Antwortnachricht (optional)',
+    'رسالة الرد الخارجية (اختياري)',
+  );
+  String get mailOofSaved => _mailText(
+    'Automatic replies updated.',
+    'Automatische Antworten aktualisiert.',
+    'تم تحديث الردود التلقائية.',
+  );
+  String get mailOofFailed => _mailText(
+    'Could not load or update automatic replies.',
+    'Automatische Antworten konnten nicht geladen oder gespeichert werden.',
+    'تعذر تحميل الردود التلقائية أو تحديثها.',
+  );
+  String get mailNewFolder =>
+      _mailText('New folder', 'Neuer Ordner', 'مجلد جديد');
+  String get mailRenameFolder =>
+      _mailText('Rename folder', 'Ordner umbenennen', 'إعادة تسمية المجلد');
+  String get mailDeleteFolder =>
+      _mailText('Delete folder', 'Ordner löschen', 'حذف المجلد');
+  String get mailFolderName =>
+      _mailText('Folder name', 'Ordnername', 'اسم المجلد');
+  String mailFolderDeleteConfirm(String name) => _mailText(
+    'Delete folder "$name"?',
+    'Ordner „$name“ löschen?',
+    'حذف المجلد "$name"؟',
+  );
+  String get mailFolderActionFailed => _mailText(
+    'Folder change could not be completed.',
+    'Ordneränderung konnte nicht abgeschlossen werden.',
+    'تعذر إكمال تغيير المجلد.',
+  );
 }

@@ -16,6 +16,8 @@ final class ActiveSyncMailProvider
         MailMutationReceiptProvider,
         MailServerDraftProvider,
         MailFolderPushProvider,
+        MailOofProvider,
+        MailFolderManagementProvider,
         MailProviderSearch {
   ActiveSyncMailProvider(this.transport, this.codec);
 
@@ -679,6 +681,77 @@ final class ActiveSyncMailProvider
     );
     return MailUnit.value;
   });
+
+  @override
+  Future<MailResult<MailOofSettings>> getOutOfOffice({
+    bool html = false,
+    required MailOperationLease lease,
+  }) async {
+    final result = await readOofSettings(html: html, lease: lease);
+    return switch (result) {
+      MailSuccess(:final value) => MailSuccess((
+        state: switch (value.state) {
+          1 => MailOofState.enabled,
+          2 => MailOofState.scheduled,
+          _ => MailOofState.disabled,
+        },
+        startTime: value.startTime,
+        endTime: value.endTime,
+        internal: value.internal,
+        externalKnown: value.externalKnown,
+        externalUnknown: value.externalUnknown,
+      )),
+      MailFailure(:final problem) => MailFailure(problem),
+    };
+  }
+
+  @override
+  Future<MailResult<MailUnit>> setOutOfOffice(
+    MailOofSettings settings, {
+    required MailOperationLease lease,
+  }) => updateOofSettings((
+    state: switch (settings.state) {
+      MailOofState.disabled => 0,
+      MailOofState.enabled => 1,
+      MailOofState.scheduled => 2,
+    },
+    startTime: settings.startTime,
+    endTime: settings.endTime,
+    internal: settings.internal,
+    externalKnown: settings.externalKnown,
+    externalUnknown: settings.externalUnknown,
+  ), lease: lease);
+
+  @override
+  Future<MailResult<MailMailbox>> createMailFolder({
+    required String displayName,
+    String parentId = '0',
+    required MailOperationLease lease,
+  }) => createFolder(
+    displayName: displayName,
+    parentId: parentId,
+    type: 12,
+    lease: lease,
+  );
+
+  @override
+  Future<MailResult<MailUnit>> renameMailFolder({
+    required MailMailboxId mailbox,
+    required String displayName,
+    String parentId = '0',
+    required MailOperationLease lease,
+  }) => updateFolder(
+    mailbox: mailbox,
+    displayName: displayName,
+    parentId: parentId,
+    lease: lease,
+  );
+
+  @override
+  Future<MailResult<MailUnit>> deleteMailFolder({
+    required MailMailboxId mailbox,
+    required MailOperationLease lease,
+  }) => deleteFolder(mailbox: mailbox, lease: lease);
 
   @override
   Future<MailSubmissionResult> submit(

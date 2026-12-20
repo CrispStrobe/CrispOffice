@@ -341,8 +341,12 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     return !_refreshingHeaders && _next == null ? _headers.length : null;
   }
 
-  Widget _folderDetails(MailMailbox box) {
+  Widget _folderDetails(MailMailbox box, {bool showFolderMenu = false}) {
     final count = _folderTotal(box);
+    final canManageFolders =
+        showFolderMenu &&
+        _provider is MailFolderManagementProvider &&
+        !box.isInbox;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -352,8 +356,265 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
             padding: const EdgeInsetsDirectional.only(start: 4),
             child: _sentActivity(),
           ),
+        if (canManageFolders)
+          PopupMenuButton<String>(
+            key: ValueKey('studio-mail-folder-menu-${box.id.value}'),
+            padding: EdgeInsets.zero,
+            icon: const Icon(Icons.more_vert, size: 16),
+            enabled: !_blocked,
+            onSelected: (action) {
+              if (action == 'rename') {
+                unawaited(_renameMailFolder(box));
+              } else if (action == 'delete') {
+                unawaited(_deleteMailFolder(box));
+              }
+            },
+            itemBuilder: (_) => [
+              PopupMenuItem<String>(
+                value: 'rename',
+                child: Text(widget.strings.mailRenameFolder),
+              ),
+              PopupMenuItem<String>(
+                value: 'delete',
+                child: Text(widget.strings.mailDeleteFolder),
+              ),
+            ],
+          ),
       ],
     );
+  }
+
+  Future<void> _openOutOfOffice() async {
+    final provider = _provider;
+    final MailOofProvider? oofProvider = provider is MailOofProvider
+        ? provider as MailOofProvider
+        : null;
+    final session = _session;
+    if (oofProvider == null ||
+        provider == null ||
+        session == null ||
+        session.isDisposed ||
+        _blocked) {
+      return;
+    }
+    final lease = session.begin();
+    setState(() {
+      _busy = true;
+      _error = null;
+      _notice = null;
+    });
+    final currentResult = await oofProvider.getOutOfOffice(lease: lease);
+    if (!_current(provider, lease)) return;
+    setState(() => _busy = false);
+    if (currentResult case MailFailure()) {
+      setState(() => _error = widget.strings.mailOofFailed);
+      return;
+    }
+    final initial = (currentResult as MailSuccess<MailOofSettings>).value;
+    setState(() => _dialogOpen = true);
+    MailOofSettings? updated;
+    try {
+      updated = await showDialog<MailOofSettings>(
+        context: context,
+        builder: (_) =>
+            _StudioMailOofDialog(initial: initial, strings: widget.strings),
+      );
+    } finally {
+      if (mounted) setState(() => _dialogOpen = false);
+    }
+    if (updated == null || !_current(provider, lease)) return;
+    final saveLease = session.begin();
+    setState(() {
+      _busy = true;
+      _error = null;
+      _notice = null;
+    });
+    final saved = await oofProvider.setOutOfOffice(updated, lease: saveLease);
+    if (!_current(provider, saveLease)) return;
+    setState(() {
+      _busy = false;
+      if (saved is MailSuccess<MailUnit>) {
+        _notice = widget.strings.mailOofSaved;
+      } else {
+        _error = widget.strings.mailOofFailed;
+      }
+    });
+  }
+
+  Future<void> _refreshFoldersAfterChange(
+    MailProvider provider,
+    MailAccountSession session, {
+    MailMailboxId? deletedMailbox,
+  }) async {
+    final lease = session.begin();
+    final boxes = await provider.listMailboxes(lease);
+    if (!_current(provider, lease)) return;
+    if (boxes case MailSuccess(:final value)) {
+      setState(() => _mailboxes = value);
+      if (deletedMailbox != null && _mailbox?.id == deletedMailbox) {
+        final fallback = _knownInbox(value) ?? value.firstOrNull;
+        if (fallback != null) unawaited(_loadHeaders(fallback));
+      }
+    }
+  }
+
+  Future<void> _createMailFolder() async {
+    final provider = _provider;
+    final MailFolderManagementProvider? manager =
+        provider is MailFolderManagementProvider
+        ? provider as MailFolderManagementProvider
+        : null;
+    final session = _session;
+    if (manager == null ||
+        provider == null ||
+        session == null ||
+        session.isDisposed ||
+        _blocked) {
+      return;
+    }
+    final lease = session.begin();
+    setState(() => _dialogOpen = true);
+    String? name;
+    try {
+      name = await showDialog<String>(
+        context: context,
+        builder: (_) => _StudioMailFolderNameDialog(
+          title: widget.strings.mailNewFolder,
+          initialName: '',
+          strings: widget.strings,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _dialogOpen = false);
+    }
+    if (name == null || name.isEmpty || !_current(provider, lease)) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final created = await manager.createMailFolder(
+      displayName: name,
+      lease: session.begin(),
+    );
+    if (!_current(provider, lease)) return;
+    setState(() => _busy = false);
+    if (created is MailFailure<MailMailbox>) {
+      setState(() => _error = widget.strings.mailFolderActionFailed);
+      return;
+    }
+    await _refreshFoldersAfterChange(provider, session);
+  }
+
+  Future<void> _renameMailFolder(MailMailbox box) async {
+    final provider = _provider;
+    final MailFolderManagementProvider? manager =
+        provider is MailFolderManagementProvider
+        ? provider as MailFolderManagementProvider
+        : null;
+    final session = _session;
+    if (manager == null ||
+        provider == null ||
+        session == null ||
+        session.isDisposed ||
+        _blocked) {
+      return;
+    }
+    final lease = session.begin();
+    setState(() => _dialogOpen = true);
+    String? name;
+    try {
+      name = await showDialog<String>(
+        context: context,
+        builder: (_) => _StudioMailFolderNameDialog(
+          title: widget.strings.mailRenameFolder,
+          initialName: box.displayName,
+          strings: widget.strings,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _dialogOpen = false);
+    }
+    if (name == null ||
+        name.isEmpty ||
+        name == box.displayName ||
+        !_current(provider, lease)) {
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final renamed = await manager.renameMailFolder(
+      mailbox: box.id,
+      displayName: name,
+      lease: session.begin(),
+    );
+    if (!_current(provider, lease)) return;
+    setState(() => _busy = false);
+    if (renamed is MailFailure<MailUnit>) {
+      setState(() => _error = widget.strings.mailFolderActionFailed);
+      return;
+    }
+    await _refreshFoldersAfterChange(provider, session);
+  }
+
+  Future<void> _deleteMailFolder(MailMailbox box) async {
+    final provider = _provider;
+    final MailFolderManagementProvider? manager =
+        provider is MailFolderManagementProvider
+        ? provider as MailFolderManagementProvider
+        : null;
+    final session = _session;
+    if (manager == null ||
+        provider == null ||
+        session == null ||
+        session.isDisposed ||
+        _blocked) {
+      return;
+    }
+    final lease = session.begin();
+    setState(() => _dialogOpen = true);
+    bool? confirmed;
+    try {
+      confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text(widget.strings.mailDeleteFolder),
+          content: Text(
+            widget.strings.mailFolderDeleteConfirm(box.displayName),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: Text(widget.strings.cancel),
+            ),
+            FilledButton(
+              key: const ValueKey('mail-folder-confirm'),
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: Text(widget.strings.mailDeleteFolder),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _dialogOpen = false);
+    }
+    if (confirmed != true || !_current(provider, lease)) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final deleted = await manager.deleteMailFolder(
+      mailbox: box.id,
+      lease: session.begin(),
+    );
+    if (!_current(provider, lease)) return;
+    setState(() => _busy = false);
+    if (deleted is MailFailure<MailUnit>) {
+      setState(() => _error = widget.strings.mailFolderActionFailed);
+      return;
+    }
+    await _refreshFoldersAfterChange(provider, session, deletedMailbox: box.id);
   }
 
   final _fetchActivity = StudioMailFetchActivity();
@@ -5973,6 +6234,15 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
           ),
         if (_pollInboxMailbox != null && _pollButtonInRibbon)
           _pollSettingsButton(),
+        if (_provider is MailOofProvider)
+          IconButton(
+            key: const ValueKey('studio-mail-out-of-office'),
+            tooltip: widget.strings.mailOutOfOffice,
+            icon: const Icon(Icons.beach_access_outlined),
+            onPressed: _blocked
+                ? null
+                : _forCurrentConnection(_openOutOfOffice),
+          ),
         if (_draft != null)
           IconButton(
             tooltip: widget.strings.mailDiscardDraft,
@@ -6649,6 +6919,20 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
                                     overflow: TextOverflow.ellipsis,
                                   ),
                             ),
+                            if (_provider is MailFolderManagementProvider)
+                              IconButton(
+                                key: const ValueKey(
+                                  'studio-mail-create-folder',
+                                ),
+                                tooltip: widget.strings.mailNewFolder,
+                                icon: const Icon(
+                                  Icons.create_new_folder_outlined,
+                                  size: 18,
+                                ),
+                                onPressed: _blocked
+                                    ? null
+                                    : _forCurrentConnection(_createMailFolder),
+                              ),
                             _folderArchiveButton(),
                           ],
                         ),
@@ -6685,7 +6969,10 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                   ),
-                                  trailing: _folderDetails(box),
+                                  trailing: _folderDetails(
+                                    box,
+                                    showFolderMenu: true,
+                                  ),
                                   onTap: _blocked
                                       ? null
                                       : () => _loadHeaders(box),
@@ -6826,6 +7113,15 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
                           },
                   ),
                 ),
+                if (_provider is MailFolderManagementProvider)
+                  IconButton(
+                    key: const ValueKey('studio-mail-create-folder'),
+                    tooltip: widget.strings.mailNewFolder,
+                    icon: const Icon(Icons.create_new_folder_outlined),
+                    onPressed: _blocked
+                        ? null
+                        : _forCurrentConnection(_createMailFolder),
+                  ),
                 _folderArchiveButton(),
                 if (_pollInboxMailbox != null && !_pollButtonInRibbon)
                   _pollSettingsButton(),
@@ -7256,4 +7552,183 @@ final class _SessionCredentials implements MailCredentialStore {
     if (account == _reference.account) clear();
     return const MailSuccess(MailUnit.value);
   }
+}
+
+final class _StudioMailOofDialog extends StatefulWidget {
+  const _StudioMailOofDialog({required this.initial, required this.strings});
+
+  final MailOofSettings initial;
+  final StudioStrings strings;
+
+  @override
+  State<_StudioMailOofDialog> createState() => _StudioMailOofDialogState();
+}
+
+final class _StudioMailOofDialogState extends State<_StudioMailOofDialog> {
+  late MailOofState _state = widget.initial.state;
+  late final TextEditingController _internalCtrl = TextEditingController(
+    text: widget.initial.internal?.body ?? '',
+  );
+  late final TextEditingController _externalCtrl = TextEditingController(
+    text:
+        widget.initial.externalKnown?.body ??
+        widget.initial.externalUnknown?.body ??
+        '',
+  );
+
+  @override
+  void dispose() {
+    _internalCtrl.dispose();
+    _externalCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(widget.strings.mailOutOfOffice),
+    content: SizedBox(
+      width: 440,
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SegmentedButton<MailOofState>(
+              key: const ValueKey('mail-oof-state'),
+              segments: [
+                ButtonSegment(
+                  value: MailOofState.disabled,
+                  label: Text(widget.strings.mailOofOff),
+                ),
+                ButtonSegment(
+                  value: MailOofState.enabled,
+                  label: Text(widget.strings.mailOofOn),
+                ),
+                ButtonSegment(
+                  value: MailOofState.scheduled,
+                  label: Text(widget.strings.mailOofScheduled),
+                ),
+              ],
+              selected: {_state},
+              onSelectionChanged: (next) {
+                if (next.isNotEmpty) setState(() => _state = next.first);
+              },
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              key: const ValueKey('mail-oof-internal'),
+              controller: _internalCtrl,
+              maxLines: 3,
+              decoration: InputDecoration(
+                labelText: widget.strings.mailOofInternalMessage,
+                border: const OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              key: const ValueKey('mail-oof-external'),
+              controller: _externalCtrl,
+              maxLines: 3,
+              decoration: InputDecoration(
+                labelText: widget.strings.mailOofExternalMessage,
+                border: const OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: Text(widget.strings.cancel),
+      ),
+      FilledButton(
+        key: const ValueKey('mail-oof-save'),
+        onPressed: () {
+          final internalText = _internalCtrl.text.trim();
+          final externalText = _externalCtrl.text.trim();
+          final enabled = _state != MailOofState.disabled;
+          Navigator.pop<MailOofSettings>(context, (
+            state: _state,
+            startTime: _state == MailOofState.scheduled
+                ? (widget.initial.startTime ?? DateTime.now().toUtc())
+                : null,
+            endTime: _state == MailOofState.scheduled
+                ? (widget.initial.endTime ??
+                      DateTime.now().toUtc().add(const Duration(days: 7)))
+                : null,
+            internal: (
+              enabled: enabled && internalText.isNotEmpty,
+              body: internalText,
+              html: false,
+            ),
+            externalKnown: (
+              enabled: enabled && externalText.isNotEmpty,
+              body: externalText,
+              html: false,
+            ),
+            externalUnknown: (
+              enabled: enabled && externalText.isNotEmpty,
+              body: externalText,
+              html: false,
+            ),
+          ));
+        },
+        child: Text(widget.strings.save),
+      ),
+    ],
+  );
+}
+
+final class _StudioMailFolderNameDialog extends StatefulWidget {
+  const _StudioMailFolderNameDialog({
+    required this.title,
+    required this.initialName,
+    required this.strings,
+  });
+
+  final String title;
+  final String initialName;
+  final StudioStrings strings;
+
+  @override
+  State<_StudioMailFolderNameDialog> createState() =>
+      _StudioMailFolderNameDialogState();
+}
+
+final class _StudioMailFolderNameDialogState
+    extends State<_StudioMailFolderNameDialog> {
+  late final TextEditingController _ctrl = TextEditingController(
+    text: widget.initialName,
+  );
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(widget.title),
+    content: TextField(
+      key: const ValueKey('mail-folder-name-input'),
+      controller: _ctrl,
+      autofocus: true,
+      decoration: InputDecoration(labelText: widget.strings.mailFolderName),
+      onSubmitted: (value) => Navigator.pop(context, value.trim()),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: Text(widget.strings.cancel),
+      ),
+      FilledButton(
+        key: const ValueKey('mail-folder-confirm'),
+        onPressed: () => Navigator.pop(context, _ctrl.text.trim()),
+        child: Text(widget.strings.save),
+      ),
+    ],
+  );
 }
