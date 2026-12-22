@@ -1940,7 +1940,8 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   bool get _fileActionIdle =>
       !_opening && !_isSaving && !_sharing && !_productivityActive;
 
-  bool get _hasTitleFileMenu => StudioWindow.isDesktop && !StudioWindow.isMacOS;
+  bool get _hasTitleFileMenu =>
+      kIsWeb || (StudioWindow.isDesktop && !StudioWindow.isMacOS);
 
   List<List<StudioMenuAction>> get _desktopViewGroups => _app == SuiteApp.pdf
       ? [

@@ -37,7 +37,7 @@ jobs:
       - name: Build web
         working-directory: packages/quds_office_editor/example
         run: >-
-          flutter build web --wasm --release
+          flutter build web --wasm --release --no-web-resources-cdn
           --base-href /CrispOffice/
           --dart-define=CRISPOFFICE_ASSISTANT_ENABLED=false
           --tree-shake-icons

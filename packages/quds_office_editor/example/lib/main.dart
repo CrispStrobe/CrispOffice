@@ -1,7 +1,9 @@
 import 'dart:async';
 
 import 'package:crisp_link_safety_flutter/crisp_link_safety_flutter.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'sample_library.dart';
 import 'studio_background_sync.dart';
@@ -21,7 +23,10 @@ Future<void> main() async {
   await initializeStudioDataRoot();
   installStudioDiagnostics();
   await StudioWindow.bootstrap();
-  await StudioFonts.register();
+  await Future.wait<void>([
+    StudioFonts.register(),
+    if (kIsWeb) BrowserContextMenu.disableContextMenu(),
+  ]);
   await SampleLibrary.preload();
   runApp(const QudsOfficeStudioApp());
 }

@@ -312,8 +312,9 @@ jobs:
       - name: Build web
         working-directory: packages/quds_office_editor/example
         run: |
-          flutter build web --release --no-wasm-dry-run --base-href / \
+          flutter build web --wasm --release --no-web-resources-cdn --base-href / \
             --dart-define=CRISPOFFICE_ASSISTANT_ENABLED=false
+          test -s build/web/main.dart.wasm
           test -s build/web/main.dart.js
           cp web/custom_service_worker.js build/web/flutter_service_worker.js
       - name: Package
