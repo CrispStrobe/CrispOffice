@@ -36,7 +36,7 @@ jobs:
               *) unzip -tq "$file" >/dev/null ;;
             esac
           done
-          sha256sum "${files[@]}" > SHA256SUMS
+          sha256sum --text "${files[@]}" > SHA256SUMS
       - name: Create or resume the draft, then publish
         env:
           GH_TOKEN: ${{ github.token }}

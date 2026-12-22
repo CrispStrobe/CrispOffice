@@ -13,9 +13,9 @@ abstract class Gradle9ExecHelper {
 }
 
 subprojects { Project sub ->
-    // The pinned plugin declares API 31, below the minimum required by its
+    // Both pinned plugins declare API 31, below the minimum required by their
     // resolved AndroidX dependencies. Use the same compile SDK as the app.
-    if (sub.name == 'super_native_extensions') {
+    if (sub.name in ['super_native_extensions', 'irondash_engine_context']) {
         sub.afterEvaluate {
             sub.android.compileSdk = rootProject.project(':app').android.compileSdk
         }
