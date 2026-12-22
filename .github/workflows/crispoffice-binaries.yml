@@ -260,7 +260,7 @@ jobs:
           flutter config --no-enable-swift-package-manager
           flutter build ios --release --no-codesign
           test -s build/ios/iphoneos/Runner.app/Runner
-          xcrun lipo -verify_arch arm64 build/ios/iphoneos/Runner.app/Runner
+          xcrun lipo build/ios/iphoneos/Runner.app/Runner -verify_arch arm64
           ditto -c -k --sequesterRsrc --keepParent build/ios/iphoneos/Runner.app \
             "$GITHUB_WORKSPACE/crispoffice-ios-arm64-unsigned.zip"
       - uses: actions/upload-artifact@v4
