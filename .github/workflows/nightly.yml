@@ -57,96 +57,14 @@ jobs:
       artifact_retention_days: 3
 
   publish:
-    name: Publish nightly prerelease
     needs: [check-changes, build]
-    if: needs.check-changes.outputs.has_changes == 'true' && needs.build.result == 'success'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+    if: needs.check-changes.outputs.has_changes == 'true'
     permissions:
       contents: write
-    steps:
-      # Download only the packaged binaries, not the Windows source artifact.
-      - uses: actions/download-artifact@v4
-        with:
-          name: crispoffice-macos
-          path: release-assets
-      - uses: actions/download-artifact@v4
-        with:
-          name: crispoffice-windows-x64
-          path: release-assets
-      - uses: actions/download-artifact@v4
-        with:
-          name: crispoffice-linux-x64
-          path: release-assets
-      - uses: actions/download-artifact@v4
-        with:
-          name: crispoffice-android
-          path: release-assets
-      - uses: actions/download-artifact@v4
-        with:
-          name: crispoffice-web
-          path: release-assets
-      - name: Validate release assets and create checksums
-        working-directory: release-assets
-        run: |
-          set -euo pipefail
-          files=(crispoffice-macos.zip crispoffice-windows-x64.zip
-                 crispoffice-linux-x64.tar.gz crispoffice-android.apk
-                 crispoffice-web.tar.gz)
-          for file in "${files[@]}"; do
-            test -s "$file"
-          done
-          sha256sum "${files[@]}" > SHA256SUMS
-      - name: Create or resume draft, then publish
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          TAG: ${{ needs.check-changes.outputs.tag }}
-        run: |
-          set -euo pipefail
-          [[ "$TAG" == "nightly-$GITHUB_SHA" ]]
-          # Create a lightweight tag only after all build assets are ready.
-          # Never move existing tags; retention prunes older nightlies separately.
-          actual=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" \
-            --jq ".[] | select(.ref == \"refs/tags/$TAG\") | .object.sha")
-          if [[ -z "$actual" ]]; then
-            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
-              -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" >/dev/null
-          elif [[ "$actual" != "$GITHUB_SHA" ]]; then
-            echo "::error::Nightly tag $TAG points to an unexpected commit"
-            exit 1
-          fi
-
-          state=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
-            --jq ".[] | select(.tag_name == \"$TAG\") | if .draft then \"draft\" else \"published\" end")
-          if [[ "$state" == published ]]; then
-            echo 'This commit already has a published nightly.'
-            exit 0
-          fi
-          if [[ -z "$state" ]]; then
-            cat > nightly-notes.md <<EOF
-          Automated development build of [\`$GITHUB_SHA\`](https://github.com/$GITHUB_REPOSITORY/commit/$GITHUB_SHA) from \`main\`.
-
-          Includes macOS, Windows x64, Linux x64, Android arm64 and Web packages, plus SHA-256 checksums.
-
-          This is a prerelease, not a production or signed App Store release.
-          EOF
-            gh release create "$TAG" --verify-tag --draft --prerelease --latest=false \
-              --title "CrispOffice Nightly ($(date -u +%F), ${GITHUB_SHA:0:8})" \
-              --notes-file nightly-notes.md
-          elif [[ "$state" != draft ]]; then
-            echo '::error::Unexpected nightly release state'
-            exit 1
-          fi
-          # A retry may replace assets in its own draft, never in a published release.
-          gh release upload "$TAG" --clobber \
-            release-assets/crispoffice-macos.zip \
-            release-assets/crispoffice-windows-x64.zip \
-            release-assets/crispoffice-linux-x64.tar.gz \
-            release-assets/crispoffice-android.apk \
-            release-assets/crispoffice-web.tar.gz \
-            release-assets/SHA256SUMS
-          gh release edit "$TAG" --draft=false --prerelease --latest=false
+    uses: ./.github/workflows/crispoffice-publish.yml
+    with:
+      tag: ${{ needs.check-changes.outputs.tag }}
+      nightly: true
 
   prune:
     name: Keep the five newest published nightlies
