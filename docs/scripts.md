@@ -57,13 +57,17 @@ must be off, since every sign would become a change of its own.
   the font Tashkeel Kitab and fit standard Arabic. Case endings are what goes
   wrong most often.
 
-- **By a language model**: Arabic vowel signs and points for modern Hebrew. The
-  models are right more often than the rules: in news 89 of 100 Arabic words
+- **By a language model**: Arabic vowel signs, points for modern Hebrew, and Greek
+  accents. The first two models are right more often than the rules: in news 89 of 100 Arabic words
   instead of 75, in modern texts 91 of 100 Hebrew words instead of 77 to 84. The
-  first use asks to download 7 MB for Arabic or 15 MB for Hebrew; after that no
+  first use asks to download 7 MB for Arabic, 15 MB for Hebrew or 12 MB for Greek; after that no
   connection is needed. A page takes a few seconds, and a long text can be
-  cancelled. For the Bible, rabbinic texts and Greek the rules are as good or
-  better. See the [comparison](../packages/crisp_marker/README.md#models-or-rules).
+  cancelled. For Greek the model is right as often as the
+  rules, 92 of 100 words. For the Bible and rabbinic texts use the rules. See the [comparison](../packages/crisp_marker/README.md#models-or-rules).
+  Before the marks enter the text, Studio lists the words where the model is not
+  sure, each with up to three readings to choose from. In the test texts that was one
+  word in six to eleven, and [59 to 77 % of all wrong words](../packages/crisp_marker/README.md#doubtful-words)
+  were among them. The rest still needs reading.
 
 Rules see the words around, not the meaning. Check the result; the
 [benchmarks](https://github.com/CrispStrobe/crisp-diacritics) tell how often

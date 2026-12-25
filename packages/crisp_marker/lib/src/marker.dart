@@ -1,18 +1,21 @@
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:crisp_diacritics/crisp_diacritics.dart' show TextChange, compose;
+import 'package:crisp_diacritics/crisp_diacritics.dart' show TextChange, compose, decompose;
 // Not public there.
 // ignore: implementation_imports
 import 'package:crisp_diacritics/src/unicode.dart' show combiningClass;
 
 import 'gguf.dart';
+import 'greek.dart';
 import 'kernel.dart';
 import 'layers.dart';
 
-/// Adds vowel points to Hebrew or vowel signs to Arabic with a model for
-/// CrispEmbed. The letters stay as they are, and so do marks that are there. The format and the rules are those of `docs/diacritizer-format.md`
-/// there, and the results are the same.
+/// Adds vowel points to Hebrew, vowel signs to Arabic, or breathings and accents
+/// to Greek with a model for CrispEmbed. The letters stay as they are, and so do
+/// marks that are there. The format and the rules are those of
+/// `docs/diacritizer-format.md` there, and the results are the same, but for
+/// what `greek.dart` adds.
 class Marker {
   Marker(GgufFile file) {
     Object value(String key) =>
@@ -29,6 +32,7 @@ class Marker {
     _spaces = list('char.spaces').toSet();
     _ids = Map.fromIterables(list('char.codepoints'), list('char.ids'));
     _net = _Net(file, lstm: value('rnn.kind') == 'lstm', sum: value('rnn.merge') == 'sum');
+    _greek = '${file.values['diacritizer.language']}'.startsWith('grc');
     var at = 0;
     for (final name in (value('heads') as List).cast<String>()) {
       final labels = [for (final l in value('head.$name.labels') as List) '$l'.runes.toList()];
@@ -45,6 +49,7 @@ class Marker {
   factory Marker.read(Uint8List bytes) => Marker(GgufFile(bytes));
 
   late final int _window, _overlap, _unknown;
+  late final bool _greek;
   late final Set<int> _skip, _spaces, _known;
   late final Map<int, int> _ids;
   late final _Net _net;
@@ -53,6 +58,10 @@ class Marker {
   /// How many letters are computed at once. More at a time is faster, up to a point.
   static const _batch = 2048;
 
+  /// Below this [MarkedWord.sure], a word is worth a look. In the test texts,
+  /// 9 to 18 % of the words are, and 59 to 77 % of all wrong words are there.
+  static const doubtful = 0.8;
+
   /// The changes that add marks to [text], from [start] to [end]. The rest of
   /// the text tells how to read the part.
   List<TextChange> changes(String text, {int start = 0, int? end}) =>
@@ -60,9 +69,12 @@ class Marker {
 
   /// For each of [texts] the changes that add marks within its range, with the
   /// last step. The others give null, so that a page can stay responsive.
+  ///
+  /// [onWord] gets every word that was read, with how sure the model is.
   Iterable<List<List<TextChange>>?> steps(
     List<String> texts, {
     List<({int start, int end})>? ranges,
+    void Function(int text, MarkedWord word)? onWord,
   }) sync* {
     final out = List.filled(texts.length, const <TextChange>[]);
     var work = <_Work>[], size = 0;
@@ -83,7 +95,7 @@ class Marker {
         yield null;
       }
       for (final w in work) {
-        out[w.number] = _changes(w);
+        out[w.number] = _changes(w, onWord);
       }
       work = [];
       size = 0;
@@ -91,7 +103,7 @@ class Marker {
 
     for (final (i, text) in texts.indexed) {
       final range = ranges?[i] ?? (start: 0, end: text.length);
-      final w = _Work(i, text.runes.toList(), range.start, range.end);
+      final w = _Work(i, text, range.start, range.end, decomposed: _greek);
       if (_hasLetters(text, range)) _tokenise(w);
       if (w.tokens.isNotEmpty) {
         _divide(w);
@@ -198,90 +210,343 @@ class Marker {
       : switch (mark) {
           0x5BA => 0x5B9,
           0x5C7 => 0x5B8,
+          // The model for Greek has only the acute.
+          0x300 => 0x301,
           _ => mark,
         };
 
-  List<TextChange> _changes(_Work w) {
-    final text = w.text, out = <TextChange>[];
-    // Documents count in UTF-16.
-    var rune = 0, unit = 0;
-    int place(int to) {
-      for (; rune < to; rune++) {
-        unit += text[rune] > 0xFFFF ? 2 : 1;
-      }
-      return unit;
-    }
-
+  List<TextChange> _changes(_Work w, void Function(int text, MarkedWord word)? onWord) {
+    final tokens = w.tokens, out = <TextChange>[];
+    final words = _greek || onWord != null ? _wordsOf(w) : const <(int, int)>[];
+    if (_greek) _keepTones(w, words);
     for (final part in w.parts) {
       for (var t = part.from; t < part.to; t++) {
-        final token = w.tokens[t], added = _added(w, part, t);
-        if (added.isEmpty) continue;
-        // Canonical order, without moving the marks that are there.
-        final sorted = [for (final (i, m) in added.indexed) (combiningClass(m), i, m)]
-          ..sort((a, b) => a.$1 != b.$1 ? a.$1 - b.$1 : a.$2 - b.$2);
-        final cluster = [text[token.first]];
-        var next = 0, last = token.first + 1;
-        for (; last < token.last && next < sorted.length; last++) {
-          final order = combiningClass(text[last]);
-          if (order == 0) break;
-          while (next < sorted.length && sorted[next].$1 < order) {
-            cluster.add(sorted[next++].$3);
-          }
-          cluster.add(text[last]);
-        }
-        for (; next < sorted.length; next++) {
-          cluster.add(sorted[next].$3);
-        }
-        final from = place(token.first), to = place(last);
-        if (from >= w.start && to <= w.end) {
-          out.add(TextChange(from, to, String.fromCharCodes(cluster)));
-        }
+        _read(w, part, t);
       }
+    }
+    if (_greek) _turnGrave(w, words);
+    for (final token in tokens) {
+      if (token.added.isEmpty) continue;
+      final (:cluster, :last) = _cluster(w, token, token.added);
+      final start = w.places[token.first], end = w.places[last];
+      if (start >= w.start && end <= w.end) out.add(TextChange(start, end, cluster));
+    }
+    if (onWord == null) return out;
+    for (final (first, last) in words) {
+      final start = w.places[tokens[first].first], end = w.places[tokens[last - 1].last];
+      if (start < w.start || end > w.end) continue;
+      final letters = tokens.sublist(first, last);
+      if (!letters.any((t) => _heads.any((h) => h.letters.contains(t.letter)))) continue;
+      final sure = letters.fold(1.0, (s, t) => min(s, t.sure));
+      final text = _write(w, letters, const {});
+      onWord(
+        w.number,
+        MarkedWord(start, end, text, sure < doubtful ? _others(w, letters, text) : const [], sure),
+      );
     }
     return out;
   }
 
-  /// The marks that the letter of token [t] lacks.
-  List<int> _added(_Work w, _Part part, int t) {
-    final token = w.tokens[t], added = <int>[];
-    final heads = [
-      for (final h in _heads)
-        if (h.letters.contains(token.letter)) h,
-    ];
-    if (heads.isEmpty) return added;
-    final present = [for (var i = token.first + 1; i < token.last; i++) _readAs(w.text[i])];
+  static final _letter = RegExp(r'[\p{Lu}\p{Ll}\p{Lt}\p{Lo}]', unicode: true);
+  final _isLetter = <int, bool>{};
+
+  /// The words as ranges of tokens. The model may have no marks for some of
+  /// their letters, such as Greek consonants. It has for one at least, except in
+  /// Greek, where δʼ is a word that turns the acute before it.
+  List<(int, int)> _wordsOf(_Work w) {
+    final out = <(int, int)>[];
+    var from = 0, any = false;
+    for (var t = 0; t <= w.tokens.length; t++) {
+      if (t < w.tokens.length) {
+        final c = w.tokens[t].letter, marked = _heads.any((h) => h.letters.contains(c));
+        any |= marked;
+        if (marked || (_isLetter[c] ??= _letter.hasMatch(String.fromCharCode(c)))) continue;
+      }
+      if (any || _greek && from < t) out.add((from, t));
+      from = t + 1;
+      any = false;
+    }
+    return out;
+  }
+
+  /// A word that has an accent already gets no second one.
+  void _keepTones(_Work w, List<(int, int)> words) {
+    for (final (first, last) in words) {
+      final has = [for (var t = first; t < last; t++) w.marksOf(w.tokens[t]).any(isTone)];
+      if (!has.contains(true)) continue;
+      for (var t = first; t < last; t++) {
+        w.tokens[t].noTone = !has[t - first];
+      }
+    }
+  }
+
+  /// An acute on the last syllable is a grave before another word.
+  void _turnGrave(_Work w, List<(int, int)> words) {
+    final tokens = w.tokens;
+    String lettersOf((int, int) word) => String.fromCharCodes([
+      for (var t = word.$1; t < word.$2; t++) tokens[t].letter,
+    ]).toLowerCase();
+    for (var i = 0; i + 1 < words.length; i++) {
+      final (first, last) = words[i];
+      final next = words[i + 1];
+      // Only spaces may stand between them.
+      final between = String.fromCharCodes([for (var t = last; t < next.$1; t++) tokens[t].letter]);
+      if (between.trim().isNotEmpty || last == next.$1) continue;
+      final elided = next.$2 < tokens.length && isApostrophe(tokens[next.$2].letter);
+      final hasTone = [
+        for (var t = next.$1; t < next.$2; t++) ...[...w.marksOf(tokens[t]), ...tokens[t].added],
+      ].any(isTone);
+      if (!hasTone && isEnclitic(lettersOf(next), elided: elided)) continue;
+      if (staysAcute(lettersOf((first, last)))) continue;
+      for (var t = last - 1; t >= first; t--) {
+        tokens[t].grave = true;
+        if (isGreekVowel(tokens[t].letter)) break;
+      }
+    }
+  }
+
+  /// The word of [letters], where some have other marks than those they got.
+  String _write(_Work w, List<_Token> letters, Map<int, List<int>> marks) {
+    final out = StringBuffer();
+    for (final (i, token) in letters.indexed) {
+      final (:cluster, :last) = _cluster(w, token, marks[i] ?? token.added);
+      out
+        ..write(cluster)
+        ..write(String.fromCharCodes(w.text, last, token.last));
+    }
+    return '$out';
+  }
+
+  /// The two likeliest readings after [text].
+  List<String> _others(_Work w, List<_Token> letters, String text) {
+    final some = <(double, Map<int, List<int>>)>[];
+    // For each letter the best with an accent and the best without.
+    final toned = <(int, double, List<int>)>[], toneless = <(int, double, List<int>)>[];
+    for (final (i, token) in letters.indexed) {
+      final options = _options(w, token)..sort((a, b) => a.$1.compareTo(b.$1));
+      if (!_greek) {
+        some.addAll([
+          for (final (loss, marks) in options.take(3)) (loss, {i: marks}),
+        ]);
+        continue;
+      }
+      final has = token.added.any(isTone);
+      for (final tone in [false, true]) {
+        final those = options.where((o) => o.$2.any(isTone) == tone).take(3);
+        // An accent only moves, unless the word has none or loses it.
+        some.addAll([
+          for (final (loss, marks) in those)
+            if (tone == has || !tone || !letters.any((l) => l.added.any(isTone)))
+              (loss, {i: marks}),
+        ]);
+        if (tone == has || those.isEmpty) continue;
+        (tone ? toned : toneless).add((i, those.first.$1, those.first.$2));
+      }
+    }
+    // More than one letter has lost its accent only where there were two.
+    if (toneless case [final from]) {
+      for (final to in toned) {
+        some.add((from.$2 + to.$2, {from.$1: from.$3, to.$1: to.$3}));
+      }
+    }
+    some.sort((a, b) => a.$1.compareTo(b.$1));
+    final out = <String>[];
+    for (final (_, marks) in some) {
+      final reading = _write(w, letters, marks);
+      if (reading == text || out.contains(reading)) continue;
+      out.add(reading);
+      if (out.length == 2) break;
+    }
+    return out;
+  }
+
+  /// The letter of [token] with the marks that it has and those [added], as far
+  /// as [last] in the text.
+  ({String cluster, int last}) _cluster(_Work w, _Token token, List<int> added) {
+    final text = w.text;
+    if (_greek) {
+      var last = token.first + 1;
+      while (last < token.last && combiningClass(text[last]) != 0) {
+        last++;
+      }
+      return (
+        cluster: greekLetter(text[token.first], [
+          ...text.sublist(token.first + 1, last),
+          for (final m in added) m == acute && token.grave ? grave : m,
+        ]),
+        last: last,
+      );
+    }
+    // Canonical order, without moving the marks that are there.
+    final sorted = [for (final (i, m) in added.indexed) (combiningClass(m), i, m)]
+      ..sort((a, b) => a.$1 != b.$1 ? a.$1 - b.$1 : a.$2 - b.$2);
+    final cluster = [text[token.first]];
+    var next = 0, last = token.first + 1;
+    for (; last < token.last && next < sorted.length; last++) {
+      final order = combiningClass(text[last]);
+      if (order == 0) break;
+      while (next < sorted.length && sorted[next].$1 < order) {
+        cluster.add(sorted[next++].$3);
+      }
+      cluster.add(text[last]);
+    }
+    for (; next < sorted.length; next++) {
+      cluster.add(sorted[next].$3);
+    }
+    return (cluster: String.fromCharCodes(cluster), last: last);
+  }
+
+  /// Finds the marks that the letter of token [t] lacks.
+  void _read(_Work w, _Part part, int t) {
+    final token = w.tokens[t];
+    token
+      ..part = part
+      ..place = t;
+    final present = _present(w, token);
+    for (final choice in _choices(w, token, present)) {
+      var sum = 0.0;
+      for (final (loss, _) in choice) {
+        sum += exp(-loss);
+      }
+      token.sure = min(token.sure, 1 / sum);
+      _add(token.added, choice.first.$2, present);
+    }
+  }
+
+  List<int> _present(_Work w, _Token token) => [for (final m in w.marksOf(token)) _readAs(m)];
+
+  static void _add(List<int> to, List<int> marks, List<int> present) {
+    for (final m in marks) {
+      if (!present.contains(m) && !to.contains(m)) to.add(m);
+    }
+  }
+
+  /// For each head that has marks for the letter those that fit, the best first,
+  /// with how much worse their score is.
+  List<List<(double, List<int>)>> _choices(_Work w, _Token token, List<int> present) {
     // Rafe says that a letter has no dagesh.
     final noDagesh = present.contains(0x5BF) && !present.contains(0x5BC);
-    for (final h in heads) {
-      final at = (t - part.start) * _net.labels + h.offset, scores = part.scores;
-      var best = -1;
+    final part = token.part, out = <List<(double, List<int>)>>[];
+    for (final h in _heads) {
+      if (!h.letters.contains(token.letter)) continue;
+      final at = (token.place - part.start) * _net.labels + h.offset;
+      final fitting = <int>[];
       for (final (l, marks) in h.labels.indexed) {
         final fits =
             !(noDagesh && marks.contains(0x5BC)) &&
+            !(token.noTone && marks.any(isTone)) &&
             present.every((m) => !h.ownMarks.contains(m) || marks.contains(m));
-        if (fits && (best < 0 || scores[at + l] > scores[at + best])) best = l;
+        if (!fits) continue;
+        fitting.add(l);
+        // The best goes to the front, and the first of equals stays.
+        if (part.scores[at + l] > part.scores[at + fitting.first]) {
+          fitting
+            ..last = fitting.first
+            ..first = l;
+        }
       }
       // Marks that no label has together stay as they are.
-      if (best < 0) continue;
-      for (final m in h.labels[best]) {
-        if (!present.contains(m) && !added.contains(m)) added.add(m);
+      if (fitting.isEmpty) continue;
+      final best = part.scores[at + fitting.first];
+      out.add([for (final l in fitting) (best - part.scores[at + l], h.labels[l])]);
+    }
+    return out;
+  }
+
+  /// Other marks for a letter, where one head has another choice.
+  List<(double, List<int>)> _options(_Work w, _Token token) {
+    final present = _present(w, token), choices = _choices(w, token, present);
+    return [
+      for (final (i, choice) in choices.indexed)
+        for (final (loss, marks) in choice.skip(1))
+          (
+            loss,
+            [for (final (j, c) in choices.indexed) ...(i == j ? marks : c.first.$2)].fold(
+              <int>[],
+              (to, m) => to..addAll(present.contains(m) || to.contains(m) ? [] : [m]),
+            ),
+          ),
+    ];
+  }
+}
+
+/// A word that the model has read, from [start] to [end] in the text before the
+/// changes.
+class MarkedWord {
+  const MarkedWord(this.start, this.end, this.text, this.others, this.sure);
+
+  final int start, end;
+
+  /// The word with its marks.
+  final String text;
+
+  /// Up to two other readings, the likelier first. Only below
+  /// [Marker.doubtful], and none if the marks that are there leave no choice.
+  final List<String> others;
+
+  /// How likely the model holds its choice to be where it is least sure, from 0
+  /// to 1. This tells wrong words better than the product over all letters.
+  final double sure;
+
+  bool get isDoubtful => others.isNotEmpty;
+
+  /// The changes, letter by letter, that make [reading], which is [text] or one
+  /// of [others], out of the word in [source].
+  List<TextChange> changesTo(String reading, String source) {
+    final out = <TextChange>[], old = _clusters(source.substring(start, end));
+    final made = _clusters(reading);
+    if (old.length != made.length) throw ArgumentError.value(reading, 'reading');
+    var at = start;
+    for (final (i, cluster) in old.indexed) {
+      if (made[i] != cluster) out.add(TextChange(at, at + cluster.length, made[i]));
+      at += cluster.length;
+    }
+    return out;
+  }
+
+  /// Letters with the marks that follow them.
+  static List<String> _clusters(String word) {
+    final out = <String>[];
+    for (final rune in word.runes) {
+      final c = String.fromCharCode(rune);
+      if (out.isEmpty || combiningClass(rune) == 0) {
+        out.add(c);
+      } else {
+        out.last += c;
       }
     }
-    return added;
+    return out;
   }
 }
 
 /// A text to mark.
 class _Work {
-  _Work(this.number, this.text, this.start, this.end);
+  /// With [decomposed], letters and marks are apart, whatever the text has.
+  factory _Work(int number, String text, int start, int end, {required bool decomposed}) {
+    final runes = <int>[], places = <int>[];
+    var place = 0;
+    for (final rune in text.runes) {
+      final all = decomposed ? decompose(String.fromCharCode(rune)) : [rune];
+      runes.addAll(all);
+      places.addAll(all.map((_) => place));
+      place += rune > 0xFFFF ? 2 : 1;
+    }
+    return _Work._(number, runes, places..add(place), start, end);
+  }
+  _Work._(this.number, this.text, this.places, this.start, this.end);
 
   final int number;
 
   /// What may change, in UTF-16.
   final int start, end;
   final List<int> text;
+
+  /// Where each character of [text] was, in UTF-16.
+  final List<int> places;
   final tokens = <_Token>[];
   final parts = <_Part>[];
+
+  Iterable<int> marksOf(_Token token) => text.getRange(token.first + 1, token.last);
 }
 
 /// A letter with what belongs to it, from [first] to [last] in the text.
@@ -297,6 +562,22 @@ class _Token {
 
   /// Whether a sentence ends here.
   bool closes;
+
+  /// The marks that the model adds.
+  final added = <int>[];
+
+  /// How likely the model holds them, from 0 to 1.
+  double sure = 1;
+
+  /// Where its scores are.
+  late _Part part;
+  late int place;
+
+  /// Greek: another letter of the word has the accent already.
+  bool noTone = false;
+
+  /// Greek: here an acute is a grave.
+  bool grave = false;
 }
 
 /// What the model reads at once: the characters from [start] to [end]. Those

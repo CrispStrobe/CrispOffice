@@ -25,8 +25,6 @@ final class MarkerModel {
 }
 
 /// More of the words come out right than by the rules of `crisp_diacritics`.
-/// For Greek and older Hebrew, models are no better than the rules; see
-/// README.md.
 const arabicMarkerModel = MarkerModel(
   id: 'marks-ichkil',
   title: 'Ichkil 0.3.0, Arabic vowel signs',
@@ -54,4 +52,20 @@ const hebrewMarkerModel = MarkerModel(
   credit: 'Nakdimon 2.0.0 by Elazar Gershuni and Yuval Pinter',
 );
 
-const markerModels = [arabicMarkerModel, hebrewMarkerModel];
+/// As good as the rules, but it tells which words are doubtful; see README.md.
+const greekMarkerModel = MarkerModel(
+  id: 'marks-greek',
+  title: 'Ancient Greek accents',
+  language: 'grc',
+  bytes: 12253088,
+  sha256: '35bdd39f328874639b13eab1ed8fab58f7e0f84fa2789946c035f1b7092ee5ad',
+  source:
+      'https://huggingface.co/cstr/ancient-greek-accents-GGUF/resolve/'
+      '9a29d948430c5230a50f5dfeb956c0ff7f11bdea/ancient-greek-accents-q8_0.gguf',
+  licence: 'CC BY-SA 4.0',
+  credit:
+      'Ancient Greek accents by CrispStrobe, trained on the Greek works of the '
+      'Perseus Digital Library',
+);
+
+const markerModels = [arabicMarkerModel, hebrewMarkerModel, greekMarkerModel];

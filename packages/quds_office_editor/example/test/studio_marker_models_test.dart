@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -11,6 +12,7 @@ import 'package:http/testing.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
 import 'package:quds_office_studio/studio_marker_dialog.dart';
 import 'package:quds_office_studio/studio_marker_models.dart';
+import 'package:quds_office_studio/studio_marker_review.dart';
 import 'package:quds_office_studio/studio_marker_store_io.dart';
 import 'package:quds_office_studio/studio_ribbon_preferences.dart';
 import 'package:quds_office_studio/studio_settings.dart';
@@ -22,10 +24,11 @@ import 'package:quds_office_studio/suite_workspace.dart';
 /// A tiny model with random weights that marks the letters a, b and c.
 const _fixtures = '../../crisp_marker/test/fixtures';
 final _file = File('$_fixtures/marker-gru.gguf').readAsBytesSync();
-final _model = MarkerModel(
+final _model = _tiny('ar');
+MarkerModel _tiny(String language) => MarkerModel(
   id: 'marks-tiny',
   title: 'Tiny model',
-  language: 'ar',
+  language: language,
   bytes: _file.length,
   sha256: sha256.convert(_file).toString(),
   source: 'https://example.org/tiny.gguf',
@@ -86,10 +89,25 @@ void main() {
         for (var i = 0; i < 200; i++) ...[_expected.text, 'no 1', ''],
       ];
       final shares = <double>[];
-      final changes = await models.changes(_model, texts, [
-        for (final text in texts) (start: 0, end: text.length),
-      ], progress: shares.add);
+      final doubts = <(int, String, String)>{};
+      final changes = await models.changes(
+        _model,
+        texts,
+        [for (final text in texts) (start: 0, end: text.length)],
+        progress: shares.add,
+        onDoubt: (i, w) => doubts.add((i, w.text, '${w.others}')),
+      );
       expect(changes, hasLength(texts.length));
+      final one = <MarkedWord>[];
+      Marker.read(
+        _file,
+      ).steps([_expected.text], onWord: (_, w) => one.add(w)).last;
+      expect(one.any((w) => w.isDoubtful), isTrue);
+      expect(doubts, {
+        for (var i = 0; i < texts.length; i += 3)
+          for (final w in one)
+            if (w.isDoubtful) (i, w.text, '${w.others}'),
+      });
       for (var i = 0; i < texts.length; i += 3) {
         expect(_after(texts[i], changes[i]), _expected.marked);
         expect(changes[i + 1], isEmpty);
@@ -98,6 +116,37 @@ void main() {
       expect(shares.last, 1);
     });
   }
+
+  test('another reading goes only where it was chosen', () {
+    final texts = ['no', _expected.text];
+    final words = <StudioDoubtfulWord>[];
+    final changes = Marker.read(
+      _file,
+    ).steps(texts, onWord: (i, w) => words.add(StudioDoubtfulWord(i, w))).last!;
+    final office = [
+      for (final list in changes)
+        [for (final c in list) (start: c.start, end: c.end, text: c.text)],
+    ];
+    List<List<OfficeTextChange>> made() =>
+        studioWithReadings(texts, office, words.reversed);
+    expect(made(), office);
+    for (final (n, w) in words.indexed) {
+      w.choice = n % w.readings.length;
+    }
+    expect(words.map((w) => w.choice).toSet(), {0, 1, 2});
+    final parts = StringBuffer();
+    var at = 0;
+    for (final w in words) {
+      parts
+        ..write(texts[1].substring(at, w.word.start))
+        ..write(w.readings[w.choice]);
+      at = w.word.end;
+    }
+    parts.write(texts[1].substring(at));
+    expect(made().first, isEmpty);
+    expect(_after(texts[1], made().last), '$parts');
+    expect('$parts', isNot(_expected.marked));
+  });
 
   test('a file other than the published one is refused', () async {
     final damaged = Uint8List.fromList(_file)..last ^= 1;
@@ -178,6 +227,8 @@ void main() {
       for (final text in [
         (StudioMarkerStrings s) => s.title(model),
         (StudioMarkerStrings s) => s.about(model),
+        (StudioMarkerStrings s) => s.review(3),
+        (StudioMarkerStrings s) => s.insert,
       ]) {
         expect({
           for (final l in StudioLanguage.values) text(StudioMarkerStrings(l)),
@@ -185,6 +236,85 @@ void main() {
       }
     }
   });
+
+  for (final (size, scale, language, direction) in [
+    (const Size(780, 360), 1.0, 'grc', TextDirection.ltr),
+    (const Size(360, 640), 2.0, 'ar', TextDirection.rtl),
+  ]) {
+    testWidgets('doubtful words can be chosen on ${size.width} x '
+        '${size.height}', (tester) async {
+      await tester.binding.setSurfaceSize(size);
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final models = _models(_Memory());
+      addTearDown(models.dispose);
+      await tester.runAsync(() => models.install(_model, (_, _) {}));
+      late BuildContext context;
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (_, child) => MediaQuery(
+            data: MediaQueryData(
+              size: size,
+              textScaler: TextScaler.linear(scale),
+            ),
+            child: child!,
+          ),
+          home: Builder(
+            builder: (c) {
+              context = c;
+              return const Scaffold();
+            },
+          ),
+        ),
+      );
+      final text = _expected.text;
+      List<List<OfficeTextChange>>? result;
+      unawaited(
+        showStudioMarkerDialog(
+          context,
+          models: models,
+          model: _tiny(language),
+          texts: [text],
+          ranges: [(start: 0, end: text.length)],
+          language: StudioLanguage.de,
+        ).then((r) => result = r),
+      );
+      final insert = find.byKey(const ValueKey('studio-marker-insert'));
+      for (var i = 0; i < 20 && insert.evaluate().isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      final other = find.byKey(const ValueKey('studio-reading-1-2'));
+      await tester.scrollUntilVisible(
+        other,
+        60,
+        scrollable: find
+            .descendant(
+              of: find.byKey(const ValueKey('studio-marker-review')),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(other);
+      await tester.pumpAndSettle();
+      expect(tester.widget<ChoiceChip>(other).selected, isTrue);
+      expect(Directionality.of(tester.element(other)), direction);
+      expect(
+        tester
+            .widget<ChoiceChip>(
+              find.byKey(const ValueKey('studio-reading-1-1')),
+            )
+            .selected,
+        isFalse,
+      );
+      expect(tester.takeException(), isNull);
+      await tester.tap(insert);
+      await tester.pumpAndSettle();
+      expect(_after(text, result!.single), isNot(_expected.marked));
+    });
+  }
 
   testWidgets('the Studio asks, downloads, marks and takes it back', (
     tester,
@@ -269,9 +399,37 @@ void main() {
       await frames();
     }
     expect(models.installed(_model), isTrue);
-    final marked = applyChanges(text, Marker.read(_file).changes(text));
+
+    // It shows the doubtful words before anything changes.
+    final words = <MarkedWord>[];
+    final changes = Marker.read(
+      _file,
+    ).steps([text], onWord: (_, w) => words.add(w)).last!.single;
+    final marked = applyChanges(text, changes);
     expect(marked, isNot(text));
-    expect(now(), marked);
+    final doubtful = words.where((w) => w.isDoubtful).toList();
+    expect(
+      find.textContaining('Words to check: ${doubtful.length}.'),
+      findsOne,
+    );
+    expect(now(), text);
+    final insert = find.byKey(const ValueKey('studio-marker-insert'));
+    await tester.tap(find.byKey(const ValueKey('studio-reading-0-2')));
+    await frames();
+    await tester.tap(insert);
+    await frames();
+    final first = doubtful.first;
+    expect(
+      now(),
+      applyChanges(text, [
+        for (final c in changes)
+          if (c.end <= first.start) c,
+        ...first.changesTo(first.others.first, text),
+        for (final c in changes)
+          if (c.start >= first.end) c,
+      ]),
+    );
+    expect(now(), isNot(marked));
     expect(find.textContaining('Please check'), findsOne);
     word.undo();
     expect(now(), text);
@@ -284,6 +442,8 @@ void main() {
       );
       await frames();
     }
+    await tester.tap(insert);
+    await frames();
     expect(now(), marked);
   });
 }

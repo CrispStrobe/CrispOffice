@@ -126,12 +126,14 @@ class StudioMarkerModels extends ChangeNotifier {
   }
 
   /// The changes that add marks to each of [texts], within its range.
-  /// [progress] gets the share that is done.
+  /// [progress] gets the share that is done, and [onDoubt] the words that the
+  /// model is not sure about, in the order in which they are found.
   Future<List<List<OfficeTextChange>>> changes(
     MarkerModel model,
     List<String> texts,
     List<({int start, int end})> ranges, {
     void Function(double share)? progress,
+    void Function(int text, MarkedWord word)? onDoubt,
     bool Function()? cancelled,
   }) async {
     final file = await _read(model);
@@ -153,6 +155,9 @@ class StudioMarkerModels extends ChangeNotifier {
         final steps = marker.steps(
           texts.sublist(first, last),
           ranges: ranges.sublist(first, last),
+          onWord: (i, word) {
+            if (word.isDoubtful) onDoubt?.call(first + i, word);
+          },
         );
         for (final marked in steps) {
           if (marked != null) out.setAll(first, _asOffice(marked));
@@ -176,14 +181,15 @@ class StudioMarkerModels extends ChangeNotifier {
         check();
         final [first, last] = portions[next++];
         final part = texts.sublist(first, last);
-        out.setAll(
-          first,
-          await compute(_mark, (
-            model: file,
-            texts: part,
-            ranges: ranges.sublist(first, last),
-          )),
-        );
+        final (marked, doubts) = await compute(_mark, (
+          model: file,
+          texts: part,
+          ranges: ranges.sublist(first, last),
+        ));
+        out.setAll(first, marked);
+        for (final (i, word) in doubts) {
+          onDoubt?.call(first + i, word);
+        }
         for (final text in part) {
           done += text.length;
         }
@@ -196,12 +202,20 @@ class StudioMarkerModels extends ChangeNotifier {
     return out;
   }
 
-  static List<List<OfficeTextChange>> _mark(
+  static (List<List<OfficeTextChange>>, List<(int, MarkedWord)>) _mark(
     ({Uint8List model, List<String> texts, List<({int start, int end})> ranges})
     job,
-  ) => _asOffice(
-    Marker.read(job.model).steps(job.texts, ranges: job.ranges).last!,
-  );
+  ) {
+    final doubts = <(int, MarkedWord)>[];
+    final steps = Marker.read(job.model).steps(
+      job.texts,
+      ranges: job.ranges,
+      onWord: (i, word) {
+        if (word.isDoubtful) doubts.add((i, word));
+      },
+    );
+    return (_asOffice(steps.last!), doubts);
+  }
 
   static List<List<OfficeTextChange>> _asOffice(
     List<List<TextChange>> changes,

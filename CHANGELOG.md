@@ -67,9 +67,12 @@ This repository is a Dart workspace. Each published package keeps its own change
   dagesh and the dots of shin and sin alone. Convert Beta Code to
   Greek and Latin letters to Arabic. Each is one undo step and keeps the
   formatting. The results need checking.
-- Add vowel signs to Arabic and points to modern Hebrew with a language model,
-  which is right more often than the rules. It is downloaded once when the user
-  agrees, listed in Downloads, and runs on this device, also in browsers.
+- Add vowel signs to Arabic, points to modern Hebrew and accents to Greek with a
+  language model. For Arabic and Hebrew it is right more often than the rules. It
+  is downloaded once when the user agrees, listed in Downloads, and runs on this
+  device, also in browsers.
+- List the words where that model is not sure, each with up to three readings to
+  choose from, before anything enters the text.
 - Offer the fonts Tashkeel Kitab, which shows vowel signs, and Poetry Kitab,
   which names the metre of a verse. What they add is not part of the text and
   not in exported PDF files. See the [guide](docs/scripts.md).
