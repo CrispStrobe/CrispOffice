@@ -9,7 +9,6 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
 ## Vowel points and accents by a model (`packages/crisp_marker`)
 
 - [ ] **Try the marks on real devices**: Studio in a browser on a phone, and the time that a document of ten pages takes.
-- [ ] **Older Hebrew by the model or the rules**: both are equally good on the Bible. Compare them on Rabbinic Hebrew that neither has read, and keep the better one.
 
 ## Optional Future / Environment-Gated Items
 
