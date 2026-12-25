@@ -577,55 +577,70 @@ class _StudioNotesPageState extends State<StudioNotesPage> {
                 label: Text(_strings.notesRefresh),
               ),
               if (_accounts.length > 1)
-                DropdownButton<TaskAccountId>(
-                  value: _selectedAccountId,
-                  underline: const SizedBox.shrink(),
-                  items: [
-                    for (final acc in _accounts)
-                      DropdownMenuItem(value: acc.id, child: Text(acc.label)),
-                  ],
-                  onChanged: _busy
-                      ? null
-                      : (next) {
-                          if (next == null || next == _selectedAccountId) {
-                            return;
-                          }
-                          setState(() {
-                            _selectedAccountId = next;
-                            _notebooks = const [];
-                            _selectedNotebookId = null;
-                            _notes = const [];
-                            _selectedNoteId = null;
-                            _noteOpen = false;
-                            _selectedCategory = null;
-                          });
-                          unawaited(_loadNotebooks());
-                        },
+                IntrinsicWidth(
+                  child: DropdownButton<TaskAccountId>(
+                    isExpanded: true,
+                    value: _selectedAccountId,
+                    underline: const SizedBox.shrink(),
+                    items: [
+                      for (final acc in _accounts)
+                        DropdownMenuItem(
+                          value: acc.id,
+                          child: Text(
+                            acc.label,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                    ],
+                    onChanged: _busy
+                        ? null
+                        : (next) {
+                            if (next == null || next == _selectedAccountId) {
+                              return;
+                            }
+                            setState(() {
+                              _selectedAccountId = next;
+                              _notebooks = const [];
+                              _selectedNotebookId = null;
+                              _notes = const [];
+                              _selectedNoteId = null;
+                              _noteOpen = false;
+                              _selectedCategory = null;
+                            });
+                            unawaited(_loadNotebooks());
+                          },
+                  ),
                 ),
               if (_notebooks.length > 1)
-                DropdownButton<TaskListId>(
-                  key: const ValueKey('studio-notes-notebook-picker'),
-                  value: _selectedNotebookId,
-                  underline: const SizedBox.shrink(),
-                  items: [
-                    for (final nb in _notebooks)
-                      DropdownMenuItem(value: nb.id, child: Text(nb.name)),
-                  ],
-                  onChanged: _busy
-                      ? null
-                      : (next) {
-                          if (next == null || next == _selectedNotebookId) {
-                            return;
-                          }
-                          setState(() {
-                            _selectedNotebookId = next;
-                            _notes = const [];
-                            _selectedNoteId = null;
-                            _noteOpen = false;
-                            _selectedCategory = null;
-                          });
-                          unawaited(_loadNotes());
-                        },
+                IntrinsicWidth(
+                  child: DropdownButton<TaskListId>(
+                    isExpanded: true,
+                    key: const ValueKey('studio-notes-notebook-picker'),
+                    value: _selectedNotebookId,
+                    underline: const SizedBox.shrink(),
+                    items: [
+                      for (final nb in _notebooks)
+                        DropdownMenuItem(
+                          value: nb.id,
+                          child: Text(nb.name, overflow: TextOverflow.ellipsis),
+                        ),
+                    ],
+                    onChanged: _busy
+                        ? null
+                        : (next) {
+                            if (next == null || next == _selectedNotebookId) {
+                              return;
+                            }
+                            setState(() {
+                              _selectedNotebookId = next;
+                              _notes = const [];
+                              _selectedNoteId = null;
+                              _noteOpen = false;
+                              _selectedCategory = null;
+                            });
+                            unawaited(_loadNotes());
+                          },
+                  ),
                 ),
               if (_busy)
                 const SizedBox(

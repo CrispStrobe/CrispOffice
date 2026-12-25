@@ -124,6 +124,10 @@ Archive of completed tasks moved out of [PLAN.md](PLAN.md) so the active plan re
   - Notes shows either the list or one note there, with a way back; they stood side by side before, and the note had 50 pixels. The menu of mail accounts and the overview of the inboxes keep within the window.
   - Tasks, Calendar and the calendar assistant are in German and Arabic throughout. About 130 texts, most dialogs and all error messages among them, were in English only. `studio_productivity_strings_test.dart` finds texts without a translation.
   - A message is written in the whole window: Send at the top, the tools in one row above the keyboard, the text wrapped to the window, and one line for addresses and subject while the keyboard is open. The text had one line or none before. Dialogs leave 12 pixels at the sides instead of 40.
+- **[x] Accounts, server rules, keys and passwords**
+  - About 120 texts of these dialogs were in English only and are now in German and Arabic, too (`studio_mail_setup_strings.dart`); the test for missing translations covers their files. `studio_mail_setup_phone_test.dart` opens the dialogs in each language at 360 by 640, also with the keyboard on the screen.
+  - Deleting a key asks first and says what is lost: without the private key, messages encrypted for it can never be read again. The list names keys by person and kind instead of `smime-id`.
+  - The form for a JMAP, CardDAV or POP3 account scrolls. Fields no longer touch each other, and long choices are cut off inside their field instead of running out of it.
 - **[x] `crisp_diacritics` as it is upstream**: 1,900 more full spellings of Rabbinic Hebrew, Beta Code in both directions, points removed from a part of a text only.
 - **[x] Undo with a PDF open** acted on the Word document behind it when it was chosen from the title bar.
 - **[x] Greek editorial signs**: `tool/fonts/build_signs_font.py` makes a font of 3 KB with ⟦ ⟧ ⟨ ⟩ ⸏ ⁝ and the critical signs of New Testament editions, for the screen and for PDF export. A test keeps every sign of the palettes covered.

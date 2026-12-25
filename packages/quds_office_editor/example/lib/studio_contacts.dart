@@ -841,19 +841,25 @@ class _StudioContactsPageState extends State<StudioContactsPage> {
                     ),
                   ),
                   if (_accounts.length > 1)
-                    DropdownButton<TaskAccountId>(
-                      key: const ValueKey('studio-contacts-account'),
-                      value: _selected,
-                      onChanged: (id) {
-                        if (id != null) _select(id);
-                      },
-                      items: [
-                        for (final account in _accounts)
-                          DropdownMenuItem(
-                            value: account.id,
-                            child: Text(account.label),
-                          ),
-                      ],
+                    IntrinsicWidth(
+                      child: DropdownButton<TaskAccountId>(
+                        isExpanded: true,
+                        key: const ValueKey('studio-contacts-account'),
+                        value: _selected,
+                        onChanged: (id) {
+                          if (id != null) _select(id);
+                        },
+                        items: [
+                          for (final account in _accounts)
+                            DropdownMenuItem(
+                              value: account.id,
+                              child: Text(
+                                account.label,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
                 ],
               ),

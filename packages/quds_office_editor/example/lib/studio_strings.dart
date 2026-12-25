@@ -1,4 +1,5 @@
 import 'studio_de_strings.dart';
+import 'studio_mail_setup_strings.dart';
 import 'studio_productivity_strings.dart';
 
 /// User-facing Studio chrome in English, German and Arabic.
@@ -103,12 +104,26 @@ final class StudioStrings {
       'Automatisierungsdaten exportieren',
       'تصدير لقطة الأتمتة',
     ),
-    _ => switch ((language, studioProductivityTexts[text])) {
+    _ => switch ((
+      language,
+      studioProductivityTexts[text] ?? studioMailSetupTexts[text],
+    )) {
       (StudioLanguage.de, (final de, _)) => de,
       (StudioLanguage.ar, (_, final ar)) => ar,
       _ => text,
     },
   };
+
+  /// [productivity] with [values] in the places marked `{}`.
+  String filled(String text, List<Object> values) {
+    final parts = productivity(text).split('{}');
+    return [
+      for (final (index, part) in parts.indexed) ...[
+        part,
+        if (index < values.length) '${values[index]}',
+      ],
+    ].join();
+  }
 
   String get appTitle => 'CrispOffice';
   String get documents => _t('Documents', 'Dokumente', 'المستندات');
