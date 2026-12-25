@@ -161,6 +161,8 @@ class LaidOutLine {
   /// LaidOutLine API.
   LaidOutLine({
     required this.glyphs,
+    this.trailingGlyphs = const <LaidOutGlyph>[],
+    this.trailsLeft = false,
     required this.x,
     required double y,
     required this.width,
@@ -199,6 +201,14 @@ class LaidOutLine {
        _boxX = boxX,
        // ignore: prefer_initializing_formals
        _boxWidth = boxWidth;
+
+  /// Shaped source spaces trimmed from the painted end of the line. They are
+  /// not painted, but give trailing-space carets their real advance.
+  final List<LaidOutGlyph> trailingGlyphs;
+
+  /// Whether the trimmed spaces stand left of the text. They take the
+  /// direction of the paragraph, whatever the last word is (UAX #9, L1).
+  final bool trailsLeft;
 
   /// Exact model paragraph for this layout story, independent of body indexes.
   final WmlParagraph? sourceParagraph;
@@ -4906,10 +4916,63 @@ class WordLayoutEngine {
       return glyphs;
     }
 
+    late final trailsLeft =
+        paragraph.properties.rightToLeft == true ||
+        (paragraph.properties.bidiBaseLevel ?? Uax9Bidi.paragraphLevel(text)) ==
+            1;
+
+    List<LaidOutGlyph> placeTrailingGlyphs(
+      BrokenLine line,
+      List<LaidOutGlyph> painted,
+      double x,
+      double scale,
+      double baseline,
+    ) {
+      if (line.trailingGlyphs.isEmpty) {
+        return const <LaidOutGlyph>[];
+      }
+      double startX = x;
+      if (trailsLeft) {
+        for (final glyph in painted) {
+          startX = math.min(startX, glyph.x);
+        }
+        for (final glyph in line.trailingGlyphs) {
+          startX -= glyph.advance * scale;
+        }
+      } else {
+        for (final glyph in painted) {
+          startX = math.max(startX, glyph.x + glyph.advance);
+        }
+      }
+      return placeGlyphs(
+        BrokenLine(
+          glyphs: trailsLeft
+              ? line.trailingGlyphs.reversed.toList()
+              : line.trailingGlyphs,
+          width: 0,
+          logicalStart: 0,
+          logicalEnd: 0,
+          justificationRatio: 0,
+        ),
+        startX,
+        scale,
+        baseline,
+      );
+    }
+
     LaidOutLine provisionalAnchorLine(BrokenLine line, _WrapBand band) {
       final geometry = horizontalLine(line, band.left, band.width);
+      final painted = placeGlyphs(line, geometry.x, geometry.scale, 0);
       return LaidOutLine(
-        glyphs: placeGlyphs(line, geometry.x, geometry.scale, 0),
+        glyphs: painted,
+        trailingGlyphs: placeTrailingGlyphs(
+          line,
+          painted,
+          geometry.x,
+          geometry.scale,
+          0,
+        ),
+        trailsLeft: trailsLeft,
         x: geometry.x,
         y: band.y,
         width: geometry.width,
@@ -5063,14 +5126,24 @@ class WordLayoutEngine {
         final band = proposal.band;
         final geometry = horizontalLine(line, band.left, band.width);
         final baseline = lineBaseline(line);
+        final replacementY = band.y + baseline.leading + baseline.ascent;
+        final painted = placeGlyphs(
+          line,
+          geometry.x,
+          geometry.scale,
+          replacementY,
+        );
         replacement.add(
           LaidOutLine(
-            glyphs: placeGlyphs(
+            glyphs: painted,
+            trailingGlyphs: placeTrailingGlyphs(
               line,
+              painted,
               geometry.x,
               geometry.scale,
-              band.y + baseline.leading + baseline.ascent,
+              replacementY,
             ),
+            trailsLeft: trailsLeft,
             x: geometry.x,
             y: band.y,
             width: geometry.width,
@@ -5643,6 +5716,13 @@ class WordLayoutEngine {
       );
       final baseline = cursorY + baselineLeading + baselineAscent;
       final glyphs = placeGlyphs(line, x, scale, baseline);
+      final placedTrailingGlyphs = placeTrailingGlyphs(
+        line,
+        glyphs,
+        x,
+        scale,
+        baseline,
+      );
       final double markerX = listLabel == null
           ? 0
           : (paraRtl ? lineLeft + lineWidth + 2 : lineLeft - markerSlot);
@@ -5655,6 +5735,8 @@ class WordLayoutEngine {
                 : null);
       final LaidOutLine laid = LaidOutLine(
         glyphs: glyphs,
+        trailingGlyphs: placedTrailingGlyphs,
+        trailsLeft: trailsLeft,
         x: x,
         y: cursorY,
         width: fittedWidth,

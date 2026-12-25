@@ -34,6 +34,8 @@ import 'studio_mail_rtf.dart';
 import 'studio_mail_reader_labels.dart';
 import 'studio_mail_strings.dart';
 import 'studio_mail_threading.dart';
+import 'studio_script_keyboard_host.dart';
+import 'studio_script_keyboard_pane.dart';
 import 'studio_strings.dart';
 
 export 'studio_mail_draft.dart';
@@ -2236,6 +2238,14 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
                 ),
               ..._richTools(),
               if (_toolsOwner != null) ..._composeTools(),
+              if (StudioScriptKeyboardHost.maybeOf(context)?.toggle
+                  case final toggle?)
+                IconButton(
+                  key: const ValueKey('studio-mail-script-keyboard'),
+                  tooltip: StudioScriptStrings(strings.language).keyboard,
+                  onPressed: toggle,
+                  icon: const Icon(Icons.keyboard_outlined),
+                ),
               _cryptoTool(
                 key: 'studio-compose-sign-mode',
                 name: strings.mailCryptoSign,

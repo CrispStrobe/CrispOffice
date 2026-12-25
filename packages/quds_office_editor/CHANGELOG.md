@@ -14,6 +14,9 @@ All notable changes to `quds_office_editor` are documented here.
   and keep its formatting.
 - Paint right-to-left text that ends in a combining mark where its line begins.
   It stood one letter too far to the left of its caret and underlines.
+- Move the caret with Home and End to the start and end of the line in reading
+  order, also where the text runs from right to left, and keep End on its own
+  line when the line wraps after a space.
 
 - Keep assistant inference payloads free of filenames and local edit guards.
   Capture the actual endpoint, requested/reported models and an unsigned text

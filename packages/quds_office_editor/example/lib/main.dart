@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:crisp_link_safety_flutter/crisp_link_safety_flutter.dart';
 import 'package:flutter/foundation.dart';
@@ -12,6 +13,7 @@ import 'studio_diagnostics.dart';
 import 'studio_fonts.dart';
 import 'studio_licenses.dart';
 import 'studio_window.dart';
+import 'studio_script_keyboard_host.dart';
 import 'suite_workspace.dart';
 
 Future<void> main() async {
@@ -74,9 +76,25 @@ class _QudsOfficeStudioAppState extends State<QudsOfficeStudioApp> {
         colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF2B579A)),
       ),
       builder: (BuildContext context, Widget? child) {
-        return StudioWindow.wrap(child ?? const SizedBox.shrink());
+        return AnnotatedRegion<SystemUiOverlayStyle>(
+          value: const SystemUiOverlayStyle(
+            statusBarColor: Colors.transparent,
+            statusBarIconBrightness: Brightness.light,
+            statusBarBrightness: Brightness.dark,
+            systemNavigationBarColor: Colors.transparent,
+            systemNavigationBarDividerColor: Colors.transparent,
+            systemNavigationBarIconBrightness: Brightness.light,
+          ),
+          child: StudioWindow.wrap(
+            StudioScriptKeyboardHost(child: child ?? const SizedBox.shrink()),
+          ),
+        );
       },
-      home: widget.home ?? const SuiteWorkspace(),
+      home:
+          widget.home ??
+          SuiteWorkspace(
+            demoData: Platform.environment['CRISPOFFICE_DEMO_DATA'] == '1',
+          ),
     );
   }
 }

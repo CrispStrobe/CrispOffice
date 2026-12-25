@@ -4,6 +4,9 @@ All notable changes to `quds_office_engine` are documented here.
 
 ## Unreleased
 
+- Place spaces at the end of a line on the side where the paragraph ends (rule
+  L1 of the bidi algorithm), not where the last word does. `LaidOutLine` tells
+  the side with `trailsLeft`.
 - Place vowel points, cantillation and accents by the font's own GPOS tables
   (mark-to-base, mark-to-ligature and mark-to-mark, with GDEF filtering) for
   Hebrew, Syriac, Arabic, Greek and Coptic, in PDF export and layout. A whole

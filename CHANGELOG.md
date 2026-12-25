@@ -31,11 +31,21 @@ This repository is a Dart workspace. Each published package keeps its own change
   Greek (dead keys or Beta Code), Syriac and Coptic. It can be tapped or put on
   the computer's own keys, and has palettes for vowels, accents, cantillation,
   punctuation and transliteration. It types into documents, sheets, slides and
-  text fields.
+  text fields, and into messages, notes, tasks, events and contacts: there it
+  opens with the button in the title bar or in the message's own tools, and
+  dialogs move up to make room for it.
+- Fix Home and End in Arabic and Hebrew lines, and place spaces at the end of a
+  line on the side where the paragraph ends.
+
+## Unreleased — PDF files on Linux
+
+- Archive and redact PDF files on Linux again. Studio refused both because the
+  private folder for the work was made readable for others.
 - Type Arabic in Latin letters, as it sounds: `mar7aba` and a space give مرحبا,
   with other spellings to choose from. Escape takes it back.
 - Add vowel points to Hebrew, accents to Ancient Greek and vowel signs to Arabic
-  text by rules, on this device, and remove them by kind. Convert Beta Code to
+  text by rules, on this device, and remove them by kind. Hebrew can also get
+  dagesh and the dots of shin and sin alone. Convert Beta Code to
   Greek and Latin letters to Arabic. Each is one undo step and keeps the
   formatting. The results need checking.
 - Add vowel signs to Arabic and points to modern Hebrew with a language model,

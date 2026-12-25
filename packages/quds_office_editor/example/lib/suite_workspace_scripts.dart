@@ -4,20 +4,22 @@ part of 'suite_workspace.dart';
 /// below the document, and points, accents and vowel signs for the text.
 extension _ScriptCommands on _SuiteWorkspaceState {
   OfficeController? get _scriptDocument =>
-      _app == SuiteApp.pdf || !_hasActiveFile || _opening ? null : _active;
+      _productivityActive || _app == SuiteApp.pdf || !_hasActiveFile || _opening
+      ? null
+      : _active;
 
-  bool get _scriptDocumentHasFocus => switch (_app) {
-    SuiteApp.word => _wordFocus.hasFocus,
-    SuiteApp.excel => _sheetFocus.hasFocus,
-    SuiteApp.powerpoint => _slideFocus.hasFocus,
-    SuiteApp.pdf => false,
-  };
+  /// Mail and the other pages have text to write as well.
+  bool get _hasScriptKeyboard =>
+      _productivityActive ||
+      _app != SuiteApp.pdf &&
+          (_hasActiveFile || _opening) &&
+          !(_app == SuiteApp.powerpoint && _slides.isPresenting);
 
   StudioScriptKeyboard _createScriptKeyboard() => StudioScriptKeyboard(
     document: () => _scriptDocument,
-    documentHasFocus: () => _scriptDocumentHasFocus,
-    // Mail and calendar have no place that shows which layout is on.
-    isActive: () => mounted && !_productivityActive,
+    // Mail and the other pages have no status bar that tells which layout is
+    // on, only the keyboard itself.
+    isActive: () => mounted && (!_productivityActive || _showScriptKeyboard),
     loadArabic: StudioScriptMarks.loadArabic,
     onArabicFailed: (_) => _toast(
       _t(
@@ -46,12 +48,48 @@ extension _ScriptCommands on _SuiteWorkspaceState {
   StudioMarkerModels get _markerModels =>
       widget.markerModels ?? studioMarkerModels;
 
-  Widget _scriptKeyboardPane() => StudioScriptKeyboardPane(
-    keyboard: _scriptKeyboard,
-    language: _language,
-    accent: _accent,
-    onClose: _toggleScriptKeyboard,
-  );
+  /// Tells the place below the app what to show, once this frame is built.
+  void _updateScriptKeyboardHost() {
+    _scriptKeyboardHost ??= StudioScriptKeyboardHost.maybeOf(context);
+    final available = _hasScriptKeyboard;
+    final shown = available && _showScriptKeyboard;
+    final now = (
+      available,
+      shown,
+      _language,
+      _productivityActive ? const Color(0xFF285A93) : _accent,
+      _materialTheme,
+      _menuBinding('view.scriptKeyboard'),
+    );
+    if (now == _scriptKeyboardHosted) return;
+    _scriptKeyboardHosted = now;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final host = _scriptKeyboardHost;
+      if (!mounted || host == null || !host.mounted) return;
+      final (available, shown, language, accent, theme, shortcut) =
+          _scriptKeyboardHosted!;
+      host.update(
+        toggle: available ? _toggleScriptKeyboard : null,
+        shortcut: shortcut,
+        pane: shown
+            ? Theme(
+                data: theme,
+                child: Directionality(
+                  textDirection: language == StudioLanguage.ar
+                      ? TextDirection.rtl
+                      : TextDirection.ltr,
+                  child: StudioScriptKeyboardPane(
+                    keyboard: _scriptKeyboard,
+                    language: language,
+                    accent: accent,
+                    onClose: _toggleScriptKeyboard,
+                  ),
+                ),
+              )
+            : null,
+      );
+    });
+  }
 
   /// Says in the status bar that the computer's keys write something else.
   Widget _scriptKeyboardStatus() => Flexible(
@@ -155,6 +193,19 @@ extension _ScriptCommands on _SuiteWorkspaceState {
                 'تنقيط العبرية لكل الكلمات',
               ),
               const StudioAddMarks(MarkedScript.hebrew),
+              tooltip: check,
+            ),
+            change(
+              Icons.add,
+              _t(
+                'Hebrew dagesh and shin dots, no vowels',
+                'Hebräisch: Dagesch und Schin-Punkte, keine Vokale',
+                'العبرية: الداجش ونقاط الشين دون حركات',
+              ),
+              const StudioAddMarks(
+                MarkedScript.hebrew,
+                options: {MarkOption.dageshAndShinOnly},
+              ),
               tooltip: check,
             ),
             change(
