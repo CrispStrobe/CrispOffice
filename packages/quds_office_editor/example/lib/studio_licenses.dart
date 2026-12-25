@@ -66,6 +66,10 @@ void registerStudioLicenses() {
     for (final (title, file) in const [
       ('Ichkil 0.3.0 Arabic model (MIT, downloaded data)', 'ichkil'),
       ('Nakdimon 2.0.0 Hebrew model (MIT, downloaded data)', 'nakdimon'),
+      (
+        'Ancient Greek accents model (CC BY-SA 4.0, downloaded data)',
+        'greek-accents',
+      ),
     ]) {
       yield LicenseEntryWithLineBreaks([
         title,

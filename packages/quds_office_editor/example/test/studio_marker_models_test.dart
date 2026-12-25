@@ -24,10 +24,11 @@ import 'package:quds_office_studio/suite_workspace.dart';
 /// A tiny model with random weights that marks the letters a, b and c.
 const _fixtures = '../../crisp_marker/test/fixtures';
 final _file = File('$_fixtures/marker-gru.gguf').readAsBytesSync();
-final _model = MarkerModel(
+final _model = _tiny('ar');
+MarkerModel _tiny(String language) => MarkerModel(
   id: 'marks-tiny',
   title: 'Tiny model',
-  language: 'ar',
+  language: language,
   bytes: _file.length,
   sha256: sha256.convert(_file).toString(),
   source: 'https://example.org/tiny.gguf',
@@ -94,7 +95,7 @@ void main() {
         texts,
         [for (final text in texts) (start: 0, end: text.length)],
         progress: shares.add,
-        onDoubt: (i, w) => doubts.add((i, w.text, w.other)),
+        onDoubt: (i, w) => doubts.add((i, w.text, '${w.others}')),
       );
       expect(changes, hasLength(texts.length));
       final one = <MarkedWord>[];
@@ -105,7 +106,7 @@ void main() {
       expect(doubts, {
         for (var i = 0; i < texts.length; i += 3)
           for (final w in one)
-            if (w.isDoubtful) (i, w.text, w.other),
+            if (w.isDoubtful) (i, w.text, '${w.others}'),
       });
       for (var i = 0; i < texts.length; i += 3) {
         expect(_after(texts[i], changes[i]), _expected.marked);
@@ -116,7 +117,7 @@ void main() {
     });
   }
 
-  test('the second reading goes only where it was chosen', () {
+  test('another reading goes only where it was chosen', () {
     final texts = ['no', _expected.text];
     final words = <StudioDoubtfulWord>[];
     final changes = Marker.read(
@@ -130,14 +131,15 @@ void main() {
         studioWithReadings(texts, office, words.reversed);
     expect(made(), office);
     for (final (n, w) in words.indexed) {
-      w.takesOther = n % 3 != 0;
+      w.choice = n % w.readings.length;
     }
+    expect(words.map((w) => w.choice).toSet(), {0, 1, 2});
     final parts = StringBuffer();
     var at = 0;
     for (final w in words) {
       parts
         ..write(texts[1].substring(at, w.word.start))
-        ..write(w.takesOther ? w.word.other : w.word.text);
+        ..write(w.readings[w.choice]);
       at = w.word.end;
     }
     parts.write(texts[1].substring(at));
@@ -235,9 +237,9 @@ void main() {
     }
   });
 
-  for (final (size, scale) in [
-    (const Size(780, 360), 1.0),
-    (const Size(360, 640), 2.0),
+  for (final (size, scale, language, direction) in [
+    (const Size(780, 360), 1.0, 'grc', TextDirection.ltr),
+    (const Size(360, 640), 2.0, 'ar', TextDirection.rtl),
   ]) {
     testWidgets('doubtful words can be chosen on ${size.width} x '
         '${size.height}', (tester) async {
@@ -270,7 +272,7 @@ void main() {
         showStudioMarkerDialog(
           context,
           models: models,
-          model: _model,
+          model: _tiny(language),
           texts: [text],
           ranges: [(start: 0, end: text.length)],
           language: StudioLanguage.de,
@@ -298,6 +300,7 @@ void main() {
       await tester.tap(other);
       await tester.pumpAndSettle();
       expect(tester.widget<ChoiceChip>(other).selected, isTrue);
+      expect(Directionality.of(tester.element(other)), direction);
       expect(
         tester
             .widget<ChoiceChip>(
@@ -421,7 +424,7 @@ void main() {
       applyChanges(text, [
         for (final c in changes)
           if (c.end <= first.start) c,
-        ...first.changesTo(first.other, text),
+        ...first.changesTo(first.others.first, text),
         for (final c in changes)
           if (c.start >= first.end) c,
       ]),

@@ -25,6 +25,11 @@ final class StudioMarkerStrings {
       'Arabische Vokalzeichen durch ein Sprachmodell',
       'تشكيل العربية بنموذج لغوي',
     ),
+    'grc' => _t(
+      'Ancient Greek accents by a language model',
+      'Altgriechische Akzente durch ein Sprachmodell',
+      'نبرات اليونانية القديمة بنموذج لغوي',
+    ),
     _ => _t(
       'Modern Hebrew points by a language model',
       'Neuhebräische Punkte durch ein Sprachmodell',
@@ -40,6 +45,14 @@ final class StudioMarkerStrings {
           'Regeln etwa 3 von 4.',
       'يصيب النموذج نحو 9 من كل 10 كلمات في نصوص الأخبار، وتصيب القواعد نحو '
           '3 من كل 4.',
+    ),
+    'grc' => _t(
+      'The model gets about 9 of 10 words right, as many as the rules, but it '
+          'also shows the words where it is not sure.',
+      'Das Modell trifft etwa 9 von 10 Wörtern, so viele wie die Regeln, zeigt '
+          'aber auch die Wörter, bei denen es unsicher ist.',
+      'يصيب النموذج نحو 9 من كل 10 كلمات، مثل القواعد، لكنه يعرض أيضًا الكلمات '
+          'التي لا يتأكد منها.',
     ),
     _ => _t(
       'In modern texts the model gets about 9 of 10 words right, the rules '
@@ -74,13 +87,13 @@ final class StudioMarkerStrings {
   );
   String review(int words) => _t(
     'Words to check: $words. Here the model is not sure. The first reading is '
-        'its choice; about 4 of 10 are wrong. Other words can be wrong too, but '
-        'more rarely.',
+        'its choice; a third to a half of them are wrong. Other words can be '
+        'wrong too, but more rarely.',
     'Wörter zum Prüfen: $words. Hier ist das Modell unsicher. Die erste Lesart '
-        'ist seine Wahl; etwa 4 von 10 sind falsch. Auch andere Wörter können '
-        'falsch sein, aber seltener.',
+        'ist seine Wahl; ein Drittel bis die Hälfte davon ist falsch. Auch '
+        'andere Wörter können falsch sein, aber seltener.',
     'كلمات للمراجعة: $words. النموذج غير متأكد منها. القراءة الأولى هي اختياره، '
-        'ونحو 4 من كل 10 منها خاطئة. وقد تخطئ كلمات أخرى أيضًا، لكن أقل.',
+        'وثلثها إلى نصفها خاطئ. وقد تخطئ كلمات أخرى أيضًا، لكن أقل.',
   );
   String get insert => _t('Insert marks', 'Zeichen einfügen', 'إدراج العلامات');
   String get failed => _t(
@@ -268,6 +281,9 @@ class _MarkerDialogState extends State<_MarkerDialog> {
             ? StudioMarkerReview(
                 title: strings.title(widget.model),
                 introduction: strings.review(_doubts.length),
+                direction: widget.model.language == 'grc'
+                    ? TextDirection.ltr
+                    : TextDirection.rtl,
                 texts: widget.texts,
                 words: _doubts,
               )

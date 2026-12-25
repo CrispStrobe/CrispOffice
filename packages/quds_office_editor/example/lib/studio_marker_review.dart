@@ -10,19 +10,22 @@ class StudioDoubtfulWord {
   final int text;
   final MarkedWord word;
 
-  /// Whether the user prefers the model's second reading.
-  bool takesOther = false;
+  /// The model's choice and its other readings.
+  late final List<String> readings = [word.text, ...word.others];
+
+  /// Which of [readings] the user takes.
+  int choice = 0;
 }
 
-/// [changes] with the second reading where the user prefers it.
+/// [changes] with the readings that the user has chosen.
 List<List<OfficeTextChange>> studioWithReadings(
   List<String> texts,
   List<List<OfficeTextChange>> changes,
   Iterable<StudioDoubtfulWord> words,
 ) {
-  final others = <int, List<MarkedWord>>{};
+  final others = <int, List<StudioDoubtfulWord>>{};
   for (final w in words) {
-    if (w.takesOther) (others[w.text] ??= []).add(w.word);
+    if (w.choice > 0) (others[w.text] ??= []).add(w);
   }
   return [
     for (final (i, list) in changes.indexed)
@@ -33,37 +36,42 @@ List<List<OfficeTextChange>> studioWithReadings(
 List<OfficeTextChange> _with(
   String text,
   List<OfficeTextChange> changes,
-  List<MarkedWord> words,
+  List<StudioDoubtfulWord> words,
 ) {
-  words.sort((a, b) => a.start - b.start);
+  words.sort((a, b) => a.word.start - b.word.start);
   final out = <OfficeTextChange>[];
   var next = 0;
-  for (final word in words) {
+  for (final entry in words) {
+    final word = entry.word;
     while (next < changes.length && changes[next].start < word.start) {
       out.add(changes[next++]);
     }
     while (next < changes.length && changes[next].start < word.end) {
       next++;
     }
-    for (final c in word.changesTo(word.other, text)) {
+    for (final c in word.changesTo(entry.readings[entry.choice], text)) {
       out.add((start: c.start, end: c.end, text: c.text));
     }
   }
   return out..addAll(changes.skip(next));
 }
 
-/// The words with both readings, each with the text around it.
+/// The words with their readings, each with the text around it.
 class StudioMarkerReview extends StatefulWidget {
   const StudioMarkerReview({
     super.key,
     required this.title,
     required this.introduction,
+    required this.direction,
     required this.texts,
     required this.words,
   });
 
   /// These stand above the words and scroll with them.
   final String title, introduction;
+
+  /// Of the texts.
+  final TextDirection direction;
   final List<String> texts;
   final List<StudioDoubtfulWord> words;
 
@@ -124,7 +132,7 @@ class _StudioMarkerReviewState extends State<StudioMarkerReview> {
         return Padding(
           padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
           child: Directionality(
-            textDirection: TextDirection.rtl,
+            textDirection: widget.direction,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -152,16 +160,12 @@ class _StudioMarkerReviewState extends State<StudioMarkerReview> {
                   spacing: 8,
                   runSpacing: 4,
                   children: [
-                    for (final other in [false, true])
+                    for (final (k, reading) in entry.readings.indexed)
                       ChoiceChip(
-                        key: ValueKey('studio-reading-$i-${other ? 2 : 1}'),
-                        label: Text(
-                          other ? word.other : word.text,
-                          style: _style,
-                        ),
-                        selected: entry.takesOther == other,
-                        onSelected: (_) =>
-                            setState(() => entry.takesOther = other),
+                        key: ValueKey('studio-reading-$i-${k + 1}'),
+                        label: Text(reading, style: _style),
+                        selected: entry.choice == k,
+                        onSelected: (_) => setState(() => entry.choice = k),
                       ),
                   ],
                 ),

@@ -1,7 +1,7 @@
 # crisp_marker
 
-Adds vowel signs to Arabic and points to modern Hebrew with small neural models
-in the GGUF format of [CrispEmbed](https://github.com/CrispStrobe/CrispEmbed).
+Adds vowel signs to Arabic, points to modern Hebrew, and breathings and accents
+to Ancient Greek with small neural models in the GGUF format of [CrispEmbed](https://github.com/CrispStrobe/CrispEmbed).
 Pure Dart: no native library, and in browsers a small WebAssembly module does
 the arithmetic. Letters and marks that are in the text stay as they are.
 
@@ -29,25 +29,34 @@ their authors say. Rules are those of
 | Mishnah, six tractates | 14,085 | 80.4 % | 80.7 % (older-hebrew-points) |
 | Greek, two works of Euripides and Xenophon | 15,604 | 92.4 % | 92.2 % (ancient-greek-accents) |
 
-For Greek and older Hebrew a download would bring nothing, so that only the two
-models that are better are offered. The Bible is no test, as the rules contain
+The model for Greek is no better than the rules, but it knows which words are
+doubtful (below), so it is offered too. That for older Hebrew is not. The Bible is no test, as the rules contain
 all of it. The rules may have seen parts of the Mishnah.
 
-A model marks 100 to 200 words in a second in each isolate; the rules are far
+For Greek, `greek.dart` adds what the model does not say: which acutes are graves.
+In words that are otherwise right, 97.5 % of them are as in the editions (rules:
+97.3 %). A word that has an accent already gets no second one.
+
+A model marks 100 to 230 words in a second in each isolate; the rules are far
 faster.
 
 ## Doubtful words
 
-`steps(…, onWord: …)` also tells each word with a second reading and how sure
-the model is at the letter where it is least sure. `isDoubtful` is below 0.8, a
-limit that was chosen on these same texts. On the first 5,100 to 6,000 words of the texts:
+`steps(…, onWord: …)` also tells each word with how sure the model is at the
+letter where it is least sure. Below 0.8, a limit that was chosen on these same
+texts, the word `isDoubtful` and has up to two other readings. On the first
+4,600 to 5,300 words of the texts, and all of the Greek:
 
-| Text | Doubtful words | Wrong among them | Share of all wrong words | Second reading right where the first is wrong |
-|---|---:|---:|---:|---:|
-| Arabic news (CATT) | 17.6 % | 36.6 % | 59.9 % | 47.2 % |
-| Classical Arabic | 9.1 % | 30.3 % | 75.4 % | 63.8 % |
-| Modern Hebrew, Dicta test texts | 15.9 % | 44.4 % | 78.2 % | 35.9 % |
-| Modern Hebrew, Nakdimon test texts | 12.9 % | 45.7 % | 74.9 % | 41.2 % |
+| Text | Doubtful words | Wrong among them | Share of all wrong words | Second reading right where the first is wrong | Second or third |
+|---|---:|---:|---:|---:|---:|
+| Arabic news (CATT) | 17.5 % | 35.9 % | 59.3 % | 45.2 % | 62.3 % |
+| Classical Arabic | 9.1 % | 30.1 % | 74.0 % | 63.2 % | 79.2 % |
+| Modern Hebrew, Dicta test texts | 15.1 % | 44.2 % | 77.3 % | 35.9 % | 45.9 % |
+| Modern Hebrew, Nakdimon test texts | 12.9 % | 46.2 % | 74.1 % | 42.5 % | 53.3 % |
+| Greek, two works of Euripides and Xenophon | 8.9 % | 53.5 % | 59.6 % | 47.2 % | 77.2 % |
+
+Greek graves do not count here. With the best choice for each of these words, the
+share of right words rises from 89 to 93 % in the news and from 92 to 96 % in Greek.
 
 This finds more than showing the words where rules and model differ: with as
 many words shown, 72 instead of 51 % of the wrong words in the news and 88

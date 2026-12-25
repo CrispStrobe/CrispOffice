@@ -6,7 +6,8 @@ import 'package:crisp_marker/crisp_marker.dart';
 /// Writes each word of a file with how sure the model is, one per line:
 /// `dart run tool/doubts.dart MODEL.gguf IN.txt OUT.tsv`
 ///
-/// The columns: line, start, end, sureness, word, second reading.
+/// The columns: line, start, end, sureness, word, and up to two other readings
+/// of doubtful words.
 void main(List<String> arguments) {
   final [model, from, to] = arguments;
   final marker = Marker.read(File(model).readAsBytesSync());
@@ -16,7 +17,7 @@ void main(List<String> arguments) {
       .steps(
         lines,
         onWord: (line, w) => out.writeln(
-          [line, w.start, w.end, w.sure.toStringAsFixed(4), w.text, w.other].join('\t'),
+          [line, w.start, w.end, w.sure.toStringAsFixed(4), w.text, ...w.others].join('\t'),
         ),
       )
       .last;
