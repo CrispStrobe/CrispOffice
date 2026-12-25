@@ -17,16 +17,16 @@ this repository; `src/models.dart` names their files with length and SHA-256.
 
 Words with all marks right, on texts that neither was trained on, as far as
 their authors say. Rules are those of
-[`crisp_diacritics`](../crisp_diacritics), version 0.2.0. Measured with
+[`crisp_diacritics`](../crisp_diacritics) as of 25 December 2026. Measured with
 `tools/diacritics/score.py` of CrispEmbed.
 
 | Text | Words | Rules | Model |
 |---|---:|---:|---:|
 | Arabic news (CATT) | 11,236 | 74.6 % | **88.9 %** (Ichkil) |
 | Arabic WikiNews | 17,001 | 78.9 % | **88.2 %** (Ichkil) |
-| Modern Hebrew, Dicta test texts | 6,123 | 76.9 % | **91.3 %** (Nakdimon) |
+| Modern Hebrew, Dicta test texts | 6,123 | 77.0 % | **91.3 %** (Nakdimon) |
 | Modern Hebrew, Nakdimon test texts | 20,816 | 83.7 % | **90.5 %** (Nakdimon) |
-| Mishnah, six tractates | 14,085 | 79.2 % | 80.7 % (older-hebrew-points) |
+| Mishnah, six tractates | 14,085 | 80.4 % | 80.7 % (older-hebrew-points) |
 | Greek, two works of Euripides and Xenophon | 15,604 | 92.4 % | 92.2 % (ancient-greek-accents) |
 
 For Greek and older Hebrew a download would bring nothing, so that only the two
