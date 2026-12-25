@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:crisp_diacritics/crisp_diacritics.dart';
@@ -7,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
 import 'package:quds_office_studio/studio_ribbon_preferences.dart';
 import 'package:quds_office_studio/studio_script_keyboard.dart';
+import 'package:quds_office_studio/studio_script_keyboard_host.dart';
 import 'package:quds_office_studio/studio_script_keyboard_pane.dart';
 import 'package:quds_office_studio/studio_script_marks.dart';
 import 'package:quds_office_studio/studio_settings.dart';
@@ -30,7 +32,6 @@ _mount(WidgetTester tester, {String layout = 'hebrew-biblical'}) async {
   final field = TextEditingController();
   final keyboard = StudioScriptKeyboard(
     document: () => word,
-    documentHasFocus: () => focus.hasFocus,
     loadArabic: () async => _arabic,
     layoutId: layout,
   );
@@ -259,6 +260,143 @@ void main() {
     expect(_text(word), keyboard.layout.character('KeyF'));
   });
 
+  testWidgets('the keyboard types in Mail, Notes and their dialogs', (
+    tester,
+  ) async {
+    final previous = StudioWindow.supported;
+    StudioWindow.supported = false;
+    final preferences = StudioRibbonPreferences(persist: false);
+    const size = Size(1280, 900);
+    await tester.binding.setSurfaceSize(size);
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = size;
+    final body = WordEditorController(document: WmlDocument.empty());
+    body.proofing.enabled = false;
+    final subject = TextEditingController();
+    final bodyFocus = FocusNode();
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      preferences.dispose();
+      body.dispose();
+      subject.dispose();
+      bodyFocus.dispose();
+      StudioWindow.supported = previous;
+      tester.view.reset();
+      await tester.binding.setSurfaceSize(null);
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (_, child) => StudioScriptKeyboardHost(child: child!),
+        home: SuiteWorkspace(
+          initialWord: (
+            name: 'Open.docx',
+            document: WmlDocument.empty(text: 'open'),
+          ),
+          ribbonPreferences: preferences,
+          settingsStore: StudioSettingsStore(
+            backend: MemoryStudioSettingsBackend(),
+          ),
+        ),
+      ),
+    );
+    Future<void> frames() async {
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pump();
+    }
+
+    await frames();
+    final word = tester
+        .widget<QudsWordEditor>(find.byType(QudsWordEditor))
+        .controller;
+    word.proofing
+      ..enabled = false
+      ..configure(OfficeProofingService(providers: []));
+    final organizer = find.byKey(const ValueKey('studio-organizer-menu'));
+    tester.widget<PopupMenuButton<int>>(organizer.first).onSelected!(4);
+    await frames();
+    final pane = find.byKey(const ValueKey('studio-script-keyboard'));
+    expect(pane, findsNothing);
+    await tester.tap(
+      find.byKey(const ValueKey('studio-script-keyboard-toggle')).last,
+    );
+    await frames();
+    expect(pane, findsOneWidget);
+
+    // As a message or note is written: in a dialog above the page.
+    unawaited(
+      showDialog<void>(
+        context: tester.element(find.byType(SuiteWorkspace)),
+        builder: (_) => Dialog(
+          child: SizedBox(
+            height: 700,
+            child: Column(
+              children: [
+                TextField(controller: subject, autofocus: true),
+                Expanded(
+                  child: QudsWordEditor(controller: body, focusNode: bodyFocus),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await frames();
+    expect(
+      tester.getRect(find.byType(Dialog)).bottom,
+      lessThanOrEqualTo(tester.getRect(pane).top),
+    );
+    final arabic = KeyboardLayout.byId('arabic')!;
+    await tester.tap(
+      find.byKey(const ValueKey('studio-script-keyboard-layout')),
+    );
+    await frames();
+    await tester.tap(find.byKey(const ValueKey('studio-script-layout-arabic')));
+    await frames();
+    await _tap(tester, 'KeyF');
+    expect(subject.text, arabic.character('KeyF'));
+
+    // The keys of the computer too, in the text of the message.
+    await tester.tap(
+      find.byKey(const ValueKey('studio-script-keyboard-hardware')),
+    );
+    bodyFocus.requestFocus();
+    await frames();
+    await _hit(
+      tester,
+      LogicalKeyboardKey.keyG,
+      PhysicalKeyboardKey.keyG,
+      character: 'g',
+    );
+    await _tap(tester, 'KeyF');
+    expect(
+      _text(body),
+      '${arabic.character('KeyG')}${arabic.character('KeyF')}',
+    );
+    expect(_text(word), 'open');
+
+    // The shortcut hides it, and with it goes the layout.
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await frames();
+    expect(pane, findsNothing);
+    final before = _text(body);
+    await _hit(
+      tester,
+      LogicalKeyboardKey.keyG,
+      PhysicalKeyboardKey.keyG,
+      character: 'g',
+    );
+    expect(_text(body), isNot('$before${arabic.character('KeyG')}'));
+    expect(tester.takeException(), isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
   test('every layout and palette has a name in every language', () {
     for (final language in StudioLanguage.values) {
       final strings = StudioScriptStrings(language);
@@ -360,6 +498,7 @@ void main() {
     });
     await tester.pumpWidget(
       MaterialApp(
+        builder: (_, child) => StudioScriptKeyboardHost(child: child!),
         home: SuiteWorkspace(
           initialWord: (
             name: 'Genesis.docx',
@@ -380,6 +519,9 @@ void main() {
     final word = tester
         .widget<QudsWordEditor>(find.byType(QudsWordEditor))
         .controller;
+    word.proofing
+      ..enabled = false
+      ..configure(OfficeProofingService(providers: []));
 
     // The keyboard opens with its shortcut and remembers the layout.
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);

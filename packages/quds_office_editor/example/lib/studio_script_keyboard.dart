@@ -96,7 +96,6 @@ final class _FieldTarget implements StudioTypingTarget {
 class StudioScriptKeyboard extends ChangeNotifier {
   StudioScriptKeyboard({
     required this.document,
-    required this.documentHasFocus,
     this.isActive,
     required this.loadArabic,
     this.onArabicFailed,
@@ -125,11 +124,8 @@ class StudioScriptKeyboard extends ChangeNotifier {
   final Future<LatinToArabic> Function() loadArabic;
   final void Function(Object error)? onArabicFailed;
 
-  /// The document that the screen keyboard types into when no field has focus.
+  /// The document that the screen keyboard types into when nothing has focus.
   final OfficeController? Function() document;
-
-  /// Whether pressed keys reach the document now.
-  final bool Function() documentHasFocus;
 
   /// Whether pressed keys may write with the layout now.
   final bool Function()? isActive;
@@ -187,9 +183,27 @@ class StudioScriptKeyboard extends ChangeNotifier {
     return context.findAncestorStateOfType<EditableTextState>();
   }
 
+  /// The document that has the focus: the open one, or the text of a message.
+  static OfficeController? get _focusedDocument {
+    OfficeController? found;
+    FocusManager.instance.primaryFocus?.context?.visitAncestorElements((
+      element,
+    ) {
+      found = switch (element.widget) {
+        QudsWordEditor(:final controller) => controller,
+        QudsSheetEditor(:final controller) => controller,
+        QudsSlideEditor(:final controller) => controller,
+        _ => null,
+      };
+      return found == null;
+    });
+    return found;
+  }
+
   StudioTypingTarget? _target({required bool focused}) {
     if (_focusedField case final field?) return _FieldTarget(field);
-    if (focused && !documentHasFocus()) return null;
+    if (_focusedDocument case final editor?) return _DocumentTarget(editor);
+    if (focused) return null;
     return switch (document()) {
       final controller? => _DocumentTarget(controller),
       null => null,

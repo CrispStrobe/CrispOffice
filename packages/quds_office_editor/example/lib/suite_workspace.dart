@@ -38,6 +38,7 @@ import 'studio_ribbon_customization.dart';
 import 'studio_review_strip.dart';
 import 'studio_ribbon_preferences.dart';
 import 'studio_script_keyboard.dart';
+import 'studio_script_keyboard_host.dart';
 import 'studio_script_keyboard_pane.dart';
 import 'studio_marker_dialog.dart';
 import 'studio_marker_models.dart';
@@ -260,6 +261,9 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
 
   late final StudioScriptKeyboard _scriptKeyboard = _createScriptKeyboard();
   (String, bool)? _scriptKeyboardShown;
+  StudioScriptKeyboardHostState? _scriptKeyboardHost;
+  (bool, bool, StudioLanguage, Color, ThemeData, ShortcutActivator?)?
+  _scriptKeyboardHosted;
   bool _showScriptKeyboard = false;
   bool _changingScript = false;
   WmlDocument? _kitabCheckedFor;
@@ -869,6 +873,11 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
 
   @override
   void dispose() {
+    if (_scriptKeyboardHost case final host?) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (host.mounted) host.update();
+      });
+    }
     _scriptKeyboard.dispose();
     _assistantClient?.dispose();
     _pasteOptionsTimer?.cancel();
@@ -931,6 +940,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   Widget build(BuildContext context) {
     _persistSettingsIfChanged();
     _loadKitabFonts();
+    _updateScriptKeyboardHost();
     final bool dark = _look != SuiteLook.light;
     return _documentDropTarget(
       _materialTheme.colorScheme.primary,
@@ -2796,6 +2806,26 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                         ),
                       ),
                     ),
+                    if (!document)
+                      IconButton(
+                        key: const ValueKey('studio-script-keyboard-toggle'),
+                        tooltip: _scriptStrings.keyboard,
+                        isSelected: _showScriptKeyboard,
+                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                        constraints: BoxConstraints.tightFor(
+                          width: actionWidth,
+                          height: actionHeight,
+                        ),
+                        icon: Icon(
+                          _showScriptKeyboard
+                              ? Icons.keyboard_hide_outlined
+                              : Icons.keyboard_outlined,
+                          color: Colors.white,
+                          size: actionIconSize,
+                        ),
+                        onPressed: _toggleScriptKeyboard,
+                      ),
                     IconButton(
                       key: document ? _settingsButtonKey : null,
                       tooltip: _strings.settings,
@@ -14035,8 +14065,6 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                     child: _body(dark),
                   ),
                 ),
-                if (_showScriptKeyboard && _app != SuiteApp.pdf)
-                  _scriptKeyboardPane(),
                 _statusBar(),
               ] else
                 Expanded(child: _closedFileView()),

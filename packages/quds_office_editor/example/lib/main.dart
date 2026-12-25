@@ -13,6 +13,7 @@ import 'studio_diagnostics.dart';
 import 'studio_fonts.dart';
 import 'studio_licenses.dart';
 import 'studio_window.dart';
+import 'studio_script_keyboard_host.dart';
 import 'suite_workspace.dart';
 
 Future<void> main() async {
@@ -84,7 +85,9 @@ class _QudsOfficeStudioAppState extends State<QudsOfficeStudioApp> {
             systemNavigationBarDividerColor: Colors.transparent,
             systemNavigationBarIconBrightness: Brightness.light,
           ),
-          child: StudioWindow.wrap(child ?? const SizedBox.shrink()),
+          child: StudioWindow.wrap(
+            StudioScriptKeyboardHost(child: child ?? const SizedBox.shrink()),
+          ),
         );
       },
       home:

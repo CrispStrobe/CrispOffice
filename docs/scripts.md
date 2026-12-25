@@ -9,6 +9,12 @@ device.
 Ctrl+Shift+K (Command+Shift+K on a Mac) opens the keyboard below the document.
 The layout is remembered.
 
+In Mail, Calendar, Tasks, Contacts and Notes the keyboard button in the title
+bar opens it, and in a message the one among its tools. It stands below the
+whole window there, so that messages and other dialogs move up. These pages have
+no status bar: the computer's keys write the layout only while the keyboard is
+shown.
+
 | Script | Layouts |
 |---|---|
 | Arabic | Arabic, Persian (ISIRI 9147), Urdu, Ottoman Turkish |
@@ -19,7 +25,7 @@ The layout is remembered.
 - **Use on my keyboard** makes the computer's keys write the layout. The place
   of a key counts, not its print; the small signs on the screen are those of a
   US keyboard. Shortcuts keep working. The status bar shows the layout while
-  this is on. It does not apply to Mail and Calendar and is off after a restart.
+  this is on. It is off after a restart.
 - The tabs offer marks and signs by name. A mark goes on the letter before the
   caret.
 
