@@ -6,6 +6,10 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
 
 ---
 
+## Vowel points and accents by a model (`packages/crisp_marker`)
+
+- [ ] **Try the marks on real devices**: Studio in a browser on a phone, and the time that a document of ten pages takes.
+
 ## Optional Future / Environment-Gated Items
 
 - [ ] **Live Interactive OAuth Qualification (Microsoft 365 Graph & Google)**
