@@ -49,6 +49,13 @@ This repository is a Dart workspace. Each published package keeps its own change
   the button in the status bar on a phone. The letters have their real size
   there, larger ones after zooming in, and nothing has to be moved sideways. The
   document keeps its pages for saving, printing and export.
+- Write messages in the whole window of a phone: Send stands at the top, the
+  tools in one row above the keyboard, and the addresses and the subject fold
+  into one line while the text is written. Before, the keyboard left the text
+  one line or none. Letters follow the size set in the system.
+- Dialogs are 56 pixels wider on a phone.
+- Quoted messages say `2026-11-19 08:15 UTC` instead of
+  `2026-11-19T08:15:00.000Z`.
 
 ## Unreleased — Clearer dialogs
 

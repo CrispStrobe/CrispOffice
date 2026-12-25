@@ -11,7 +11,7 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
 Taken on 25 December 2026 by `claude/zen-faraday-sl211x`:
 
 - [ ] **Fidelity oracles**: every step of `tool/fidelity/check.sh` passes locally now. See whether the workflow does on `main`, too; it had stopped at an outdated list since 20 December.
-- [ ] **Accounts on a phone**: the pages of Mail, Calendar, Tasks, Contacts and Notes were gone through at 360 × 640 without an account. Do the same with one: reading and writing messages, events and contacts, also with large letters.
+- [ ] **Accounts on a phone, the rest**: reading, answering, events and contacts were gone through with an IMAP, a CalDAV and an Exchange account. Left are the dialogs behind them (mail rules, search folders, outbox, archive, templates) and the Exchange mailbox.
 
 ---
 

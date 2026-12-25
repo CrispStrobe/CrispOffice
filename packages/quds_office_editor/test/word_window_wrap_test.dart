@@ -243,4 +243,23 @@ void main() {
     expect(expected.reduce((a, b) => a + b), greaterThan(300));
     expect(saved(wrapped), expected);
   });
+
+  testWidgets('starts at the size of letters set in the system', (
+    tester,
+  ) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final controller = WordEditorController(document: _document());
+    addTearDown(controller.dispose);
+    await show(tester, controller);
+    expect(controller.viewport.scale, 1.5);
+    expect(rightEdge(controller), closeTo(330, 1));
+
+    // A zoom that is chosen later stays, also after a look at the pages.
+    controller.setZoomPreservingPage(1.2);
+    await tester.pump(const Duration(milliseconds: 250));
+    await show(tester, controller, wraps: false);
+    await show(tester, controller);
+    expect(controller.viewport.scale, 1.2);
+  });
 }

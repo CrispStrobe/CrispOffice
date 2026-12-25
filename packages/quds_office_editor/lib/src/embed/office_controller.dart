@@ -1135,7 +1135,7 @@ class WordEditorController extends OfficeController {
   );
   LaidOutDocument? _windowLaidOut;
   Timer? _windowWrapTimer;
-  var _windowScale = 1.0;
+  double? _windowScale;
   var _windowViewWidth = 0.0;
   ({double scale, ViewportFit fit})? _pagesZoom;
   ({WmlDocument document, int revision, LaidOutDocument layout})? _pagesLaidOut;
@@ -1168,8 +1168,9 @@ class WordEditorController extends OfficeController {
   /// lays it out on the pages of the document again when that is null.
   ///
   /// The editor calls this while it builds; nothing is notified. The line at
-  /// the top of the view stays there.
-  void wrapToWindow(double? viewWidth) {
+  /// the top of the view stays there. The text first has the zoom [letterSize],
+  /// and later the one it had last.
+  void wrapToWindow(double? viewWidth, {double letterSize = 1}) {
     if (viewWidth == null) {
       _showPages();
       return;
@@ -1186,7 +1187,7 @@ class WordEditorController extends OfficeController {
 
     final top = _topOfView();
     if (entering) {
-      viewport.setScale(math.max(_windowScale, 0.5));
+      viewport.setScale(math.max(_windowScale ?? letterSize, 0.5));
     }
     final width = pageWidth();
     final current = identical(_windowLaidOut, _documentLaidOut);

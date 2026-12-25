@@ -267,4 +267,17 @@ void main() {
     expect(find.text('Spreadsheet function guide'), findsOneWidget);
     expect(find.textContaining('SUM(number1'), findsOneWidget);
   });
+
+  testWidgets('dialogs use the width of a phone', (tester) async {
+    await _open(tester, phone);
+    double margin() =>
+        Theme.of(
+          tester.element(find.byType(QudsWordEditor)),
+        ).dialogTheme.insetPadding?.horizontal ??
+        80;
+    expect(margin(), 24);
+    _resize(tester, const Size(900, 700));
+    await _settle(tester);
+    expect(margin(), 80);
+  });
 }

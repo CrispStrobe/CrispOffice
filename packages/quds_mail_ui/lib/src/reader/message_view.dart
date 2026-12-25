@@ -464,7 +464,7 @@ class _MailMessageViewState extends State<MailMessageView> {
     final date = envelope.sentAt;
     if (rows.isEmpty && date == null) return const SizedBox.shrink();
     final theme = Theme.of(context);
-    Widget line(String id, String label, String value, {bool right = false}) =>
+    Widget line(String id, String label, String value, {bool end = false}) =>
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 1),
           child: Text.rich(
@@ -480,15 +480,15 @@ class _MailMessageViewState extends State<MailMessageView> {
             ),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            textAlign: right ? TextAlign.end : TextAlign.start,
+            textAlign: end ? TextAlign.end : TextAlign.start,
           ),
         );
     final dateLabel = date == null ? null : labels.formatDate(date);
-    final dateLine = dateLabel == null
+    Widget? dateLine({required bool end}) => dateLabel == null
         ? null
         : Tooltip(
             message: '${labels.date}: $dateLabel',
-            child: line('date', labels.date, dateLabel, right: true),
+            child: line('date', labels.date, dateLabel, end: end),
           );
     Widget addressLine(String id, String label, List<MailAddress> addresses) {
       final full = addresses.map(_addressLabel).join(', ');
@@ -524,11 +524,11 @@ class _MailMessageViewState extends State<MailMessageView> {
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final twoColumns = dateLine != null && constraints.maxWidth >= 480;
+          final twoColumns = dateLabel != null && constraints.maxWidth >= 480;
           if (!twoColumns) {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [if (rows.isNotEmpty) left, ?dateLine],
+              children: [if (rows.isNotEmpty) left, ?dateLine(end: false)],
             );
           }
           return Row(
@@ -538,7 +538,7 @@ class _MailMessageViewState extends State<MailMessageView> {
               const SizedBox(width: 12),
               ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 240),
-                child: dateLine,
+                child: dateLine(end: true),
               ),
             ],
           );

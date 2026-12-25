@@ -26,6 +26,9 @@ class StudioScriptKeyboardHostState extends State<StudioScriptKeyboardHost> {
   /// Shows or hides the keyboard, if there is one to show.
   VoidCallback? get toggle => _toggle;
 
+  /// Whether the keyboard takes a part of the window now.
+  bool get isShown => _pane != null;
+
   /// What the workspace shows now. [shortcut] calls [toggle] where nothing
   /// else takes the keys, such as in a dialog.
   void update({

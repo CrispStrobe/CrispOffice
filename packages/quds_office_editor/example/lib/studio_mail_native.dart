@@ -7940,7 +7940,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     final groups = <StudioRibbonGroup>[
       StudioRibbonGroup(
         id: 'compose',
-        title: 'Compose',
+        title: widget.strings.compose,
         children: <Widget>[
           TextButton.icon(
             key: const ValueKey('studio-mail-compose'),
@@ -7958,7 +7958,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       ),
       StudioRibbonGroup(
         id: 'mailbox',
-        title: 'Mailbox',
+        title: widget.strings.mailMailboxGroup,
         children: <Widget>[
           command(
             icon: Icons.refresh,
@@ -8128,7 +8128,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       ),
       StudioRibbonGroup(
         id: 'view',
-        title: 'View',
+        title: widget.strings.mailViewGroup,
         children: <Widget>[
           if (_reader case final reader?)
             ListenableBuilder(

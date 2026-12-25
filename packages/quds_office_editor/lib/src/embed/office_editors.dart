@@ -367,7 +367,10 @@ class _QudsWordEditorState extends State<QudsWordEditor>
   Widget _wrapped(Widget Function() canvas) {
     void wrap(double? width) {
       final wrapped = _c.wrapsToWindow;
-      _c.wrapToWindow(width);
+      _c.wrapToWindow(
+        width,
+        letterSize: MediaQuery.textScalerOf(context).scale(1),
+      );
       if (_c.wrapsToWindow == wrapped) return;
       // The host shows the zoom and the pages, but is being built.
       WidgetsBinding.instance.addPostFrameCallback((_) {

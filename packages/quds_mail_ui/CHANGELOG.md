@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Align the date with the other headers of a message in a narrow reader.
+
 - Document `recipient:` and `participant:` in loaded-mail search help and
   recognize their examples in right-to-left help layouts. The shared query
   engine searches public recipient/correspondent headers without opening mail.
