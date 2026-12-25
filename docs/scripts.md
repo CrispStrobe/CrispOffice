@@ -1,0 +1,80 @@
+# Writing in Arabic, Hebrew, Greek and related scripts
+
+The commands are in the group **Scripts** of the Insert tab in Studio. Sheets
+and slides have the keyboard, documents all of them. Everything runs on the
+device.
+
+## Keyboard
+
+Ctrl+Shift+K (Command+Shift+K on a Mac) opens the keyboard below the document.
+The layout is remembered.
+
+In Mail, Calendar, Tasks, Contacts and Notes the keyboard button in the title
+bar opens it, and in a message the one among its tools. It stands below the
+whole window there, so that messages and other dialogs move up. These pages have
+no status bar: the computer's keys write the layout only while the keyboard is
+shown.
+
+| Script | Layouts |
+|---|---|
+| Arabic | Arabic, Persian (ISIRI 9147), Urdu, Ottoman Turkish |
+| Hebrew | Standard (SI 1452), by sound, Biblical with cantillation (Tiro, SIL) |
+| Greek | Polytonic with dead keys, Beta Code |
+| Syriac, Coptic | Syriac, Syriac by sound, Coptic |
+
+- **Use on my keyboard** makes the computer's keys write the layout. The place
+  of a key counts, not its print; the small signs on the screen are those of a
+  US keyboard. Shortcuts keep working. The status bar shows the layout while
+  this is on. It is off after a restart.
+- The tabs offer marks and signs by name. A mark goes on the letter before the
+  caret.
+
+### Arabic in Latin letters
+
+Choose this layout and turn on **Use on my keyboard**. Type Arabic as it sounds:
+`mar7aba`, `marhaba`, `inshallah`. A space or a punctuation mark writes the
+likeliest spelling; tap another to replace it. Escape gives the Latin letters
+back. Words in capitals stay as they are.
+
+The first spelling was right for 65 % of 46 words from chat messages that the
+rules had not seen, and among the first three for 76 %.
+
+## Add, remove and convert
+
+These commands work on the selection, or on the whole text if nothing is
+selected. Conversions need a selection. Each is one undo step. Track changes
+must be off, since every sign would become a change of its own.
+
+- **Hebrew points**: "known words only" leaves words bare that the lexicon
+  lacks, such as names and loan words. "All words" guesses them too. A third
+  command writes only dagesh, mappiq and the dots of shin and sin.
+- **Greek accents**: for texts without punctuation there is a command that writes
+  acutes only, as nothing tells there which words stand before a pause.
+- **Arabic vowel signs**: with or without case endings. The rules are those of
+  the font Tashkeel Kitab and fit standard Arabic. Case endings are what goes
+  wrong most often.
+
+- **By a language model**: Arabic vowel signs, points for modern Hebrew, and Greek
+  accents. The first two models are right more often than the rules: in news 89 of 100 Arabic words
+  instead of 75, in modern texts 91 of 100 Hebrew words instead of 77 to 84. The
+  first use asks to download 7 MB for Arabic, 15 MB for Hebrew or 12 MB for Greek; after that no
+  connection is needed. A page takes a few seconds, and a long text can be
+  cancelled. For Greek the model is right as often as the
+  rules, 92 of 100 words. For the Bible and rabbinic texts use the rules. See the [comparison](../packages/crisp_marker/README.md#models-or-rules).
+  Before the marks enter the text, Studio lists the words where the model is not
+  sure, each with up to three readings to choose from. In the test texts that was one
+  word in six to eleven, and [59 to 77 % of all wrong words](../packages/crisp_marker/README.md#doubtful-words)
+  were among them. The rest still needs reading.
+
+Rules see the words around, not the meaning. Check the result; the
+[benchmarks](https://github.com/CrispStrobe/crisp-diacritics) tell how often
+Hebrew and Greek are right.
+
+## Fonts that show more than the text says
+
+[Tashkeel Kitab](https://github.com/ieasybooks/tashkeel-kitab) shows vowel signs,
+[Poetry Kitab](https://github.com/ieasybooks/poetry-kitab) names the metre of a
+classical verse that has all its vowel signs, and calls anything else broken.
+Both work on the screen only. The text stays as it is, so other programs and
+exported PDF files do not have the signs. To have them in the text, use **Arabic
+vowel signs**.

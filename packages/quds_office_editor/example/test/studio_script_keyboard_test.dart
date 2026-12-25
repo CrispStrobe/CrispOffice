@@ -1,0 +1,584 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:crisp_diacritics/crisp_diacritics.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:quds_office_editor/quds_office_editor.dart';
+import 'package:quds_office_studio/studio_ribbon_preferences.dart';
+import 'package:quds_office_studio/studio_script_keyboard.dart';
+import 'package:quds_office_studio/studio_script_keyboard_host.dart';
+import 'package:quds_office_studio/studio_script_keyboard_pane.dart';
+import 'package:quds_office_studio/studio_script_marks.dart';
+import 'package:quds_office_studio/studio_settings.dart';
+import 'package:quds_office_studio/studio_strings.dart';
+import 'package:quds_office_studio/studio_window.dart';
+import 'package:quds_office_studio/suite_workspace.dart';
+
+final _rules = '../../crisp_diacritics/lib/assets';
+final _arabic = LatinToArabic.read(
+  File('$_rules/arabic_words.xz').readAsBytesSync(),
+);
+
+/// A document editor and a text field with the keyboard below.
+Future<(StudioScriptKeyboard, WordEditorController, TextEditingController)>
+_mount(WidgetTester tester, {String layout = 'hebrew-biblical'}) async {
+  await tester.binding.setSurfaceSize(const Size(1100, 800));
+  addTearDown(() => tester.binding.setSurfaceSize(null));
+  final word = WordEditorController(document: WmlDocument.empty());
+  word.proofing.enabled = false;
+  final focus = FocusNode();
+  final field = TextEditingController();
+  final keyboard = StudioScriptKeyboard(
+    document: () => word,
+    loadArabic: () async => _arabic,
+    layoutId: layout,
+  );
+  addTearDown(() async {
+    await tester.pumpWidget(const SizedBox.shrink());
+    keyboard.dispose();
+    word.dispose();
+    focus.dispose();
+    field.dispose();
+  });
+  await tester.pumpWidget(
+    MaterialApp(
+      home: Scaffold(
+        body: Column(
+          children: [
+            TextField(controller: field),
+            Expanded(
+              child: QudsWordEditor(controller: word, focusNode: focus),
+            ),
+            StudioScriptKeyboardPane(
+              keyboard: keyboard,
+              language: StudioLanguage.en,
+              accent: Colors.blue,
+              onClose: () {},
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+  focus.requestFocus();
+  await tester.pump();
+  return (keyboard, word, field);
+}
+
+String _text(WordEditorController word) =>
+    word.document.paragraphs.map((p) => p.text).join('\n');
+
+Future<void> _tap(WidgetTester tester, String key) async {
+  await tester.tap(find.byKey(ValueKey('studio-script-key-$key')));
+  await tester.pump();
+}
+
+Future<void> _hit(
+  WidgetTester tester,
+  LogicalKeyboardKey logical,
+  PhysicalKeyboardKey physical, {
+  String? character,
+}) async {
+  await tester.sendKeyEvent(
+    logical,
+    physicalKey: physical,
+    character: character,
+  );
+  await tester.pump();
+}
+
+/// Types into the focused field as the platform would, one character at a
+/// time, with the space as a key.
+Future<void> _write(
+  WidgetTester tester,
+  TextEditingController field,
+  String text,
+) async {
+  for (final c in text.split('')) {
+    if (c == ' ') {
+      final handled = await tester.sendKeyEvent(
+        LogicalKeyboardKey.space,
+        character: ' ',
+      );
+      await tester.pump();
+      if (handled) continue;
+    }
+    final before = field.text.substring(0, field.selection.end);
+    tester.testTextInput.updateEditingValue(
+      TextEditingValue(
+        text: before + c,
+        selection: TextSelection.collapsed(offset: before.length + 1),
+      ),
+    );
+    await tester.pump();
+  }
+}
+
+void main() {
+  testWidgets('the keys on the screen write into the document', (tester) async {
+    final (keyboard, word, _) = await _mount(tester, layout: 'hebrew');
+    await _tap(tester, 'KeyA');
+    await _tap(tester, 'KeyK');
+    expect(_text(word), 'של');
+    await _tap(tester, 'backspace');
+    expect(_text(word), 'ש');
+    // The keyboard shows what a palette offers, and the mark goes on the letter.
+    await tester.tap(
+      find.byKey(const ValueKey('studio-script-palette-vowels')),
+    );
+    await tester.pump();
+    await tester.tap(find.byTooltip('Shin dot'));
+    await tester.pump();
+    expect(_text(word), 'ש\u05C1');
+    expect(keyboard.canType, isTrue);
+  });
+
+  testWidgets('shift holds for one key and dead keys wait', (tester) async {
+    final (keyboard, word, _) = await _mount(tester, layout: 'greek-beta');
+    await _tap(tester, 'shift');
+    await _tap(tester, 'KeyA');
+    await _tap(tester, 'KeyA');
+    expect(_text(word), 'Αα');
+    await _tap(tester, 'Slash');
+    expect(_text(word), 'Αά');
+
+    keyboard.layoutId = 'greek-polytonic';
+    await tester.pump();
+    final dead = [
+      for (final row in keyboardRows)
+        for (final code in row)
+          if (keyboard.layout.isDeadKey(code)) code,
+    ].first;
+    await _tap(tester, dead);
+    expect(keyboard.waiting, isNotEmpty);
+    await _tap(tester, 'KeyA');
+    expect(keyboard.waiting, isEmpty);
+    expect(_text(word).length, greaterThan(2));
+    expect(_text(word), isNot(endsWith('αα')));
+  });
+
+  testWidgets('the keys of the computer write the layout, shortcuts stay', (
+    tester,
+  ) async {
+    final (keyboard, word, field) = await _mount(tester, layout: 'arabic');
+    keyboard.usesHardwareKeys = true;
+    await _hit(tester, LogicalKeyboardKey.keyF, PhysicalKeyboardKey.keyF);
+    await _hit(tester, LogicalKeyboardKey.keyF, PhysicalKeyboardKey.keyF);
+    final arabic = keyboard.layout.character('KeyF')!;
+    expect(_text(word), arabic * 2);
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await _hit(tester, LogicalKeyboardKey.keyF, PhysicalKeyboardKey.keyF);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    expect(_text(word), arabic * 2);
+
+    // A field takes the keys when it has the focus.
+    await tester.tap(find.byType(TextField));
+    await tester.pump();
+    await _hit(tester, LogicalKeyboardKey.keyF, PhysicalKeyboardKey.keyF);
+    expect(field.text, arabic);
+    expect(_text(word), arabic * 2);
+
+    keyboard.usesHardwareKeys = false;
+    await _hit(tester, LogicalKeyboardKey.keyF, PhysicalKeyboardKey.keyF);
+    expect(field.text, arabic);
+  });
+
+  testWidgets('Latin letters become Arabic', (tester) async {
+    final (keyboard, _, field) = await _mount(
+      tester,
+      layout: StudioScriptKeyboard.arabicInLatinLetters,
+    );
+    expect(find.textContaining('Turn on'), findsOneWidget);
+    await tester.tap(find.byType(TextField));
+    await tester.tap(
+      find.byKey(const ValueKey('studio-script-keyboard-hardware')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('mar7aba'), findsOneWidget);
+
+    await _write(tester, field, 'mar7aba');
+    expect(field.text, 'mar7aba');
+    expect(keyboard.word?.spellings.first, 'مرحبا');
+    await _write(tester, field, ' ');
+    expect(field.text, 'مرحبا ');
+
+    // Another spelling, chosen after the space
+    await _write(tester, field, 'malik ');
+    expect(field.text, 'مرحبا ملك ');
+    await tester.tap(find.widgetWithText(ChoiceChip, 'مالك'));
+    await tester.pump();
+    expect(field.text, 'مرحبا مالك ');
+
+    // Escape takes the Latin letters back, and the next space leaves them.
+    await _write(tester, field, 'salam ');
+    expect(field.text, isNot(contains('salam')));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(field.text, 'مرحبا مالك salam ');
+
+    // The article joins its word.
+    await _write(tester, field, 'el walad ');
+    expect(field.text, 'مرحبا مالك salam الولد ');
+  });
+
+  testWidgets('Latin letters become Arabic in the document too', (
+    tester,
+  ) async {
+    final (keyboard, word, _) = await _mount(
+      tester,
+      layout: StudioScriptKeyboard.arabicInLatinLetters,
+    );
+    keyboard.usesHardwareKeys = true;
+    await tester.pumpAndSettle();
+    word.typeText('in sha allah');
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.space, character: ' ');
+    await tester.pump();
+    expect(_text(word), 'إن شاء الله ');
+    word.undo();
+    expect(_text(word), 'in sha allah');
+  });
+
+  testWidgets('a phone on its side has room for document and keyboard', (
+    tester,
+  ) async {
+    final (keyboard, word, _) = await _mount(tester, layout: 'arabic');
+    for (final size in const [Size(740, 340), Size(340, 640)]) {
+      await tester.binding.setSurfaceSize(size);
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = size;
+      addTearDown(tester.view.reset);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(tester.getSize(find.byType(QudsWordEditor)).height > 20, isTrue);
+    }
+    await _tap(tester, 'KeyF');
+    expect(_text(word), keyboard.layout.character('KeyF'));
+  });
+
+  testWidgets('the keyboard types in Mail, Notes and their dialogs', (
+    tester,
+  ) async {
+    final previous = StudioWindow.supported;
+    StudioWindow.supported = false;
+    final preferences = StudioRibbonPreferences(persist: false);
+    const size = Size(1280, 900);
+    await tester.binding.setSurfaceSize(size);
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = size;
+    final body = WordEditorController(document: WmlDocument.empty());
+    body.proofing.enabled = false;
+    final subject = TextEditingController();
+    final bodyFocus = FocusNode();
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      preferences.dispose();
+      body.dispose();
+      subject.dispose();
+      bodyFocus.dispose();
+      StudioWindow.supported = previous;
+      tester.view.reset();
+      await tester.binding.setSurfaceSize(null);
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (_, child) => StudioScriptKeyboardHost(child: child!),
+        home: SuiteWorkspace(
+          initialWord: (
+            name: 'Open.docx',
+            document: WmlDocument.empty(text: 'open'),
+          ),
+          ribbonPreferences: preferences,
+          settingsStore: StudioSettingsStore(
+            backend: MemoryStudioSettingsBackend(),
+          ),
+        ),
+      ),
+    );
+    Future<void> frames() async {
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pump();
+    }
+
+    await frames();
+    final word = tester
+        .widget<QudsWordEditor>(find.byType(QudsWordEditor))
+        .controller;
+    word.proofing
+      ..enabled = false
+      ..configure(OfficeProofingService(providers: []));
+    final organizer = find.byKey(const ValueKey('studio-organizer-menu'));
+    tester.widget<PopupMenuButton<int>>(organizer.first).onSelected!(4);
+    await frames();
+    final pane = find.byKey(const ValueKey('studio-script-keyboard'));
+    expect(pane, findsNothing);
+    await tester.tap(
+      find.byKey(const ValueKey('studio-script-keyboard-toggle')).last,
+    );
+    await frames();
+    expect(pane, findsOneWidget);
+
+    // As a message or note is written: in a dialog above the page.
+    unawaited(
+      showDialog<void>(
+        context: tester.element(find.byType(SuiteWorkspace)),
+        builder: (_) => Dialog(
+          child: SizedBox(
+            height: 700,
+            child: Column(
+              children: [
+                TextField(controller: subject, autofocus: true),
+                Expanded(
+                  child: QudsWordEditor(controller: body, focusNode: bodyFocus),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await frames();
+    expect(
+      tester.getRect(find.byType(Dialog)).bottom,
+      lessThanOrEqualTo(tester.getRect(pane).top),
+    );
+    final arabic = KeyboardLayout.byId('arabic')!;
+    await tester.tap(
+      find.byKey(const ValueKey('studio-script-keyboard-layout')),
+    );
+    await frames();
+    await tester.tap(find.byKey(const ValueKey('studio-script-layout-arabic')));
+    await frames();
+    await _tap(tester, 'KeyF');
+    expect(subject.text, arabic.character('KeyF'));
+
+    // The keys of the computer too, in the text of the message.
+    await tester.tap(
+      find.byKey(const ValueKey('studio-script-keyboard-hardware')),
+    );
+    bodyFocus.requestFocus();
+    await frames();
+    await _hit(
+      tester,
+      LogicalKeyboardKey.keyG,
+      PhysicalKeyboardKey.keyG,
+      character: 'g',
+    );
+    await _tap(tester, 'KeyF');
+    expect(
+      _text(body),
+      '${arabic.character('KeyG')}${arabic.character('KeyF')}',
+    );
+    expect(_text(word), 'open');
+
+    // The shortcut hides it, and with it goes the layout.
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await frames();
+    expect(pane, findsNothing);
+    final before = _text(body);
+    await _hit(
+      tester,
+      LogicalKeyboardKey.keyG,
+      PhysicalKeyboardKey.keyG,
+      character: 'g',
+    );
+    expect(_text(body), isNot('$before${arabic.character('KeyG')}'));
+    expect(tester.takeException(), isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  test('every layout and palette has a name in every language', () {
+    for (final language in StudioLanguage.values) {
+      final strings = StudioScriptStrings(language);
+      for (final id in StudioScriptKeyboard.layoutIds) {
+        expect(strings.layout(id), isNot(id));
+      }
+      final titles = PaletteTitle.values.map(strings.palette).toSet();
+      expect(titles, hasLength(PaletteTitle.values.length));
+    }
+    expect(studioKeyCodes.values.toSet(), {
+      for (final row in keyboardRows) ...row,
+    });
+  });
+
+  test('marks are added, removed and converted within the range', () {
+    List<OfficeTextChange> run(
+      StudioScriptChange change,
+      String text, {
+      String? file,
+      int start = 0,
+      int? end,
+    }) => StudioScriptMarks.work((
+      change: change,
+      rules: file == null ? null : File('$_rules/$file').readAsBytesSync(),
+      texts: [text],
+      ranges: [(start: start, end: end ?? text.length)],
+    )).single;
+    String after(String text, List<OfficeTextChange> changes) => applyChanges(
+      text,
+      [for (final c in changes) TextChange(c.start, c.end, c.text)],
+    );
+
+    const genesis = 'בראשית ברא אלהים';
+    final pointed = after(
+      genesis,
+      run(
+        const StudioAddMarks(MarkedScript.hebrew),
+        genesis,
+        file: 'hebrew.cdr',
+      ),
+    );
+    expect(pointed, 'בְּרֵאשִׁית בָּרָא אֱלֹהִים');
+    expect(
+      after(
+        pointed,
+        run(const StudioRemoveMarks({MarkKind.hebrewPoints}), pointed),
+      ),
+      genesis,
+    );
+    // Only dagesh and the dots of shin and sin
+    const story = 'הדברים האלה שמע ישראל';
+    expect(
+      after(
+        story,
+        run(
+          const StudioAddMarks(
+            MarkedScript.hebrew,
+            options: {MarkOption.dageshAndShinOnly},
+          ),
+          story,
+          file: 'hebrew.cdr',
+        ),
+      ),
+      'הדּברים האלּה שׁמע ישׂראל',
+    );
+    // Only the second word
+    final part = run(
+      const StudioAddMarks(MarkedScript.hebrew),
+      genesis,
+      file: 'hebrew.cdr',
+      start: 7,
+      end: 10,
+    );
+    expect(after(genesis, part), 'בראשית בָּרָא אלהים');
+
+    const sentence = 'ذهب الرجل إلى المدرسة';
+    expect(
+      after(
+        sentence,
+        run(
+          const StudioAddMarks(MarkedScript.arabic),
+          sentence,
+          file: 'arabic.cdr',
+        ),
+      ),
+      'ذَهَبَ الرَّجُلُ إِلَى الْمَدْرَسَةِ',
+    );
+    expect(
+      after('mh=nin', run(const StudioBetaCodeToGreek(), 'mh=nin')),
+      'μῆνιν',
+    );
+    expect(
+      after(
+        'mar7aba',
+        run(const StudioLatinToArabic(), 'mar7aba', file: 'arabic_words.xz'),
+      ),
+      'مرحبا',
+    );
+  });
+
+  testWidgets('the Studio points a document and keeps the layout', (
+    tester,
+  ) async {
+    final previous = StudioWindow.supported;
+    StudioWindow.supported = false;
+    final preferences = StudioRibbonPreferences(persist: false);
+    final backend = MemoryStudioSettingsBackend();
+    await tester.binding.setSurfaceSize(const Size(1600, 1000));
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      preferences.dispose();
+      StudioWindow.supported = previous;
+      await tester.binding.setSurfaceSize(null);
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (_, child) => StudioScriptKeyboardHost(child: child!),
+        home: SuiteWorkspace(
+          initialWord: (
+            name: 'Genesis.docx',
+            document: WmlDocument.empty(text: 'בראשית ברא אלהים'),
+          ),
+          ribbonPreferences: preferences,
+          settingsStore: StudioSettingsStore(backend: backend),
+        ),
+      ),
+    );
+    Future<void> frames() async {
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pump();
+    }
+
+    await frames();
+    final word = tester
+        .widget<QudsWordEditor>(find.byType(QudsWordEditor))
+        .controller;
+    word.proofing
+      ..enabled = false
+      ..configure(OfficeProofingService(providers: []));
+
+    // The keyboard opens with its shortcut and remembers the layout.
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await frames();
+    expect(find.byKey(const ValueKey('studio-script-keyboard')), findsOne);
+    await tester.tap(
+      find.byKey(const ValueKey('studio-script-keyboard-layout')),
+    );
+    await frames();
+    await tester.tap(find.byKey(const ValueKey('studio-script-layout-syriac')));
+    await frames();
+    expect(backend.contents, contains('"syriac"'));
+    await tester.tap(
+      find.byKey(const ValueKey('studio-script-keyboard-hardware')),
+    );
+    await frames();
+    expect(
+      find.byKey(const ValueKey('studio-script-keyboard-status')),
+      findsOne,
+    );
+
+    await tester.tap(find.text('Insert').first);
+    await frames();
+    final add = find.byKey(const ValueKey('ribbon-menu-word-insert-add-marks'));
+    await tester.ensureVisible(add);
+    await frames();
+    await tester.tap(add);
+    await frames();
+    await tester.tap(find.text('Hebrew points, all words'));
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(seconds: 4)),
+    );
+    await frames();
+    expect(_text(word), 'בְּרֵאשִׁית בָּרָא אֱלֹהִים');
+    expect(find.textContaining('Please check'), findsOne);
+    word.undo();
+    expect(_text(word), 'בראשית ברא אלהים');
+  });
+}

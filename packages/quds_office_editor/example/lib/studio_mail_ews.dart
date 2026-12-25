@@ -885,6 +885,9 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     return store;
   }
 
+  Future<MailCryptoKeyring> _cryptoKeyring() async =>
+      (await _ensureKeyringStore()).toCryptoKeyring();
+
   Future<void> _openCryptoKeyring() async {
     if (_blocked) return;
     setState(() => _dialogOpen = true);
@@ -922,7 +925,8 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     switch (res) {
       case MailFailure(:final problem):
         setState(
-          () => _error = 'Failed to list Public Folders (${problem.code.name}).',
+          () =>
+              _error = 'Failed to list Public Folders (${problem.code.name}).',
         );
         return;
       case MailSuccess(:final value):
@@ -2532,7 +2536,8 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
           : MailTlsMode.implicitTls;
       identity = StudioMailDraftAccount(
         provider: 'pop3',
-        endpoint: '${tls == MailTlsMode.startTls ? 'pop3' : 'pop3s'}://$host:$port',
+        endpoint:
+            '${tls == MailTlsMode.startTls ? 'pop3' : 'pop3s'}://$host:$port',
         login: loginText,
         sender: emailText,
       );
@@ -2691,8 +2696,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
               account: configuration.account,
               openBrowser:
                   widget.openBrowser ??
-                  (uri) =>
-                      launchUrl(uri, mode: LaunchMode.externalApplication),
+                  (uri) => launchUrl(uri, mode: LaunchMode.externalApplication),
               lease: lease,
               log: log,
             );
@@ -5391,6 +5395,8 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     final result =
         smartProvider != null &&
             smart != null &&
+            // It would compose the text anew, without the protection.
+            !isMailMimeProtected(message.wire) &&
             smart.source.account == provider.account
         ? await smartProvider.sendSmartReplyOrForward(
             forward: smart.forward,
@@ -5529,7 +5535,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     try {
       final entry = await _clearingServerDraft(
         _draftStore!,
-        () => store.enqueueOutbox(draft, sender),
+        () => store.enqueueOutbox(draft, sender, keyring: _cryptoKeyring),
       );
       queued = true;
       storage.markPreserved();
@@ -5570,12 +5576,14 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         }
       });
       return completed;
-    } on Object {
+    } on Object catch (error) {
       if (_current(provider, lease)) {
         setState(() {
           _notice = null;
           _error = queued
               ? widget.strings.mailOutboxFailed
+              : error is MailProtectionException
+              ? widget.strings.mailProtectionProblem(error.problem)
               : widget.strings.mailQueueFailed;
         });
       }
@@ -5814,7 +5822,11 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
                 }
                 await _clearingServerDraft(
                   store,
-                  () => outbox.enqueueOutbox(snapshot, _sender),
+                  () => outbox.enqueueOutbox(
+                    snapshot,
+                    _sender,
+                    keyring: _cryptoKeyring,
+                  ),
                 );
                 if (_current(provider, lease)) {
                   _folderActivity.add(StudioMailFolderActivityKind.outbox);
@@ -5858,6 +5870,8 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     final kept = _draft;
     if (draft == null &&
         kept != null &&
+        // The mailbox must not get a readable copy.
+        kept.encryptMode == StudioMailCryptoMode.none &&
         links != null &&
         selectedId != null &&
         currentDraft() &&
@@ -5916,24 +5930,18 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     try {
       final rawWire = buildStudioMailMessage(draft, _sender).renderMessage();
       Uint8List wireBytes = Uint8List.fromList(utf8.encode(rawWire));
-      if (draft.signMode != StudioMailCryptoMode.none ||
-          draft.encryptMode != StudioMailCryptoMode.none) {
-        await _ensureKeyringStore();
-        wireBytes = applyStudioOutboundCrypto(
-          plainMime: Uint8List.fromList(
-            utf8.encode(
-              'Content-Type: text/plain; charset=UTF-8\r\n\r\n${draft.body}',
-            ),
-          ),
-          keyring: _loadedKeyring,
-          sender: _sender,
+      if (draft.isProtected) {
+        wireBytes = protectMailMime(
+          plainMime: wireBytes,
+          keyring: await _cryptoKeyring(),
+          sender: draft.sender?.address ?? _sender,
           recipients: draft.recipients.envelope,
-          subject: draft.subject,
           signMode: draft.signMode,
           encryptMode: draft.encryptMode,
         );
       }
-      final attempt = '${_cloud ? 'cloud' : (_jmap ? 'jmap' : 'ews')}-send-${++_serial}';
+      final attempt =
+          '${_cloud ? 'cloud' : (_jmap ? 'jmap' : 'ews')}-send-${++_serial}';
       final message = MailPreparedMessage(
         account: provider.account,
         draftId: 'session-draft',
@@ -5965,6 +5973,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       final result =
           smartProvider != null &&
               smart != null &&
+              !isMailMimeProtected(message.wire) &&
               smart.source.account == provider.account
           ? await smartProvider.sendSmartReplyOrForward(
               forward: smart.forward,
@@ -6033,6 +6042,8 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         _submissionUncertain = _submissionUncertain || attempted;
         _error = _submissionUncertain
             ? widget.strings.mailSubmissionUncertain
+            : error is MailProtectionException
+            ? widget.strings.mailProtectionProblem(error.problem)
             : error is StudioMailDraftStoreException
             ? widget.strings.mailDraftStorageFailed
             : widget.strings.ewsSubmissionRejected;
@@ -7328,10 +7339,8 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
               key: const ValueKey('cloud-scope-calendar'),
               contentPadding: EdgeInsets.zero,
               value: _includeCalendarScope,
-              title: const Text('Include Calendar access'),
-              subtitle: const Text(
-                'Opt-in scope for reading and managing calendars.',
-              ),
+              title: Text(widget.strings.mailCloudScopeCalendar),
+              subtitle: Text(widget.strings.mailCloudScopeCalendarHelp),
               onChanged: _blocked
                   ? null
                   : (value) =>
@@ -7341,10 +7350,8 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
               key: const ValueKey('cloud-scope-contacts'),
               contentPadding: EdgeInsets.zero,
               value: _includeContactsScope,
-              title: const Text('Include Contacts access'),
-              subtitle: const Text(
-                'Opt-in scope for reading and managing contacts.',
-              ),
+              title: Text(widget.strings.mailCloudScopeContacts),
+              subtitle: Text(widget.strings.mailCloudScopeContactsHelp),
               onChanged: _blocked
                   ? null
                   : (value) =>
@@ -7355,10 +7362,8 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
                 key: const ValueKey('cloud-scope-mailbox-settings'),
                 contentPadding: EdgeInsets.zero,
                 value: _includeMailboxSettingsScope,
-                title: const Text('Include Mailbox Settings (Out of Office)'),
-                subtitle: const Text(
-                  'Opt-in scope for Microsoft 365 automatic replies.',
-                ),
+                title: Text(widget.strings.mailCloudScopeSettings),
+                subtitle: Text(widget.strings.mailCloudScopeSettingsHelp),
                 onChanged: _blocked
                     ? null
                     : (value) => setState(
@@ -7531,12 +7536,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
               hint: 'pop3s://pop3.mailbox.org:995',
             ),
             _field(_login, 'pop3-login', 'Username / Email'),
-            _field(
-              _password,
-              'pop3-secret',
-              'Password',
-              secret: true,
-            ),
+            _field(_password, 'pop3-secret', 'Password', secret: true),
             const SizedBox(height: 12),
             if (_error != null)
               Padding(

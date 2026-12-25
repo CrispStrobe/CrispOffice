@@ -347,6 +347,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     _bgSyncAccount = null;
     StudioBackgroundSyncService.instance.unregisterAccount(id);
   }
+
   late final _primaryInbox = _ProviderInbox(MailProviderKind.imap);
   late final _providerInboxes = {MailProviderKind.imap: _primaryInbox};
   final _extraInboxes = <_ProviderInbox>[];
@@ -2876,8 +2877,8 @@ class _StudioMailDialogState extends State<StudioMailDialog>
 
   Future<StudioMailCryptoKeyringStore> _loadImapCryptoKeyring() async {
     try {
-      final storage = await (_sharedStorage ?? StudioCredentialStorage.instance)
-          .storage;
+      final storage =
+          await (_sharedStorage ?? StudioCredentialStorage.instance).storage;
       final store = StudioMailCryptoKeyringStore(storage: storage);
       await store.load();
       return store;
@@ -2885,6 +2886,9 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       return StudioMailCryptoKeyringStore();
     }
   }
+
+  Future<MailCryptoKeyring> _imapCryptoKeyring() async =>
+      (await _loadImapCryptoKeyring()).toCryptoKeyring();
 
   Future<void> _verifyOrDecryptDisplayedMessage(
     mail.MimeMessage message,
@@ -3231,11 +3235,8 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     mail.MailClient client,
     mail.MailAccount account,
     StudioMailOutboxStore store,
-    int generation, {
-    StudioMailCryptoMode signMode = StudioMailCryptoMode.none,
-    StudioMailCryptoMode encryptMode = StudioMailCryptoMode.none,
-    String subject = '',
-  }) => (message, {required attemptId}) async {
+    int generation,
+  ) => (message, {required attemptId}) async {
     if (!_currentSession(client, generation) ||
         message.account != store.account ||
         !StudioMailDraft.isSupportedAddress(message.envelope.sender)) {
@@ -3244,30 +3245,9 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         outcome: MailSubmissionOutcome.rejected,
       );
     }
-    var toSend = message;
-    if (signMode != StudioMailCryptoMode.none ||
-        encryptMode != StudioMailCryptoMode.none) {
-      final keyringStore = await _loadImapCryptoKeyring();
-      final protected = applyStudioOutboundCrypto(
-        plainMime: message.wire.bytes,
-        keyring: keyringStore.toCryptoKeyring(),
-        sender: message.envelope.sender,
-        recipients: message.envelope.recipients,
-        subject: subject,
-        signMode: signMode,
-        encryptMode: encryptMode,
-      );
-      toSend = MailPreparedMessage(
-        account: message.account,
-        draftId: message.draftId,
-        draftRevision: message.draftRevision,
-        envelope: message.envelope,
-        wire: MailBytes(protected),
-      );
-    }
     final result = await submitStudioMailNativeOutbox(
       client,
-      toSend,
+      message,
       attemptId: attemptId,
       sentMailbox: _sentMailbox(account),
       providerFilesSent: _providerFilesSent(account),
@@ -3379,7 +3359,11 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     });
     var queued = false;
     try {
-      final entry = await store.enqueueOutbox(draft, account.email);
+      final entry = await store.enqueueOutbox(
+        draft,
+        account.email,
+        keyring: _imapCryptoKeyring,
+      );
       queued = true;
       if (!_currentSession(client, generation)) return null;
       _folderActivity.add(StudioMailFolderActivityKind.outbox);
@@ -3395,15 +3379,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       final completed = await submitStudioMailOutbox(
         store: store,
         entry: entry,
-        submit: _outboxSubmit(
-          client,
-          account,
-          store,
-          generation,
-          signMode: draft.signMode,
-          encryptMode: draft.encryptMode,
-          subject: draft.subject,
-        ),
+        submit: _outboxSubmit(client, account, store, generation),
         isCurrent: () =>
             _currentSession(client, generation) &&
             identical(store, _draftStore) &&
@@ -3422,12 +3398,14 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         }
       });
       return completed;
-    } on Object {
+    } on Object catch (error) {
       if (_currentSession(client, generation)) {
         setState(() {
           _notice = null;
           _error = queued
               ? widget.strings.mailOutboxFailed
+              : error is MailProtectionException
+              ? widget.strings.mailProtectionProblem(error.problem)
               : widget.strings.mailQueueFailed;
         });
       }
@@ -3574,7 +3552,11 @@ class _StudioMailDialogState extends State<StudioMailDialog>
                       MailProblemCode.unavailable,
                     );
                   }
-                  await outbox.enqueueOutbox(snapshot, account.email);
+                  await outbox.enqueueOutbox(
+                    snapshot,
+                    account.email,
+                    keyring: _imapCryptoKeyring,
+                  );
                   if (_currentSession(client, generation)) {
                     _folderActivity.add(StudioMailFolderActivityKind.outbox);
                     setState(() {
@@ -3640,19 +3622,20 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     final pending = _beginSubmissionStorage(store);
     try {
       var message = buildStudioMailMessage(draft, account.email);
-      if (draft.signMode != StudioMailCryptoMode.none ||
-          draft.encryptMode != StudioMailCryptoMode.none) {
-        final keyringStore = await _loadImapCryptoKeyring();
-        final protected = applyStudioOutboundCrypto(
-          plainMime: Uint8List.fromList(utf8.encode(message.renderMessage())),
-          keyring: keyringStore.toCryptoKeyring(),
-          sender: draft.sender?.address ?? account.email,
-          recipients: draft.recipients.envelope,
-          subject: draft.subject,
-          signMode: draft.signMode,
-          encryptMode: draft.encryptMode,
+      if (draft.isProtected) {
+        final wire = ascii.decode(
+          protectMailMime(
+            plainMime: ascii.encode(message.renderMessage()),
+            keyring: await _imapCryptoKeyring(),
+            sender: draft.sender?.address ?? account.email,
+            recipients: draft.recipients.envelope,
+            signMode: draft.signMode,
+            encryptMode: draft.encryptMode,
+          ),
         );
-        message = mail.MimeMessage.parseFromData(protected);
+        message = mail.MimeMessage.parseFromText(wire);
+        // A changed byte would break the signature.
+        if (message.renderMessage() != wire) throw const FormatException();
       }
       await store.save(draft, submissionUncertain: true);
       if (!_currentSession(client, generation)) return;
@@ -3726,6 +3709,8 @@ class _StudioMailDialogState extends State<StudioMailDialog>
               ? widget.strings.mailSubmissionUncertain
               : error is StudioMailDraftStoreException
               ? widget.strings.mailDraftStorageFailed
+              : error is MailProtectionException
+              ? widget.strings.mailProtectionProblem(error.problem)
               : widget.strings.mailInvalidSender;
         });
       }
@@ -7994,7 +7979,8 @@ class _StudioMailDialogState extends State<StudioMailDialog>
             key: const ValueKey('studio-mail-imap-sieve-rules'),
             icon: Icons.rule_outlined,
             tooltip: 'Server Rules (ManageSieve)',
-            onPressed: _client == null || _account == null || _busy || _dialogOpen
+            onPressed:
+                _client == null || _account == null || _busy || _dialogOpen
                 ? null
                 : _openSieveRules,
           ),

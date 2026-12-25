@@ -831,12 +831,14 @@ class StudioAppSwitcher extends StatelessWidget {
     required this.icon,
     required this.selected,
     required this.onTap,
+    this.touch = false,
   });
 
   final String label;
   final IconData icon;
   final bool selected;
   final VoidCallback onTap;
+  final bool touch;
 
   @override
   Widget build(BuildContext context) {
@@ -860,8 +862,8 @@ class StudioAppSwitcher extends StatelessWidget {
               onTap: onTap,
               borderRadius: BorderRadius.circular(6),
               child: SizedBox(
-                width: 34,
-                child: Icon(icon, size: 17, color: Colors.white),
+                width: touch ? 44 : 34,
+                child: Icon(icon, size: touch ? 20 : 17, color: Colors.white),
               ),
             ),
           ),

@@ -267,6 +267,9 @@ final class StudioStrings {
   String get subject => _t('Subject', 'Betreff', 'الموضوع');
   String get messageBody => _t('Message', 'Nachricht', 'الرسالة');
   String get send => _t('Send', 'Senden', 'إرسال');
+  String get mailCryptoSign => _t('Sign', 'Signieren', 'التوقيع');
+  String get mailCryptoEncrypt => _t('Encrypt', 'Verschlüsseln', 'التشفير');
+  String get mailCryptoOff => _t('off', 'aus', 'معطّل');
   String get sending => _t('Sending…', 'Wird gesendet …', 'جارٍ الإرسال…');
   String get messageSent =>
       _t('Message sent', 'Nachricht gesendet', 'تم إرسال الرسالة');

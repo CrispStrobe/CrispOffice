@@ -33,6 +33,10 @@ dependencies:
     sdk: flutter
   flutter_localizations:
     sdk: flutter
+  crisp_diacritics:
+    path: ../../crisp_diacritics
+  crisp_marker:
+    path: ../../crisp_marker
   quds_office_editor:
     path: ..
   quds_office_engine:
@@ -87,6 +91,14 @@ flutter:
     - assets/licenses/arabic_morph/
     - assets/licenses/open_font_pack/
     - assets/licenses/language_id/
+    - assets/licenses/kitab_fonts/
+    - assets/licenses/marks/
     - assets/licenses/harper/
     - assets/licenses/spacy/
     - fonts/
+    # Rules that add Hebrew points, Greek accents and Arabic vowel signs.
+    - packages/crisp_diacritics/assets/hebrew.cdr
+    - packages/crisp_diacritics/assets/greek.cdr
+    - packages/crisp_diacritics/assets/arabic.cdr
+    # Words for Arabic typed in Latin letters.
+    - packages/crisp_diacritics/assets/arabic_words.xz

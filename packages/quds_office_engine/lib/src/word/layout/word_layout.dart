@@ -7,6 +7,7 @@ import '../../bidi/office_hyphenator.dart';
 import '../../bidi/uax9_bidi.dart';
 import '../../fonts/font_metrics.dart';
 import '../../fonts/gpos_mark_to_base.dart';
+import '../../fonts/gsub_forms.dart';
 import '../../fonts/office_font_set.dart';
 import '../../fonts/office_typeface.dart';
 import '../../fonts/sfnt_parser.dart';
@@ -160,6 +161,8 @@ class LaidOutLine {
   /// LaidOutLine API.
   LaidOutLine({
     required this.glyphs,
+    this.trailingGlyphs = const <LaidOutGlyph>[],
+    this.trailsLeft = false,
     required this.x,
     required double y,
     required this.width,
@@ -198,6 +201,14 @@ class LaidOutLine {
        _boxX = boxX,
        // ignore: prefer_initializing_formals
        _boxWidth = boxWidth;
+
+  /// Shaped source spaces trimmed from the painted end of the line. They are
+  /// not painted, but give trailing-space carets their real advance.
+  final List<LaidOutGlyph> trailingGlyphs;
+
+  /// Whether the trimmed spaces stand left of the text. They take the
+  /// direction of the paragraph, whatever the last word is (UAX #9, L1).
+  final bool trailsLeft;
 
   /// Exact model paragraph for this layout story, independent of body indexes.
   final WmlParagraph? sourceParagraph;
@@ -4297,26 +4308,33 @@ class WordLayoutEngine {
     // Widths and glyph IDs are resolved before wrapping, using each run's
     // actual family, style and size. Scaling only after wrapping lets bold or
     // large runs overflow the line and produces incorrect PDF positioning.
-    ({double dx, double dy}) markAttach(ShapedGlyph base, ShapedGlyph mark) {
-      final baseProps = propsAt(base.logicalIndex);
-      final markProps = propsAt(mark.logicalIndex);
-      final baseFace = _faceFor(base.codePoint, baseProps);
-      final markFace = _faceFor(mark.codePoint, markProps);
-      final baseSize =
-          baseProps.fontSizePoints *
-          baseProps.vertAlign.fontScale *
-          (displayLabels?[base.logicalIndex]?.scale ?? 1);
-      final markSize =
-          markProps.fontSizePoints *
-          markProps.vertAlign.fontScale *
-          (displayLabels?[mark.logicalIndex]?.scale ?? 1);
-      if (baseFace == null ||
-          !identical(baseFace, markFace) ||
-          baseSize != markSize) {
-        return (dx: -base.advance / 2, dy: 0);
-      }
-      return GposMarkToBase.fnFor(baseFace, baseSize)(base, mark);
+    SfntFont? faceOf(ShapedGlyph glyph) =>
+        _faceFor(glyph.codePoint, propsAt(glyph.logicalIndex));
+    double sizeOf(ShapedGlyph glyph) {
+      final props = propsAt(glyph.logicalIndex);
+      return props.fontSizePoints *
+          props.vertAlign.fontScale *
+          (displayLabels?[glyph.logicalIndex]?.scale ?? 1);
     }
+
+    List<({double dx, double dy})> markAttach(
+      ShapedGlyph base,
+      List<ShapedGlyph> marks,
+    ) {
+      final unplaced = (dx: LineBreaker.unplacedMarkDx(base), dy: 0.0);
+      final baseFace = faceOf(base);
+      if (baseFace == null) return List.filled(marks.length, unplaced);
+      final baseSize = sizeOf(base);
+      bool fits(ShapedGlyph mark) =>
+          mark.codePoint == 0 ||
+          (identical(baseFace, faceOf(mark)) && baseSize == sizeOf(mark));
+      final own = marks.where(fits).toList();
+      final placed = GposMarkToBase.fnFor(baseFace, baseSize)(base, own);
+      var next = 0;
+      return [for (final mark in marks) fits(mark) ? placed[next++] : unplaced];
+    }
+
+    final glyphForm = GsubForms.fnFor(faceOf: faceOf, sizeOf: sizeOf);
 
     final anchoredPictures = paragraphPictures;
     bool wrapsText(OfficeVisual picture) =>
@@ -4394,6 +4412,7 @@ class WordLayoutEngine {
         widthAt: widthAt,
         glyphIdAt: glyphIdAt,
         markAttachOf: markAttach,
+        glyphFormOf: glyphForm,
         baseLevel: fragmentBaseLevel,
         justify: justify,
         measureLine: measureRun == null && !hasMeasuredTabs
@@ -4428,6 +4447,7 @@ class WordLayoutEngine {
                 widthAt: widthAt,
                 glyphIdAt: glyphIdAt,
                 markAttachOf: markAttach,
+                glyphFormOf: glyphForm,
                 baseLevel: paragraph.properties.bidiBaseLevel,
                 justify: wrapText && justify,
                 measureLine: measureRun == null && !hasMeasuredTabs
@@ -4896,10 +4916,63 @@ class WordLayoutEngine {
       return glyphs;
     }
 
+    late final trailsLeft =
+        paragraph.properties.rightToLeft == true ||
+        (paragraph.properties.bidiBaseLevel ?? Uax9Bidi.paragraphLevel(text)) ==
+            1;
+
+    List<LaidOutGlyph> placeTrailingGlyphs(
+      BrokenLine line,
+      List<LaidOutGlyph> painted,
+      double x,
+      double scale,
+      double baseline,
+    ) {
+      if (line.trailingGlyphs.isEmpty) {
+        return const <LaidOutGlyph>[];
+      }
+      double startX = x;
+      if (trailsLeft) {
+        for (final glyph in painted) {
+          startX = math.min(startX, glyph.x);
+        }
+        for (final glyph in line.trailingGlyphs) {
+          startX -= glyph.advance * scale;
+        }
+      } else {
+        for (final glyph in painted) {
+          startX = math.max(startX, glyph.x + glyph.advance);
+        }
+      }
+      return placeGlyphs(
+        BrokenLine(
+          glyphs: trailsLeft
+              ? line.trailingGlyphs.reversed.toList()
+              : line.trailingGlyphs,
+          width: 0,
+          logicalStart: 0,
+          logicalEnd: 0,
+          justificationRatio: 0,
+        ),
+        startX,
+        scale,
+        baseline,
+      );
+    }
+
     LaidOutLine provisionalAnchorLine(BrokenLine line, _WrapBand band) {
       final geometry = horizontalLine(line, band.left, band.width);
+      final painted = placeGlyphs(line, geometry.x, geometry.scale, 0);
       return LaidOutLine(
-        glyphs: placeGlyphs(line, geometry.x, geometry.scale, 0),
+        glyphs: painted,
+        trailingGlyphs: placeTrailingGlyphs(
+          line,
+          painted,
+          geometry.x,
+          geometry.scale,
+          0,
+        ),
+        trailsLeft: trailsLeft,
         x: geometry.x,
         y: band.y,
         width: geometry.width,
@@ -5053,14 +5126,24 @@ class WordLayoutEngine {
         final band = proposal.band;
         final geometry = horizontalLine(line, band.left, band.width);
         final baseline = lineBaseline(line);
+        final replacementY = band.y + baseline.leading + baseline.ascent;
+        final painted = placeGlyphs(
+          line,
+          geometry.x,
+          geometry.scale,
+          replacementY,
+        );
         replacement.add(
           LaidOutLine(
-            glyphs: placeGlyphs(
+            glyphs: painted,
+            trailingGlyphs: placeTrailingGlyphs(
               line,
+              painted,
               geometry.x,
               geometry.scale,
-              band.y + baseline.leading + baseline.ascent,
+              replacementY,
             ),
+            trailsLeft: trailsLeft,
             x: geometry.x,
             y: band.y,
             width: geometry.width,
@@ -5633,6 +5716,13 @@ class WordLayoutEngine {
       );
       final baseline = cursorY + baselineLeading + baselineAscent;
       final glyphs = placeGlyphs(line, x, scale, baseline);
+      final placedTrailingGlyphs = placeTrailingGlyphs(
+        line,
+        glyphs,
+        x,
+        scale,
+        baseline,
+      );
       final double markerX = listLabel == null
           ? 0
           : (paraRtl ? lineLeft + lineWidth + 2 : lineLeft - markerSlot);
@@ -5645,6 +5735,8 @@ class WordLayoutEngine {
                 : null);
       final LaidOutLine laid = LaidOutLine(
         glyphs: glyphs,
+        trailingGlyphs: placedTrailingGlyphs,
+        trailsLeft: trailsLeft,
         x: x,
         y: cursorY,
         width: fittedWidth,

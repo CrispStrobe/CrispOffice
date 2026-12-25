@@ -173,6 +173,9 @@ void main() {
       'Liberation Sans',
       'Liberation Serif',
       'Noto Naskh Arabic',
+      'Noto Sans Coptic',
+      'Noto Sans Syriac',
+      'Noto Serif Hebrew',
     ]);
     final ReportFontFiles sans = (await device.load('Liberation Sans'))!;
     expect(

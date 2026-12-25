@@ -1,0 +1,99 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crisp_diacritics/crisp_diacritics.dart';
+import 'package:test/test.dart';
+
+/// The first mistakes of [convert] on pairs of a text and what HarfBuzz makes of it with the font.
+List<String> _differences(List<Object?> pairs, String Function(String) convert) => [
+  for (final pair in pairs.cast<List<Object?>>())
+    if (convert(pair[0]! as String) case final got when compose(got) != compose(pair[1]! as String))
+      '${pair[0]}\n  got  $got\n  font ${pair[1]}',
+];
+
+void main() {
+  final hebrew = Diacritizer.read(File('lib/assets/hebrew.cdr').readAsBytesSync());
+  final greek = Diacritizer.read(File('lib/assets/greek.cdr').readAsBytesSync());
+  final arabic = Diacritizer.read(File('lib/assets/arabic.cdr').readAsBytesSync());
+  final shaped = jsonDecode(File('test/fixtures/shaped.json').readAsStringSync()) as Map<String, Object?>;
+
+  group('writes what the font shows', () {
+    for (final (name, rules) in [('hebrew', hebrew), ('greek', greek), ('arabic', arabic)]) {
+      test(name, () {
+        final pairs = shaped[name]! as List<Object?>;
+        final wrong = _differences(pairs, rules.convert);
+        expect(wrong.take(5).join('\n'), isEmpty, reason: '${wrong.length} of ${pairs.length}');
+      });
+    }
+  });
+
+  test('says where each mark goes', () {
+    expect(greek.changes('ο λογος'), const [TextChange(0, 1, 'ὁ'), TextChange(3, 4, 'ό')]);
+    expect(hebrew.changes('ברא').first, const TextChange(1, 1, '\u05B8\u05BC'));
+  });
+
+  test('a part of the text is read with the rest', () {
+    const text = 'ανθρωπος τις';
+    expect(applyChanges(text, greek.changes(text, start: 0, end: 8)), 'ἄνθρωπός τις');
+    expect(applyChanges(text, greek.changes('ανθρωπος', start: 0, end: 8)), 'ἄνθρωπος τις');
+    expect(greek.changes(text, start: 9), isEmpty);
+  });
+
+  test('changes nothing the second time', () {
+    for (final (text, rules) in [('ανθρωπος τις δωρον μου', greek), ('בראשית ברא אלהים את השמים', hebrew)]) {
+      final once = rules.convert(text);
+      expect(once, isNot(text));
+      expect(rules.changes(once), isEmpty);
+    }
+  });
+
+  test('reduced marks', () {
+    expect(greek.convert('εν αρχη ην ο λογος', amount: Amount.reduced), 'ἐν ἀρχῃ ἠν ὁ λογος');
+    expect(compose(hebrew.convert('בראשית שוב', amount: Amount.reduced)), compose('בְרֵאשִׁית שׁוּב'));
+  });
+
+  test('Arabic without the endings that tell the case', () {
+    expect(compose(arabic.convert('ذهب الرجل إلى المدرسة')), compose('ذَهَبَ الرَّجُلُ إِلَى الْمَدْرَسَةِ'));
+    expect(
+      compose(arabic.convert('ذهب الرجل إلى المدرسة', amount: Amount.reduced)),
+      compose('ذَهَب الرَّجُل إِلَى الْمَدْرَسَة'),
+    );
+  });
+
+  test('tanwin that was typed on the alef is not written twice', () {
+    expect(compose(arabic.convert('قرأت كتاباً')), compose('قَرَأْتُ كِتَاباً'));
+  });
+
+  test('unknown words and the name of God can stay bare', () {
+    const text = 'סעראדאריו יהוה מלך';
+    expect(hebrew.convert(text).split(' ').first, isNot('סעראדאריו'));
+    final careful = hebrew.convert(text, options: {MarkOption.knownWordsOnly, MarkOption.divineNameBare});
+    expect(careful, startsWith('סעראדאריו יהוה מ'));
+    expect(withoutMarks(careful, {MarkKind.hebrewPoints}), text);
+    expect(careful, isNot(text));
+  });
+
+  test('only dagesh and shin dots (ss05)', () {
+    const opts = {MarkOption.dageshAndShinOnly};
+    expect(compose(hebrew.convert('הדברים האלה', options: opts)), compose('הדּברים האלּה'));
+    expect(compose(hebrew.convert('שמע ישראל', options: opts)), compose('שׁמע ישׂראל'));
+    expect(compose(hebrew.convert('שוב', options: opts)), compose('שׁוב'));
+    expect(compose(hebrew.convert('וצונו', options: opts)), compose('וצוּנו'));
+  });
+
+  test('texts without punctuation get no grave', () {
+    expect(greek.convert('αυτον και θεον ειδεν'), contains('ὸ'));
+    expect(greek.convert('αυτον και θεον ειδεν', options: {MarkOption.acuteForGrave}), 'αὐτόν καί θεόν εἶδεν');
+  });
+
+  test('other scripts, joiners and direction marks stay', () {
+    expect(greek.changes('Hello, шалом 123 שלום'), isEmpty);
+    expect(hebrew.convert('\u200Fשלום\u200F, x'), '\u200F${hebrew.convert('שלום')}\u200F, x');
+    expect(greek.convert('😀 λογος'), '😀 λόγος');
+    expect(hebrew.convert(''), '');
+  });
+
+  test('a file that holds no rules', () {
+    expect(() => Diacritizer.read(utf8.encode('nothing')), throwsFormatException);
+  });
+}

@@ -5,6 +5,59 @@ This repository is a Dart workspace. Each published package keeps its own change
 - [`packages/quds_office_engine/CHANGELOG.md`](packages/quds_office_engine/CHANGELOG.md)
 - [`packages/quds_office_editor/CHANGELOG.md`](packages/quds_office_editor/CHANGELOG.md)
 
+## Unreleased — Signed and encrypted mail
+
+- Fix messages that left Studio **unencrypted or unsigned although the option
+  was on**: when they were put in the Outbox, sent again from it, or sent
+  through it by an Exchange, Microsoft 365, Gmail or JMAP account. A message is
+  now protected once, before it is stored, and every attempt sends exactly that.
+- Refuse a message that cannot be protected, say why, and keep the draft. Before,
+  another identity's key could sign it, and a key for a longer address could be
+  taken for the recipient's.
+- Encrypt for one recipient only. Everybody else got a message that nobody but
+  the first recipient could read.
+- Keep hidden recipients (Bcc) out of the headers, and keep Cc, Message-ID, the
+  thread, the formatting and the attachments of a protected message.
+- Keep the choice to sign or encrypt in a saved draft, and do not copy such a
+  draft in readable form to the mailbox's Drafts folder.
+- `crispoffice mail send --sign/--encrypt` follows the same rules.
+- Move Sign and Encrypt to the composer's tools, in all three languages. As
+  buttons beside Send they did not fit a phone.
+
+## Unreleased — Writing in Arabic, Hebrew, Greek and related scripts
+
+- Add a keyboard to Studio (Insert > Scripts > Keyboard, Ctrl/Cmd+Shift+K) for
+  Arabic, Persian, Urdu, Ottoman Turkish, Hebrew, Biblical Hebrew, Ancient
+  Greek (dead keys or Beta Code), Syriac and Coptic. It can be tapped or put on
+  the computer's own keys, and has palettes for vowels, accents, cantillation,
+  punctuation and transliteration. It types into documents, sheets, slides and
+  text fields, and into messages, notes, tasks, events and contacts: there it
+  opens with the button in the title bar or in the message's own tools, and
+  dialogs move up to make room for it.
+- Fix Home and End in Arabic and Hebrew lines, and place spaces at the end of a
+  line on the side where the paragraph ends.
+
+## Unreleased — PDF files on Linux
+
+- Archive and redact PDF files on Linux again. Studio refused both because the
+  private folder for the work was made readable for others.
+- Type Arabic in Latin letters, as it sounds: `mar7aba` and a space give مرحبا,
+  with other spellings to choose from. Escape takes it back.
+- Add vowel points to Hebrew, accents to Ancient Greek and vowel signs to Arabic
+  text by rules, on this device, and remove them by kind. Hebrew can also get
+  dagesh and the dots of shin and sin alone. Convert Beta Code to
+  Greek and Latin letters to Arabic. Each is one undo step and keeps the
+  formatting. The results need checking.
+- Add vowel signs to Arabic, points to modern Hebrew and accents to Greek with a
+  language model. For Arabic and Hebrew it is right more often than the rules. It
+  is downloaded once when the user agrees, listed in Downloads, and runs on this
+  device, also in browsers.
+- List the words where that model is not sure, each with up to three readings to
+  choose from, before anything enters the text.
+- Offer the fonts Tashkeel Kitab, which shows vowel signs, and Poetry Kitab,
+  which names the metre of a verse. What they add is not part of the text and
+  not in exported PDF files. See the [guide](docs/scripts.md).
+
 ## Unreleased — Studio assistant tools
 
 - Add reviewed BYOK tools for the current editor, native file workspaces,
