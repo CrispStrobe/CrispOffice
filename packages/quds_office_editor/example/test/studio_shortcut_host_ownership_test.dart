@@ -545,9 +545,11 @@ void main() {
       word.caret.paragraphIndex,
       word.caret.logicalIndex,
     );
-    // Mail is the first entry of the organizer's menu.
-    final organizer = find.byKey(const ValueKey('studio-organizer-menu'));
-    tester.widget<PopupMenuButton<int>>(organizer.first).onSelected!(0);
+    await tester.tap(find.byKey(const ValueKey('studio-organizer-menu')));
+    await _frames(tester);
+    await tester.tap(
+      find.widgetWithText(CheckedPopupMenuItem<int>, _strings.mail),
+    );
     await _frames(tester);
     final field = find.byType(TextField);
     await tester.tap(field);
