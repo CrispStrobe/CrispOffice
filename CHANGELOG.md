@@ -5,6 +5,25 @@ This repository is a Dart workspace. Each published package keeps its own change
 - [`packages/quds_office_engine/CHANGELOG.md`](packages/quds_office_engine/CHANGELOG.md)
 - [`packages/quds_office_editor/CHANGELOG.md`](packages/quds_office_editor/CHANGELOG.md)
 
+## Unreleased — Signed and encrypted mail
+
+- Fix messages that left Studio **unencrypted or unsigned although the option
+  was on**: when they were put in the Outbox, sent again from it, or sent
+  through it by an Exchange, Microsoft 365, Gmail or JMAP account. A message is
+  now protected once, before it is stored, and every attempt sends exactly that.
+- Refuse a message that cannot be protected, say why, and keep the draft. Before,
+  another identity's key could sign it, and a key for a longer address could be
+  taken for the recipient's.
+- Encrypt for one recipient only. Everybody else got a message that nobody but
+  the first recipient could read.
+- Keep hidden recipients (Bcc) out of the headers, and keep Cc, Message-ID, the
+  thread, the formatting and the attachments of a protected message.
+- Keep the choice to sign or encrypt in a saved draft, and do not copy such a
+  draft in readable form to the mailbox's Drafts folder.
+- `crispoffice mail send --sign/--encrypt` follows the same rules.
+- Move Sign and Encrypt to the composer's tools, in all three languages. As
+  buttons beside Send they did not fit a phone.
+
 ## Unreleased — Writing in Arabic, Hebrew, Greek and related scripts
 
 - Add a keyboard to Studio (Insert > Scripts > Keyboard, Ctrl/Cmd+Shift+K) for

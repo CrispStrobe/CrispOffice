@@ -6,6 +6,8 @@ import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
+import 'package:quds_mail_mime/quds_mail_mime.dart'
+    show MailProtectionException, MailProtectionProblem;
 import 'package:quds_mail_store/quds_mail_store.dart'
     show MailCacheCleanupReport;
 import 'package:quds_mail_ui/quds_mail_ui.dart'
@@ -54,6 +56,8 @@ typedef _MailToolbarState = ({
 typedef _MailEditState = ({
   int body,
   MailComposeFormat? format,
+  StudioMailCryptoMode sign,
+  StudioMailCryptoMode encrypt,
   String to,
   String cc,
   String bcc,
@@ -180,6 +184,7 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
   int _savedRevision = 0;
   bool _saveFailed = false;
   bool _queueFailed = false;
+  MailProtectionProblem? _protectionProblem;
   bool _recoveringCache = false;
   bool _cacheClearFailed = false;
   MailCacheCleanupReport? _cacheCleanupReport;
@@ -369,6 +374,8 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
   _MailEditState get _editState => (
     body: _body.contentRevision,
     format: _format,
+    sign: _signMode,
+    encrypt: _encryptMode,
     to: _to.text,
     cc: _cc.text,
     bcc: _bcc.text,
@@ -527,6 +534,7 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
       _finishing = true;
       _finishAborted = false;
       _queueFailed = false;
+      _protectionProblem = null;
     });
     final saved = await _save();
     if (!mounted) return;
@@ -557,6 +565,14 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
     if (queue) {
       try {
         await widget.onQueueDraft!(finalSnapshot);
+      } on MailProtectionException catch (error) {
+        if (mounted) {
+          setState(() {
+            _finishing = false;
+            _protectionProblem = error.problem;
+          });
+        }
+        return;
       } on Object {
         if (mounted) {
           setState(() {
@@ -2220,6 +2236,28 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
                 ),
               ..._richTools(),
               if (_toolsOwner != null) ..._composeTools(),
+              _cryptoTool(
+                key: 'studio-compose-sign-mode',
+                name: strings.mailCryptoSign,
+                off: Icons.verified_user_outlined,
+                on: Icons.verified_user,
+                mode: _signMode,
+                onSelected: (mode) {
+                  setState(() => _signMode = mode);
+                  _edited();
+                },
+              ),
+              _cryptoTool(
+                key: 'studio-compose-encrypt-mode',
+                name: strings.mailCryptoEncrypt,
+                off: Icons.lock_open_outlined,
+                on: Icons.lock_outline,
+                mode: _encryptMode,
+                onSelected: (mode) {
+                  setState(() => _encryptMode = mode);
+                  _edited();
+                },
+              ),
             ],
           ),
         ),
@@ -2289,6 +2327,42 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
     );
   }
 
+  /// One of the tools that protect the message. It says in words what is on.
+  Widget _cryptoTool({
+    required String key,
+    required String name,
+    required IconData off,
+    required IconData on,
+    required StudioMailCryptoMode mode,
+    required ValueChanged<StudioMailCryptoMode> onSelected,
+  }) {
+    String label(StudioMailCryptoMode mode) => switch (mode) {
+      StudioMailCryptoMode.none => '$name: ${widget.strings.mailCryptoOff}',
+      StudioMailCryptoMode.smime => '$name: S/MIME',
+      StudioMailCryptoMode.pgp => '$name: OpenPGP',
+    };
+    final active = mode != StudioMailCryptoMode.none;
+    return PopupMenuButton<StudioMailCryptoMode>(
+      key: ValueKey(key),
+      tooltip: '$name (S/MIME, OpenPGP)',
+      initialValue: mode,
+      style: _compactButtonStyle,
+      onSelected: onSelected,
+      itemBuilder: (_) => [
+        for (final mode in StudioMailCryptoMode.values)
+          PopupMenuItem(value: mode, child: Text(label(mode))),
+      ],
+      icon: active ? null : Icon(off),
+      child: active
+          ? Chip(
+              visualDensity: VisualDensity.compact,
+              avatar: Icon(on, size: 16),
+              label: Text(label(mode)),
+            )
+          : null,
+    );
+  }
+
   Widget _composeFooter() {
     final strings = widget.strings;
     Widget? status;
@@ -2353,76 +2427,6 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
             icon: const Icon(Icons.outbox_outlined),
             label: Text(strings.mailQueue),
           ),
-        PopupMenuButton<StudioMailCryptoMode>(
-          key: const ValueKey('studio-compose-sign-mode'),
-          tooltip: 'Sign message (S/MIME / OpenPGP)',
-          initialValue: _signMode,
-          onSelected: (mode) => setState(() => _signMode = mode),
-          itemBuilder: (_) => const [
-            PopupMenuItem(
-              value: StudioMailCryptoMode.none,
-              child: Text('Sign: Off'),
-            ),
-            PopupMenuItem(
-              value: StudioMailCryptoMode.smime,
-              child: Text('Sign: S/MIME'),
-            ),
-            PopupMenuItem(
-              value: StudioMailCryptoMode.pgp,
-              child: Text('Sign: OpenPGP'),
-            ),
-          ],
-          child: Chip(
-            avatar: Icon(
-              _signMode == StudioMailCryptoMode.none
-                  ? Icons.verified_user_outlined
-                  : Icons.verified_user,
-              size: 16,
-            ),
-            label: Text(
-              switch (_signMode) {
-                StudioMailCryptoMode.none => 'Sign',
-                StudioMailCryptoMode.smime => 'Sign: S/MIME',
-                StudioMailCryptoMode.pgp => 'Sign: PGP',
-              },
-            ),
-          ),
-        ),
-        PopupMenuButton<StudioMailCryptoMode>(
-          key: const ValueKey('studio-compose-encrypt-mode'),
-          tooltip: 'Encrypt message (S/MIME / OpenPGP)',
-          initialValue: _encryptMode,
-          onSelected: (mode) => setState(() => _encryptMode = mode),
-          itemBuilder: (_) => const [
-            PopupMenuItem(
-              value: StudioMailCryptoMode.none,
-              child: Text('Encrypt: Off'),
-            ),
-            PopupMenuItem(
-              value: StudioMailCryptoMode.smime,
-              child: Text('Encrypt: S/MIME'),
-            ),
-            PopupMenuItem(
-              value: StudioMailCryptoMode.pgp,
-              child: Text('Encrypt: OpenPGP'),
-            ),
-          ],
-          child: Chip(
-            avatar: Icon(
-              _encryptMode == StudioMailCryptoMode.none
-                  ? Icons.lock_open_outlined
-                  : Icons.lock_outline,
-              size: 16,
-            ),
-            label: Text(
-              switch (_encryptMode) {
-                StudioMailCryptoMode.none => 'Encrypt',
-                StudioMailCryptoMode.smime => 'Encrypt: S/MIME',
-                StudioMailCryptoMode.pgp => 'Encrypt: PGP',
-              },
-            ),
-          ),
-        ),
         FilledButton.icon(
           onPressed:
               !widget.canSend ||
@@ -2574,6 +2578,12 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
         if (_discardFailed)
           Text(
             strings.mailComposeDiscardFailed,
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+        if (_protectionProblem case final problem?)
+          Text(
+            strings.mailProtectionProblem(problem),
+            key: const ValueKey('studio-mail-protection-problem'),
             style: TextStyle(color: Theme.of(context).colorScheme.error),
           ),
         if (_queueFailed)

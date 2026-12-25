@@ -13,7 +13,12 @@ import 'credentials/secure_storage_service.dart' show SecureStorage;
 const studioMailCryptoKeyringStorageKey = 'crispoffice.mail.crypto.keyring.v1';
 
 /// Outbound signing or encryption protocol choice in Studio Mail compose.
-enum StudioMailCryptoMode { none, smime, pgp }
+///
+/// The draft store keeps the same choice, so a reopened draft does not lose it.
+typedef StudioMailCryptoMode = MailDraftProtection;
+
+/// Loads the keys when a message asks for protection.
+typedef StudioMailKeyringLoader = Future<MailCryptoKeyring> Function();
 
 /// Non-secret metadata entry for displaying a stored key or certificate in UI.
 final class StudioMailCryptoEntry {
@@ -131,7 +136,9 @@ final class StudioMailCryptoKeyringStore {
       if (pem != null) {
         try {
           certs.add(parseX509CertificatePem(pem));
-        } on Object {/* skip malformed */}
+        } on Object {
+          /* skip malformed */
+        }
       }
     }
     for (final row in _smimeIdentities) {
@@ -143,7 +150,9 @@ final class StudioMailCryptoKeyringStore {
           final key = parseRsaPrivateKeyPem(keyPem);
           smimeIds.add(MailSmimeIdentity(certificate: cert, privateKey: key));
           certs.add(cert);
-        } on Object {/* skip malformed */}
+        } on Object {
+          /* skip malformed */
+        }
       }
     }
     final pgpPubs = <MailPgpPublicKey>[];
@@ -153,7 +162,9 @@ final class StudioMailCryptoKeyringStore {
       if (armor != null) {
         try {
           pgpPubs.add(parseOpenPgpPublicKeyArmor(armor));
-        } on Object {/* skip malformed */}
+        } on Object {
+          /* skip malformed */
+        }
       }
     }
     for (final row in _pgpIdentities) {
@@ -165,7 +176,9 @@ final class StudioMailCryptoKeyringStore {
           final key = parseRsaPrivateKeyPem(keyPem);
           pgpIds.add(MailPgpKeyPair(publicKey: pub, privateKey: key));
           pgpPubs.add(pub);
-        } on Object {/* skip malformed */}
+        } on Object {
+          /* skip malformed */
+        }
       }
     }
     return MailCryptoKeyring(
@@ -292,96 +305,6 @@ final class StudioMailCryptoKeyringStore {
   }
 }
 
-/// Applies real S/MIME or OpenPGP signing and/or encryption to an outbound
-/// MIME payload using [keyring].
-Uint8List applyStudioOutboundCrypto({
-  required Uint8List plainMime,
-  required MailCryptoKeyring keyring,
-  required String sender,
-  required List<String> recipients,
-  required String subject,
-  StudioMailCryptoMode signMode = StudioMailCryptoMode.none,
-  StudioMailCryptoMode encryptMode = StudioMailCryptoMode.none,
-}) {
-  if (signMode == StudioMailCryptoMode.none &&
-      encryptMode == StudioMailCryptoMode.none) {
-    return plainMime;
-  }
-  var payload = plainMime;
-  final toHeader = recipients.join(', ');
-  if (signMode == StudioMailCryptoMode.smime) {
-    final id =
-        keyring.smimeIdentities
-            .where(
-              (i) =>
-                  i.certificate.identity.toLowerCase() == sender.toLowerCase(),
-            )
-            .firstOrNull ??
-        keyring.smimeIdentities.firstOrNull;
-    if (id == null) {
-      throw StateError('No S/MIME signing identity configured in keyring.');
-    }
-    payload = signSmimeMime(
-      payload,
-      identity: id,
-      from: encryptMode == StudioMailCryptoMode.none ? sender : null,
-      to: encryptMode == StudioMailCryptoMode.none ? toHeader : null,
-      subject: encryptMode == StudioMailCryptoMode.none ? subject : null,
-    );
-  } else if (signMode == StudioMailCryptoMode.pgp) {
-    final id =
-        keyring.pgpIdentities
-            .where(
-              (i) =>
-                  i.publicKey.userId.toLowerCase().contains(sender.toLowerCase()),
-            )
-            .firstOrNull ??
-        keyring.pgpIdentities.firstOrNull;
-    if (id == null) {
-      throw StateError('No OpenPGP signing identity configured in keyring.');
-    }
-    payload = signOpenPgpMime(
-      payload,
-      identity: id,
-      from: encryptMode == StudioMailCryptoMode.none ? sender : null,
-      to: encryptMode == StudioMailCryptoMode.none ? toHeader : null,
-      subject: encryptMode == StudioMailCryptoMode.none ? subject : null,
-    );
-  }
-  if (encryptMode == StudioMailCryptoMode.smime) {
-    final target = recipients.firstOrNull?.toLowerCase() ?? '';
-    final cert = keyring.trustedCertificates
-        .where((c) => c.identity.toLowerCase() == target)
-        .firstOrNull;
-    if (cert == null) {
-      throw StateError('No trusted S/MIME certificate found for $target.');
-    }
-    payload = encryptSmimeMime(
-      payload,
-      recipientCert: cert,
-      from: sender,
-      to: toHeader,
-      subject: subject,
-    );
-  } else if (encryptMode == StudioMailCryptoMode.pgp) {
-    final target = recipients.firstOrNull?.toLowerCase() ?? '';
-    final pub = keyring.pgpPublicKeys
-        .where((k) => k.userId.toLowerCase().contains(target))
-        .firstOrNull;
-    if (pub == null) {
-      throw StateError('No trusted OpenPGP public key found for $target.');
-    }
-    payload = encryptOpenPgpMime(
-      payload,
-      recipientKey: pub,
-      from: sender,
-      to: toHeader,
-      subject: subject,
-    );
-  }
-  return payload;
-}
-
 /// Verifies S/MIME or OpenPGP signatures and decrypts encrypted messages using
 /// [keyring], returning an updated [MailMessage] when verification/decryption
 /// produced a richer status or decrypted body.
@@ -471,10 +394,14 @@ class _StudioMailKeyringDialogState extends State<_StudioMailKeyringDialog> {
   }
 
   Future<void> _generate() async {
-    final res = await showDialog<({StudioMailCryptoMode mode, String email, String name})>(
-      context: context,
-      builder: (_) => _GenerateIdentityDialog(initialEmail: widget.initialEmail),
-    );
+    final res =
+        await showDialog<
+          ({StudioMailCryptoMode mode, String email, String name})
+        >(
+          context: context,
+          builder: (_) =>
+              _GenerateIdentityDialog(initialEmail: widget.initialEmail),
+        );
     if (res == null || res.email.isEmpty || !mounted) return;
     setState(() {
       _busy = true;
