@@ -4,11 +4,17 @@ All notable changes to `quds_office_editor` are documented here.
 
 ## Unreleased
 
+- Add `WordEditorController.fitPageWidth` and `VirtualViewport.fit`: the zoom
+  follows the width of the view until the user chooses another one, always or
+  only in a view as narrow as a phone's. There, `adaptiveChrome` now leaves out
+  the rulers, as it says, and the pages have a narrower margin around them.
 - The document review keeps its comparison options in one menu, and it and the
   thesaurus are no taller than what they show.
 - Bundle Noto Serif Hebrew, Noto Sans Syriac and Noto Sans Coptic. Text in
   these scripts uses them on the screen, and Studio's PDF export embeds them
   when the document's own faces lack a character.
+- Bundle Office Editorial Signs, a small font with the brackets ⟦ ⟧ ⟨ ⟩, the
+  tricolon, the paragraphos and the critical signs of New Testament editions.
 - Add `textBeforeCaret` and `typeText` to `OfficeController` for keyboards that
   the host draws: they type into Word text, cells and shapes, and can replace
   the letter before the caret. Add `captureTextScope` and `applyTextChanges` to

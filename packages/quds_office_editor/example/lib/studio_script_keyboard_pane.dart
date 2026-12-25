@@ -144,6 +144,7 @@ class _StudioScriptKeyboardPaneState extends State<StudioScriptKeyboardPane> {
     'Noto Sans Syriac',
     'Noto Sans Coptic',
     'Liberation Serif',
+    'Office Editorial Signs',
   ];
 
   /// Whether the computer's keys were turned on only for Latin letters.

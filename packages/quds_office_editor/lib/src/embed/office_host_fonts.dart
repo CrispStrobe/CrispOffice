@@ -9,6 +9,7 @@ import 'office_system_font_validation.dart';
 /// - Liberation Sans / Serif / Mono → PDF Standard 14 + Arial/Times/Courier
 /// - Noto Naskh Arabic → Arabic theme
 /// - Noto Serif Hebrew, Noto Sans Syriac, Noto Sans Coptic → their scripts
+/// - Office Editorial Signs → brackets and critical signs of text editions
 ///
 /// Call [ensureRegistered] once before the first paint (e.g. in `main`).
 /// Embedded PDF `/FontFile*` bytes still win over these host faces.
@@ -451,6 +452,7 @@ abstract final class OfficeHostFonts {
         ['NotoSansSyriac-Regular.ttf', 'NotoSansSyriac-Bold.ttf'],
       ),
       ('Noto Sans Coptic', ['NotoSansCoptic-Regular.ttf']),
+      ('Office Editorial Signs', ['OfficeEditorialSigns-Regular.ttf']),
     ]) {
       await _face(
         family,

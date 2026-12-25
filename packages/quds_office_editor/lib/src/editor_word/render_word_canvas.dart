@@ -1413,12 +1413,32 @@ class RenderWordCanvas extends RenderBox
               : constraints.constrain(content));
     viewport.extent = size;
     if (!compact) {
+      _fitViewport();
       _clampViewport();
     }
     _resetPaintFit();
   }
 
-  static const double _pageSideGutter = 64;
+  double get _pageSideGutter => VirtualViewport.pageGutter(size.width);
+
+  void _fitViewport() {
+    final next = viewport.fitScale(
+      pageWidth: _maxPageWidthPt * _pointsToPixels,
+      available: size.width - _scrollBar,
+    );
+    if (next == null || (next - viewport.scale).abs() < 0.0001) return;
+    final fit = viewport.fit;
+    _zoomViewport(next / viewport.scale);
+    viewport.fit = fit;
+    // The host shows the zoom, but cannot build during layout.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (attached) _notifyViewportChanged();
+    });
+  }
+
+  /// A view as narrow as a phone's has no room for them.
+  bool get _showRulers =>
+      config.effectiveShowRulers(Size(size.width, double.infinity));
 
   double get _maxPageWidthPt => laidOut.maxPageWidth;
 
@@ -1446,7 +1466,7 @@ class RenderWordCanvas extends RenderBox
     viewport.clampTo(content: _contentSize, view: size);
   }
 
-  double get _rulerInset => config.showRulers ? OfficeChrome.rulerSize : 0;
+  double get _rulerInset => _showRulers ? OfficeChrome.rulerSize : 0;
 
   Rect get _vTrack {
     final double top = _rulerInset;
@@ -1660,7 +1680,7 @@ class RenderWordCanvas extends RenderBox
   }
 
   double _selectionScrollSpeed(Offset pointer) {
-    final top = config.showRulers ? WordRuler.size : 0.0;
+    final top = _showRulers ? WordRuler.size : 0.0;
     final edge = math.min(28.0, math.max(0.0, (size.height - top) / 4));
     if (pointer.dy < top + edge) {
       return -((top + edge - pointer.dy) * 13).clamp(0, 900).toDouble();
@@ -1696,7 +1716,7 @@ class RenderWordCanvas extends RenderBox
   }
 
   void _updateDragSelection(Offset pointer) {
-    final top = config.showRulers && !compact ? WordRuler.size : 0.0;
+    final top = _showRulers && !compact ? WordRuler.size : 0.0;
     final hit = Offset(
       pointer.dx,
       pointer.dy.clamp(top, math.max(top, size.height - 1)),
@@ -1923,7 +1943,7 @@ class RenderWordCanvas extends RenderBox
   }
 
   bool _inRuler(Offset local) {
-    return config.showRulers &&
+    return _showRulers &&
         !compact &&
         (local.dy <= WordRuler.size || local.dx <= WordRuler.size);
   }
@@ -3387,7 +3407,7 @@ class RenderWordCanvas extends RenderBox
   }
 
   void _handleContext(PointerDownEvent event) {
-    if (config.showRulers &&
+    if (_showRulers &&
         !compact &&
         event.localPosition.dy <= WordRuler.size &&
         event.localPosition.dx >= WordRuler.size) {
@@ -4341,7 +4361,7 @@ class RenderWordCanvas extends RenderBox
 
     _paintScrollBar(canvas);
     _paintLinkHint(canvas);
-    if (config.showRulers) {
+    if (_showRulers) {
       final _RulerView ruler = _rulerView();
       WordRuler.paint(
         canvas,

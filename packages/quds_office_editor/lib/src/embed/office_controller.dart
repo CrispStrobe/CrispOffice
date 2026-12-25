@@ -1533,6 +1533,19 @@ class WordEditorController extends OfficeController {
     notifyListeners();
   }
 
+  /// Zooms so that the pages fill the width of the view, and keeps it so when
+  /// that changes, until another zoom is chosen.
+  void fitPageWidth() {
+    viewport.fit = ViewportFit.width;
+    final scale = viewport.fitScale(
+      pageWidth: documentLaidOut.maxPageWidth * 96 / 72,
+      available: viewport.extent.width - 14,
+    );
+    if (scale != null) setZoomPreservingPage(scale);
+    viewport.fit = ViewportFit.width;
+    notifyListeners();
+  }
+
   void _revealPage(int pageIndex) {
     if (documentLaidOut.pages.isEmpty) {
       return;
@@ -2677,7 +2690,10 @@ class WordEditorController extends OfficeController {
         current.line.y * scale;
     final bottom = top + current.line.height * scale;
     final origin = viewport.origin;
-    final margin = config.showRulers ? WordRuler.size + 8 : 8.0;
+    final rulers = config.effectiveShowRulers(
+      Size(viewport.extent.width, double.infinity),
+    );
+    final margin = rulers ? WordRuler.size + 8 : 8.0;
     final screenBottom = origin.dy + viewport.extent.height;
     if (top < origin.dy + margin) {
       viewport.origin = Offset(origin.dx, math.max(0.0, top - margin));
@@ -20390,7 +20406,7 @@ final class WordZoteroTransaction {
     if (layout.pages.isEmpty) return;
     // Match RenderWordCanvas's paged content and page-left geometry. A reveal
     // changes only the viewport; no layout pass is guaranteed to clamp it.
-    const sideGutter = 64.0;
+    final sideGutter = VirtualViewport.pageGutter(extent.width);
     const scrollBar = 14.0;
     const pageGap = 24.0;
     final pageWidth =

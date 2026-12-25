@@ -106,3 +106,15 @@ Archive of completed tasks moved out of [PLAN.md](PLAN.md) so the active plan re
   - Raised CLI IMAP `MailTransportLimits` (`maxProtocolLineBytes: 1 MiB`, `maxDiscoveredUids: 100000`, `boundedSyncDiscovery: true`) for large real-world inboxes, wired `maxContacts` through `openContactClient` for fast bounded CardDAV reads, and unified `cliEwsConfiguration` (ActiveSync basic auth + inactivity-lock attestation across CLI Mail, Calendar, Contacts, Tasks, Notes).
 - **[x] Opt-In Live Qualification Harnesses for Graph, Google & JMAP**
   - Added ready-to-run opt-in read-only live suites in `packages/quds_mail_transport/test/phase3_live_smoke_test.dart` for Microsoft 365 Graph (`CRISPOFFICE_LIVE_GRAPH_*`), Google (`CRISPOFFICE_LIVE_GOOGLE_*`), and JMAP (`JMAP_URL`/`JMAP_LOGIN`/`JMAP_TOKEN`).
+
+---
+
+## Phones, Editorial Signs & the Queue for the Checks (Completed 25 December 2026)
+
+- **[x] Shorter queue for the checks**
+  - `ci.yml` needs four runners and one round of waiting instead of up to thirteen and two: `.github/actions/prepare` decides in each job what the change concerns, a job goes on after a failure, and `pdf` and `PDF codec qualification` only report the engine's result. The macro and parser workflows are part of the engine job; `tool/ci/macros.py` compiles all macro programs once (one minute instead of thirteen). macOS and Windows credentials have a workflow of their own. Nightlies are published before the Mac packages, which are added when a Mac was free.
+- **[x] Studio in a window as narrow as a phone's**
+  - The title bar has one menu for the apps and one for the rest, and the ribbon tabs have the room of five buttons more. A document opens at the width of the page and without rulers. The animation pane, the chart editor and the presenter view stand below the slide instead of leaving it a few pixels. The function guide opens a function in its list.
+  - `Page width` is a zoom command in every window, also with a click on the percentage in the status bar.
+- **[x] Undo with a PDF open** acted on the Word document behind it when it was chosen from the title bar.
+- **[x] Greek editorial signs**: `tool/fonts/build_signs_font.py` makes a font of 3 KB with ⟦ ⟧ ⟨ ⟩ ⸏ ⁝ and the critical signs of New Testament editions, for the screen and for PDF export. A test keeps every sign of the palettes covered.

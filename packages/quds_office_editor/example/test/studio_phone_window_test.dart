@@ -1,0 +1,133 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:quds_office_editor/quds_office_editor.dart';
+import 'package:quds_office_studio/main.dart';
+import 'package:quds_office_studio/studio_chrome.dart';
+
+Future<void> _settle(WidgetTester tester) async {
+  await tester.pump();
+  await tester.runAsync(
+    () => Future<void>.delayed(const Duration(milliseconds: 100)),
+  );
+  await tester.pump(const Duration(milliseconds: 400));
+  await tester.pump(const Duration(milliseconds: 100));
+}
+
+void _resize(WidgetTester tester, Size size) => tester.view.physicalSize = size;
+
+Future<void> _open(WidgetTester tester, Size size) async {
+  tester.view.devicePixelRatio = 1;
+  _resize(tester, size);
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(const QudsOfficeStudioApp());
+  await _settle(tester);
+}
+
+Future<void> _switchTo(WidgetTester tester, String app) async {
+  await tester.tap(find.byKey(const ValueKey('studio-app-menu')));
+  await _settle(tester);
+  await tester.tap(find.text(app).last);
+  await _settle(tester);
+}
+
+void main() {
+  const phone = Size(360, 640);
+
+  testWidgets('a document fills the width of a phone', (tester) async {
+    await _open(tester, phone);
+    final word = tester
+        .widget<QudsWordEditor>(find.byType(QudsWordEditor))
+        .controller;
+    final page = word.documentLaidOut.maxPageWidth * 96 / 72;
+    double shown() => page * word.viewport.scale;
+    expect(shown(), inInclusiveRange(300, 344));
+
+    // It follows when the phone is turned, but not a zoom the user chose.
+    _resize(tester, const Size(500, 360));
+    await _settle(tester);
+    expect(shown(), inInclusiveRange(440, 484));
+    await tester.tap(find.byKey(const ValueKey('studio-status-zoom')));
+    _resize(tester, phone);
+    await _settle(tester);
+    expect(word.viewport.scale, 1);
+    await tester.tap(find.byKey(const ValueKey('studio-status-zoom')));
+    await _settle(tester);
+    expect(shown(), inInclusiveRange(300, 344));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a wide window keeps the actual size', (tester) async {
+    await _open(tester, const Size(1280, 800));
+    final word = tester
+        .widget<QudsWordEditor>(find.byType(QudsWordEditor))
+        .controller;
+    expect(word.viewport.scale, 1);
+    expect(find.byKey(const ValueKey('studio-app-menu')), findsNothing);
+    expect(find.byKey(const ValueKey('studio-more-menu')), findsNothing);
+  });
+
+  testWidgets('one menu switches between the apps on a phone', (tester) async {
+    await _open(tester, phone);
+    expect(find.byTooltip('Undo'), findsOneWidget);
+    await _switchTo(tester, 'Presentations');
+    expect(find.byType(QudsSlideEditor), findsOneWidget);
+    // The animations do not cover the slide.
+    expect(find.text('Animation pane'), findsNothing);
+    expect(
+      tester.getSize(find.byType(QudsSlideEditor)).width,
+      greaterThan(300),
+    );
+
+    await tester.tap(find.byKey(const ValueKey('studio-more-menu')));
+    await _settle(tester);
+    expect(find.text('Settings'), findsOneWidget);
+    await tester.tap(find.text('Deutsch'));
+    await _settle(tester);
+    expect(find.byTooltip('App wechseln'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('undo in the title bar belongs to the PDF that is shown', (
+    tester,
+  ) async {
+    await _open(tester, phone);
+    final word = tester
+        .widget<QudsWordEditor>(find.byType(QudsWordEditor))
+        .controller;
+    word.insertText('Kept');
+    expect(word.canUndo, isTrue);
+    await _switchTo(tester, 'PDF');
+    final undo = tester.widget<IconButton>(
+      find.ancestor(
+        of: find.byIcon(Icons.undo),
+        matching: find.byType(IconButton),
+      ),
+    );
+    expect(undo.onPressed, isNull);
+    expect(word.canUndo, isTrue);
+  });
+
+  testWidgets('the function guide opens a function in its list', (
+    tester,
+  ) async {
+    await _open(tester, phone);
+    await _switchTo(tester, 'Spreadsheets');
+    final tab = find.byKey(const ValueKey('ribbon-tab-formulas'));
+    await tester.ensureVisible(tab);
+    await tester.pump();
+    await tester.tap(tab);
+    await _settle(tester);
+    final commands = [
+      ...tester.widgetList(find.byType(StudioCmd, skipOffstage: false)),
+      for (final menu in tester.widgetList<StudioCommandMenu>(
+        find.byType(StudioCommandMenu, skipOffstage: false),
+      ))
+        ...menu.commands,
+    ].whereType<StudioCmd>();
+    commands.firstWhere((c) => c.label == 'Function guide').onPressed!();
+    await _settle(tester);
+    expect(tester.takeException(), isNull);
+    expect(find.text('Spreadsheet function guide'), findsOneWidget);
+    expect(find.textContaining('SUM(number1'), findsOneWidget);
+  });
+}
