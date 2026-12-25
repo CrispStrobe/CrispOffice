@@ -815,9 +815,8 @@ abstract final class PaintRunText {
     required String paragraph,
     String? themeFamily,
   }) {
-    if (line.glyphs.isEmpty) {
-      return 0;
-    }
+    if (line.glyphs.isEmpty) return CaretEngine.hitLogicalIndex(line, x);
+    if (CaretEngine.hitTrailingSpace(line, x) case final index?) return index;
     int? bestIndex;
     var bestDist = double.infinity;
     for (final List<LaidOutGlyph> run in paintSegments(line)) {

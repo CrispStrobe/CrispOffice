@@ -543,7 +543,7 @@ class CaretEngine {
             advance += glyph.advance;
           }
         }
-        if (paragraphRtl) {
+        if (paragraphRtl || line.trailsLeft) {
           final double right = contentRight ?? (line.x + line.width);
           return right - advance;
         }
@@ -605,15 +605,19 @@ class CaretEngine {
       }
     }
     if (before != null) {
-      final bool rtl = before.glyph.level.isOdd;
-      double caret = rtl ? before.x : before.x + before.advance;
-      if (line.trailingGlyphs.isNotEmpty) {
-        for (final glyph in line.trailingGlyphs) {
-          if (glyph.glyph.logicalIndex >= logicalIndex) break;
-          caret += rtl ? -glyph.advance : glyph.advance;
-        }
+      var spaces = 0.0;
+      for (final glyph in line.trailingGlyphs) {
+        if (glyph.glyph.logicalIndex < logicalIndex) spaces += glyph.advance;
       }
-      return caret;
+      if (spaces > 0) {
+        return line.trailsLeft
+            ? line.glyphs.map((glyph) => glyph.x).reduce(math.min) - spaces
+            : line.glyphs
+                      .map((glyph) => glyph.x + glyph.advance)
+                      .reduce(math.max) +
+                  spaces;
+      }
+      return before.glyph.level.isOdd ? before.x : before.x + before.advance;
     }
     if (paragraphRtl) {
       final double right = contentRight ?? (line.x + line.width);
@@ -690,13 +694,12 @@ class CaretEngine {
         end = after;
       }
     }
-    for (final LaidOutGlyph glyph in line.trailingGlyphs) {
-      if (glyph.advance <= 0) {
-        continue;
-      }
-      add(glyph.glyph.logicalIndex);
-      if (glyph.logicalEnd > end) {
-        end = glyph.logicalEnd;
+    if (line.trailingGlyphs.isNotEmpty) {
+      end = lineEnd(line);
+      for (final LaidOutGlyph glyph in line.trailingGlyphs) {
+        if (glyph.advance > 0 && glyph.glyph.logicalIndex < end) {
+          add(glyph.glyph.logicalIndex);
+        }
       }
     }
     add(end);
@@ -707,11 +710,45 @@ class CaretEngine {
     return stops;
   }
 
+  /// The last insertion point that belongs to [line]. Spaces typed at the end
+  /// of a paragraph count, but not the one a wrapped line is broken at: what
+  /// follows it is on the next line.
+  static int lineEnd(LaidOutLine line) {
+    final end = logicalSpan(line).max;
+    return math.max(end, line.sourceCaretEnd ?? end);
+  }
+
+  /// The insertion point nearest to [x] among the spaces at the end of [line],
+  /// or null if [x] is not beyond the text on that side.
+  static int? hitTrailingSpace(LaidOutLine line, double x) {
+    if (line.trailingGlyphs.isEmpty) return null;
+    if (line.glyphs.isNotEmpty) {
+      final beyond = line.trailsLeft
+          ? line.glyphs.every((glyph) => x < glyph.x)
+          : line.glyphs.every((glyph) => x > glyph.x + glyph.advance);
+      if (!beyond) return null;
+    }
+    final end = lineEnd(line);
+    var best = line.trailingGlyphs.first.glyph.logicalIndex;
+    var distance = double.infinity;
+    for (final index in [
+      for (final glyph in line.trailingGlyphs)
+        if (glyph.glyph.logicalIndex < end) glyph.glyph.logicalIndex,
+      end,
+    ]) {
+      final away = (caretX(line, index) - x).abs();
+      if (away < distance) {
+        distance = away;
+        best = index;
+      }
+    }
+    return best;
+  }
+
   /// Logical index for a click on [line] at page X [x].
   static int hitLogicalIndex(LaidOutLine line, double x) {
-    if (line.glyphs.isEmpty) {
-      return line.emptyCaretOffset ?? 0;
-    }
+    if (hitTrailingSpace(line, x) case final index?) return index;
+    if (line.glyphs.isEmpty) return line.emptyCaretOffset ?? 0;
     for (final glyph in line.glyphs) {
       if (glyph.glyph.isDiscretionaryHyphen || glyph.displayText == null) {
         continue;

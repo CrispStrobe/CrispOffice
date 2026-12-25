@@ -2933,12 +2933,15 @@ class WordEditorController extends OfficeController {
     if (line && !isEditingHeaderFooter && !isEditingComment) {
       final current = _contentLineOfCaret(laidOut);
       if (current != null) {
-        final stops = CaretEngine.visualStops(current.line);
-        if (stops.isNotEmpty) {
+        // Not the leftmost or rightmost place: an Arabic or Hebrew line begins
+        // on the right.
+        if (current.line.glyphs.isNotEmpty) {
           _moveTextCaret(
             paras,
             index,
-            end ? stops.last.index : stops.first.index,
+            end
+                ? CaretEngine.lineEnd(current.line)
+                : CaretEngine.logicalSpan(current.line).min,
             extend,
             visualLine: current.line,
           );
@@ -3188,7 +3191,7 @@ class WordEditorController extends OfficeController {
           _moveTextCaret(
             paragraphs,
             line.paragraphIndex,
-            CaretEngine.visualStops(line).firstOrNull?.index ?? 0,
+            CaretEngine.logicalSpan(line).min,
             extend,
           );
           viewport.origin = Offset(
