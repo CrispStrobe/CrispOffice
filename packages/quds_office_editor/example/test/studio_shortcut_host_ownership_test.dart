@@ -545,7 +545,9 @@ void main() {
       word.caret.paragraphIndex,
       word.caret.logicalIndex,
     );
-    await tester.tap(_switcher(_strings.mail));
+    // Mail is the first entry of the organizer's menu.
+    final organizer = find.byKey(const ValueKey('studio-organizer-menu'));
+    tester.widget<PopupMenuButton<int>>(organizer.first).onSelected!(0);
     await _frames(tester);
     final field = find.byType(TextField);
     await tester.tap(field);
