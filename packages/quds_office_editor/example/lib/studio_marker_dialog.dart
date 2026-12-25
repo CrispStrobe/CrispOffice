@@ -95,6 +95,11 @@ final class StudioMarkerStrings {
     'كلمات للمراجعة: $words. النموذج غير متأكد منها. القراءة الأولى هي اختياره، '
         'وثلثها إلى نصفها خاطئ. وقد تخطئ كلمات أخرى أيضًا، لكن أقل.',
   );
+  String everywhere(int words) => _t(
+    'Read it like this in all doubtful places (+$words)',
+    'An allen zweifelhaften Stellen so lesen (+$words)',
+    'اقرأها هكذا في كل المواضع المشكوك فيها (+$words)',
+  );
   String get insert => _t('Insert marks', 'Zeichen einfügen', 'إدراج العلامات');
   String get failed => _t(
     'The download failed. Please check the connection and try again.',
@@ -281,6 +286,7 @@ class _MarkerDialogState extends State<_MarkerDialog> {
             ? StudioMarkerReview(
                 title: strings.title(widget.model),
                 introduction: strings.review(_doubts.length),
+                everywhere: strings.everywhere,
                 direction: widget.model.language == 'grc'
                     ? TextDirection.ltr
                     : TextDirection.rtl,

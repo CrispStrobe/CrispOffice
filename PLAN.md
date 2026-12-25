@@ -10,7 +10,6 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
 
 - [ ] **Try the marks on real devices**: Studio in a browser on a phone, and the time that a document of ten pages takes.
 - [ ] **Older Hebrew by the model or the rules**: both are equally good on the Bible. Compare them on Rabbinic Hebrew that neither has read, and keep the better one.
-- [ ] **One choice for all places**: a reading chosen for a doubtful word is offered for the same word elsewhere in the document, as CrispFolio does.
 
 ## Optional Future / Environment-Gated Items
 

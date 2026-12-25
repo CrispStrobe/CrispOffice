@@ -228,6 +228,7 @@ void main() {
         (StudioMarkerStrings s) => s.title(model),
         (StudioMarkerStrings s) => s.about(model),
         (StudioMarkerStrings s) => s.review(3),
+        (StudioMarkerStrings s) => s.everywhere(3),
         (StudioMarkerStrings s) => s.insert,
       ]) {
         expect({
@@ -315,6 +316,52 @@ void main() {
       expect(_after(text, result!.single), isNot(_expected.marked));
     });
   }
+
+  testWidgets('one reading can be taken for all doubtful places', (
+    tester,
+  ) async {
+    const noun = 'دَرَسَ', verb = 'دَرْسُ', other = 'دُرِسَ';
+    const text = 'درس درس درس درس درس كتب';
+    MarkedWord word(int i, String read, List<String> others) =>
+        MarkedWord(i * 4, i * 4 + 3, read, others, 0.5);
+    final words = [
+      StudioDoubtfulWord(0, word(0, noun, [verb, other])),
+      StudioDoubtfulWord(0, word(1, noun, [other, verb])),
+      StudioDoubtfulWord(0, word(2, verb, [noun])), // read otherwise
+      StudioDoubtfulWord(0, word(3, noun, [other])), // without that reading
+      StudioDoubtfulWord(1, word(0, noun, [verb])),
+      StudioDoubtfulWord(0, word(5, 'كَتَبَ', ['كُتِبَ'])),
+    ];
+    await tester.binding.setSurfaceSize(const Size(800, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Material(
+          child: StudioMarkerReview(
+            title: '',
+            introduction: '',
+            everywhere: (n) => 'everywhere +$n',
+            direction: TextDirection.rtl,
+            texts: const [text, text],
+            words: words,
+          ),
+        ),
+      ),
+    );
+    expect(find.textContaining('everywhere'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('studio-reading-0-2')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('everywhere +2'));
+    await tester.pumpAndSettle();
+    expect([for (final w in words) w.choice], [1, 2, 0, 0, 1, 0]);
+    expect(find.textContaining('everywhere'), findsNothing);
+    // And back again.
+    await tester.tap(find.byKey(const ValueKey('studio-reading-1-1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('everywhere +2'));
+    await tester.pumpAndSettle();
+    expect([for (final w in words) w.choice], everyElement(0));
+  });
 
   testWidgets('the Studio asks, downloads, marks and takes it back', (
     tester,
