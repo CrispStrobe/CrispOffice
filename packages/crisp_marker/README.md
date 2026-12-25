@@ -27,7 +27,7 @@ their authors say. Rules are those of
 | Modern Hebrew, Dicta test texts | 6,123 | 77.0 % | **91.3 %** (Nakdimon) |
 | Modern Hebrew, Nakdimon test texts | 20,816 | 83.7 % | **90.5 %** (Nakdimon) |
 | Mishnah, six tractates | 14,085 | 80.4 % | 80.7 % (older-hebrew-points) |
-| Greek, two works of Euripides and Xenophon | 15,604 | 92.4 % | 92.2 % (ancient-greek-accents) |
+| Greek, two works of Euripides and Xenophon | 15,604 | 92.5 % | 92.2 % (ancient-greek-accents) |
 
 The model for Greek is no better than the rules, but it knows which words are
 doubtful (below), so it is offered too. That for older Hebrew is not. The Bible is no test, as the rules contain
