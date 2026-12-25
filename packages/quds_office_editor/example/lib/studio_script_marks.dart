@@ -1,4 +1,5 @@
 import 'package:crisp_diacritics/crisp_diacritics.dart';
+import 'package:crisp_marker/crisp_marker.dart' show MarkerModel;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
@@ -18,6 +19,13 @@ final class StudioAddMarks extends StudioScriptChange {
   final MarkedScript script;
   final Amount amount;
   final Set<MarkOption> options;
+}
+
+/// Adds points or vowel signs with a language model, which the user may have
+/// to download first.
+final class StudioAddMarksByModel extends StudioScriptChange {
+  const StudioAddMarksByModel(this.model);
+  final MarkerModel model;
 }
 
 /// Takes marks away.
@@ -93,6 +101,9 @@ final class StudioScriptMarks {
               options: options,
             );
           }(),
+          StudioAddMarksByModel() => throw UnsupportedError(
+            'The work of StudioMarkerModels',
+          ),
           StudioRemoveMarks(:final kinds) => (text, start, end) => [
             for (final change in removalOf(text, kinds))
               if (change.start >= start && change.end <= end) change,

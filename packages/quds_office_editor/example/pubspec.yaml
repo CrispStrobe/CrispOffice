@@ -35,6 +35,8 @@ dependencies:
     sdk: flutter
   crisp_diacritics:
     path: ../../crisp_diacritics
+  crisp_marker:
+    path: ../../crisp_marker
   quds_office_editor:
     path: ..
   quds_office_engine:
@@ -90,6 +92,7 @@ flutter:
     - assets/licenses/open_font_pack/
     - assets/licenses/language_id/
     - assets/licenses/kitab_fonts/
+    - assets/licenses/marks/
     - assets/licenses/harper/
     - assets/licenses/spacy/
     - fonts/

@@ -63,6 +63,16 @@ void registerStudioLicenses() {
     );
   });
   LicenseRegistry.addLicense(() async* {
+    for (final (title, file) in const [
+      ('Ichkil 0.3.0 Arabic model (MIT, downloaded data)', 'ichkil'),
+      ('Nakdimon 2.0.0 Hebrew model (MIT, downloaded data)', 'nakdimon'),
+    ]) {
+      yield LicenseEntryWithLineBreaks([
+        title,
+      ], await rootBundle.loadString('assets/licenses/marks/$file-LICENSE'));
+    }
+  });
+  LicenseRegistry.addLicense(() async* {
     const base = 'assets/licenses/harper';
     Future<String> load(String name) => rootBundle.loadString('$base/$name');
     yield LicenseEntryWithLineBreaks(const [

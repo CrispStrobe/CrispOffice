@@ -42,6 +42,9 @@ extension _ScriptCommands on _SuiteWorkspaceState {
   }
 
   StudioScriptStrings get _scriptStrings => StudioScriptStrings(_language);
+  StudioMarkerStrings get _markerStrings => StudioMarkerStrings(_language);
+  StudioMarkerModels get _markerModels =>
+      widget.markerModels ?? studioMarkerModels;
 
   Widget _scriptKeyboardPane() => StudioScriptKeyboardPane(
     keyboard: _scriptKeyboard,
@@ -203,6 +206,13 @@ extension _ScriptCommands on _SuiteWorkspaceState {
               const StudioAddMarks(MarkedScript.arabic, amount: Amount.reduced),
               tooltip: check,
             ),
+            for (final model in _markerModels.models)
+              change(
+                Icons.auto_awesome_outlined,
+                _markerStrings.title(model),
+                StudioAddMarksByModel(model),
+                tooltip: _markerStrings.about(model),
+              ),
             _cmd(
               Icons.font_download_outlined,
               _t(
@@ -362,12 +372,20 @@ extension _ScriptCommands on _SuiteWorkspaceState {
     _changingScript = true;
     final int? count;
     try {
-      final changes = await StudioScriptMarks.changes(
-        change,
-        scope.texts,
-        scope.ranges,
-      );
+      final changes = switch (change) {
+        StudioAddMarksByModel(:final model) => await showStudioMarkerDialog(
+          _themedContext,
+          models: _markerModels,
+          model: model,
+          texts: scope.texts,
+          ranges: scope.ranges,
+          language: _language,
+        ),
+        _ => await StudioScriptMarks.changes(change, scope.texts, scope.ranges),
+      };
       if (!mounted) return;
+      _wordFocus.requestFocus();
+      if (changes == null) return;
       count = identical(word, _word)
           ? word.applyTextChanges(scope, changes)
           : null;

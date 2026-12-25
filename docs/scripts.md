@@ -47,6 +47,14 @@ must be off, since every sign would become a change of its own.
   the font Tashkeel Kitab and fit standard Arabic. Case endings are what goes
   wrong most often.
 
+- **By a language model**: Arabic vowel signs and points for modern Hebrew. The
+  models are right more often than the rules: in news 89 of 100 Arabic words
+  instead of 75, in modern texts 91 of 100 Hebrew words instead of 77 to 84. The
+  first use asks to download 7 MB for Arabic or 15 MB for Hebrew; after that no
+  connection is needed. A page takes a few seconds, and a long text can be
+  cancelled. For the Bible, rabbinic texts and Greek the rules are as good or
+  better. See the [comparison](../packages/crisp_marker/README.md#models-or-rules).
+
 Rules see the words around, not the meaning. Check the result; the
 [benchmarks](https://github.com/CrispStrobe/crisp-diacritics) tell how often
 Hebrew and Greek are right.

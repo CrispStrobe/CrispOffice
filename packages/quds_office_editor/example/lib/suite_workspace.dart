@@ -39,6 +39,8 @@ import 'studio_review_strip.dart';
 import 'studio_ribbon_preferences.dart';
 import 'studio_script_keyboard.dart';
 import 'studio_script_keyboard_pane.dart';
+import 'studio_marker_dialog.dart';
+import 'studio_marker_models.dart';
 import 'studio_script_marks.dart';
 import 'studio_settings.dart';
 import 'studio_shortcuts.dart';
@@ -149,6 +151,7 @@ class SuiteWorkspace extends StatefulWidget {
     this.mailBuilder,
     this.assistantClientFactory,
     this.assistantSettingsStore,
+    this.markerModels,
   });
 
   /// Creates a connection owned by one Zotero workspace. Hosts may supply
@@ -180,6 +183,9 @@ class SuiteWorkspace extends StatefulWidget {
   /// by the factory; settings and credentials remain outside document files.
   final StudioAssistantClient Function()? assistantClientFactory;
   final StudioAssistantSettingsStore? assistantSettingsStore;
+
+  /// The models that add marks; those of the app by default.
+  final StudioMarkerModels? markerModels;
 
   @override
   State<SuiteWorkspace> createState() => _SuiteWorkspaceState();
