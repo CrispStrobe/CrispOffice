@@ -7,6 +7,7 @@ import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_mail_mime/quds_mail_mime.dart';
 
 import 'credentials/secure_storage_service.dart' show SecureStorage;
+import 'studio_command_menu.dart';
 import 'studio_strings.dart';
 
 /// Shared credential-vault key matching `crispoffice_cli` (`cli_crypto_keys.dart`)
@@ -627,30 +628,34 @@ class _StudioMailKeyringDialogState extends State<_StudioMailKeyringDialog> {
                               overflow: TextOverflow.ellipsis,
                             ),
                             trailing: narrow
-                                ? PopupMenuButton<VoidCallback>(
+                                ? StudioCommandMenu(
                                     key: ValueKey('keyring-more-${item.id}'),
-                                    enabled: !_busy,
-                                    onSelected: (action) => action(),
-                                    itemBuilder: (_) => [
+                                    tooltip: widget.strings.productivity(
+                                      'More commands',
+                                    ),
+                                    commands: [
                                       if (item.publicMaterial != null)
-                                        PopupMenuItem(
-                                          value: () => _copy(item),
-                                          child: Text(
-                                            widget.strings.productivity(
-                                              'Copy public key / certificate',
-                                            ),
+                                        (
+                                          key: ValueKey(
+                                            'keyring-copy-${item.id}',
                                           ),
+                                          icon: Icons.copy,
+                                          label: widget.strings.productivity(
+                                            'Copy public key / certificate',
+                                          ),
+                                          run: _busy ? null : () => _copy(item),
                                         ),
-                                      PopupMenuItem(
+                                      (
                                         key: ValueKey(
                                           'keyring-delete-${item.id}',
                                         ),
-                                        value: () => unawaited(_delete(item)),
-                                        child: Text(
-                                          widget.strings.productivity(
-                                            'Delete key',
-                                          ),
+                                        icon: Icons.delete_outline,
+                                        label: widget.strings.productivity(
+                                          'Delete key',
                                         ),
+                                        run: _busy
+                                            ? null
+                                            : () => unawaited(_delete(item)),
                                       ),
                                     ],
                                   )

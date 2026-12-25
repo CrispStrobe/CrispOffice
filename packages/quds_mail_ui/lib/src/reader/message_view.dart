@@ -145,10 +145,7 @@ class _MailMessageViewState extends State<MailMessageView> {
       }
     } on Object {
       if (_current(controller, revision, action)) {
-        setState(
-          () => _notice =
-              'The host action failed. The saved message is unchanged.',
-        );
+        setState(() => _notice = controller.labels.hostActionFailed);
       }
     }
   }
@@ -549,14 +546,17 @@ class _MailMessageViewState extends State<MailMessageView> {
 
   Widget _cryptoBadge(BuildContext context, MailCryptoStatus status) {
     final theme = Theme.of(context);
-    final suffix = status.verified ? 'verified' : 'unverified';
+    final labels = widget.controller.labels;
     final label = switch (status.kind) {
-      MailCryptoKind.smimeSigned => 'S/MIME signed ($suffix)',
-      MailCryptoKind.smimeEncrypted => 'S/MIME encrypted',
-      MailCryptoKind.pgpMimeSigned ||
-      MailCryptoKind.pgpInlineSigned => 'OpenPGP signed ($suffix)',
+      MailCryptoKind.smimeSigned => labels.signed(
+        'S/MIME',
+        verified: status.verified,
+      ),
+      MailCryptoKind.smimeEncrypted => labels.encrypted('S/MIME'),
+      MailCryptoKind.pgpMimeSigned || MailCryptoKind.pgpInlineSigned =>
+        labels.signed('OpenPGP', verified: status.verified),
       MailCryptoKind.pgpMimeEncrypted ||
-      MailCryptoKind.pgpInlineEncrypted => 'OpenPGP encrypted',
+      MailCryptoKind.pgpInlineEncrypted => labels.encrypted('OpenPGP'),
       MailCryptoKind.none => '',
     };
     final details = [
@@ -1270,6 +1270,7 @@ class _MailMessageViewState extends State<MailMessageView> {
                               presentation.images[index].attachment.partPath,
                             ),
                             image: presentation.images[index],
+                            labels: controller.labels,
                           ),
                         ),
                       ),
@@ -1336,8 +1337,9 @@ class _MailMessageViewState extends State<MailMessageView> {
 }
 
 class _CidImage extends StatefulWidget {
-  const _CidImage({super.key, required this.image});
+  const _CidImage({super.key, required this.image, required this.labels});
   final MailInlineImage image;
+  final MailReaderLabels labels;
   @override
   State<_CidImage> createState() => _CidImageState();
 }
@@ -1402,8 +1404,8 @@ class _CidImageState extends State<_CidImage> {
 
   @override
   Widget build(BuildContext context) {
-    if (_failed) return const Text('Inline image could not be decoded.');
-    if (_image == null) return const Text('Decoding bounded inline image…');
+    if (_failed) return Text(widget.labels.inlineImageFailed);
+    if (_image == null) return Text(widget.labels.inlineImageDecoding);
     return Semantics(
       image: true,
       label: 'Inline image ${widget.image.attachment.displayName}',

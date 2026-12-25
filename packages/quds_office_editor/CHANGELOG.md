@@ -4,6 +4,8 @@ All notable changes to `quds_office_editor` are documented here.
 
 ## Unreleased
 
+- The status bar for spelling and changes shows icons only where it has less
+  than 340 pixels.
 - Add `QudsWordEditor.wrapsToWindow`: the text is wrapped to the width of the
   editor instead of being shown on the pages of the document. The caret, search
   and editing work there; rulers and the handles of objects are left out, and a

@@ -128,6 +128,10 @@ Archive of completed tasks moved out of [PLAN.md](PLAN.md) so the active plan re
   - About 120 texts of these dialogs were in English only and are now in German and Arabic, too (`studio_mail_setup_strings.dart`); the test for missing translations covers their files. `studio_mail_setup_phone_test.dart` opens the dialogs in each language at 360 by 640, also with the keyboard on the screen.
   - Deleting a key asks first and says what is lost: without the private key, messages encrypted for it can never be read again. The list names keys by person and kind instead of `smime-id`.
   - The form for a JMAP, CardDAV or POP3 account scrolls. Fields no longer touch each other, and long choices are cut off inside their field instead of running out of it.
+- **[x] The other mail dialogs on a phone**
+  - All dialogs of mail were gone through at 360 by 640, in the tests they have and as pictures. The archive begins with its search instead of ten buttons, which are in a menu of the title bar (`StudioCommandMenu`). A message in the outbox shows what is done most with it, and a menu for the rest.
+  - The search on the server has its three fields below each other and room for the results. Outbox review and server search scroll when the keyboard leaves too little room (`StudioRoomOrScroll`).
+  - The badges of signed and encrypted messages and four notices of the reader are translated. A test compares the texts of the reader with their translations.
 - **[x] `crisp_diacritics` as it is upstream**: 1,900 more full spellings of Rabbinic Hebrew, Beta Code in both directions, points removed from a part of a text only.
 - **[x] Undo with a PDF open** acted on the Word document behind it when it was chosen from the title bar.
 - **[x] Greek editorial signs**: `tool/fonts/build_signs_font.py` makes a font of 3 KB with ⟦ ⟧ ⟨ ⟩ ⸏ ⁝ and the critical signs of New Testament editions, for the screen and for PDF export. A test keeps every sign of the palettes covered.

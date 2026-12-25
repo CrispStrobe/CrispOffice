@@ -1,5 +1,8 @@
 ## Unreleased
 
+- Let hosts translate the badges of signed and encrypted messages and the
+  notices for pictures and failed actions (`MailReaderLabels.signed`,
+  `encrypted`, `hostActionFailed`, `inlineImageFailed`, `inlineImageDecoding`).
 - Align the date with the other headers of a message in a narrow reader.
 
 - Document `recipient:` and `participant:` in loaded-mail search help and

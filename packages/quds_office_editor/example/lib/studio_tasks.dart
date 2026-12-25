@@ -1333,12 +1333,21 @@ final class _StudioTasksPageState extends State<StudioTasksPage>
                     onPressed: busy ? null : _disconnect,
                     child: Text(_label('Disconnect')),
                   ),
-                TextButton(
-                  onPressed: !ready || busy ? null : _connect,
-                  child: Text(
-                    _label(connected ? 'Add account' : 'Connect account'),
+                if (MediaQuery.sizeOf(context).width < 600)
+                  IconButton(
+                    onPressed: !ready || busy ? null : _connect,
+                    tooltip: _label(
+                      connected ? 'Add account' : 'Connect account',
+                    ),
+                    icon: const Icon(Icons.person_add_alt),
+                  )
+                else
+                  TextButton(
+                    onPressed: !ready || busy ? null : _connect,
+                    child: Text(
+                      _label(connected ? 'Add account' : 'Connect account'),
+                    ),
                   ),
-                ),
                 IconButton(
                   tooltip: _label('Sync now'),
                   onPressed: busy || !connected ? null : () => _refresh(),
@@ -1880,6 +1889,7 @@ class _TaskConnectionDialogState extends State<_TaskConnectionDialog> {
             mainAxisSize: MainAxisSize.min,
             children: [
               DropdownButton<String>(
+                isExpanded: true,
                 value: _provider,
                 onChanged: (value) => setState(() => _provider = value!),
                 items: const [
@@ -2016,6 +2026,7 @@ class _TaskConnectionDialogState extends State<_TaskConnectionDialog> {
                   ),
                 ] else ...[
                   DropdownButton<CalDavServerProfile>(
+                    isExpanded: true,
                     value: _davProfile,
                     onChanged: (value) => setState(() {
                       if (_url.text.isEmpty ||
