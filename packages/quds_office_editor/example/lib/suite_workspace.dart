@@ -13662,27 +13662,28 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                             },
                           ),
                           const SizedBox(height: 8),
-                          Wrap(
-                            spacing: 4,
-                            runSpacing: 4,
-                            children: <Widget>[
-                              ChoiceChip(
-                                label: Text(
+                          DropdownButtonFormField<FormulaFnCategory?>(
+                            key: const ValueKey('studio-function-category'),
+                            initialValue: filter,
+                            isExpanded: true,
+                            decoration: const InputDecoration(
+                              isDense: true,
+                              prefixIcon: Icon(Icons.filter_list, size: 18),
+                            ),
+                            items: [
+                              DropdownMenuItem(
+                                child: Text(
                                   _t('All', StudioStrings.de('All'), 'الكل'),
                                 ),
-                                selected: filter == null,
-                                onSelected: (_) =>
-                                    setDialog(() => filter = null),
                               ),
-                              for (final FormulaFnCategory category
-                                  in FormulaFnCategory.values)
-                                ChoiceChip(
-                                  label: Text(_fnCategoryLabel(category)),
-                                  selected: filter == category,
-                                  onSelected: (_) =>
-                                      setDialog(() => filter = category),
+                              for (final category in FormulaFnCategory.values)
+                                DropdownMenuItem(
+                                  value: category,
+                                  child: Text(_fnCategoryLabel(category)),
                                 ),
                             ],
+                            onChanged: (category) =>
+                                setDialog(() => filter = category),
                           ),
                           const SizedBox(height: 8),
                           Expanded(

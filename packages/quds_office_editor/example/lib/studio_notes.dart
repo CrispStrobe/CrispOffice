@@ -512,6 +512,30 @@ class _StudioNotesPageState extends State<StudioNotesPage> {
     return cats;
   }
 
+  /// Which notes are listed. The icon is filled while a category is chosen.
+  Widget _categoryMenu(Iterable<String> categories) => MenuAnchor(
+    menuChildren: [
+      for (final category in [null, ...categories])
+        MenuItemButton(
+          leadingIcon: Icon(
+            Icons.check,
+            size: 18,
+            color: category == _selectedCategory ? null : Colors.transparent,
+          ),
+          onPressed: () => setState(() => _selectedCategory = category),
+          child: Text(category ?? _strings.notesAllCategories),
+        ),
+    ],
+    builder: (context, menu, _) => IconButton(
+      key: const ValueKey('studio-notes-category'),
+      tooltip: _selectedCategory ?? _strings.notesAllCategories,
+      isSelected: _selectedCategory != null,
+      icon: const Icon(Icons.label_outline, size: 18),
+      selectedIcon: const Icon(Icons.label, size: 18),
+      onPressed: () => menu.isOpen ? menu.close() : menu.open(),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -665,39 +689,15 @@ class _StudioNotesPageState extends State<StudioNotesPage> {
                                       size: 18,
                                     ),
                                     hintText: _strings.notesSearchHint,
+                                    suffixIcon: categories.isEmpty
+                                        ? null
+                                        : _categoryMenu(categories),
                                     isDense: true,
                                     border: const OutlineInputBorder(),
                                   ),
                                   onChanged: (_) => setState(() {}),
                                 ),
                               ),
-                              if (categories.isNotEmpty)
-                                SizedBox(
-                                  height: 38,
-                                  child: ListView(
-                                    scrollDirection: Axis.horizontal,
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                    ),
-                                    children: [
-                                      for (final cat in categories)
-                                        Padding(
-                                          padding: const EdgeInsets.only(
-                                            right: 6,
-                                          ),
-                                          child: FilterChip(
-                                            label: Text(cat),
-                                            selected: _selectedCategory == cat,
-                                            onSelected: (on) => setState(
-                                              () => _selectedCategory = on
-                                                  ? cat
-                                                  : null,
-                                            ),
-                                          ),
-                                        ),
-                                    ],
-                                  ),
-                                ),
                               Expanded(
                                 child: visible.isEmpty
                                     ? Center(

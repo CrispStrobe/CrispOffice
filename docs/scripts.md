@@ -7,7 +7,8 @@ device.
 ## Keyboard
 
 Ctrl+Shift+K (Command+Shift+K on a Mac) opens the keyboard below the document.
-The layout is remembered.
+The globe at the left end of its bar chooses the layout, which is remembered;
+the space bar shows its name.
 
 In Mail, Calendar, Tasks, Contacts and Notes the keyboard button in the title
 bar opens it, and in a message the one among its tools. It stands below the
@@ -22,16 +23,18 @@ shown.
 | Greek | Polytonic with dead keys, Beta Code |
 | Syriac, Coptic | Syriac, Syriac by sound, Coptic |
 
-- **Use on my keyboard** makes the computer's keys write the layout. The place
+- **Use on my keyboard**, the keyboard icon beside the globe, makes the
+  computer's keys write the layout. The place
   of a key counts, not its print; the small signs on the screen are those of a
   US keyboard. Shortcuts keep working. The status bar shows the layout while
   this is on. It is off after a restart.
-- The tabs offer marks and signs by name. A mark goes on the letter before the
-  caret.
+- The other icons are a sign each and stand for the letters, vowels, accents,
+  punctuation and so on. Names appear on pointing at them. A mark goes on the
+  letter before the caret.
 
 ### Arabic in Latin letters
 
-Choose this layout and turn on **Use on my keyboard**. Type Arabic as it sounds:
+Choose this layout; it uses the computer's keys at once. Type Arabic as it sounds:
 `mar7aba`, `marhaba`, `inshallah`. A space or a punctuation mark writes the
 likeliest spelling; tap another to replace it. Escape gives the Latin letters
 back. Words in capitals stay as they are.

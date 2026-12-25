@@ -34,6 +34,12 @@ This repository is a Dart workspace. Each published package keeps its own change
   text fields, and into messages, notes, tasks, events and contacts: there it
   opens with the button in the title bar or in the message's own tools, and
   dialogs move up to make room for it.
+- Give the keyboard one slim row of icons: a globe with a menu for the layout,
+  one for the computer's keys, and a sign for each palette. The space bar names
+  the layout. On phones the keys no longer show the letters of a US keyboard.
+- Fix the palette of Arabic vowel signs, which showed empty circles.
+- Choose the category in the function guide, the group of PDF templates and the
+  category of notes from a menu instead of rows of buttons.
 - Fix Home and End in Arabic and Hebrew lines, and place spaces at the end of a
   line on the side where the paragraph ends.
 

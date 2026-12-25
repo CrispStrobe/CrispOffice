@@ -143,6 +143,19 @@ void main() {
         findsWidgets,
       );
 
+      // One category at a time, chosen from the icon in the search field.
+      await tester.tap(find.byKey(const ValueKey('studio-notes-category')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(MenuItemButton, 'Work'));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.label), findsOneWidget);
+      expect(find.text('Meeting Notes'), findsWidgets);
+      await tester.tap(find.byKey(const ValueKey('studio-notes-category')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(MenuItemButton, 'All categories'));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.label), findsNothing);
+
       // Create a new note.
       await tester.tap(find.byKey(const ValueKey('studio-notes-new')));
       await tester.pumpAndSettle();

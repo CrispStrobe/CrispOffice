@@ -186,12 +186,55 @@ void main() {
     expect(field.text, arabic);
   });
 
+  testWidgets('one row of icons chooses the layout and the signs', (
+    tester,
+  ) async {
+    final (keyboard, _, _) = await _mount(tester);
+    final menu = find.byKey(const ValueKey('studio-script-keyboard-layout'));
+    // The space bar names the layout.
+    expect(find.text('Biblical Hebrew (Tiro)'), findsOneWidget);
+    await tester.tap(menu);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('studio-script-layout-arabic')));
+    await tester.pumpAndSettle();
+    expect(find.text('Arabic'), findsOneWidget);
+    expect(find.text('Vowel signs'), findsNothing);
+
+    // Every vowel sign is seen on a stroke, in a font that has them.
+    await tester.tap(
+      find.byKey(const ValueKey('studio-script-palette-vowels')),
+    );
+    await tester.pumpAndSettle();
+    final fatha = tester.widget<Text>(find.text('\u0640\u064E').last);
+    expect(fatha.style?.fontFamily, 'Noto Naskh Arabic');
+
+    // Latin letters need the computer's keys, other layouts do not.
+    Future<void> choose(String id) async {
+      await tester.tap(menu);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(ValueKey('studio-script-layout-$id')));
+      await tester.pumpAndSettle();
+    }
+
+    await choose(StudioScriptKeyboard.arabicInLatinLetters);
+    expect(keyboard.usesHardwareKeys, isTrue);
+    await choose('hebrew');
+    expect(keyboard.usesHardwareKeys, isFalse);
+
+    // On a phone the letters have the keys to themselves.
+    expect(find.text('Q'), findsOneWidget);
+    await tester.binding.setSurfaceSize(const Size(390, 800));
+    await tester.pumpAndSettle();
+    expect(find.text('Q'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Latin letters become Arabic', (tester) async {
     final (keyboard, _, field) = await _mount(
       tester,
       layout: StudioScriptKeyboard.arabicInLatinLetters,
     );
-    expect(find.textContaining('Turn on'), findsOneWidget);
+    expect(find.text('Use on my keyboard'), findsOneWidget);
     await tester.tap(find.byType(TextField));
     await tester.tap(
       find.byKey(const ValueKey('studio-script-keyboard-hardware')),
