@@ -211,6 +211,30 @@ final class WordThesaurusLookup {
   final int _generation;
 }
 
+/// One replacement inside a text, in UTF-16 offsets. An empty range inserts.
+typedef OfficeTextChange = ({int start, int end, String text});
+
+/// The paragraphs a whole-text conversion covers, as they were when captured.
+///
+/// [texts] holds each paragraph in full, so that a converter sees the words
+/// around a selection; [ranges] says which part of it may change.
+@immutable
+final class WordTextScope {
+  const WordTextScope._(
+    this._paragraphs,
+    this.texts,
+    this.ranges, {
+    required this.isSelection,
+  });
+
+  final List<WmlParagraph> _paragraphs;
+  final List<String> texts;
+  final List<({int start, int end})> ranges;
+
+  /// False when nothing was selected and the scope is the whole text.
+  final bool isSelection;
+}
+
 /// Live find/replace cursor shared by every host.
 class OfficeFindSession {
   /// OfficeFindSession API.
@@ -275,6 +299,18 @@ abstract class OfficeController extends ChangeNotifier {
   /// Only focused document surfaces call this hook; native text fields keep
   /// their own editing actions. Null preserves standalone editor shortcuts.
   bool Function(KeyEvent event)? onShortcutKeyEvent;
+
+  /// The text between the start of the edited paragraph or cell and the
+  /// caret. Empty when a selection would be replaced, or when typing starts a
+  /// new cell or shape text. Null when nothing takes typed text right now.
+  String? get textBeforeCaret => null;
+
+  /// Types [text] as a keyboard would, first deleting [delete] UTF-16 units
+  /// before the caret. A selection is replaced and [delete] is ignored.
+  ///
+  /// Keyboards drawn by the host use this. They must not rely on the platform
+  /// input method, which knows only its own layout.
+  void typeText(String text, {int delete = 0}) {}
 
   /// Fired after [find] / [findNext] updates [findSession].
   void Function(OfficeFindHit? hit)? onFindResult;
@@ -6793,7 +6829,7 @@ class WordEditorController extends OfficeController {
   void insertText(String text) =>
       _coalescingNotifications(() => _insertText(text));
 
-  void _insertText(String text) {
+  void _insertText(String text, {WmlRunProps? properties}) {
     if (!config.allowsMutation || text.isEmpty) {
       return;
     }
@@ -6806,7 +6842,7 @@ class WordEditorController extends OfficeController {
     }
     _assertSelectionCanChange();
     final String previous = _activeParagraph.text;
-    final replacementProperties = _selectionTypingProperties();
+    final replacementProperties = properties ?? _selectionTypingProperties();
     commands.beginBatch();
     if (!caret.isCollapsed) {
       _deleteNormalizedSelection();
@@ -6847,6 +6883,249 @@ class WordEditorController extends OfficeController {
     _markLocalEdit(previousText: previous);
     _syncImeSelection();
     notifyListeners();
+  }
+
+  @override
+  String? get textBeforeCaret {
+    if (!config.allowsMutation ||
+        selectedVisual != null ||
+        (selectedFrame != null && !editingFrame) ||
+        selectedTableBand != null ||
+        selectedTable != null) {
+      return null;
+    }
+    if (selectedEquation != null || !caret.isCollapsed) return '';
+    final text = _paragraphForCaretDisplay.text;
+    return text.substring(0, caret.logicalIndex.clamp(0, text.length));
+  }
+
+  @override
+  void typeText(String text, {int delete = 0}) {
+    final before = textBeforeCaret;
+    if (before == null) return;
+    final count = math.min(delete, before.length);
+    if (count == 0) {
+      insertText(text);
+      _keepBodyCaretInView();
+      return;
+    }
+    _coalescingNotifications(() {
+      final properties = WmlRunEdit.propsAt(
+        _activeParagraph,
+        before.length - count,
+      ).copy();
+      commands.beginBatch();
+      try {
+        caret
+          ..selectionAnchorParagraph = caret.paragraphIndex
+          ..selectionAnchor = before.length - count;
+        if (text.isEmpty) {
+          _deleteSelectionOr(backward: true);
+        } else {
+          _insertText(text, properties: properties);
+        }
+      } finally {
+        commands.endBatch();
+      }
+      _keepBodyCaretInView();
+    });
+  }
+
+  /// The selected text, or all text of the document, header, footer or comment
+  /// being edited, for a conversion such as adding vowel points.
+  ///
+  /// Null when the text cannot be changed as a whole: in a read-only document,
+  /// or while changes are tracked, where every point would become a revision.
+  WordTextScope? captureTextScope() {
+    if (!config.allowsMutation || document.trackRevisions) return null;
+    if (selectedVisual != null || selectedEquation != null) return null;
+    final paragraphs = _paragraphs;
+    if (paragraphs.isEmpty) return null;
+    final range = caret.normalizedRange;
+    final selected =
+        !caret.isCollapsed &&
+        range.startPara >= 0 &&
+        range.endPara < paragraphs.length;
+    final own = <WmlParagraph>[];
+    final texts = <String>[];
+    final ranges = <({int start, int end})>[];
+    final from = selected ? range.startPara : 0;
+    final to = selected ? range.endPara : paragraphs.length - 1;
+    for (var index = from; index <= to; index++) {
+      final text = paragraphs[index].text;
+      final start = selected && index == from ? range.startIdx : 0;
+      final end = selected && index == to ? range.endIdx : text.length;
+      if (start >= end) continue;
+      own.add(paragraphs[index]);
+      texts.add(text);
+      ranges.add((
+        start: start.clamp(0, text.length),
+        end: end.clamp(0, text.length),
+      ));
+    }
+    return WordTextScope._(own, texts, ranges, isSelection: selected);
+  }
+
+  /// Applies [changes], one ordered list per paragraph of [scope], as a single
+  /// undo step. Each change takes the formatting of the letter it belongs to.
+  ///
+  /// Changes that would split a field, a note mark or a content control are
+  /// left out. Returns the number applied, or null when the text has changed
+  /// since [captureTextScope] and nothing was done.
+  int? applyTextChanges(
+    WordTextScope scope,
+    List<List<OfficeTextChange>> changes,
+  ) {
+    if (changes.length != scope.texts.length) {
+      throw ArgumentError.value(changes.length, 'changes', 'One list each');
+    }
+    if (!config.allowsMutation || document.trackRevisions) return null;
+    final live = Set<WmlParagraph>.identity()..addAll(_paragraphs);
+    for (final (index, paragraph) in scope._paragraphs.indexed) {
+      if (!live.contains(paragraph) || paragraph.text != scope.texts[index]) {
+        return null;
+      }
+    }
+    final edits = <(WmlParagraph, List<OfficeTextChange>)>[];
+    var count = 0;
+    for (final (index, paragraph) in scope._paragraphs.indexed) {
+      final usable = [
+        for (final change in changes[index])
+          if (_canChangeText(paragraph, change)) change,
+      ];
+      if (usable.isEmpty) continue;
+      count += usable.length;
+      edits.add((paragraph, usable));
+    }
+    if (count == 0) return 0;
+    final before = [
+      for (final (paragraph, _) in edits) _cloneInlines(paragraph),
+    ];
+    final revisions = WordRevisions.capture(document);
+    final previous = _activeParagraph.text;
+    void restore() {
+      for (final (index, (paragraph, _)) in edits.indexed) {
+        paragraph.inlines
+          ..clear()
+          ..addAll(_cloneInlinesFrom(before[index]));
+      }
+      revisions.restore(document);
+    }
+
+    int moved(WmlParagraph paragraph, int offset) {
+      for (final (edited, list) in edits) {
+        if (!identical(edited, paragraph)) continue;
+        var shift = 0;
+        for (final change in list) {
+          if (change.end > offset) break;
+          shift += change.text.length - (change.end - change.start);
+        }
+        return offset + shift;
+      }
+      return offset;
+    }
+
+    final paragraphs = _paragraphs;
+    final caretOffset = moved(
+      paragraphs[caret.paragraphIndex.clamp(0, paragraphs.length - 1)],
+      caret.logicalIndex,
+    );
+    final anchorOffset = moved(
+      paragraphs[caret.selectionAnchorParagraph.clamp(
+        0,
+        paragraphs.length - 1,
+      )],
+      caret.selectionAnchor,
+    );
+    commands.commit(
+      _CallbackCommand(
+        executeFn: () {
+          restore();
+          for (final (paragraph, list) in edits) {
+            if (document.revisions.isNotEmpty) {
+              for (final change in list.reversed) {
+                WordRevisions.rebaseEdit(
+                  document,
+                  paragraph,
+                  start: change.start,
+                  end: change.end,
+                  insertedLength: change.text.length,
+                );
+              }
+            }
+            _changeRunTexts(paragraph, list);
+          }
+        },
+        undoFn: restore,
+      ),
+    );
+    caret
+      ..logicalIndex = caretOffset
+      ..selectionAnchor = anchorOffset;
+    relayout();
+    _markLocalEdit(previousText: previous);
+    _syncImeSelection();
+    notifyListeners();
+    return count;
+  }
+
+  static bool _canChangeText(WmlParagraph paragraph, OfficeTextChange change) {
+    try {
+      final range = WmlRunEdit.normalizeRange(
+        paragraph,
+        change.start,
+        change.end,
+      );
+      if (range.start != change.start || range.end != change.end) return false;
+      WordContentControls.assertCanEdit(paragraph, change.start, change.end);
+      return true;
+    } on UnsupportedError {
+      return false;
+    }
+  }
+
+  /// Rewrites the runs of [paragraph] in place. A mark joins the run of the
+  /// letter before it, and a letter that is replaced keeps its own run.
+  static void _changeRunTexts(
+    WmlParagraph paragraph,
+    List<OfficeTextChange> changes,
+  ) {
+    var offset = 0;
+    var next = 0;
+    // Part of a change that reaches beyond the run it started in.
+    var deleteUntil = 0;
+    final runs = [
+      for (final run in paragraph.inlines.whereType<WmlRun>())
+        if (run.paragraphAnchoredPicture == null && run.text.isNotEmpty) run,
+    ];
+    for (final run in runs) {
+      final text = run.text;
+      final end = offset + text.length;
+      if (!run.isAtomic) {
+        final out = StringBuffer();
+        var at = math.min(math.max(offset, deleteUntil), end);
+        while (next < changes.length) {
+          final change = changes[next];
+          final inserts = change.start == change.end;
+          // An insertion at a run's end belongs to that run.
+          if (inserts ? change.start > end : change.start >= end) break;
+          if (change.start > at) {
+            out.write(text.substring(at - offset, change.start - offset));
+          }
+          out.write(change.text);
+          at = math.min(math.max(at, change.end), end);
+          deleteUntil = math.max(deleteUntil, change.end);
+          next++;
+        }
+        if (at < end) out.write(text.substring(at - offset));
+        run.text = out.toString();
+      }
+      offset = end;
+    }
+    paragraph.inlines.removeWhere(
+      (inline) =>
+          inline is WmlRun && inline.text.isEmpty && runs.contains(inline),
+    );
   }
 
   /// Deletes the selection, or the character next to the caret. With [byWord]
@@ -16738,6 +17017,23 @@ class SheetEditorController extends OfficeController {
     );
   }
 
+  @override
+  String? get textBeforeCaret {
+    if (!config.allowsMutation) return null;
+    if (!cellEditor.editing) return selectedDrawingIndex == null ? '' : null;
+    return cellEditor.textBeforeCaret;
+  }
+
+  @override
+  void typeText(String text, {int delete = 0}) {
+    if (textBeforeCaret == null) return;
+    if (cellEditor.editing) {
+      cellEditor.type(text, delete: delete);
+    } else if (text.isNotEmpty) {
+      beginCellEdit(initial: text, replace: true);
+    }
+  }
+
   void _replaceCellEditorSelection(String insert) {
     cellEditor.replaceRange(
       cellEditor.selectionStart,
@@ -18835,6 +19131,23 @@ class SlideEditorController extends OfficeController {
       shape: cloneClipboardShape(shape, nudgeEmu: 0),
       visual: shape.visual?.copy(),
     );
+  }
+
+  @override
+  String? get textBeforeCaret {
+    if (!config.allowsMutation) return null;
+    if (textEditor.editing) return textEditor.textBeforeCaret;
+    return selected == null || selected!.visual != null ? null : '';
+  }
+
+  @override
+  void typeText(String text, {int delete = 0}) {
+    if (textBeforeCaret == null) return;
+    if (textEditor.editing) {
+      textEditor.type(text, delete: delete);
+    } else if (text.isNotEmpty) {
+      beginTextEdit(initial: text, replace: true);
+    }
   }
 
   void _replaceSlideEditorSelection(String insert) {

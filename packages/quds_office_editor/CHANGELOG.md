@@ -4,6 +4,15 @@ All notable changes to `quds_office_editor` are documented here.
 
 ## Unreleased
 
+- Bundle Noto Serif Hebrew, Noto Sans Syriac and Noto Sans Coptic. Text in
+  these scripts uses them on the screen, and Studio's PDF export embeds them
+  when the document's own faces lack a character.
+- Add `textBeforeCaret` and `typeText` to `OfficeController` for keyboards that
+  the host draws: they type into Word text, cells and shapes, and can replace
+  the letter before the caret. Add `captureTextScope` and `applyTextChanges` to
+  `WordEditorController`, which change many places in a text as one undo step
+  and keep its formatting.
+
 - Keep assistant inference payloads free of filenames and local edit guards.
   Capture the actual endpoint, requested/reported models and an unsigned text
   hash per response. Add English/German/Arabic response and document AI

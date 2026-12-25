@@ -20,6 +20,9 @@ abstract final class PaintRunText {
     'Noto Naskh Arabic',
     'Noto Sans Arabic',
     'Tajawal',
+    'Liberation Sans',
+    'Noto Serif Hebrew',
+    'Noto Sans Syriac',
     'DejaVu Sans',
     'Segoe UI',
     'Tahoma',
@@ -38,6 +41,7 @@ abstract final class PaintRunText {
     'Noto Serif',
     'DejaVu Serif',
     'Georgia',
+    'Noto Sans Coptic',
     'serif',
   ];
 
@@ -55,20 +59,28 @@ abstract final class PaintRunText {
     // Unloaded names otherwise select different system fonts on each OS (or
     // Ahem in tests). Keep the document's requested face in its model, but
     // paint an explicit bundled fallback until the host registers real bytes.
-    if (OfficeHostFonts.registeredFamily(requested) != null ||
+    final rtl = OfficeTypeface.firstRtlCodePoint(text);
+    if ((OfficeHostFonts.registeredFamily(requested) != null &&
+            (rtl == null || OfficeHostFonts.covers(requested, rtl))) ||
         OfficeHostFonts.hasPlatformFamily(requested)) {
       return OfficeHostFonts.paintFamily(requested);
     }
-    return looksRtl(text)
-        ? 'Noto Naskh Arabic'
-        : OfficeTypeface.isSerifFamily(requested)
-        ? 'Liberation Serif'
-        : 'Liberation Sans';
+    final serif = OfficeTypeface.isSerifFamily(requested);
+    return (rtl == null
+            ? null
+            : OfficeTypeface.scriptFamily(rtl, serif: serif)) ??
+        (serif ? 'Liberation Serif' : 'Liberation Sans');
   }
 
   /// fallbacksFor API.
   static List<String> fallbacksFor(String text, {String? runFamily}) {
-    final List<String> base = looksRtl(text) ? fontFallbacks : latinFallbacks;
+    final rtl = OfficeTypeface.firstRtlCodePoint(text);
+    final script = rtl == null ? null : OfficeTypeface.scriptFamily(rtl);
+    final List<String> base = script == null
+        ? latinFallbacks
+        : script == fontFallbacks.first
+        ? fontFallbacks
+        : <String>[script, ...fontFallbacks.where((f) => f != script)];
     if (runFamily == null || runFamily.isEmpty) {
       return base;
     }

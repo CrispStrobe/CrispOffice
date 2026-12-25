@@ -33,6 +33,8 @@ dependencies:
     sdk: flutter
   flutter_localizations:
     sdk: flutter
+  crisp_diacritics:
+    path: ../../crisp_diacritics
   quds_office_editor:
     path: ..
   quds_office_engine:
@@ -90,3 +92,6 @@ flutter:
     - assets/licenses/harper/
     - assets/licenses/spacy/
     - fonts/
+    # Rules that add Hebrew points and Greek accents.
+    - packages/crisp_diacritics/assets/hebrew.cdr
+    - packages/crisp_diacritics/assets/greek.cdr

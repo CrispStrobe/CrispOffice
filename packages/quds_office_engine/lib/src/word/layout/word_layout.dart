@@ -7,6 +7,7 @@ import '../../bidi/office_hyphenator.dart';
 import '../../bidi/uax9_bidi.dart';
 import '../../fonts/font_metrics.dart';
 import '../../fonts/gpos_mark_to_base.dart';
+import '../../fonts/gsub_forms.dart';
 import '../../fonts/office_font_set.dart';
 import '../../fonts/office_typeface.dart';
 import '../../fonts/sfnt_parser.dart';
@@ -4297,26 +4298,33 @@ class WordLayoutEngine {
     // Widths and glyph IDs are resolved before wrapping, using each run's
     // actual family, style and size. Scaling only after wrapping lets bold or
     // large runs overflow the line and produces incorrect PDF positioning.
-    ({double dx, double dy}) markAttach(ShapedGlyph base, ShapedGlyph mark) {
-      final baseProps = propsAt(base.logicalIndex);
-      final markProps = propsAt(mark.logicalIndex);
-      final baseFace = _faceFor(base.codePoint, baseProps);
-      final markFace = _faceFor(mark.codePoint, markProps);
-      final baseSize =
-          baseProps.fontSizePoints *
-          baseProps.vertAlign.fontScale *
-          (displayLabels?[base.logicalIndex]?.scale ?? 1);
-      final markSize =
-          markProps.fontSizePoints *
-          markProps.vertAlign.fontScale *
-          (displayLabels?[mark.logicalIndex]?.scale ?? 1);
-      if (baseFace == null ||
-          !identical(baseFace, markFace) ||
-          baseSize != markSize) {
-        return (dx: -base.advance / 2, dy: 0);
-      }
-      return GposMarkToBase.fnFor(baseFace, baseSize)(base, mark);
+    SfntFont? faceOf(ShapedGlyph glyph) =>
+        _faceFor(glyph.codePoint, propsAt(glyph.logicalIndex));
+    double sizeOf(ShapedGlyph glyph) {
+      final props = propsAt(glyph.logicalIndex);
+      return props.fontSizePoints *
+          props.vertAlign.fontScale *
+          (displayLabels?[glyph.logicalIndex]?.scale ?? 1);
     }
+
+    List<({double dx, double dy})> markAttach(
+      ShapedGlyph base,
+      List<ShapedGlyph> marks,
+    ) {
+      final unplaced = (dx: LineBreaker.unplacedMarkDx(base), dy: 0.0);
+      final baseFace = faceOf(base);
+      if (baseFace == null) return List.filled(marks.length, unplaced);
+      final baseSize = sizeOf(base);
+      bool fits(ShapedGlyph mark) =>
+          mark.codePoint == 0 ||
+          (identical(baseFace, faceOf(mark)) && baseSize == sizeOf(mark));
+      final own = marks.where(fits).toList();
+      final placed = GposMarkToBase.fnFor(baseFace, baseSize)(base, own);
+      var next = 0;
+      return [for (final mark in marks) fits(mark) ? placed[next++] : unplaced];
+    }
+
+    final glyphForm = GsubForms.fnFor(faceOf: faceOf, sizeOf: sizeOf);
 
     final anchoredPictures = paragraphPictures;
     bool wrapsText(OfficeVisual picture) =>
@@ -4394,6 +4402,7 @@ class WordLayoutEngine {
         widthAt: widthAt,
         glyphIdAt: glyphIdAt,
         markAttachOf: markAttach,
+        glyphFormOf: glyphForm,
         baseLevel: fragmentBaseLevel,
         justify: justify,
         measureLine: measureRun == null && !hasMeasuredTabs
@@ -4428,6 +4437,7 @@ class WordLayoutEngine {
                 widthAt: widthAt,
                 glyphIdAt: glyphIdAt,
                 markAttachOf: markAttach,
+                glyphFormOf: glyphForm,
                 baseLevel: paragraph.properties.bidiBaseLevel,
                 justify: wrapText && justify,
                 measureLine: measureRun == null && !hasMeasuredTabs
