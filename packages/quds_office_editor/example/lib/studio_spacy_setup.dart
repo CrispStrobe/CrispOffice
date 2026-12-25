@@ -215,6 +215,15 @@ class _StudioSpacySetupDialogState extends State<StudioSpacySetupDialog> {
     return widgets;
   }
 
+  /// Folded in, but at hand before the download.
+  Widget _details(int bytes, List<Widget> children) => ExpansionTile(
+    key: const Key('spacy-setup-details'),
+    tilePadding: EdgeInsets.zero,
+    title: Text('Source, files and license (${_megabytes(bytes)})'),
+    expandedCrossAxisAlignment: CrossAxisAlignment.start,
+    children: children,
+  );
+
   @override
   Widget build(BuildContext context) {
     final status = widget.host.status;
@@ -249,22 +258,23 @@ class _StudioSpacySetupDialogState extends State<StudioSpacySetupDialog> {
           )
           .join('\n');
       children.addAll([
-        Text('Download', style: theme.textTheme.titleSmall),
-        SelectableText(
-          'The analysis library is built into this app '
-          '(${_short(status.librarySha256 ?? '')}). Only the model files are '
-          'downloaded, from '
-          'https://huggingface.co/$spacyHuggingFaceRepository at revision '
-          '${spacyBundleDownload.revision}:\n$files\n'
-          'Every file is checked against its compiled-in digest before use.',
-          key: const Key('spacy-setup-source'),
-        ),
-        const SizedBox(height: 8),
-        const Text(
-          'Licenses: spaCy model de_core_news_sm (MIT; source data notices '
-          'included, installed with the files). The library\'s notices '
-          '(CrispEmbed and ggml MIT, PCRE2 BSD, Unicode data) are in Licences.',
-        ),
+        _details(status.downloadBytes, [
+          SelectableText(
+            'The analysis library is built into this app '
+            '(${_short(status.librarySha256 ?? '')}). Only the model files are '
+            'downloaded, from '
+            'https://huggingface.co/$spacyHuggingFaceRepository at revision '
+            '${spacyBundleDownload.revision}:\n$files\n'
+            'Every file is checked against its compiled-in digest before use.',
+            key: const Key('spacy-setup-source'),
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'Licenses: spaCy model de_core_news_sm (MIT; source data notices '
+            'included, installed with the files). The library\'s notices '
+            '(CrispEmbed and ggml MIT, PCRE2 BSD, Unicode data) are in Licences.',
+          ),
+        ]),
       ]);
     } else if (!status.configured) {
       if (package == null) {
@@ -276,26 +286,27 @@ class _StudioSpacySetupDialogState extends State<StudioSpacySetupDialog> {
         );
       } else {
         children.addAll([
-          Text('Download', style: theme.textTheme.titleSmall),
-          SelectableText(
-            'Source: ${package.url}\n'
-            'Size: ${_megabytes(package.archiveBytes)} · '
-            'SHA-256 ${package.archiveSha256}\n'
-            'Every byte is checked against this digest before anything is '
-            'unpacked; the native library and model are then verified '
-            'individually and installed atomically.',
-            key: const Key('spacy-setup-source'),
-          ),
-          const SizedBox(height: 8),
-          const Text(
-            'Licenses: spaCy model de_core_news_sm (MIT; source data notices '
-            'included), CrispEmbed and ggml (MIT), PCRE2 (BSD), Unicode data '
-            'notice. Full texts are installed with the files.',
-          ),
-          if (package.systemRequirements.isNotEmpty) ...[
+          _details(status.downloadBytes, [
+            SelectableText(
+              'Source: ${package.url}\n'
+              'Size: ${_megabytes(package.archiveBytes)} · '
+              'SHA-256 ${package.archiveSha256}\n'
+              'Every byte is checked against this digest before anything is '
+              'unpacked; the native library and model are then verified '
+              'individually and installed atomically.',
+              key: const Key('spacy-setup-source'),
+            ),
             const SizedBox(height: 8),
-            Text('Requires: ${package.systemRequirements.join('; ')}.'),
-          ],
+            const Text(
+              'Licenses: spaCy model de_core_news_sm (MIT; source data notices '
+              'included), CrispEmbed and ggml (MIT), PCRE2 (BSD), Unicode data '
+              'notice. Full texts are installed with the files.',
+            ),
+            if (package.systemRequirements.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text('Requires: ${package.systemRequirements.join('; ')}.'),
+            ],
+          ]),
         ]);
       }
     } else {

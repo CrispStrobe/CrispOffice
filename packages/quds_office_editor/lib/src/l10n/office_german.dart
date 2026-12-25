@@ -195,6 +195,7 @@ const Map<String, String> officeGerman = <String, String>{
   'Ignore case': 'Groß-/Kleinschreibung ignorieren',
   'Ignore whitespace': 'Leerraum ignorieren',
   'Compare formatting': 'Formatierung vergleichen',
+  'Comparison options': 'Vergleichsoptionen',
   'Compare': 'Vergleichen',
   'This report is out of date. Compare again before exporting.':
       'Dieser Bericht ist veraltet. Vergleichen Sie vor dem Exportieren erneut.',

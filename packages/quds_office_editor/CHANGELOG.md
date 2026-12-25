@@ -4,6 +4,8 @@ All notable changes to `quds_office_editor` are documented here.
 
 ## Unreleased
 
+- The document review keeps its comparison options in one menu, and it and the
+  thesaurus are no taller than what they show.
 - Bundle Noto Serif Hebrew, Noto Sans Syriac and Noto Sans Coptic. Text in
   these scripts uses them on the screen, and Studio's PDF export embeds them
   when the document's own faces lack a character.

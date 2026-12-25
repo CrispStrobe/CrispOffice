@@ -378,6 +378,8 @@ class _StudioScriptKeyboardPaneState extends State<StudioScriptKeyboardPane> {
       0x200F => 'RLM',
       0x61C => 'ALM',
       0x70F => 'SAM',
+      // It encloses the number that follows and is wider than it says.
+      0x6DD => '\u2002\u06DD\u0661',
       0x202F => 'NNBSP',
       0x2060 => 'WJ',
       >= 0x202A && <= 0x202E || >= 0x2066 && <= 0x2069 => const {

@@ -57,6 +57,7 @@ import 'studio_find_pane.dart';
 import 'studio_iso_image.dart';
 import 'studio_iso_image_dialog.dart';
 import 'studio_linguistic_analysis.dart';
+import 'studio_link_dialog.dart';
 import 'studio_link_safety.dart';
 import 'studio_mail.dart';
 import 'studio_demo_data_stub.dart'
@@ -124,8 +125,6 @@ const _studioAssistantEnabled = bool.fromEnvironment(
 enum SuiteLook { light, dark, highContrast }
 
 enum _SavePhase { idle, picking, saving }
-
-enum _WordLinkKind { web, bookmark, file }
 
 enum _RibbonTab {
   file,
@@ -1960,7 +1959,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       'format.heading$level': () => _word.applyHeading(level),
     'insert.pageBreak': _insertPageBreak,
     'insert.columnBreak': _word.insertColumnBreak,
-    'insert.link': () => unawaited(_insertWordLink(kind: _WordLinkKind.web)),
+    'insert.link': () => unawaited(_insertWordLink(kind: StudioLinkKind.web)),
     'insert.comment': _newWordComment,
     'review.trackChanges': () =>
         _word.setTrackRevisions(!_word.document.trackRevisions),
@@ -7047,21 +7046,21 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                 Icons.link,
                 _t('Web link', StudioStrings.de('Web link'), 'رابط ويب'),
                 _canMutate
-                    ? () => _insertWordLink(kind: _WordLinkKind.web)
+                    ? () => _insertWordLink(kind: StudioLinkKind.web)
                     : null,
               ),
               _cmd(
                 Icons.insert_link,
                 _t('Cross-ref', StudioStrings.de('Cross-ref'), 'مرجع داخلي'),
                 _canMutate
-                    ? () => _insertWordLink(kind: _WordLinkKind.bookmark)
+                    ? () => _insertWordLink(kind: StudioLinkKind.bookmark)
                     : null,
               ),
               _cmd(
                 Icons.folder_open,
                 _t('File link', StudioStrings.de('File link'), 'ملف محلي'),
                 _canMutate
-                    ? () => _insertWordLink(kind: _WordLinkKind.file)
+                    ? () => _insertWordLink(kind: StudioLinkKind.file)
                     : null,
               ),
             ],
@@ -11516,30 +11515,34 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                 'خصائص المستند',
               ),
             ),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                TextField(
-                  controller: title,
-                  decoration: InputDecoration(
-                    labelText: _t(
-                      'Title',
-                      StudioStrings.de('Title'),
-                      'العنوان',
+            content: SizedBox(
+              width: 400,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  TextField(
+                    controller: title,
+                    decoration: InputDecoration(
+                      labelText: _t(
+                        'Title',
+                        StudioStrings.de('Title'),
+                        'العنوان',
+                      ),
                     ),
                   ),
-                ),
-                TextField(
-                  controller: author,
-                  decoration: InputDecoration(
-                    labelText: _t(
-                      'Author',
-                      StudioStrings.de('Author'),
-                      'المؤلف',
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: author,
+                    decoration: InputDecoration(
+                      labelText: _t(
+                        'Author',
+                        StudioStrings.de('Author'),
+                        'المؤلف',
+                      ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
             actions: <Widget>[
               TextButton(
@@ -13353,122 +13356,23 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     );
   }
 
-  Future<void> _insertWordLink({required _WordLinkKind kind}) async {
-    if (!_canMutate) {
-      return;
-    }
-    final List<WmlHeadingRef> headings = WordToc.headings(_word.document);
-    final TextEditingController label = TextEditingController(
-      text: !_word.documentCaret.isCollapsed
-          ? _activeParagraph.text.substring(
-              _word.documentCaret.normalizedRange.startIdx,
-              _word.documentCaret.normalizedRange.endIdx,
-            )
-          : (kind == _WordLinkKind.bookmark && headings.isNotEmpty
-                ? headings.first.text
-                : kind == _WordLinkKind.file
-                ? (_t('Local file', StudioStrings.de('Local file'), 'ملف محلي'))
-                : 'ECMA-376'),
+  Future<void> _insertWordLink({required StudioLinkKind kind}) async {
+    if (!_canMutate) return;
+    final selection = _word.documentCaret.normalizedRange;
+    final link = await showStudioLinkDialog(
+      _themedContext,
+      kind: kind,
+      text: _word.documentCaret.isCollapsed
+          ? ''
+          : _activeParagraph.text.substring(
+              selection.startIdx,
+              selection.endIdx,
+            ),
+      headings: WordToc.headings(_word.document),
+      t: _t,
     );
-    final TextEditingController target = TextEditingController(
-      text: switch (kind) {
-        _WordLinkKind.web => 'https://www.ecma-international.org/',
-        _WordLinkKind.file => '/etc/os-release',
-        _WordLinkKind.bookmark =>
-          headings.isEmpty
-              ? ''
-              : WordLink.headingBookmark(
-                  headings.first.text,
-                  headings.first.level,
-                ),
-      },
-    );
-    final bool? ok = await showDialog<bool>(
-      context: _themedContext,
-      builder: (BuildContext context) {
-        return AlertDialog(
-          title: Text(switch (kind) {
-            _WordLinkKind.web => _t(
-              'Web link',
-              StudioStrings.de('Web link'),
-              'رابط ويب',
-            ),
-            _WordLinkKind.file => _t(
-              'File link',
-              StudioStrings.de('File link'),
-              'رابط ملف',
-            ),
-            _WordLinkKind.bookmark => _t(
-              'Document reference',
-              StudioStrings.de('Document reference'),
-              'مرجع داخل المستند',
-            ),
-          }),
-          content: SizedBox(
-            width: 360,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                TextField(
-                  controller: label,
-                  decoration: InputDecoration(
-                    labelText: _t('Text', StudioStrings.de('Text'), 'النص'),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: target,
-                  decoration: InputDecoration(
-                    labelText: switch (kind) {
-                      _WordLinkKind.web => _t(
-                        'URL',
-                        StudioStrings.de('URL'),
-                        'العنوان',
-                      ),
-                      _WordLinkKind.file => _t(
-                        'Path',
-                        StudioStrings.de('Path'),
-                        'المسار',
-                      ),
-                      _WordLinkKind.bookmark => _t(
-                        'Bookmark / heading',
-                        StudioStrings.de('Bookmark / heading'),
-                        'إشارة مرجعية / عنوان',
-                      ),
-                    },
-                  ),
-                ),
-              ],
-            ),
-          ),
-          actions: <Widget>[
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: Text(_t('Cancel', StudioStrings.de('Cancel'), 'إلغاء')),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: Text(_t('Insert', StudioStrings.de('Insert'), 'إدراج')),
-            ),
-          ],
-        );
-      },
-    );
-    if (ok != true) {
-      label.dispose();
-      target.dispose();
-      return;
-    }
-    final WmlHyperlink? link = switch (kind) {
-      _WordLinkKind.web => WmlHyperlink(url: target.text.trim()),
-      _WordLinkKind.file => WmlHyperlink(file: target.text.trim()),
-      _WordLinkKind.bookmark => WmlHyperlink.fromTarget(target.text.trim()),
-    };
-    if (link != null) {
-      _word.insertHyperlink(text: label.text.trim(), link: link);
-    }
-    label.dispose();
-    target.dispose();
+    if (link == null || !mounted) return;
+    _word.insertHyperlink(text: link.text, link: link.link);
   }
 
   void _insertQuote() {
