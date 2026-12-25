@@ -14,7 +14,9 @@ Taken on 25 December 2026 by `claude/zen-faraday-sl211x`:
 - [ ] **Explanations in mail dialogs**: on a phone, the paragraph at the top of the outbox, the drafts and the search in saved mail takes a fourth of the window each time. Show it once, or behind a question mark.
 - [ ] **Texts in English only**: outside of mail and accounts, about 180 are left. Most are in the list of shortcuts, the live view of productivity data, the downloads for spelling and grammar, and the linguistic analysis. Extend `studio_productivity_strings_test.dart` with each file.
 
----
+## Vowel points and accents by a model (`packages/crisp_marker`)
+
+- [ ] **Try the marks on real devices**: Studio in a browser on a phone, and the time that a document of ten pages takes.
 
 ## Optional Future / Environment-Gated Items
 

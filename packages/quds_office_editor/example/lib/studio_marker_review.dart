@@ -17,6 +17,28 @@ class StudioDoubtfulWord {
   int choice = 0;
 }
 
+/// The other words of [words] with the same letters as [word], for which the model
+/// also has the reading that the user takes for [word], but which are read
+/// otherwise until now.
+List<StudioDoubtfulWord> studioReadOtherwise(
+  List<String> texts,
+  List<StudioDoubtfulWord> words,
+  StudioDoubtfulWord word,
+) {
+  String letters(StudioDoubtfulWord w) =>
+      texts[w.text].substring(w.word.start, w.word.end);
+  final own = letters(word), reading = word.readings[word.choice];
+  return [
+    for (final w in words)
+      if (w != word &&
+          w.word.text == word.word.text &&
+          w.readings[w.choice] != reading &&
+          w.readings.contains(reading) &&
+          letters(w) == own)
+        w,
+  ];
+}
+
 /// [changes] with the readings that the user has chosen.
 List<List<OfficeTextChange>> studioWithReadings(
   List<String> texts,
@@ -62,6 +84,7 @@ class StudioMarkerReview extends StatefulWidget {
     super.key,
     required this.title,
     required this.introduction,
+    required this.everywhere,
     required this.direction,
     required this.texts,
     required this.words,
@@ -69,6 +92,9 @@ class StudioMarkerReview extends StatefulWidget {
 
   /// These stand above the words and scroll with them.
   final String title, introduction;
+
+  /// What the button says that takes a reading for so many other words.
+  final String Function(int words) everywhere;
 
   /// Of the texts.
   final TextDirection direction;
@@ -86,6 +112,9 @@ class _StudioMarkerReviewState extends State<StudioMarkerReview> {
     fontSize: 20,
     height: 1.5,
   );
+
+  /// The word that was changed last.
+  StudioDoubtfulWord? _last;
 
   /// Up to [_context] characters before and after a word, cut at spaces.
   static const _context = 40;
@@ -129,6 +158,9 @@ class _StudioMarkerReviewState extends State<StudioMarkerReview> {
         final i = row - 1;
         final entry = widget.words[i], word = entry.word;
         final text = widget.texts[entry.text];
+        final others = entry == _last
+            ? studioReadOtherwise(widget.texts, widget.words, entry)
+            : const <StudioDoubtfulWord>[];
         return Padding(
           padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
           child: Directionality(
@@ -165,10 +197,24 @@ class _StudioMarkerReviewState extends State<StudioMarkerReview> {
                         key: ValueKey('studio-reading-$i-${k + 1}'),
                         label: Text(reading, style: _style),
                         selected: entry.choice == k,
-                        onSelected: (_) => setState(() => entry.choice = k),
+                        onSelected: (_) => setState(() {
+                          entry.choice = k;
+                          _last = entry;
+                        }),
                       ),
                   ],
                 ),
+                if (others.isNotEmpty)
+                  TextButton(
+                    key: const ValueKey('studio-reading-everywhere'),
+                    onPressed: () => setState(() {
+                      final reading = entry.readings[entry.choice];
+                      for (final w in others) {
+                        w.choice = w.readings.indexOf(reading);
+                      }
+                    }),
+                    child: Text(widget.everywhere(others.length)),
+                  ),
               ],
             ),
           ),
