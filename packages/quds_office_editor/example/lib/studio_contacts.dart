@@ -372,8 +372,7 @@ class _StudioContactsPageState extends State<StudioContactsPage> {
       );
     }
     if (id.provider == 'jmap') {
-      final auth =
-          (record['auth'] as String? ?? '').toLowerCase() == 'basic'
+      final auth = (record['auth'] as String? ?? '').toLowerCase() == 'basic'
           ? MailJmapAuthentication.basic
           : MailJmapAuthentication.bearer;
       final jmapConfig = MailJmapConfiguration(
@@ -779,6 +778,8 @@ class _StudioContactsPageState extends State<StudioContactsPage> {
                   showGroupLabels: widget.showGroupLabels,
                 ),
                 child: StudioRibbonStrip(
+                  previousTooltip: _strings.productivity('Previous commands'),
+                  nextTooltip: _strings.productivity('More commands'),
                   showDividers: false,
                   groups: [
                     StudioRibbonGroup(

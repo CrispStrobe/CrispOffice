@@ -7185,6 +7185,10 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
                   showGroupLabels: false,
                 ),
                 child: StudioRibbonStrip(
+                  previousTooltip: widget.strings.productivity(
+                    'Previous commands',
+                  ),
+                  nextTooltip: widget.strings.productivity('More commands'),
                   showDividers: false,
                   groups: [
                     if (!widget.inboxTab)

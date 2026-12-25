@@ -1,4 +1,5 @@
 import 'studio_de_strings.dart';
+import 'studio_productivity_strings.dart';
 
 /// User-facing Studio chrome in English, German and Arabic.
 enum StudioLanguage { en, de, ar }
@@ -102,7 +103,11 @@ final class StudioStrings {
       'Automatisierungsdaten exportieren',
       'تصدير لقطة الأتمتة',
     ),
-    _ => text,
+    _ => switch ((language, studioProductivityTexts[text])) {
+      (StudioLanguage.de, (final de, _)) => de,
+      (StudioLanguage.ar, (_, final ar)) => ar,
+      _ => text,
+    },
   };
 
   String get appTitle => 'CrispOffice';

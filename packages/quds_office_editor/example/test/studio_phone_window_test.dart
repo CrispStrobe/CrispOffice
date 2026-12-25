@@ -87,6 +87,38 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('the menu of mail accounts keeps within a phone', (tester) async {
+    await _open(tester, phone);
+    await _switchTo(tester, 'Mail');
+    await tester.tap(find.byKey(const ValueKey('studio-mail-account-menu')));
+    await _settle(tester);
+    final texts = find.descendant(
+      of: find.byWidgetPredicate((w) => '${w.runtimeType}' == '_MenuPanel'),
+      matching: find.byType(Text),
+    );
+    expect(texts, findsAtLeastNWidgets(2));
+    for (final text in texts.evaluate()) {
+      final box = tester.getRect(find.byWidget(text.widget));
+      expect(box.left, greaterThanOrEqualTo(0));
+      expect(box.right, lessThanOrEqualTo(phone.width));
+    }
+
+    // In the overview of the inboxes, the state is not squeezed by a button.
+    await tester.tap(
+      find.byKey(const ValueKey('studio-mail-unified-inbox-menu')),
+    );
+    await _settle(tester);
+    await tester.tap(find.byTooltip('Inbox coverage'));
+    await _settle(tester);
+    expect(
+      tester.getTopLeft(find.widgetWithText(TextButton, 'Open account')).dy,
+      greaterThanOrEqualTo(
+        tester.getBottomLeft(find.text('Inbox unavailable')).dy,
+      ),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('undo in the title bar belongs to the PDF that is shown', (
     tester,
   ) async {

@@ -116,5 +116,9 @@ Archive of completed tasks moved out of [PLAN.md](PLAN.md) so the active plan re
 - **[x] Studio in a window as narrow as a phone's**
   - The title bar has one menu for the apps and one for the rest, and the ribbon tabs have the room of five buttons more. A document opens at the width of the page and without rulers. The animation pane, the chart editor and the presenter view stand below the slide instead of leaving it a few pixels. The function guide opens a function in its list.
   - `Page width` is a zoom command in every window, also with a click on the percentage in the status bar.
+- **[x] Mail, Calendar, Tasks and Notes on a phone**
+  - Notes shows either the list or one note there, with a way back; they stood side by side before, and the note had 50 pixels. The menu of mail accounts and the overview of the inboxes keep within the window.
+  - Tasks, Calendar and the calendar assistant are in German and Arabic throughout. About 130 texts, most dialogs and all error messages among them, were in English only. `studio_productivity_strings_test.dart` finds texts without a translation.
+- **[x] `crisp_diacritics` as it is upstream**: 1,900 more full spellings of Rabbinic Hebrew, Beta Code in both directions, points removed from a part of a text only.
 - **[x] Undo with a PDF open** acted on the Word document behind it when it was chosen from the title bar.
 - **[x] Greek editorial signs**: `tool/fonts/build_signs_font.py` makes a font of 3 KB with ⟦ ⟧ ⟨ ⟩ ⸏ ⁝ and the critical signs of New Testament editions, for the screen and for PDF export. A test keeps every sign of the palettes covered.

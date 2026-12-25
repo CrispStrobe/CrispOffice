@@ -395,7 +395,7 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
     }
     if (!mounted) return;
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      const SnackBar(content: Text('Calendar range could not be saved.')),
+      SnackBar(content: Text(_label('Calendar range could not be saved.'))),
     );
   }
 
@@ -772,7 +772,9 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
         _showCachedRange();
       });
     } on Object {
-      if (current()) setState(() => _error = 'Calendar could not load.');
+      if (current()) {
+        setState(() => _error = _label('Calendar could not load.'));
+      }
     } finally {
       if (current()) setState(() => _busy = false);
     }
@@ -1441,6 +1443,7 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
   }
 
   StudioStrings get _strings => StudioStrings(widget.language);
+  String _label(String text) => _strings.productivity(text);
 
   Future<T?> _showCalendarDialog<T>({
     required WidgetBuilder builder,
@@ -1898,14 +1901,17 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
 
   String _problem(TaskProblemCode code) => switch (code) {
     TaskProblemCode.authenticationRequired => _strings.calendarReconnect,
-    TaskProblemCode.permissionDenied =>
+    TaskProblemCode.permissionDenied => _label(
       'This account cannot read the calendar.',
+    ),
     TaskProblemCode.throttled => _strings.calendarRetryLater,
-    TaskProblemCode.quotaExceeded =>
+    TaskProblemCode.quotaExceeded => _label(
       'Too many events. Try a shorter date range.',
-    TaskProblemCode.unsupported =>
+    ),
+    TaskProblemCode.unsupported => _label(
       'This calendar connection is unavailable on this platform.',
-    _ => 'Calendar could not load.',
+    ),
+    _ => _label('Calendar could not load.'),
   };
 
   Widget _accountMenu(List<_CalendarSource> visible) {
@@ -1975,7 +1981,7 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
       builder: (context) => StatefulBuilder(
         builder: (context, refresh) => AlertDialog(
           scrollable: true,
-          title: const Text('Calendars'),
+          title: Text(_label('Calendars')),
           content: SizedBox(
             width: 400,
             child: Column(
@@ -1996,7 +2002,7 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
                       ),
                       title: Text(source.name),
                       subtitle: source.writes == null
-                          ? const Text('Read-only')
+                          ? Text(_label('Read-only'))
                           : null,
                       value: selected.contains(source.key),
                       onChanged: (checked) => refresh(() {
@@ -2015,16 +2021,16 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
-              child: const Text('Cancel'),
+              child: Text(_label('Cancel')),
             ),
             TextButton(
               onPressed: () =>
                   Navigator.pop(context, {...selected, ..._sources.keys}),
-              child: const Text('Show all'),
+              child: Text(_label('Show all')),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(context, selected),
-              child: const Text('Apply'),
+              child: Text(_label('Apply')),
             ),
           ],
         ),
@@ -2047,7 +2053,7 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
     context: context,
     builder: (context) => AlertDialog(
       scrollable: true,
-      title: const Text('Calendar loading issues'),
+      title: Text(_label('Calendar loading issues')),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -2062,7 +2068,7 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Close'),
+          child: Text(_label('Close')),
         ),
       ],
     ),
@@ -2070,19 +2076,21 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
 
   String _emptyMessage(bool filtering, int shownCalendars, String period) {
     if (!_hasAccounts) {
-      return 'Connect a CalDAV or Exchange EWS account in Tasks to see its calendars here.';
+      return _label(
+        'Connect a CalDAV or Exchange EWS account in Tasks to see its calendars here.',
+      );
     }
     if (_sources.isEmpty) {
       return _issues.isEmpty
-          ? 'No event calendars found.'
-          : 'Calendar data is unavailable.';
+          ? _label('No event calendars found.')
+          : _label('Calendar data is unavailable.');
     }
-    if (shownCalendars == 0) return 'Choose calendars to display.';
-    if (_agenda == null) return 'Calendar data is unavailable.';
-    if (filtering) return 'No events match your search in this range.';
+    if (shownCalendars == 0) return _label('Choose calendars to display.');
+    if (_agenda == null) return _label('Calendar data is unavailable.');
+    if (filtering) return _label('No events match your search in this range.');
     return _listStartsToday && !_showPast
-        ? 'No more events this $period.'
-        : 'No events this $period.';
+        ? _label('No more events this $period.')
+        : _label('No events this $period.');
   }
 
   Future<void> _exportEvents(List<CalDavEvent> events) {
@@ -2132,7 +2140,7 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
             final problem = await _saveEvent(
               target,
               () => editable.delete(() => current() && _currentTarget(target)),
-              success: 'Event deleted.',
+              success: _label('Event deleted.'),
             );
             return _approvalOutcome(problem);
           }
@@ -2146,7 +2154,9 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
           );
         }
 
-        final timing = 'Start: ${studioCalendarDisplayTime(event.start)}';
+        final timing = _label(
+          'Start: {}',
+        ).replaceFirst('{}', '${studioCalendarDisplayTime(event.start)}');
         if (target.writes.canUpdate) {
           yield ProductivityAction(
             label: 'Rename appointment',
@@ -2160,10 +2170,11 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
                 throw const FormatException('Invalid title');
               }
               return ProductivityActionPlan(
-                label: 'Approve and rename appointment',
+                label: _label('Approve and rename appointment'),
                 destination: destination,
                 subject: event.title,
-                details: '$timing\nNew title: $title',
+                details:
+                    '$timing\n${_label('New title: {}').replaceFirst('{}', title)}',
                 execute: (current) => apply(
                   (old) => CalDavEventFields(
                     title: title,
@@ -2205,11 +2216,18 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
                     ),
                   );
               return ProductivityActionPlan(
-                label: 'Approve and reschedule appointment',
+                label: _label('Approve and reschedule appointment'),
                 destination: destination,
                 subject: event.title,
-                details:
-                    '$timing\nNew start: ${start.toIso8601String()}\nNew end: ${end.toIso8601String()}',
+                details: [
+                  timing,
+                  _label(
+                    'New start: {}',
+                  ).replaceFirst('{}', start.toIso8601String()),
+                  _label(
+                    'New end: {}',
+                  ).replaceFirst('{}', end.toIso8601String()),
+                ].join('\n'),
                 execute: (current) => apply(
                   (old) => CalDavEventFields(
                     title: old.title,
@@ -2231,7 +2249,7 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
             subject: event.title,
             fields: const {},
             prepare: (_) => ProductivityActionPlan(
-              label: 'Approve and delete appointment',
+              label: _label('Approve and delete appointment'),
               destination: destination,
               subject: event.title,
               details: timing,
@@ -2344,6 +2362,8 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
                   showGroupLabels: widget.showGroupLabels,
                 ),
                 child: StudioRibbonStrip(
+                  previousTooltip: _label('Previous commands'),
+                  nextTooltip: _label('More commands'),
                   showDividers: false,
                   groups: [
                     StudioRibbonGroup(
@@ -2366,39 +2386,39 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
                     ),
                     StudioRibbonGroup(
                       id: 'calendar-navigation',
-                      title: 'Calendar',
+                      title: _label('Calendar'),
                       children: [
                         command(
                           Icons.chevron_left,
-                          'Previous $period',
+                          _label('Previous $period'),
                           _busy ? null : () => _navigate(-1),
                         ),
                         command(
                           Icons.today_outlined,
-                          'Today',
+                          _label('Today'),
                           _busy ? null : _navigate,
                         ),
                         command(
                           Icons.chevron_right,
-                          'Next $period',
+                          _label('Next $period'),
                           _busy ? null : () => _navigate(1),
                         ),
                         command(
                           Icons.event_outlined,
-                          'Go to date',
+                          _label('Go to date'),
                           _busy ? null : _pickDate,
                         ),
                         StudioCommandMenu(
                           icon: _period.icon,
-                          label: 'Range',
-                          currentValue: _period.label,
+                          label: _label('Range'),
+                          currentValue: _label(_period.label),
                           accent: colors.primary,
                           foreground: colors.onSurface,
                           commands: [
                             for (final option in StudioCalendarPeriod.values)
                               command(
                                 option.icon,
-                                option.label,
+                                _label(option.label),
                                 _busy ? null : () => _selectPeriod(option),
                                 selected: option == _period,
                               ),
@@ -2406,13 +2426,17 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
                         ),
                         command(
                           _grid ? Icons.view_agenda_outlined : _period.icon,
-                          _grid ? 'Show agenda' : 'Show grid',
+                          _label(_grid ? 'Show agenda' : 'Show grid'),
                           _busy ? null : () => setState(() => _grid = !_grid),
                         ),
                         if (_listStartsToday)
                           command(
                             Icons.history,
-                            _showPast ? 'Hide past events' : 'Show past events',
+                            _label(
+                              _showPast
+                                  ? 'Hide past events'
+                                  : 'Show past events',
+                            ),
                             _busy
                                 ? null
                                 : () => setState(() => _showPast = !_showPast),
@@ -2422,9 +2446,13 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
                     ),
                     StudioRibbonGroup(
                       id: 'calendar-connection',
-                      title: 'Accounts',
+                      title: _label('Accounts'),
                       children: [
-                        command(Icons.sync, 'Refresh', _busy ? null : _reload),
+                        command(
+                          Icons.sync,
+                          _label('Refresh'),
+                          _busy ? null : _reload,
+                        ),
                       ],
                     ),
                   ],
@@ -2458,9 +2486,11 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
                     icon: const Icon(Icons.calendar_view_month_outlined),
                     label: Text(
                       visible.isEmpty
-                          ? 'Choose calendars'
+                          ? _label('Choose calendars')
                           : multiple
-                          ? '${visible.length} calendars'
+                          ? _label(
+                              '{} calendars',
+                            ).replaceFirst('{}', '${visible.length}')
                           : visible.single.name,
                     ),
                   ),
@@ -2483,8 +2513,9 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
                           if (!current() || fields == null) {
                             if (mounted && current()) {
                               setState(
-                                () => _notice =
-                                    'The suggestion falls outside the granted date range.',
+                                () => _notice = _label(
+                                  'The suggestion falls outside the granted date range.',
+                                ),
                               );
                             }
                             return;
@@ -2503,7 +2534,7 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
                   approval: approvalTarget == null || only == null
                       ? null
                       : (
-                          label: 'Approve and save appointment',
+                          label: _label('Approve and save appointment'),
                           destination: _sourceName(only),
                           apply: (proposal, current) async {
                             final fields = _mcpFields(proposal);
@@ -2534,7 +2565,7 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
                   enabled: widget.active && !_busy && _agenda != null,
                 ),
                 IconButton(
-                  tooltip: 'Calendar assistant tools',
+                  tooltip: _label('Calendar assistant tools'),
                   icon: const Icon(Icons.event_available_outlined),
                   onPressed: !widget.active || _busy
                       ? null
@@ -2555,11 +2586,11 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
                       decoration: InputDecoration(
                         isDense: true,
                         prefixIcon: const Icon(Icons.search),
-                        hintText: 'Search this range',
+                        hintText: _label('Search this range'),
                         suffixIcon: _search.text.isEmpty
                             ? null
                             : IconButton(
-                                tooltip: 'Clear search',
+                                tooltip: _label('Clear search'),
                                 icon: const Icon(Icons.clear),
                                 onPressed: () => setState(_search.clear),
                               ),
@@ -2579,8 +2610,10 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
                 onPressed: _showIssues,
                 label: Text(
                   _issues.length == 1
-                      ? 'One calendar source could not load'
-                      : '${_issues.length} calendar sources could not load',
+                      ? _label('One calendar source could not load')
+                      : _label(
+                          '{} calendar sources could not load',
+                        ).replaceFirst('{}', '${_issues.length}'),
                 ),
               ),
             ),
@@ -2592,7 +2625,11 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
           if (_agenda?.unexpandedSeries case final count? when count > 0)
             Padding(
               padding: const EdgeInsets.all(12),
-              child: Text('$count recurring series could not be expanded.'),
+              child: Text(
+                _label(
+                  '{} recurring series could not be expanded.',
+                ).replaceFirst('{}', '$count'),
+              ),
             ),
           Expanded(
             child:
@@ -2600,6 +2637,7 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
                     (_agenda != null || _busy || !_periodLoaded) &&
                     (query.isEmpty || events.isNotEmpty)
                 ? StudioCalendarGrid(
+                    language: widget.language,
                     key: ValueKey((_period, _start)),
                     period: _period,
                     start: _start,

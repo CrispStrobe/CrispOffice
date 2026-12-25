@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' as io;
+import 'dart:math' show min;
 import 'dart:typed_data';
 
 import 'package:enough_mail/enough_mail.dart' as mail;
@@ -7103,12 +7104,24 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     ]) {
       senderCounts.update(sender, (count) => count + 1, ifAbsent: () => 1);
     }
+    // A menu is as wide as its longest line, also where the window is narrower.
+    final room = min(376.0, MediaQuery.sizeOf(context).width - 32);
+    Widget message(String text) => Padding(
+      padding: const EdgeInsets.all(8),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: room),
+        child: Text(text),
+      ),
+    );
     Widget accountLabel(String sender, String label, String provider) =>
         Tooltip(
           message: provider,
-          child: Text(
-            (senderCounts[sender] ?? 0) > 1 ? '$label · $provider' : label,
-            overflow: TextOverflow.ellipsis,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: room - 60),
+            child: Text(
+              (senderCounts[sender] ?? 0) > 1 ? '$label · $provider' : label,
+              overflow: TextOverflow.ellipsis,
+            ),
           ),
         );
 
@@ -7178,19 +7191,13 @@ class _StudioMailDialogState extends State<StudioMailDialog>
             child: LinearProgressIndicator(),
           ),
         if (_workspaceAccountsFailed || _inboxLayoutFailed)
-          Padding(
-            padding: const EdgeInsets.all(8),
-            child: Text(
-              _workspaceAccountsFailed
-                  ? strings.mailAccountNavigationFailed
-                  : strings.mailInboxLayoutFailed,
-            ),
+          message(
+            _workspaceAccountsFailed
+                ? strings.mailAccountNavigationFailed
+                : strings.mailInboxLayoutFailed,
           ),
         if (_workspaceSavedSignInsUnavailable)
-          Padding(
-            padding: const EdgeInsets.all(8),
-            child: Text(strings.mailSavedSignInsUnavailable),
-          ),
+          message(strings.mailSavedSignInsUnavailable),
         if (_sharedStorage?.mode == StudioCredentialMode.customKeychain ||
             _sharedStorage?.mode == StudioCredentialMode.encryptedVault)
           MenuItemButton(
@@ -8196,7 +8203,12 @@ class _StudioMailDialogState extends State<StudioMailDialog>
             context,
             showCommandLabels: false,
           ),
-          child: StudioRibbonStrip(groups: groups, showDividers: false),
+          child: StudioRibbonStrip(
+            previousTooltip: widget.strings.productivity('Previous commands'),
+            nextTooltip: widget.strings.productivity('More commands'),
+            groups: groups,
+            showDividers: false,
+          ),
         ),
       ),
     );
