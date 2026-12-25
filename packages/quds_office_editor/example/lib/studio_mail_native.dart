@@ -7648,6 +7648,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       context,
       kind: ProductivityKind.mail,
       scope: 'the loaded headers in this mailbox view',
+      translate: widget.strings.productivity,
       isCurrent: () =>
           mounted &&
           generation == _mailboxGeneration &&
@@ -8035,7 +8036,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
             ),
           command(
             icon: Icons.file_download_outlined,
-            tooltip: studioProductivityExportLabel,
+            tooltip: widget.strings.productivity(studioProductivityExportLabel),
             onPressed:
                 _busy || _dialogOpen || _mailbox == null || _messages.isEmpty
                 ? null
@@ -8194,23 +8195,14 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         ],
       ),
     ];
-    return StudioRibbonSurface(
-      child: StudioRibbonStyle(
-        compact: true,
-        showCommandLabels: false,
-        child: SizedBox(
-          height: StudioRibbonStrip.preferredHeight(
-            context,
-            showCommandLabels: false,
-          ),
-          child: StudioRibbonStrip(
-            previousTooltip: widget.strings.productivity('Previous commands'),
-            nextTooltip: widget.strings.productivity('More commands'),
-            groups: groups,
-            showDividers: false,
-          ),
-        ),
-      ),
+    return StudioRibbon(
+      compact: true,
+      showCommandLabels: false,
+      previousTooltip: widget.strings.productivity('Previous commands'),
+      nextTooltip: widget.strings.productivity('More commands'),
+      allTooltip: widget.strings.productivity('All commands'),
+      showDividers: false,
+      groups: groups,
     );
   }
 

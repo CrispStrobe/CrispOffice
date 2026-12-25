@@ -2099,6 +2099,7 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
       context,
       kind: ProductivityKind.calendar,
       scope: 'the currently displayed calendars and date range',
+      translate: _label,
       isCurrent: () => mounted && generation == _generation,
       rows: _eventDisplayRows(events),
     );
@@ -2349,116 +2350,103 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           widget.chromeBuilder(context),
-          StudioRibbonSurface(
-            child: StudioRibbonStyle(
-              compact: widget.compactRibbon,
-              showCommandLabels: widget.showCommandLabels,
-              showGroupLabels: widget.showGroupLabels,
-              child: SizedBox(
-                height: StudioRibbonStrip.preferredHeight(
-                  context,
-                  compact: widget.compactRibbon,
-                  showCommandLabels: widget.showCommandLabels,
-                  showGroupLabels: widget.showGroupLabels,
-                ),
-                child: StudioRibbonStrip(
-                  previousTooltip: _label('Previous commands'),
-                  nextTooltip: _label('More commands'),
-                  showDividers: false,
-                  groups: [
-                    StudioRibbonGroup(
-                      id: 'calendar-events',
-                      title: _strings.calendarEvents,
-                      children: [
-                        command(
-                          Icons.add_circle_outline,
-                          _strings.calendarNewEvent,
-                          canCreate ? _editEvent : null,
-                        ),
-                        command(
-                          Icons.file_download_outlined,
-                          studioProductivityExportLabel,
-                          _busy || events.isEmpty
-                              ? null
-                              : () => _exportEvents(events),
-                        ),
-                      ],
-                    ),
-                    StudioRibbonGroup(
-                      id: 'calendar-navigation',
-                      title: _label('Calendar'),
-                      children: [
-                        command(
-                          Icons.chevron_left,
-                          _label('Previous $period'),
-                          _busy ? null : () => _navigate(-1),
-                        ),
-                        command(
-                          Icons.today_outlined,
-                          _label('Today'),
-                          _busy ? null : _navigate,
-                        ),
-                        command(
-                          Icons.chevron_right,
-                          _label('Next $period'),
-                          _busy ? null : () => _navigate(1),
-                        ),
-                        command(
-                          Icons.event_outlined,
-                          _label('Go to date'),
-                          _busy ? null : _pickDate,
-                        ),
-                        StudioCommandMenu(
-                          icon: _period.icon,
-                          label: _label('Range'),
-                          currentValue: _label(_period.label),
-                          accent: colors.primary,
-                          foreground: colors.onSurface,
-                          commands: [
-                            for (final option in StudioCalendarPeriod.values)
-                              command(
-                                option.icon,
-                                _label(option.label),
-                                _busy ? null : () => _selectPeriod(option),
-                                selected: option == _period,
-                              ),
-                          ],
-                        ),
-                        command(
-                          _grid ? Icons.view_agenda_outlined : _period.icon,
-                          _label(_grid ? 'Show agenda' : 'Show grid'),
-                          _busy ? null : () => setState(() => _grid = !_grid),
-                        ),
-                        if (_listStartsToday)
-                          command(
-                            Icons.history,
-                            _label(
-                              _showPast
-                                  ? 'Hide past events'
-                                  : 'Show past events',
-                            ),
-                            _busy
-                                ? null
-                                : () => setState(() => _showPast = !_showPast),
-                            selected: _showPast,
-                          ),
-                      ],
-                    ),
-                    StudioRibbonGroup(
-                      id: 'calendar-connection',
-                      title: _label('Accounts'),
-                      children: [
-                        command(
-                          Icons.sync,
-                          _label('Refresh'),
-                          _busy ? null : _reload,
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
+          StudioRibbon(
+            compact: widget.compactRibbon,
+            showCommandLabels: widget.showCommandLabels,
+            showGroupLabels: widget.showGroupLabels,
+            previousTooltip: _label('Previous commands'),
+            nextTooltip: _label('More commands'),
+            allTooltip: _label('All commands'),
+            showDividers: false,
+            groups: [
+              StudioRibbonGroup(
+                id: 'calendar-events',
+                title: _strings.calendarEvents,
+                children: [
+                  command(
+                    Icons.add_circle_outline,
+                    _strings.calendarNewEvent,
+                    canCreate ? _editEvent : null,
+                  ),
+                  command(
+                    Icons.file_download_outlined,
+                    _label(studioProductivityExportLabel),
+                    _busy || events.isEmpty
+                        ? null
+                        : () => _exportEvents(events),
+                  ),
+                ],
               ),
-            ),
+              StudioRibbonGroup(
+                id: 'calendar-navigation',
+                title: _label('Calendar'),
+                children: [
+                  command(
+                    Icons.chevron_left,
+                    _label('Previous $period'),
+                    _busy ? null : () => _navigate(-1),
+                  ),
+                  command(
+                    Icons.today_outlined,
+                    _label('Today'),
+                    _busy ? null : _navigate,
+                  ),
+                  command(
+                    Icons.chevron_right,
+                    _label('Next $period'),
+                    _busy ? null : () => _navigate(1),
+                  ),
+                  command(
+                    Icons.event_outlined,
+                    _label('Go to date'),
+                    _busy ? null : _pickDate,
+                  ),
+                  StudioCommandMenu(
+                    icon: _period.icon,
+                    label: _label('Range'),
+                    currentValue: _label(_period.label),
+                    accent: colors.primary,
+                    foreground: colors.onSurface,
+                    commands: [
+                      for (final option in StudioCalendarPeriod.values)
+                        command(
+                          option.icon,
+                          _label(option.label),
+                          _busy ? null : () => _selectPeriod(option),
+                          selected: option == _period,
+                        ),
+                    ],
+                  ),
+                  command(
+                    _grid ? Icons.view_agenda_outlined : _period.icon,
+                    _label(_grid ? 'Show agenda' : 'Show grid'),
+                    _busy ? null : () => setState(() => _grid = !_grid),
+                  ),
+                  if (_listStartsToday)
+                    command(
+                      Icons.history,
+                      _label(
+                        _showPast ? 'Hide past events' : 'Show past events',
+                      ),
+                      _busy
+                          ? null
+                          : () => setState(() => _showPast = !_showPast),
+                      selected: _showPast,
+                    ),
+                ],
+              ),
+              StudioRibbonGroup(
+                id: 'calendar-connection',
+                title: _label('Accounts'),
+                children: [
+                  command(
+                    Icons.sync,
+                    _label('Refresh'),
+                    _busy ? null : _reload,
+                  ),
+                ],
+              ),
+            ],
           ),
           if (_busy)
             StudioSyncProgress(

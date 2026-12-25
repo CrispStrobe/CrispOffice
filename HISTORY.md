@@ -116,6 +116,7 @@ Archive of completed tasks moved out of [PLAN.md](PLAN.md) so the active plan re
 - **[x] Studio in a window as narrow as a phone's**
   - The title bar has one menu for the apps and one for the rest, and the ribbon tabs have the room of five buttons more. A document opens at the width of the page and without rulers. The animation pane, the chart editor and the presenter view stand below the slide instead of leaving it a few pixels. The function guide opens a function in its list.
   - `Page width` is a zoom command in every window, also with a click on the percentage in the status bar.
+  - The ribbon begins with the commands for what is selected, a table, a picture or an object of a slide, and then with those for text. One button instead of two arrows unfolds all commands of a tab, with their names and room for a finger, over less than half of the window. Mail, Calendar, Tasks and Contacts have it, too (`StudioRibbon`).
 - **[x] Mail, Calendar, Tasks and Notes on a phone**
   - Notes shows either the list or one note there, with a way back; they stood side by side before, and the note had 50 pixels. The menu of mail accounts and the overview of the inboxes keep within the window.
   - Tasks, Calendar and the calendar assistant are in German and Arabic throughout. About 130 texts, most dialogs and all error messages among them, were in English only. `studio_productivity_strings_test.dart` finds texts without a translation.

@@ -4,6 +4,38 @@ const studioProductivityTexts = <String, (String, String)>{
   // The commands of Mail, Calendar, Tasks and Contacts
   'Previous commands': ('Vorherige Befehle', 'الأوامر السابقة'),
   'More commands': ('Weitere Befehle', 'المزيد من الأوامر'),
+  'All commands': ('Alle Befehle', 'كل الأوامر'),
+
+  // Export of what a view shows
+  'Save up to {} entries from {}.': (
+    'Bis zu {} Einträge aus {} speichern.',
+    'حفظ ما يصل إلى {} من العناصر من {}.',
+  ),
+  'the currently displayed task list and filter': (
+    'der angezeigten Aufgabenliste mit ihrem Filter',
+    'قائمة المهام المعروضة وعامل التصفية',
+  ),
+  'the currently displayed calendars and date range': (
+    'den angezeigten Kalendern und ihrem Zeitraum',
+    'التقويمات المعروضة والنطاق الزمني',
+  ),
+  'the loaded headers in this mailbox view': (
+    'den geladenen Kopfzeilen dieser Postfachansicht',
+    'الترويسات المحمّلة في عرض صندوق البريد هذا',
+  ),
+  'the loaded headers in this mailbox': (
+    'den geladenen Kopfzeilen dieses Postfachs',
+    'الترويسات المحمّلة في صندوق البريد هذا',
+  ),
+  'The JSON file contains subjects or titles and selected display fields. A client that opens the file can read and share those fields.': (
+    'Die JSON-Datei enthält Betreffzeilen oder Titel und ausgewählte Anzeigefelder. Ein Programm, das die Datei öffnet, kann diese Felder lesen und weitergeben.',
+    'يحتوي ملف JSON على المواضيع أو العناوين وحقول عرض محددة. يمكن لأي برنامج يفتح الملف قراءة هذه الحقول ومشاركتها.',
+  ),
+  'The snapshot could not be saved. Choose a new file.': (
+    'Die Daten konnten nicht gespeichert werden. Wählen Sie eine andere Datei.',
+    'تعذّر حفظ اللقطة. اختر ملفًا آخر.',
+  ),
+  'Choose file': ('Datei auswählen', 'اختيار ملف'),
 
   // Tasks
   'Due {}': ('Fällig am {}', 'تاريخ الاستحقاق: {}'),

@@ -9,6 +9,7 @@ const _files = [
   'studio_calendar.dart',
   'studio_calendar_assistant.dart',
   'studio_calendar_grid.dart',
+  'studio_productivity_export.dart',
 ];
 
 /// Names of services.
@@ -31,7 +32,7 @@ void main() {
   test('every text that Tasks and Calendar look up is translated', () {
     // The first text of a call; both texts of `flag ? 'One' : 'Other'`.
     final call = RegExp(
-      r"(?:\b_label|\btext|\bproductivity)\(\s*(?:\w+\s*\?\s*'([^'$\n]+)'\s*:\s*)?'([^'$\n]+)',?\s*\)",
+      r"(?:\b_label|\btext|\btranslate|\bproductivity)\(\s*(?:\w+\s*\?\s*'([^'$\n]+)'\s*:\s*)?'([^'$\n]+)',?\s*\)",
     );
     final found = {
       for (final file in _files)

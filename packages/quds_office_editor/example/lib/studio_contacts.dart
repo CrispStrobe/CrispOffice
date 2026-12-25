@@ -765,54 +765,43 @@ class _StudioContactsPageState extends State<StudioContactsPage> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           widget.chromeBuilder(context),
-          StudioRibbonSurface(
-            child: StudioRibbonStyle(
-              compact: widget.compactRibbon,
-              showCommandLabels: widget.showCommandLabels,
-              showGroupLabels: widget.showGroupLabels,
-              child: SizedBox(
-                height: StudioRibbonStrip.preferredHeight(
-                  context,
-                  compact: widget.compactRibbon,
-                  showCommandLabels: widget.showCommandLabels,
-                  showGroupLabels: widget.showGroupLabels,
-                ),
-                child: StudioRibbonStrip(
-                  previousTooltip: _strings.productivity('Previous commands'),
-                  nextTooltip: _strings.productivity('More commands'),
-                  showDividers: false,
-                  groups: [
-                    StudioRibbonGroup(
-                      id: 'contacts-contacts',
-                      title: strings.contactsTitle,
-                      children: [
-                        command(
-                          Icons.person_add_alt_outlined,
-                          strings.contactsNew,
-                          canCreate ? _edit : null,
-                        ),
-                      ],
-                    ),
-                    StudioRibbonGroup(
-                      id: 'contacts-connection',
-                      title: strings.contactsAccounts,
-                      children: [
-                        command(
-                          Icons.sync,
-                          strings.contactsRefresh,
-                          _busy ? null : _connect,
-                        ),
-                        command(
-                          Icons.settings_outlined,
-                          strings.contactsConnections,
-                          widget.openConnections,
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
+          StudioRibbon(
+            compact: widget.compactRibbon,
+            showCommandLabels: widget.showCommandLabels,
+            showGroupLabels: widget.showGroupLabels,
+            previousTooltip: _strings.productivity('Previous commands'),
+            nextTooltip: _strings.productivity('More commands'),
+            allTooltip: _strings.productivity('All commands'),
+            showDividers: false,
+            groups: [
+              StudioRibbonGroup(
+                id: 'contacts-contacts',
+                title: strings.contactsTitle,
+                children: [
+                  command(
+                    Icons.person_add_alt_outlined,
+                    strings.contactsNew,
+                    canCreate ? _edit : null,
+                  ),
+                ],
               ),
-            ),
+              StudioRibbonGroup(
+                id: 'contacts-connection',
+                title: strings.contactsAccounts,
+                children: [
+                  command(
+                    Icons.sync,
+                    strings.contactsRefresh,
+                    _busy ? null : _connect,
+                  ),
+                  command(
+                    Icons.settings_outlined,
+                    strings.contactsConnections,
+                    widget.openConnections,
+                  ),
+                ],
+              ),
+            ],
           ),
           if (_busy || _searching)
             StudioSyncProgress(

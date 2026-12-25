@@ -4344,35 +4344,20 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
 
   Widget _ribbon() {
     if (_ribbonPreferences.collapsed) return const SizedBox.shrink();
-    return StudioRibbonStyle(
+    return StudioRibbon(
+      stripKey: ValueKey('ribbon-strip-${_app.name}-${_tab.name}'),
+      accent: _accent,
       compact: _ribbonPreferences.compact,
       showCommandLabels: _ribbonPreferences.showCommandLabels,
       showGroupLabels: _ribbonPreferences.showGroupLabels,
-      child: StudioRibbonSurface(
-        accent: _accent,
-        child: SizedBox(
-          height: StudioRibbonStrip.preferredHeight(
-            context,
-            compact: _ribbonPreferences.compact,
-            showCommandLabels: _ribbonPreferences.showCommandLabels,
-            showGroupLabels: _ribbonPreferences.showGroupLabels,
-          ),
-          child: StudioRibbonStrip(
-            key: ValueKey('ribbon-strip-${_app.name}-${_tab.name}'),
-            groups: _ribbonGroups(),
-            previousTooltip: _t(
-              'Previous commands',
-              'Vorherige Befehle',
-              'الأوامر السابقة',
-            ),
-            nextTooltip: _t(
-              'More commands',
-              'Weitere Befehle',
-              'المزيد من الأوامر',
-            ),
-          ),
-        ),
+      previousTooltip: _t(
+        'Previous commands',
+        'Vorherige Befehle',
+        'الأوامر السابقة',
       ),
+      nextTooltip: _t('More commands', 'Weitere Befehle', 'المزيد من الأوامر'),
+      allTooltip: _t('All commands', 'Alle Befehle', 'كل الأوامر'),
+      groups: _ribbonGroups(),
     );
   }
 
@@ -4395,7 +4380,63 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     ];
     // Corrupt settings or an unavailable contextual group must never leave a
     // blank ribbon. Customize Ribbon stays reachable in the tab strip.
-    return visible.isEmpty ? groups : visible;
+    final shown = visible.isEmpty ? groups : visible;
+    return _narrow && _tab == _RibbonTab.home
+        ? _selectionFirst(
+            shown,
+            ownOrder: !listEquals(
+              [for (final group in shown) group.id],
+              [
+                for (final group in groups)
+                  if (_ribbonPreferences.isVisible(scope, group.id)) group.id,
+              ],
+            ),
+          )
+        : shown;
+  }
+
+  /// A narrow window shows about eight commands at a time. They begin with those
+  /// for what is selected, then come those for text, unless the user has
+  /// arranged the groups in [ownOrder].
+  List<StudioRibbonGroup> _selectionFirst(
+    List<StudioRibbonGroup> groups, {
+    required bool ownOrder,
+  }) {
+    final slideObject = _app == SuiteApp.powerpoint && _slides.selected != null;
+    final first = <String>[
+      'picture-format',
+      'chart-design',
+      if (_app != SuiteApp.word || _word.selectedEquation == null) 'table',
+      ...['structures', 'symbols', 'tools'],
+      if (slideObject) ...['text-font', 'paragraph', 'arrange'],
+      if (_app != SuiteApp.powerpoint && !ownOrder) ...[
+        'font',
+        if (_app == SuiteApp.word) ...['paragraph', 'styles'],
+        if (_app == SuiteApp.excel) ...['alignment', 'cells'],
+      ],
+    ];
+    return <StudioRibbonGroup>[
+      for (final id in first)
+        for (final group in groups)
+          if (group.id == id) _togglesFirst(group),
+      for (final group in groups)
+        if (!first.contains(group.id)) _togglesFirst(group),
+    ];
+  }
+
+  /// The font group with bold and italic before the wide lists of fonts.
+  static StudioRibbonGroup _togglesFirst(StudioRibbonGroup group) {
+    if (group.id != 'font') return group;
+    bool list(Widget child) => child is StudioCombo || child is SizedBox;
+    return StudioRibbonGroup(
+      id: group.id,
+      title: group.title,
+      children: <Widget>[
+        ...group.children.where((child) => !list(child)),
+        const SizedBox(width: 4),
+        ...group.children.where(list),
+      ],
+    );
   }
 
   List<StudioRibbonGroup> _defaultRibbonGroups(_RibbonTab tab) {
@@ -6614,7 +6655,8 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         id: 'table',
         title: _t('Table', StudioStrings.de('Table'), 'جدول'),
         children: <Widget>[
-          ..._wordTableLayoutButtons(),
+          // The dialogs come last where only a few commands are in sight.
+          if (!_narrow) ..._wordTableLayoutButtons(),
           _cmd(
             Icons.keyboard_arrow_up,
             _t('Row above', StudioStrings.de('Row above'), 'صف أعلى'),
@@ -6674,6 +6716,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
             _t('Delete table', StudioStrings.de('Delete table'), 'حذف الجدول'),
             _canMutate ? _word.deleteTable : null,
           ),
+          if (_narrow) ..._wordTableLayoutButtons(),
         ],
       ),
     ];

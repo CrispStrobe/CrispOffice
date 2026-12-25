@@ -63,6 +63,7 @@ void main() {
         .controller;
     expect(word.viewport.scale, 1);
     expect(find.byKey(const ValueKey('studio-app-menu')), findsNothing);
+    expect(find.byKey(const ValueKey('studio-ribbon-all')), findsNothing);
     expect(find.byKey(const ValueKey('studio-more-menu')), findsNothing);
   });
 
@@ -84,6 +85,74 @@ void main() {
     await tester.tap(find.text('Deutsch'));
     await _settle(tester);
     expect(find.byTooltip('App wechseln'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the commands for the selection come first on a phone', (
+    tester,
+  ) async {
+    await _open(tester, phone);
+    final word = tester
+        .widget<QudsWordEditor>(find.byType(QudsWordEditor))
+        .controller;
+    final strip = find.byType(StudioRibbonStrip);
+    Finder first(String tooltip) =>
+        find.descendant(of: strip, matching: find.byTooltip(tooltip));
+    expect(first('Bold').hitTestable(), findsOneWidget);
+    expect(first('Bullets').hitTestable(), findsNothing);
+
+    // Even when the row was scrolled away before.
+    await tester.drag(strip, const Offset(-300, 0));
+    await _settle(tester);
+    expect(first('Bold').hitTestable(), findsNothing);
+    word.insertTable(rows: 2, columns: 2, focusFirstCell: true);
+    await _settle(tester);
+    expect(first('Row below').hitTestable(), findsOneWidget);
+    await tester.tap(first('Row below'));
+    await _settle(tester);
+    expect(word.tableAtCaret!.table.rows, hasLength(3));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('all commands of a tab unfold on a phone', (tester) async {
+    await _open(tester, phone);
+    final word = tester
+        .widget<QudsWordEditor>(find.byType(QudsWordEditor))
+        .controller;
+    final button = find.byKey(const ValueKey('studio-ribbon-all'));
+    final panel = find.byKey(const ValueKey('studio-ribbon-unfolded'));
+    expect(find.byTooltip('More commands'), findsNothing);
+    await tester.tap(button);
+    await _settle(tester);
+    expect(panel, findsOneWidget);
+    // The page can still be seen.
+    expect(
+      tester.getSize(find.byType(QudsWordEditor)).height,
+      greaterThan(200),
+    );
+
+    final numbering = find.descendant(
+      of: panel,
+      matching: find.byTooltip('Numbering'),
+    );
+    await tester.ensureVisible(numbering);
+    await _settle(tester);
+    expect(tester.getSize(numbering).height, greaterThanOrEqualTo(44));
+    await tester.tap(numbering);
+    await _settle(tester);
+    expect(word.canUndo, isTrue);
+
+    // It stays for the next command and in the next tab, with names.
+    await tester.tap(find.byKey(const ValueKey('ribbon-tab-insert')));
+    await _settle(tester);
+    expect(
+      find.descendant(of: panel, matching: find.text('Picture')),
+      findsOneWidget,
+    );
+    await tester.tap(button);
+    await _settle(tester);
+    expect(panel, findsNothing);
+    expect(find.byType(StudioRibbonStrip), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

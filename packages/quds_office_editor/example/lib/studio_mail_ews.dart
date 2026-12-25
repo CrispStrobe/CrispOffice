@@ -6664,6 +6664,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       context,
       kind: ProductivityKind.mail,
       scope: 'the loaded headers in this mailbox',
+      translate: widget.strings.productivity,
       isCurrent: () =>
           mounted &&
           !_routeRetired &&
@@ -7018,7 +7019,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         ),
         _liveButton(),
         IconButton(
-          tooltip: studioProductivityExportLabel,
+          tooltip: widget.strings.productivity(studioProductivityExportLabel),
           icon: const Icon(Icons.file_download_outlined),
           onPressed: _blocked || _mailbox == null || _headers.isEmpty
               ? null
@@ -7172,50 +7173,36 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     if (widget.onClose != null) {
       return Column(
         children: [
-          StudioRibbonSurface(
-            child: StudioRibbonStyle(
-              compact: true,
-              showCommandLabels: false,
-              showGroupLabels: false,
-              child: SizedBox(
-                height: StudioRibbonStrip.preferredHeight(
-                  context,
-                  compact: true,
-                  showCommandLabels: false,
-                  showGroupLabels: false,
-                ),
-                child: StudioRibbonStrip(
-                  previousTooltip: widget.strings.productivity(
-                    'Previous commands',
-                  ),
-                  nextTooltip: widget.strings.productivity('More commands'),
-                  showDividers: false,
-                  groups: [
-                    if (!widget.inboxTab)
-                      StudioRibbonGroup(
-                        id: 'provider-navigation',
-                        title: widget.strings.productivity('Accounts'),
-                        children: [
-                          IconButton(
-                            key: const ValueKey('studio-mail-provider-back'),
-                            tooltip: widget.strings.mailBackToPreviousAccount,
-                            icon: const Icon(Icons.arrow_back),
-                            onPressed:
-                                _dialogOpen || _navigating || _routeRetired
-                                ? null
-                                : _requestClose,
-                          ),
-                        ],
-                      ),
-                    StudioRibbonGroup(
-                      id: 'provider-actions',
-                      title: widget.strings.mail,
-                      children: actions,
+          StudioRibbon(
+            compact: true,
+            showCommandLabels: false,
+            showGroupLabels: false,
+            previousTooltip: widget.strings.productivity('Previous commands'),
+            nextTooltip: widget.strings.productivity('More commands'),
+            allTooltip: widget.strings.productivity('All commands'),
+            showDividers: false,
+            groups: [
+              if (!widget.inboxTab)
+                StudioRibbonGroup(
+                  id: 'provider-navigation',
+                  title: widget.strings.productivity('Accounts'),
+                  children: [
+                    IconButton(
+                      key: const ValueKey('studio-mail-provider-back'),
+                      tooltip: widget.strings.mailBackToPreviousAccount,
+                      icon: const Icon(Icons.arrow_back),
+                      onPressed: _dialogOpen || _navigating || _routeRetired
+                          ? null
+                          : _requestClose,
                     ),
                   ],
                 ),
+              StudioRibbonGroup(
+                id: 'provider-actions',
+                title: widget.strings.mail,
+                children: actions,
               ),
-            ),
+            ],
           ),
           Expanded(child: content),
         ],
