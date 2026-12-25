@@ -4,6 +4,9 @@ All notable changes to `quds_office_engine` are documented here.
 
 ## Unreleased
 
+- Add `WordWindowView`, which gives a document pages as wide as a window without
+  changing it, and `WordLayoutEngine.fitsNarrowPages`, which keeps indents, tab
+  stops, long words, pictures and text boxes inside them.
 - Place spaces at the end of a line on the side where the paragraph ends (rule
   L1 of the bidi algorithm), not where the last word does. `LaidOutLine` tells
   the side with `trailsLeft`.

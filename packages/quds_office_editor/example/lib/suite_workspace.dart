@@ -242,6 +242,9 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     StudioLanguage.ar => ar,
   };
   var _wordRulers = true;
+
+  /// The text of documents is as wide as the window, not as their pages.
+  var _wordWraps = false;
   var _showWordFormattingMarks = false;
   var _sheetGridlines = true;
   var _sheetHeaders = true;
@@ -1578,9 +1581,14 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         _sheetFocus.requestFocus();
       } else {
         final page = int.tryParse(target.trim()) ?? 0;
-        if (page < 1 || page > _word.pageCount) throw const FormatException();
-        final first = _word.documentLaidOut.pages[page - 1].lines.firstOrNull;
+        final pages = _word.pagedLayout.pages;
+        if (page < 1 || page > pages.length) throw const FormatException();
+        final first = pages[page - 1].lines.firstOrNull;
         if (first != null) _word.jumpToParagraph(first.paragraphIndex);
+        if (_word.wrapsToWindow) {
+          _wordFocus.requestFocus();
+          return;
+        }
         final viewport = _word.viewport;
         viewport.origin = Offset(
           viewport.origin.dx,
@@ -8044,7 +8052,10 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
               StudioStrings.de('Print preview'),
               'معاينة طباعة',
             ),
-            () => setState(() => _printPreview = !_printPreview),
+            () => setState(() {
+              _printPreview = !_printPreview;
+              if (_printPreview) _word.wrapToWindow(null);
+            }),
             selected: _printPreview,
           ),
           _cmd(
@@ -8200,6 +8211,14 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     ];
   }
 
+  String get _wordWrapsLabel => _t(
+    'Wrap text to window',
+    'Text an Fenster anpassen',
+    'التفاف النص حسب النافذة',
+  );
+
+  void _toggleWordWraps() => setState(() => _wordWraps = !_wordWraps);
+
   List<StudioRibbonGroup> _wordView() {
     return <StudioRibbonGroup>[
       StudioRibbonGroup(
@@ -8207,7 +8226,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         title: _t('Page', StudioStrings.de('Page'), 'عرض الصفحة'),
         children: <Widget>[
           // A view as narrow as a phone's shows none.
-          if (MediaQuery.sizeOf(context).width >= VirtualViewport.narrowWidth)
+          if (!_narrow && !_wordWraps)
             _cmd(
               _wordRulers ? Icons.straighten : Icons.straighten_outlined,
               _t('Rulers', StudioStrings.de('Rulers'), 'مساطر'),
@@ -8215,23 +8234,31 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
               selected: _wordRulers,
             ),
           _cmd(
-            Icons.keyboard_arrow_up,
-            _t(
-              'Previous page',
-              StudioStrings.de('Previous page'),
-              'الصفحة السابقة',
+            Icons.wrap_text,
+            _wordWrapsLabel,
+            _toggleWordWraps,
+            selected: _wordWraps,
+          ),
+          if (!_wordWraps) ...[
+            _cmd(
+              Icons.keyboard_arrow_up,
+              _t(
+                'Previous page',
+                StudioStrings.de('Previous page'),
+                'الصفحة السابقة',
+              ),
+              _word.visiblePageIndex > 0
+                  ? () => _jumpWordPage(_word.visiblePageIndex - 1)
+                  : null,
             ),
-            _word.visiblePageIndex > 0
-                ? () => _jumpWordPage(_word.visiblePageIndex - 1)
-                : null,
-          ),
-          _cmd(
-            Icons.keyboard_arrow_down,
-            _t('Next page', StudioStrings.de('Next page'), 'الصفحة التالية'),
-            _word.visiblePageIndex < _word.pageCount - 1
-                ? () => _jumpWordPage(_word.visiblePageIndex + 1)
-                : null,
-          ),
+            _cmd(
+              Icons.keyboard_arrow_down,
+              _t('Next page', StudioStrings.de('Next page'), 'الصفحة التالية'),
+              _word.visiblePageIndex < _word.pageCount - 1
+                  ? () => _jumpWordPage(_word.visiblePageIndex + 1)
+                  : null,
+            ),
+          ],
           ..._zoomCmds(),
         ],
       ),
@@ -9840,7 +9867,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         },
       ),
       _cmd(Icons.search, '$_zoomPercent%', () => _setZoom(1)),
-      if (_app == SuiteApp.word)
+      if (_app == SuiteApp.word && !_wordWraps)
         _cmd(
           Icons.width_normal_outlined,
           _t('Page width', 'Seitenbreite', 'ملء عرض الصفحة'),
@@ -9880,7 +9907,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   /// The zoom in the status bar. In a document it changes between the actual
   /// size and the width of the page, else it returns to the actual size.
   Widget _zoomStatus() {
-    final fits = _app == SuiteApp.word && _zoomPercent == 100;
+    final fits = _app == SuiteApp.word && !_wordWraps && _zoomPercent == 100;
     return Tooltip(
       message: fits
           ? _t('Page width', 'Seitenbreite', 'ملء عرض الصفحة')
@@ -9898,6 +9925,32 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       ),
     );
   }
+
+  /// On a phone the letters of a whole page are small.
+  Widget _wordWrapsStatus() => Tooltip(
+    message: _wordWrapsLabel,
+    child: InkWell(
+      key: const ValueKey('studio-status-wrap'),
+      onTap: _toggleWordWraps,
+      child: Semantics(
+        button: true,
+        toggled: _wordWraps,
+        child: Container(
+          margin: const EdgeInsets.symmetric(horizontal: 4),
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+          decoration: BoxDecoration(
+            color: _wordWraps ? Colors.white : null,
+            borderRadius: BorderRadius.circular(4),
+          ),
+          child: Icon(
+            Icons.wrap_text,
+            size: 16,
+            color: _wordWraps ? _appAccent : Colors.white,
+          ),
+        ),
+      ),
+    ),
+  );
 
   void _shortcutZoomIn() {
     if (_app == SuiteApp.pdf) {
@@ -14537,6 +14590,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                         ? _wordDesktopDropTarget
                         : null,
                     onViewportChanged: _wordViewportChanged,
+                    wrapsToWindow: _wordWraps && !_printPreview,
                     onImageDropRejected: () => _toast(
                       _t(
                         'Some images could not be imported. Use a supported image up to 12 MB.',
@@ -17217,7 +17271,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       _wordFooterDocument = _word.document;
       _wordFooterRevision = _word.contentRevision;
       return _wordFooterCounts = (
-        words: _word.documentStats.words,
+        words: OfficeTextStats.ofWord(_word.document).words,
         paragraphs: _word.document.paragraphs.length,
         comments: WordComment.roots(_word.document).length,
       );
@@ -17248,9 +17302,10 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
 
   String _statusDetail() => switch (_app) {
     SuiteApp.word =>
-      '${_t('Page', StudioStrings.de('Page'), 'صفحة')} ${_word.visiblePageIndex + 1}'
-          ' ${_t('of', StudioStrings.de('of'), 'من')} ${_word.pageCount}'
-          ' · ${_t('Paragraph', StudioStrings.de('Paragraph'), 'فقرة')} ${_word.documentCaret.paragraphIndex + 1}'
+      // Text wrapped to the window is not on the pages of the document.
+      '${_wordWraps && !_word.isEditingHeaderFooter ? '' : '${_t('Page', StudioStrings.de('Page'), 'صفحة')} ${_word.visiblePageIndex + 1}'
+                    ' ${_t('of', StudioStrings.de('of'), 'من')} ${_word.pageCount} · '}'
+          '${_t('Paragraph', StudioStrings.de('Paragraph'), 'فقرة')} ${_word.documentCaret.paragraphIndex + 1}'
           ' · ${studioParagraphs(_language, _wordCounts.paragraphs)}'
           ' · ${studioWords(_language, _wordCounts.words)}'
           '${_word.selectedVisual != null ? ' · ${_word.selectedVisual!.visual.title}' : ''}'
@@ -17326,6 +17381,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                         _scriptKeyboardStatus(),
                       if (_app == SuiteApp.word)
                         Flexible(flex: 4, child: _reviewStrip()),
+                      if (_app == SuiteApp.word && _narrow) _wordWrapsStatus(),
                       InkWell(
                         onTap: () => _setZoom(_viewScale - 0.1),
                         child: const Icon(

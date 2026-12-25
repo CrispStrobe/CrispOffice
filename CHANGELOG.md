@@ -43,6 +43,13 @@ This repository is a Dart workspace. Each published package keeps its own change
 - Fix Home and End in Arabic and Hebrew lines, and place spaces at the end of a
   line on the side where the paragraph ends.
 
+## Unreleased — Documents on a phone
+
+- Wrap the text of a document to the window with View > Wrap text to window, or
+  the button in the status bar on a phone. The letters have their real size
+  there, larger ones after zooming in, and nothing has to be moved sideways. The
+  document keeps its pages for saving, printing and export.
+
 ## Unreleased — Clearer dialogs
 
 - Link dialogs start empty, not with a sample address or `/etc/os-release`. A

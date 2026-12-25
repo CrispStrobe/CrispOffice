@@ -91,6 +91,7 @@ class WordCanvas extends LeafRenderObjectWidget {
     this.onPreviewRulerEdit,
     this.onCommitRulerEdit,
     this.compact = false,
+    this.wrapsToWindow = false,
     this.trimTrailingPageWhitespace = false,
     this.findHits = const <OfficeFindHit>[],
     this.zoteroFieldRanges = const <WordZoteroFieldSelectionRange>[],
@@ -301,6 +302,10 @@ class WordCanvas extends LeafRenderObjectWidget {
 
   /// compact API.
   final bool compact;
+
+  /// Whether the pages are as wide as the window, not as the document says.
+  /// Rulers and handles would then show and change the wrong measures.
+  final bool wrapsToWindow;
   final bool trimTrailingPageWhitespace;
 
   /// findHits API.
@@ -383,6 +388,7 @@ class WordCanvas extends LeafRenderObjectWidget {
       onPreviewRulerEdit: onPreviewRulerEdit,
       onCommitRulerEdit: onCommitRulerEdit,
       compact: compact,
+      wrapsToWindow: wrapsToWindow,
       trimTrailingPageWhitespace: trimTrailingPageWhitespace,
       findHits: findHits,
       zoteroFieldRanges: zoteroFieldRanges,
@@ -400,6 +406,7 @@ class WordCanvas extends LeafRenderObjectWidget {
     var needsLayout =
         layoutChanged ||
         renderObject.compact != compact ||
+        renderObject.wrapsToWindow != wrapsToWindow ||
         renderObject.trimTrailingPageWhitespace != trimTrailingPageWhitespace;
     if (layoutChanged || documentChanged) {
       renderObject._selectionPaths.clear();
@@ -472,6 +479,7 @@ class WordCanvas extends LeafRenderObjectWidget {
       ..onPreviewRulerEdit = onPreviewRulerEdit
       ..onCommitRulerEdit = onCommitRulerEdit
       ..compact = compact
+      ..wrapsToWindow = wrapsToWindow
       ..trimTrailingPageWhitespace = trimTrailingPageWhitespace
       ..findHits = findHits
       ..zoteroFieldRanges = zoteroFieldRanges
@@ -608,6 +616,7 @@ class RenderWordCanvas extends RenderBox
     this.onPreviewRulerEdit,
     this.onCommitRulerEdit,
     this.compact = false,
+    this.wrapsToWindow = false,
     this.trimTrailingPageWhitespace = false,
     this.findHits = const <OfficeFindHit>[],
     this.zoteroFieldRanges = const <WordZoteroFieldSelectionRange>[],
@@ -816,6 +825,9 @@ class RenderWordCanvas extends RenderBox
 
   /// compact API.
   bool compact;
+
+  /// See [WordCanvas.wrapsToWindow].
+  bool wrapsToWindow;
   bool trimTrailingPageWhitespace;
   double? _lastPageContentBottom;
 
@@ -1139,7 +1151,7 @@ class RenderWordCanvas extends RenderBox
     }
     final LaidOutPage laidPage = laidOut.pages[page];
     final LaidOutBox? selectedBox = _selectedVisualBoxOn(page);
-    if (selectedBox != null && config.allowsMutation) {
+    if (selectedBox != null && _arrangesObjects) {
       final int? handle = TransformHandles(
         Rect.fromLTWH(
           selectedBox.x,
@@ -1156,7 +1168,7 @@ class RenderWordCanvas extends RenderBox
       }
     }
     final LaidOutBox? selectedFrameBox = _selectedFrameBoxOn(page);
-    if (selectedFrameBox != null && config.allowsMutation) {
+    if (selectedFrameBox != null && _arrangesObjects) {
       if (editingFrame) {
         if (_boxContains(selectedFrameBox, local, pad: 2)) {
           return SystemMouseCursors.text;
@@ -1267,7 +1279,7 @@ class RenderWordCanvas extends RenderBox
     LaidOutPage page,
     Offset local,
   ) {
-    if (!config.allowsMutation) {
+    if (!_arrangesObjects) {
       return null;
     }
     const double slop = 5;
@@ -1438,7 +1450,11 @@ class RenderWordCanvas extends RenderBox
 
   /// A view as narrow as a phone's has no room for them.
   bool get _showRulers =>
+      !wrapsToWindow &&
       config.effectiveShowRulers(Size(size.width, double.infinity));
+
+  /// Whether objects can be moved and resized with the pointer.
+  bool get _arrangesObjects => config.allowsMutation && !wrapsToWindow;
 
   double get _maxPageWidthPt => laidOut.maxPageWidth;
 
@@ -2717,7 +2733,7 @@ class RenderWordCanvas extends RenderBox
         } else {
           onSelectVisual?.call(visual);
         }
-        if (config.allowsMutation && !extend) {
+        if (_arrangesObjects && !extend) {
           final int? handle = visualBox == null
               ? null
               : TransformHandles(
@@ -2746,7 +2762,7 @@ class RenderWordCanvas extends RenderBox
           _placeCaret(window, extend: extend, notify: false);
         } else {
           onSelectFrame?.call(frame);
-          if (config.allowsMutation && !extend) {
+          if (_arrangesObjects && !extend) {
             final int? handle = TransformHandles(
               Rect.fromLTWH(
                 frameBox!.x,
@@ -3059,7 +3075,7 @@ class RenderWordCanvas extends RenderBox
   }
 
   bool _trySelectedVisualHandle(int page, Offset local) {
-    if (!config.allowsMutation) {
+    if (!_arrangesObjects) {
       return false;
     }
     final LaidOutBox? selectedBox = _selectedVisualBoxOn(page);
@@ -3249,7 +3265,7 @@ class RenderWordCanvas extends RenderBox
   }
 
   bool _trySelectedFrameHandle(int page, Offset local) {
-    if (!config.allowsMutation || editingFrame) {
+    if (!_arrangesObjects || editingFrame) {
       return false;
     }
     final LaidOutBox? selectedBox = _selectedFrameBoxOn(page);
@@ -5249,7 +5265,7 @@ class RenderWordCanvas extends RenderBox
           canvas,
           strokeColor: _theme.focusRing,
           fillColor: _theme.pageBackground,
-          showKnobs: !editingFrame,
+          showKnobs: !editingFrame && !wrapsToWindow,
           showRotate: false,
           knobSize: 9,
         );
@@ -5271,8 +5287,8 @@ class RenderWordCanvas extends RenderBox
             ? const Color(0xFFFF8C1A)
             : _theme.focusRing,
         fillColor: _theme.pageBackground,
-        showKnobs: true,
-        showRotate: !pictureCropMode,
+        showKnobs: !wrapsToWindow,
+        showRotate: !pictureCropMode && !wrapsToWindow,
         cropMode: pictureCropMode && visual.isPicture,
         knobSize: 9,
       );
@@ -5521,7 +5537,7 @@ class RenderWordCanvas extends RenderBox
             canvas,
             strokeColor: _theme.focusRing,
             fillColor: _theme.pageBackground,
-            showKnobs: true,
+            showKnobs: !wrapsToWindow,
             showRotate: false,
             knobSize: 9,
           );
@@ -5581,8 +5597,8 @@ class RenderWordCanvas extends RenderBox
                   ? const Color(0xFFFF8C1A)
                   : _theme.focusRing,
               fillColor: _theme.pageBackground,
-              showKnobs: true,
-              showRotate: !pictureCropMode,
+              showKnobs: !wrapsToWindow,
+              showRotate: !pictureCropMode && !wrapsToWindow,
               cropMode: pictureCropMode && visual.isPicture,
               knobSize: 9,
             );

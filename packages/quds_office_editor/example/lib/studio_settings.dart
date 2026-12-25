@@ -215,6 +215,7 @@ abstract final class StudioSettingKeys {
   static const scriptKeyboard = 'ui.scriptKeyboard';
 
   static const wordRulers = 'view.wordRulers';
+  static const wordWrapsToWindow = 'view.wordWrapsToWindow';
   static const sheetGridlines = 'view.sheetGridlines';
   static const sheetHeaders = 'view.sheetHeaders';
   static const slideHandles = 'view.slideHandles';
@@ -280,6 +281,7 @@ final class StudioSettings {
           StudioScriptKeyboard.defaultLayoutId,
         ),
         StudioSettingKeys.wordRulers: const _Flag(true),
+        StudioSettingKeys.wordWrapsToWindow: const _Flag(false),
         StudioSettingKeys.sheetGridlines: const _Flag(true),
         StudioSettingKeys.sheetHeaders: const _Flag(true),
         StudioSettingKeys.slideHandles: const _Flag(true),

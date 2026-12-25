@@ -56,6 +56,42 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('the text of a document is wrapped to a phone', (tester) async {
+    await _open(tester, phone);
+    final word = tester
+        .widget<QudsWordEditor>(find.byType(QudsWordEditor))
+        .controller;
+    final pages = word.pageCount;
+    double shown() =>
+        word.documentLaidOut.maxPageWidth * 96 / 72 * word.viewport.scale;
+    expect(find.textContaining('Page 1 of'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('studio-status-wrap')));
+    await _settle(tester);
+    expect(word.viewport.scale, 1);
+    expect(shown(), inInclusiveRange(300, 344));
+    expect(find.textContaining('Page 1 of'), findsNothing);
+    for (final page in word.documentLaidOut.pages) {
+      for (final line in page.lines) {
+        expect(line.x + line.width, lessThanOrEqualTo(page.width + 0.5));
+      }
+    }
+
+    // Larger letters, still in the window.
+    for (var i = 0; i < 3; i++) {
+      await tester.tap(find.byIcon(Icons.add).last);
+    }
+    await _settle(tester);
+    expect(word.viewport.scale, closeTo(1.3, 0.001));
+    expect(shown(), inInclusiveRange(300, 344));
+
+    await tester.tap(find.byKey(const ValueKey('studio-status-wrap')));
+    await _settle(tester);
+    expect(word.pageCount, pages);
+    expect(word.viewport.scale, lessThan(0.7));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('a wide window keeps the actual size', (tester) async {
     await _open(tester, const Size(1280, 800));
     final word = tester

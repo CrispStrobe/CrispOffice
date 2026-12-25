@@ -4,6 +4,11 @@ All notable changes to `quds_office_editor` are documented here.
 
 ## Unreleased
 
+- Add `QudsWordEditor.wrapsToWindow`: the text is wrapped to the width of the
+  editor instead of being shown on the pages of the document. The caret, search
+  and editing work there; rulers and the handles of objects are left out, and a
+  header or footer is edited on its pages. `WordEditorController.pagedLayout` is
+  the layout on the pages in both views, and `documentLaidOut` the one shown.
 - Add `WordEditorController.fitPageWidth` and `VirtualViewport.fit`: the zoom
   follows the width of the view until the user chooses another one, always or
   only in a view as narrow as a phone's. There, `adaptiveChrome` now leaves out

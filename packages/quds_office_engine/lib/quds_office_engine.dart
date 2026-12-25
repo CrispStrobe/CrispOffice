@@ -114,6 +114,7 @@ export 'src/visual/office_visual.dart';
 export 'src/visual/png_bytes.dart';
 export 'src/visual/sheet_chart_data.dart';
 export 'src/word/layout/word_layout.dart';
+export 'src/word/layout/word_window_view.dart';
 export 'src/word/legacy/legacy_word_conversion.dart';
 export 'src/word/legacy/legacy_word_document.dart';
 export 'src/word/legacy/legacy_word_structured_render.dart';

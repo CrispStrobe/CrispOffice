@@ -41,6 +41,7 @@ extension _StudioSettingsPersistence on _SuiteWorkspaceState {
       StudioSettingKeys.look: _look.name,
       StudioSettingKeys.lengthUnit: _lengthUnit.name,
       StudioSettingKeys.wordRulers: _wordRulers,
+      StudioSettingKeys.wordWrapsToWindow: _wordWraps,
       StudioSettingKeys.sheetGridlines: _sheetGridlines,
       StudioSettingKeys.sheetHeaders: _sheetHeaders,
       StudioSettingKeys.slideHandles: _slideHandles,
@@ -96,6 +97,7 @@ extension _StudioSettingsPersistence on _SuiteWorkspaceState {
     );
     _scriptKeyboard.layoutId = stored.choice(StudioSettingKeys.scriptKeyboard);
     _wordRulers = stored.flag(StudioSettingKeys.wordRulers);
+    _wordWraps = stored.flag(StudioSettingKeys.wordWrapsToWindow);
     _sheetGridlines = stored.flag(StudioSettingKeys.sheetGridlines);
     _sheetHeaders = stored.flag(StudioSettingKeys.sheetHeaders);
     _slideHandles = stored.flag(StudioSettingKeys.slideHandles);

@@ -228,6 +228,7 @@ class QudsWordEditor extends StatefulWidget {
     this.fileDropBuilder,
     this.onViewportChanged,
     this.trimTrailingPageWhitespace = false,
+    this.wrapsToWindow = false,
     this.onImageDropRejected,
     this.onSelectionChanged,
     this.onCommentContextMenuRequested,
@@ -277,6 +278,11 @@ class QudsWordEditor extends StatefulWidget {
   /// files/images. This lets Mail turn Cmd/Ctrl+V into attachments without
   /// changing text paste for other editors.
   final Future<void> Function({required bool keepTextOnly})? onPasteOverride;
+
+  /// Wraps the text to the width of the editor instead of showing the pages of
+  /// the document, whose page setup it keeps. Headers and footers are shown on
+  /// pages again while they are edited.
+  final bool wrapsToWindow;
 
   /// Allows importing images dragged onto the editable document canvas.
   final bool enableImageDrop;
@@ -357,6 +363,29 @@ class _QudsWordEditorState extends State<QudsWordEditor>
   WordEditorController get _c => widget.controller;
 
   var _readingImageDrop = false;
+
+  Widget _wrapped(Widget Function() canvas) {
+    void wrap(double? width) {
+      final wrapped = _c.wrapsToWindow;
+      _c.wrapToWindow(width);
+      if (_c.wrapsToWindow == wrapped) return;
+      // The host shows the zoom and the pages, but is being built.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _c.refreshView();
+      });
+    }
+
+    if (!widget.wrapsToWindow) {
+      wrap(null);
+      return _withImageDrop(canvas());
+    }
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        wrap(_c.isEditingHeaderFooter ? null : constraints.maxWidth);
+        return _withImageDrop(canvas());
+      },
+    );
+  }
 
   Widget _withImageDrop(Widget canvas) {
     if (!widget.enableImageDrop || !_c.config.allowsMutation) return canvas;
@@ -1786,10 +1815,11 @@ class _QudsWordEditorState extends State<QudsWordEditor>
                               value: semanticsValue,
                               readOnly: !config.allowsMutation,
                               textField: config.allowsMutation,
-                              child: _withImageDrop(
-                                WordCanvas(
+                              child: _wrapped(
+                                () => WordCanvas(
                                   key: _canvasKey,
-                                  document: _c.document,
+                                  document: _c.laidOutDocument,
+                                  wrapsToWindow: _c.wrapsToWindow,
                                   proofingLookup:
                                       _c.proofing.paintFindingsLookup,
                                   laidOut: _c.documentLaidOut,
