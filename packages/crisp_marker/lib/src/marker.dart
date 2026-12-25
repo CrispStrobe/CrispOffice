@@ -236,6 +236,7 @@ class Marker {
       final start = w.places[tokens[first].first], end = w.places[tokens[last - 1].last];
       if (start < w.start || end > w.end) continue;
       final letters = tokens.sublist(first, last);
+      if (!letters.any((t) => _heads.any((h) => h.letters.contains(t.letter)))) continue;
       final sure = letters.fold(1.0, (s, t) => min(s, t.sure));
       final text = _write(w, letters, const {});
       onWord(
@@ -250,7 +251,8 @@ class Marker {
   final _isLetter = <int, bool>{};
 
   /// The words as ranges of tokens. The model may have no marks for some of
-  /// their letters, such as Greek consonants, but it has for one at least.
+  /// their letters, such as Greek consonants. It has for one at least, except in
+  /// Greek, where δʼ is a word that turns the acute before it.
   List<(int, int)> _wordsOf(_Work w) {
     final out = <(int, int)>[];
     var from = 0, any = false;
@@ -260,7 +262,7 @@ class Marker {
         any |= marked;
         if (marked || (_isLetter[c] ??= _letter.hasMatch(String.fromCharCode(c)))) continue;
       }
-      if (any) out.add((from, t));
+      if (any || _greek && from < t) out.add((from, t));
       from = t + 1;
       any = false;
     }

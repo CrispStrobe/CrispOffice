@@ -34,8 +34,8 @@ doubtful (below), so it is offered too. That for older Hebrew is not. The Bible 
 all of it. The rules may have seen parts of the Mishnah.
 
 For Greek, `greek.dart` adds what the model does not say: which acutes are graves.
-In words that are otherwise right, 97.5 % of them are as in the editions (rules:
-97.3 %). A word that has an accent already gets no second one.
+In words that are otherwise right, 98.1 % of acutes and graves are as in the
+editions (rules: 97.3 %). A word that has an accent already gets no second one.
 
 A model marks 100 to 230 words in a second in each isolate; the rules are far
 faster.

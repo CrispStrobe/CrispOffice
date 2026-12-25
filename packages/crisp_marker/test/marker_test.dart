@@ -103,7 +103,7 @@ void main() {
     const letters = 'αβγδεζηθικλμνξοπρσςτυφχψω .';
     const text =
         'εν αρχη ην ο λογος και ο λογος ην προς τον θεον, και θεος ην ο λογος. '
-        'ανθρωπος τις εστι σοφος  τε και καλος, αλλʼ ουκ αγαθος';
+        'ανθρωπος τις εστι σοφος  τε και καλος, αλλʼ ουκ αγαθος δʼ ην, εαν δʼ η';
     setUpAll(() {
       final file = GgufFile(base64.decode(files['marker-gru.gguf']! as String));
       file.values
@@ -165,10 +165,29 @@ void main() {
       expect(graves, greaterThan(0));
     });
 
+    test('a word that lost its only vowel is a word', () {
+      // Whatever the model says of the first word, its acute is a grave.
+      var graves = 0;
+      for (final word in ['εα', 'οα', 'ηυ', 'αι', 'ωα', 'υο', 'ιε', 'αο']) {
+        final marked = mark('$word δʼ ην');
+        final marks = decompose(marked.split(' ').first);
+        expect(marks.last, isNot(0x301), reason: marked);
+        if (marks.contains(0x300)) graves++;
+      }
+      expect(graves, greaterThan(0));
+    });
+
+    test('an editor may have set dots below', () {
+      final marked = mark('α\u0323ν ο\u0323δος');
+      expect(compose(marked), marked);
+      expect('\u0323'.allMatches(String.fromCharCodes(decompose(marked))), hasLength(2));
+    });
+
     test('other readings keep one accent', () {
       final words = <MarkedWord>[];
       marker.steps([text], onWord: (_, w) => words.add(w)).last;
-      expect(words, hasLength(text.split(RegExp(r'\s+')).length));
+      // Not δʼ, which the model has no marks for.
+      expect(words, hasLength(text.split(RegExp(r'\s+')).where((w) => w != 'δʼ').length));
       int accents(String s) => decompose(s).where(tones.contains).length;
       var others = 0;
       for (final w in words) {

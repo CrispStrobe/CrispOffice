@@ -1,4 +1,7 @@
 import 'package:crisp_diacritics/crisp_diacritics.dart' show compose;
+// Not public there.
+// ignore: implementation_imports
+import 'package:crisp_diacritics/src/unicode.dart' show combiningClass;
 
 /// What a model for Greek does not say: where an acute is a grave.
 const grave = 0x300, acute = 0x301;
@@ -37,13 +40,14 @@ bool isEnclitic(String word, {required bool elided}) =>
 /// Whether an accent of [word] never turns grave: τίς and τί.
 bool staysAcute(String word) => word == 'τις' || word == 'τι';
 
-/// [letter] with [marks] as one character, if there is one.
+/// [letter] with [marks] as one character, if there is one. What stands below,
+/// such as the dot of an editor, comes first.
 String greekLetter(int letter, Iterable<int> marks) {
   int rank(int m) => switch (m) {
-    0x313 || 0x314 => 1,
-    grave || acute || 0x342 => 2,
-    0x345 => 3,
-    _ => 0,
+    0x313 || 0x314 => 2,
+    grave || acute || 0x342 => 3,
+    0x345 => 4,
+    _ => combiningClass(m) < 230 ? 0 : 1,
   };
   final sorted = [for (final (i, m) in marks.indexed) (rank(m), i, m)]
     ..sort((a, b) => a.$1 != b.$1 ? a.$1 - b.$1 : a.$2 - b.$2);
