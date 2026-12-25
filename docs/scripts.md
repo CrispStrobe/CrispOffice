@@ -54,6 +54,10 @@ must be off, since every sign would become a change of its own.
   connection is needed. A page takes a few seconds, and a long text can be
   cancelled. For the Bible, rabbinic texts and Greek the rules are as good or
   better. See the [comparison](../packages/crisp_marker/README.md#models-or-rules).
+  Before the marks enter the text, Studio lists the words where the model is not
+  sure, each with two readings to choose from. In the test texts that was one
+  word in six to eleven, and [60 to 78 % of all wrong words](../packages/crisp_marker/README.md#doubtful-words)
+  were among them. The rest still needs reading.
 
 Rules see the words around, not the meaning. Check the result; the
 [benchmarks](https://github.com/CrispStrobe/crisp-diacritics) tell how often

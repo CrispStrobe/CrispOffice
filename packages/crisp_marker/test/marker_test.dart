@@ -48,6 +48,42 @@ void main() {
       expect(marker.steps(texts).last, [for (final t in texts) marker.changes(t)]);
     });
 
+    test('$kind: words come with a second reading and how sure the model is', () {
+      for (final source in [text, '𝔸𝔸 $text', marked, 'a\u{640}b, c-ab']) {
+        final words = <MarkedWord>[];
+        final changes = marker.steps([source], onWord: (i, w) => words.add(w)).last!.single;
+        final all = applyChanges(source, changes);
+        expect(
+          [for (final w in words) ...w.changesTo(w.text, source)],
+          [
+            for (final c in changes)
+              if (c.text != source.substring(c.start, c.end)) c,
+          ],
+        );
+        var end = 0;
+        for (final w in words) {
+          expect(w.start, greaterThanOrEqualTo(end));
+          end = w.end;
+          expect(all, contains(w.text));
+          expect(w.sure, inInclusiveRange(0, 1));
+          final other = w.changesTo(w.other, source);
+          final made = applyChanges(source, other);
+          // Only marks are added, and one letter differs from the first reading.
+          expect(made.substring(w.start), startsWith(w.other));
+          expect(source.substring(w.start, w.end).runes.every(w.other.runes.contains), isTrue);
+          if (w.other != w.text) expect(w.isDoubtful, w.sure < Marker.doubtful);
+        }
+        expect(words.map((w) => w.other).join(' '), isNot(words.map((w) => w.text).join(' ')));
+        expect(() => words.first.changesTo('', source), throwsArgumentError);
+      }
+      // Outside the range nothing is told.
+      final some = <MarkedWord>[];
+      marker
+          .steps([text], ranges: [(start: 3, end: text.length ~/ 2)], onWord: (_, w) => some.add(w))
+          .last;
+      expect(some.every((w) => w.start >= 3 && w.end <= text.length ~/ 2), isTrue);
+    });
+
     test('$kind: places count in UTF-16', () {
       for (final c in marker.changes('𝔸𝔸 $text')) {
         expect('𝔸𝔸 $text'.substring(c.start, c.end), startsWith(c.text[0]));

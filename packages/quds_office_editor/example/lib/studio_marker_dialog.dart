@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
 
 import 'studio_marker_models.dart';
+import 'studio_marker_review.dart';
 import 'studio_strings.dart';
 
 /// Text about the models that add marks.
@@ -71,6 +72,17 @@ final class StudioMarkerStrings {
     'Zeichen werden ergänzt …',
     'جارٍ إضافة العلامات…',
   );
+  String review(int words) => _t(
+    'Words to check: $words. Here the model is not sure. The first reading is '
+        'its choice; about 4 of 10 are wrong. Other words can be wrong too, but '
+        'more rarely.',
+    'Wörter zum Prüfen: $words. Hier ist das Modell unsicher. Die erste Lesart '
+        'ist seine Wahl; etwa 4 von 10 sind falsch. Auch andere Wörter können '
+        'falsch sein, aber seltener.',
+    'كلمات للمراجعة: $words. النموذج غير متأكد منها. القراءة الأولى هي اختياره، '
+        'ونحو 4 من كل 10 منها خاطئة. وقد تخطئ كلمات أخرى أيضًا، لكن أقل.',
+  );
+  String get insert => _t('Insert marks', 'Zeichen einfügen', 'إدراج العلامات');
   String get failed => _t(
     'The download failed. Please check the connection and try again.',
     'Der Download ist fehlgeschlagen. Bitte prüfen Sie die Verbindung und '
@@ -85,8 +97,9 @@ String studioMarkerDetails(MarkerModel model) =>
     '${(model.bytes / (1024 * 1024)).toStringAsFixed(1)} MiB · '
     '${model.licence}\n${model.source}\nSHA-256 ${model.sha256}';
 
-/// Asks before the first download, shows the progress, and returns the
-/// changes; null if the user cancels. Other errors are passed on.
+/// Asks before the first download, shows the progress, lets the user choose
+/// between the readings of doubtful words, and returns the changes; null if
+/// the user cancels. Other errors are passed on.
 Future<List<List<OfficeTextChange>>?> showStudioMarkerDialog(
   BuildContext context, {
   required StudioMarkerModels models,
@@ -134,13 +147,15 @@ class _MarkerDialog extends StatefulWidget {
   State<_MarkerDialog> createState() => _MarkerDialogState();
 }
 
-enum _Step { ask, download, mark }
+enum _Step { ask, download, mark, review }
 
 class _MarkerDialogState extends State<_MarkerDialog> {
   _Step _step = _Step.ask;
   double? _share;
   bool _failed = false;
   bool _cancelled = false;
+  final _doubts = <StudioDoubtfulWord>[];
+  List<List<OfficeTextChange>> _changes = const [];
 
   @override
   void initState() {
@@ -185,15 +200,27 @@ class _MarkerDialogState extends State<_MarkerDialog> {
   Future<void> _mark() async {
     _step = _Step.mark;
     _share = null;
+    _doubts.clear();
     Object? result;
     try {
-      result = await widget.models.changes(
+      _changes = await widget.models.changes(
         widget.model,
         widget.texts,
         widget.ranges,
         progress: _show,
+        onDoubt: (i, word) => _doubts.add(StudioDoubtfulWord(i, word)),
         cancelled: () => _cancelled,
       );
+      if (_doubts.isNotEmpty) {
+        // Isolates end in any order.
+        _doubts.sort(
+          (a, b) =>
+              a.text != b.text ? a.text - b.text : a.word.start - b.word.start,
+        );
+        if (mounted) setState(() => _step = _Step.review);
+        return;
+      }
+      result = _changes;
     } on StudioMarkerCancelled {
       return;
     } on Object catch (error, trace) {
@@ -207,7 +234,9 @@ class _MarkerDialogState extends State<_MarkerDialog> {
     final strings = StudioMarkerStrings(widget.language);
     final theme = Theme.of(context);
     return AlertDialog(
-      title: Text(strings.title(widget.model)),
+      // The review has it in its list, to leave room for the words.
+      title: _step == _Step.review ? null : Text(strings.title(widget.model)),
+      semanticLabel: strings.title(widget.model),
       content: SizedBox(
         width: 440,
         child: _step == _Step.ask
@@ -235,6 +264,13 @@ class _MarkerDialogState extends State<_MarkerDialog> {
                   ],
                 ),
               )
+            : _step == _Step.review
+            ? StudioMarkerReview(
+                title: strings.title(widget.model),
+                introduction: strings.review(_doubts.length),
+                texts: widget.texts,
+                words: _doubts,
+              )
             : Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -258,6 +294,15 @@ class _MarkerDialogState extends State<_MarkerDialog> {
             key: const ValueKey('studio-marker-download'),
             onPressed: () => unawaited(_download()),
             child: Text(strings.start),
+          ),
+        if (_step == _Step.review)
+          FilledButton(
+            key: const ValueKey('studio-marker-insert'),
+            onPressed: () => Navigator.pop(
+              context,
+              studioWithReadings(widget.texts, _changes, _doubts),
+            ),
+            child: Text(strings.insert),
           ),
       ],
     );

@@ -53,6 +53,10 @@ class Marker {
   /// How many letters are computed at once. More at a time is faster, up to a point.
   static const _batch = 2048;
 
+  /// Below this [MarkedWord.sure], a word is worth a look. In the test texts,
+  /// 9 to 18 % of the words are, and 60 to 78 % of all wrong words are there.
+  static const doubtful = 0.8;
+
   /// The changes that add marks to [text], from [start] to [end]. The rest of
   /// the text tells how to read the part.
   List<TextChange> changes(String text, {int start = 0, int? end}) =>
@@ -60,9 +64,12 @@ class Marker {
 
   /// For each of [texts] the changes that add marks within its range, with the
   /// last step. The others give null, so that a page can stay responsive.
+  ///
+  /// [onWord] gets every word that was read, with how sure the model is.
   Iterable<List<List<TextChange>>?> steps(
     List<String> texts, {
     List<({int start, int end})>? ranges,
+    void Function(int text, MarkedWord word)? onWord,
   }) sync* {
     final out = List.filled(texts.length, const <TextChange>[]);
     var work = <_Work>[], size = 0;
@@ -83,7 +90,7 @@ class Marker {
         yield null;
       }
       for (final w in work) {
-        out[w.number] = _changes(w);
+        out[w.number] = _changes(w, onWord);
       }
       work = [];
       size = 0;
@@ -201,7 +208,7 @@ class Marker {
           _ => mark,
         };
 
-  List<TextChange> _changes(_Work w) {
+  List<TextChange> _changes(_Work w, void Function(int text, MarkedWord word)? onWord) {
     final text = w.text, out = <TextChange>[];
     // Documents count in UTF-16.
     var rune = 0, unit = 0;
@@ -212,62 +219,176 @@ class Marker {
       return unit;
     }
 
+    // The word that is being read, as the model has it, and as it would be with
+    // the second choice where the model is least sure.
+    var from = -1, to = 0, sure = 1.0, other = '';
+    final word = StringBuffer();
+    void close() {
+      if (from >= 0 && from >= w.start && to <= w.end) {
+        onWord!(w.number, MarkedWord(from, to, '$word', other, sure));
+      }
+      from = -1;
+      sure = 1;
+      other = '';
+      word.clear();
+    }
+
     for (final part in w.parts) {
       for (var t = part.from; t < part.to; t++) {
-        final token = w.tokens[t], added = _added(w, part, t);
-        if (added.isEmpty) continue;
-        // Canonical order, without moving the marks that are there.
-        final sorted = [for (final (i, m) in added.indexed) (combiningClass(m), i, m)]
-          ..sort((a, b) => a.$1 != b.$1 ? a.$1 - b.$1 : a.$2 - b.$2);
-        final cluster = [text[token.first]];
-        var next = 0, last = token.first + 1;
-        for (; last < token.last && next < sorted.length; last++) {
-          final order = combiningClass(text[last]);
-          if (order == 0) break;
-          while (next < sorted.length && sorted[next].$1 < order) {
-            cluster.add(sorted[next++].$3);
-          }
-          cluster.add(text[last]);
+        final token = w.tokens[t], read = _read(w, part, t);
+        if (read == null) {
+          if (onWord != null) close();
+          continue;
         }
-        for (; next < sorted.length; next++) {
-          cluster.add(sorted[next].$3);
+        final (:cluster, :last) = _cluster(text, token, read.added);
+        final start = place(token.first), end = place(last);
+        if (read.added.isNotEmpty && start >= w.start && end <= w.end) {
+          out.add(TextChange(start, end, cluster));
         }
-        final from = place(token.first), to = place(last);
-        if (from >= w.start && to <= w.end) {
-          out.add(TextChange(from, to, String.fromCharCodes(cluster)));
+        if (onWord == null) continue;
+        final rest = String.fromCharCodes(text, last, token.last);
+        if (from < 0) from = start;
+        to = place(token.last);
+        if (read.sure < sure) {
+          sure = read.sure;
+          other = '$word${_cluster(text, token, read.second).cluster}$rest';
+        } else {
+          other += '$cluster$rest';
         }
+        word.write('$cluster$rest');
       }
     }
+    if (onWord != null) close();
     return out;
   }
 
-  /// The marks that the letter of token [t] lacks.
-  List<int> _added(_Work w, _Part part, int t) {
-    final token = w.tokens[t], added = <int>[];
+  /// The letter of [token] with the marks that it has and those [added], as far
+  /// as [last] in the text.
+  ({String cluster, int last}) _cluster(List<int> text, _Token token, List<int> added) {
+    // Canonical order, without moving the marks that are there.
+    final sorted = [for (final (i, m) in added.indexed) (combiningClass(m), i, m)]
+      ..sort((a, b) => a.$1 != b.$1 ? a.$1 - b.$1 : a.$2 - b.$2);
+    final cluster = [text[token.first]];
+    var next = 0, last = token.first + 1;
+    for (; last < token.last && next < sorted.length; last++) {
+      final order = combiningClass(text[last]);
+      if (order == 0) break;
+      while (next < sorted.length && sorted[next].$1 < order) {
+        cluster.add(sorted[next++].$3);
+      }
+      cluster.add(text[last]);
+    }
+    for (; next < sorted.length; next++) {
+      cluster.add(sorted[next].$3);
+    }
+    return (cluster: String.fromCharCodes(cluster), last: last);
+  }
+
+  /// The marks that the letter of token [t] lacks, or null if the model has none
+  /// for it. [second] is what it would get with the second choice of the head
+  /// that is least sure.
+  ({List<int> added, List<int> second, double sure})? _read(_Work w, _Part part, int t) {
+    final token = w.tokens[t];
     final heads = [
       for (final h in _heads)
         if (h.letters.contains(token.letter)) h,
     ];
-    if (heads.isEmpty) return added;
+    if (heads.isEmpty) return null;
     final present = [for (var i = token.first + 1; i < token.last; i++) _readAs(w.text[i])];
     // Rafe says that a letter has no dagesh.
     final noDagesh = present.contains(0x5BF) && !present.contains(0x5BC);
+    final added = <int>[];
+    var second = const <int>[], sure = 1.0;
+    void add(List<int> to, List<int> marks) {
+      for (final m in marks) {
+        if (!present.contains(m) && !to.contains(m)) to.add(m);
+      }
+    }
+
     for (final h in heads) {
       final at = (t - part.start) * _net.labels + h.offset, scores = part.scores;
-      var best = -1;
+      var best = -1, next = -1;
+      final fitting = <int>[];
       for (final (l, marks) in h.labels.indexed) {
         final fits =
             !(noDagesh && marks.contains(0x5BC)) &&
             present.every((m) => !h.ownMarks.contains(m) || marks.contains(m));
-        if (fits && (best < 0 || scores[at + l] > scores[at + best])) best = l;
+        if (!fits) continue;
+        fitting.add(l);
+        if (best < 0 || scores[at + l] > scores[at + best]) {
+          next = best;
+          best = l;
+        } else if (next < 0 || scores[at + l] > scores[at + next]) {
+          next = l;
+        }
       }
       // Marks that no label has together stay as they are.
       if (best < 0) continue;
-      for (final m in h.labels[best]) {
-        if (!present.contains(m) && !added.contains(m)) added.add(m);
+      var sum = 0.0;
+      for (final l in fitting) {
+        sum += exp(scores[at + l] - scores[at + best]);
+      }
+      final here = 1 / sum;
+      if (next >= 0 && here < sure) {
+        sure = here;
+        second = [...added];
+        add(second, h.labels[next]);
+      } else {
+        second = [...second];
+        add(second, h.labels[best]);
+      }
+      add(added, h.labels[best]);
+    }
+    return (added: added, second: second, sure: sure);
+  }
+}
+
+/// A word that the model has read, from [start] to [end] in the text before the
+/// changes.
+class MarkedWord {
+  const MarkedWord(this.start, this.end, this.text, this.other, this.sure);
+
+  final int start, end;
+
+  /// The word with its marks.
+  final String text;
+
+  /// The same with the model's second choice where it is least sure. The same as
+  /// [text] if the marks that are there leave no choice.
+  final String other;
+
+  /// How likely the model holds its choice to be where it is least sure, from 0
+  /// to 1. This tells wrong words better than the product over all letters.
+  final double sure;
+
+  bool get isDoubtful => sure < Marker.doubtful && other != text;
+
+  /// The changes, letter by letter, that make [reading], which is [text] or
+  /// [other], out of the word in [source].
+  List<TextChange> changesTo(String reading, String source) {
+    final out = <TextChange>[], old = _clusters(source.substring(start, end));
+    final made = _clusters(reading);
+    if (old.length != made.length) throw ArgumentError.value(reading, 'reading');
+    var at = start;
+    for (final (i, cluster) in old.indexed) {
+      if (made[i] != cluster) out.add(TextChange(at, at + cluster.length, made[i]));
+      at += cluster.length;
+    }
+    return out;
+  }
+
+  /// Letters with the marks that follow them.
+  static List<String> _clusters(String word) {
+    final out = <String>[];
+    for (final rune in word.runes) {
+      final c = String.fromCharCode(rune);
+      if (out.isEmpty || combiningClass(rune) == 0) {
+        out.add(c);
+      } else {
+        out.last += c;
       }
     }
-    return added;
+    return out;
   }
 }
 

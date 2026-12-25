@@ -36,6 +36,26 @@ all of it. The rules may have seen parts of the Mishnah.
 A model marks 100 to 200 words in a second in each isolate; the rules are far
 faster.
 
+## Doubtful words
+
+`steps(…, onWord: …)` also tells each word with a second reading and how sure
+the model is at the letter where it is least sure. `isDoubtful` is below 0.8, a
+limit that was chosen on these same texts. On the first 5,100 to 6,000 words of the texts:
+
+| Text | Doubtful words | Wrong among them | Share of all wrong words | Second reading right where the first is wrong |
+|---|---:|---:|---:|---:|
+| Arabic news (CATT) | 17.6 % | 36.6 % | 59.9 % | 47.2 % |
+| Classical Arabic | 9.1 % | 30.3 % | 75.4 % | 63.8 % |
+| Modern Hebrew, Dicta test texts | 15.9 % | 44.4 % | 78.2 % | 35.9 % |
+| Modern Hebrew, Nakdimon test texts | 12.9 % | 45.7 % | 74.9 % | 41.2 % |
+
+This finds more than showing the words where rules and model differ: with as
+many words shown, 72 instead of 51 % of the wrong words in the news and 88
+instead of 70 % in the Dicta texts. The product over all letters of a word is
+worse for Arabic (64 % in the news). The rules' reading as a third choice would
+be right for only 5 to 14 % of the wrong words shown, so it is not offered.
+`tool/doubts.dart` writes the words of a file with these numbers.
+
 ## Origin
 
 `gguf.dart`, `kernel*.dart`, `layers.dart` and `marker.dart` come from
