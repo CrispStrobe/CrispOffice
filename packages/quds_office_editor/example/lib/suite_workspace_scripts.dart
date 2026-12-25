@@ -1,0 +1,454 @@
+part of 'suite_workspace.dart';
+
+/// Writing in Arabic, Persian, Hebrew, Greek, Syriac and Coptic: the keyboard
+/// below the document, and points, accents and vowel signs for the text.
+extension _ScriptCommands on _SuiteWorkspaceState {
+  OfficeController? get _scriptDocument =>
+      _app == SuiteApp.pdf || !_hasActiveFile || _opening ? null : _active;
+
+  bool get _scriptDocumentHasFocus => switch (_app) {
+    SuiteApp.word => _wordFocus.hasFocus,
+    SuiteApp.excel => _sheetFocus.hasFocus,
+    SuiteApp.powerpoint => _slideFocus.hasFocus,
+    SuiteApp.pdf => false,
+  };
+
+  StudioScriptKeyboard _createScriptKeyboard() => StudioScriptKeyboard(
+    document: () => _scriptDocument,
+    documentHasFocus: () => _scriptDocumentHasFocus,
+    // Mail and calendar have no place that shows which layout is on.
+    isActive: () => mounted && !_productivityActive,
+    loadArabic: StudioScriptMarks.loadArabic,
+    onArabicFailed: (_) => _toast(
+      _t(
+        'The word list for Arabic in Latin letters could not be read.',
+        'Die Wortliste für Arabisch in lateinischen Buchstaben konnte nicht '
+            'gelesen werden.',
+        'تعذرت قراءة قائمة الكلمات للكتابة العربية بحروف لاتينية.',
+      ),
+    ),
+  )..addListener(_scriptKeyboardChanged);
+
+  void _scriptKeyboardChanged() {
+    final now = (_scriptKeyboard.layoutId, _scriptKeyboard.usesHardwareKeys);
+    if (now == _scriptKeyboardShown) return;
+    _scriptKeyboardShown = now;
+    _rebuild();
+  }
+
+  void _toggleScriptKeyboard() {
+    _showScriptKeyboard = !_showScriptKeyboard;
+    _rebuild();
+  }
+
+  StudioScriptStrings get _scriptStrings => StudioScriptStrings(_language);
+
+  Widget _scriptKeyboardPane() => StudioScriptKeyboardPane(
+    keyboard: _scriptKeyboard,
+    language: _language,
+    accent: _accent,
+    onClose: _toggleScriptKeyboard,
+  );
+
+  /// Says in the status bar that the computer's keys write something else.
+  Widget _scriptKeyboardStatus() => Flexible(
+    flex: 3,
+    child: Tooltip(
+      message: _scriptStrings.keyboard,
+      child: InkWell(
+        key: const ValueKey('studio-script-keyboard-status'),
+        canRequestFocus: false,
+        onTap: _toggleScriptKeyboard,
+        child: Padding(
+          padding: const EdgeInsetsDirectional.only(end: 12),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.keyboard, size: 14, color: Colors.white),
+              const SizedBox(width: 4),
+              Flexible(
+                child: Text(
+                  _scriptStrings.layout(_scriptKeyboard.layoutId),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: Colors.white, fontSize: 11),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+
+  StudioCmd _scriptKeyboardCommand() => _cmd(
+    Icons.keyboard_outlined,
+    _scriptStrings.keyboard,
+    _toggleScriptKeyboard,
+    selected: _showScriptKeyboard,
+    tooltip: _t(
+      'Keyboard for Arabic, Persian, Hebrew, Greek, Syriac and Coptic',
+      'Tastatur für Arabisch, Persisch, Hebräisch, Griechisch, Syrisch und '
+          'Koptisch',
+      'لوحة مفاتيح للعربية والفارسية والعبرية واليونانية والسريانية والقبطية',
+    ),
+  );
+
+  StudioRibbonGroup _scriptKeyboardGroup() => StudioRibbonGroup(
+    id: 'scripts',
+    title: _t('Scripts', 'Schriften', 'الكتابات'),
+    children: <Widget>[_scriptKeyboardCommand()],
+  );
+
+  StudioRibbonGroup _scriptGroup() {
+    StudioCmd change(
+      IconData icon,
+      String label,
+      StudioScriptChange change, {
+      String? tooltip,
+    }) => _cmd(
+      icon,
+      label,
+      _canMutate ? () => unawaited(_changeScript(change)) : null,
+      tooltip: tooltip,
+    );
+
+    StudioCmd remove(String label, MarkKind kind) =>
+        change(Icons.remove, label, StudioRemoveMarks({kind}));
+
+    final check = _t(
+      'Rules choose the marks from the words around. Please check them.',
+      'Regeln wählen die Zeichen nach den Wörtern ringsum. Bitte prüfen.',
+      'تختار القواعد العلامات بحسب الكلمات المجاورة. يُرجى مراجعتها.',
+    );
+    return StudioRibbonGroup(
+      id: 'scripts',
+      title: _t('Scripts', 'Schriften', 'الكتابات'),
+      children: <Widget>[
+        _scriptKeyboardCommand(),
+        _insertMenu(
+          'add-marks',
+          Icons.auto_fix_high,
+          _t('Add marks', 'Zeichen ergänzen', 'إضافة العلامات'),
+          <StudioCmd>[
+            change(
+              Icons.add,
+              _t(
+                'Hebrew points, known words only',
+                'Hebräische Punkte, nur bekannte Wörter',
+                'تنقيط العبرية للكلمات المعروفة فقط',
+              ),
+              const StudioAddMarks(
+                MarkedScript.hebrew,
+                options: {MarkOption.knownWordsOnly},
+              ),
+              tooltip: check,
+            ),
+            change(
+              Icons.add,
+              _t(
+                'Hebrew points, all words',
+                'Hebräische Punkte, alle Wörter',
+                'تنقيط العبرية لكل الكلمات',
+              ),
+              const StudioAddMarks(MarkedScript.hebrew),
+              tooltip: check,
+            ),
+            change(
+              Icons.add,
+              _t(
+                'Greek accents and breathings',
+                'Griechische Akzente und Hauchzeichen',
+                'نبرات اليونانية وعلامات النفس',
+              ),
+              const StudioAddMarks(MarkedScript.greek),
+              tooltip: check,
+            ),
+            change(
+              Icons.add,
+              _t(
+                'Greek accents, text without punctuation',
+                'Griechische Akzente, Text ohne Satzzeichen',
+                'نبرات اليونانية لنص بلا ترقيم',
+              ),
+              const StudioAddMarks(
+                MarkedScript.greek,
+                options: {MarkOption.acuteForGrave},
+              ),
+              tooltip: _t(
+                'Writes acutes where only punctuation could tell acute from '
+                    'grave.',
+                'Setzt den Akut, wo nur Satzzeichen Akut und Gravis '
+                    'unterscheiden könnten.',
+                'يكتب النبرة الحادة حيث لا يميزها عن الثقيلة إلا الترقيم.',
+              ),
+            ),
+            change(
+              Icons.add,
+              _t(
+                'Arabic vowel signs',
+                'Arabische Vokalzeichen',
+                'تشكيل العربية',
+              ),
+              const StudioAddMarks(MarkedScript.arabic),
+              tooltip: check,
+            ),
+            change(
+              Icons.add,
+              _t(
+                'Arabic vowel signs without case endings',
+                'Arabische Vokalzeichen ohne Kasusendungen',
+                'تشكيل العربية دون حركات الإعراب',
+              ),
+              const StudioAddMarks(MarkedScript.arabic, amount: Amount.reduced),
+              tooltip: check,
+            ),
+            _cmd(
+              Icons.font_download_outlined,
+              _t(
+                'Font that shows vowel signs: Tashkeel Kitab',
+                'Schrift, die Vokalzeichen zeigt: Tashkeel Kitab',
+                'خط يُظهر التشكيل: Tashkeel Kitab',
+              ),
+              _wordFullFormat ? () => _useKitabFont('Tashkeel Kitab') : null,
+              tooltip: _t(
+                'The text stays as it is. PDF files and other programs show '
+                    'no signs.',
+                'Der Text bleibt, wie er ist. PDF-Dateien und andere Programme '
+                    'zeigen keine Zeichen.',
+                'يبقى النص كما هو، ولا تظهر العلامات في ملفات PDF والبرامج '
+                    'الأخرى.',
+              ),
+            ),
+            _cmd(
+              Icons.font_download_outlined,
+              _t(
+                'Font that names the metre: Poetry Kitab',
+                'Schrift, die das Versmaß nennt: Poetry Kitab',
+                'خط يُسمّي البحر: Poetry Kitab',
+              ),
+              _wordFullFormat ? () => _useKitabFont('Poetry Kitab') : null,
+              tooltip: _t(
+                'For classical verses with all vowel signs. PDF files and '
+                    'other programs do not show the metre.',
+                'Für klassische Verse mit allen Vokalzeichen. PDF-Dateien und '
+                    'andere Programme zeigen das Versmaß nicht.',
+                'للأبيات المشكولة كاملة. لا يظهر البحر في ملفات PDF والبرامج '
+                    'الأخرى.',
+              ),
+            ),
+          ],
+        ),
+        _insertMenu(
+          'remove-marks',
+          Icons.auto_fix_off,
+          _t('Remove marks', 'Zeichen entfernen', 'إزالة العلامات'),
+          <StudioCmd>[
+            change(
+              Icons.remove,
+              _t('All marks', 'Alle Zeichen', 'كل العلامات'),
+              StudioRemoveMarks(MarkKind.values.toSet()),
+            ),
+            remove(
+              _t('Hebrew points', 'Hebräische Punkte', 'تنقيط العبرية'),
+              MarkKind.hebrewPoints,
+            ),
+            remove(
+              _t(
+                'Hebrew accents (te’amim)',
+                'Hebräische Akzente (Teamim)',
+                'نبرات العبرية (طعميم)',
+              ),
+              MarkKind.hebrewAccents,
+            ),
+            remove(
+              _t(
+                'Arabic vowel signs',
+                'Arabische Vokalzeichen',
+                'تشكيل العربية',
+              ),
+              MarkKind.arabicVowels,
+            ),
+            remove(
+              _t(
+                'Signs for reciting the Quran',
+                'Rezitationszeichen des Korans',
+                'علامات تلاوة القرآن',
+              ),
+              MarkKind.arabicRecitation,
+            ),
+            remove(
+              _t('Greek accents', 'Griechische Akzente', 'نبرات اليونانية'),
+              MarkKind.greekAccents,
+            ),
+            remove(
+              _t(
+                'Greek breathings',
+                'Griechische Hauchzeichen',
+                'علامات النفس اليونانية',
+              ),
+              MarkKind.greekBreathings,
+            ),
+            remove(
+              _t(
+                'Other Greek marks',
+                'Andere griechische Zeichen',
+                'علامات يونانية أخرى',
+              ),
+              MarkKind.greekOther,
+            ),
+          ],
+        ),
+        _insertMenu(
+          'convert-script',
+          Icons.translate,
+          _t('Convert', 'Umwandeln', 'تحويل'),
+          <StudioCmd>[
+            change(
+              Icons.translate,
+              _t(
+                'Latin letters to Arabic',
+                'Lateinische Buchstaben zu Arabisch',
+                'حروف لاتينية إلى العربية',
+              ),
+              const StudioLatinToArabic(),
+              tooltip: 'mar7aba → مرحبا',
+            ),
+            change(
+              Icons.translate,
+              _t(
+                'Beta Code to Greek',
+                'Beta Code zu Griechisch',
+                'من Beta Code إلى اليونانية',
+              ),
+              const StudioBetaCodeToGreek(),
+              tooltip: 'mh=nin → μῆνιν',
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  /// Changes the selected text, or the whole text if nothing is selected.
+  Future<void> _changeScript(StudioScriptChange change) async {
+    final word = _word;
+    _wordFocus.requestFocus();
+    if (word.document.trackRevisions) {
+      return _toast(
+        _t(
+          'Turn off Track changes first: every sign would become a change of '
+              'its own.',
+          'Schalten Sie zuerst „Änderungen nachverfolgen“ aus: Jedes Zeichen '
+              'würde zu einer eigenen Änderung.',
+          'أوقف تتبع التغييرات أولًا، وإلا أصبحت كل علامة تغييرًا مستقلًا.',
+        ),
+      );
+    }
+    final scope = word.captureTextScope();
+    final converts =
+        change is StudioLatinToArabic || change is StudioBetaCodeToGreek;
+    // Any Latin text could be read that way.
+    if (scope == null || converts && !scope.isSelection) {
+      return _toast(
+        _t(
+          'Select the text first.',
+          'Markieren Sie zuerst den Text.',
+          'حدد النص أولًا.',
+        ),
+      );
+    }
+    if (_changingScript) return;
+    _changingScript = true;
+    final int? count;
+    try {
+      final changes = await StudioScriptMarks.changes(
+        change,
+        scope.texts,
+        scope.ranges,
+      );
+      if (!mounted) return;
+      count = identical(word, _word)
+          ? word.applyTextChanges(scope, changes)
+          : null;
+    } on Object {
+      return _toast(
+        _t(
+          'The text could not be changed.',
+          'Der Text konnte nicht geändert werden.',
+          'تعذر تغيير النص.',
+        ),
+      );
+    } finally {
+      _changingScript = false;
+    }
+    _toast(switch (count) {
+      null => _t(
+        'The text has changed in the meantime. Please try again.',
+        'Der Text hat sich inzwischen geändert. Bitte versuchen Sie es erneut.',
+        'تغيّر النص في هذه الأثناء. يُرجى المحاولة مرة أخرى.',
+      ),
+      0 => _t(
+        'Nothing to change here.',
+        'Hier gibt es nichts zu ändern.',
+        'لا شيء للتغيير هنا.',
+      ),
+      _ when change is StudioRemoveMarks => _t(
+        'Changes: $count.',
+        'Änderungen: $count.',
+        'التغييرات: $count.',
+      ),
+      _ => _t(
+        'Changes: $count. Please check them.',
+        'Änderungen: $count. Bitte prüfen Sie sie.',
+        'التغييرات: $count. يُرجى مراجعتها.',
+      ),
+    });
+  }
+
+  Future<void> _useKitabFont(String family) async {
+    final word = _word;
+    try {
+      await StudioFonts.loadKitab(family);
+    } on Object {
+      return _toast(
+        _t(
+          'The font could not be loaded.',
+          'Die Schrift konnte nicht geladen werden.',
+          'تعذر تحميل الخط.',
+        ),
+      );
+    }
+    if (!mounted || !identical(word, _word)) return;
+    _setFontFamily(family);
+    _rebuild();
+  }
+
+  /// Loads the Kitab fonts that a newly opened document names.
+  void _loadKitabFonts() {
+    final document = _word.document;
+    if (identical(document, _kitabCheckedFor)) return;
+    _kitabCheckedFor = document;
+    final named = {
+      for (final paragraph in document.paragraphs)
+        for (final inline in paragraph.inlines)
+          if (inline is WmlRun) ...[
+            inline.properties.csFont,
+            inline.properties.asciiFont,
+          ],
+    };
+    for (final family in StudioFonts.kitab.keys) {
+      if (!named.contains(family) ||
+          OfficeHostFonts.registeredFamily(family) != null) {
+        continue;
+      }
+      unawaited(
+        StudioFonts.loadKitab(family).then((_) {
+          if (!mounted) return;
+          _word.refresh();
+          _rebuild();
+        }, onError: (Object _) {}),
+      );
+    }
+  }
+}

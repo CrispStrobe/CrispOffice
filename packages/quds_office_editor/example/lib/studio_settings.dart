@@ -7,6 +7,7 @@ import 'package:quds_office_editor/quds_office_editor.dart';
 import 'studio_settings_backend_web.dart'
     if (dart.library.io) 'studio_settings_backend_io.dart'
     as platform;
+import 'studio_script_keyboard.dart';
 import 'studio_shortcuts.dart';
 import 'studio_strings.dart';
 import 'studio_web_data_store.dart';
@@ -211,6 +212,8 @@ abstract final class StudioSettingKeys {
   static const lengthUnit = 'ui.lengthUnit';
   static const shortcuts = 'ui.shortcuts';
 
+  static const scriptKeyboard = 'ui.scriptKeyboard';
+
   static const wordRulers = 'view.wordRulers';
   static const sheetGridlines = 'view.sheetGridlines';
   static const sheetHeaders = 'view.sheetHeaders';
@@ -272,6 +275,10 @@ final class StudioSettings {
           for (final value in OfficeLengthUnit.values) value.name,
         ], OfficeLengthUnit.millimeters.name),
         StudioSettingKeys.shortcuts: const _ShortcutMap(),
+        StudioSettingKeys.scriptKeyboard: _Choice(
+          StudioScriptKeyboard.layoutIds,
+          StudioScriptKeyboard.defaultLayoutId,
+        ),
         StudioSettingKeys.wordRulers: const _Flag(true),
         StudioSettingKeys.sheetGridlines: const _Flag(true),
         StudioSettingKeys.sheetHeaders: const _Flag(true),

@@ -5,6 +5,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:crisp_diacritics/crisp_diacritics.dart'
+    show Amount, MarkKind, MarkOption, MarkedScript;
 import 'package:crisp_link_safety_flutter/crisp_link_safety_flutter.dart';
 import 'package:desktop_drop/desktop_drop.dart' as desktop;
 import 'package:flutter/foundation.dart';
@@ -35,6 +37,9 @@ import 'studio_paragraph_dialog.dart';
 import 'studio_ribbon_customization.dart';
 import 'studio_review_strip.dart';
 import 'studio_ribbon_preferences.dart';
+import 'studio_script_keyboard.dart';
+import 'studio_script_keyboard_pane.dart';
+import 'studio_script_marks.dart';
 import 'studio_settings.dart';
 import 'studio_shortcuts.dart';
 import 'studio_desktop_menu.dart';
@@ -98,6 +103,7 @@ import 'studio_picture_wrap.dart';
 import 'studio_picture_outline_dialog.dart';
 import 'studio_print_dialog.dart';
 
+part 'suite_workspace_scripts.dart';
 part 'suite_workspace_settings.dart';
 
 Uint8List _buildOrganizedPdf(PdfPageOrganizerPlan plan) => plan.buildPdf();
@@ -238,6 +244,11 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   Map<String, String> _shortcutOverrides = const <String, String>{};
   final _workspaceDirectionChord = OfficeDirectionKeyChord();
 
+  late final StudioScriptKeyboard _scriptKeyboard = _createScriptKeyboard();
+  (String, bool)? _scriptKeyboardShown;
+  bool _showScriptKeyboard = false;
+  bool _changingScript = false;
+  WmlDocument? _kitabCheckedFor;
   late final _StudioSettingsBinding _settings = _StudioSettingsBinding(
     widget.settingsStore ?? StudioSettingsStore(),
   );
@@ -844,6 +855,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
 
   @override
   void dispose() {
+    _scriptKeyboard.dispose();
     _assistantClient?.dispose();
     _pasteOptionsTimer?.cancel();
     _wordViewportPage.dispose();
@@ -904,6 +916,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   @override
   Widget build(BuildContext context) {
     _persistSettingsIfChanged();
+    _loadKitabFonts();
     final bool dark = _look != SuiteLook.light;
     return _documentDropTarget(
       _materialTheme.colorScheme.primary,
@@ -1820,6 +1833,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       return _canSwitchDocument && _openDocuments[_app]!.length > 1;
     }
     if (id.startsWith('file.')) return _fileActionsAvailable;
+    if (id == 'view.scriptKeyboard') return _app != SuiteApp.pdf;
     final textInput = _focusedTextInput != null;
     if (id == 'view.formattingMarks') {
       return _app == SuiteApp.word && !_printPreview && !textInput;
@@ -1915,6 +1929,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     'navigate.find': _openFind,
     'navigate.replace': _openReplace,
     'view.formattingMarks': _toggleWordFormattingMarks,
+    'view.scriptKeyboard': _toggleScriptKeyboard,
     'view.zoomIn': _shortcutZoomIn,
     'view.zoomOut': _shortcutZoomOut,
     'view.zoomReset': _shortcutZoomReset,
@@ -7157,6 +7172,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           ),
         ],
       ),
+      _scriptGroup(),
     ];
   }
 
@@ -8172,6 +8188,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           ),
         ],
       ),
+      _scriptKeyboardGroup(),
     ];
   }
 
@@ -8981,6 +8998,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           ),
         ],
       ),
+      _scriptKeyboardGroup(),
     ];
   }
 
@@ -13911,6 +13929,8 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                     child: _body(dark),
                   ),
                 ),
+                if (_showScriptKeyboard && _app != SuiteApp.pdf)
+                  _scriptKeyboardPane(),
                 _statusBar(),
               ] else
                 Expanded(child: _closedFileView()),
@@ -16985,6 +17005,9 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                                   : '$_modeLabel · ${_statusDetail()}'),
                       ),
                     ),
+                    if (_scriptKeyboard.usesHardwareKeys &&
+                        _app != SuiteApp.pdf)
+                      _scriptKeyboardStatus(),
                     if (_app == SuiteApp.word)
                       Flexible(flex: 4, child: _reviewStrip()),
                     InkWell(

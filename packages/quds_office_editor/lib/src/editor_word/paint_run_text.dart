@@ -575,7 +575,13 @@ abstract final class PaintRunText {
       }
       return first.x - left * horizontalScale;
     }
-    return first.x - caretDx(painter, offset) * horizontalScale;
+    // A mark has no box of its own; take its left edge as [_placeRun] does. At
+    // the end of right-to-left text that is not where its caret stands.
+    final double left = math.min(
+      caretDx(painter, offset),
+      caretDx(painter, extent),
+    );
+    return first.x - left * horizontalScale;
   }
 
   static void _placeRun(

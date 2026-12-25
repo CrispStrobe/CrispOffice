@@ -5,6 +5,24 @@ This repository is a Dart workspace. Each published package keeps its own change
 - [`packages/quds_office_engine/CHANGELOG.md`](packages/quds_office_engine/CHANGELOG.md)
 - [`packages/quds_office_editor/CHANGELOG.md`](packages/quds_office_editor/CHANGELOG.md)
 
+## Unreleased — Writing in Arabic, Hebrew, Greek and related scripts
+
+- Add a keyboard to Studio (Insert > Scripts > Keyboard, Ctrl/Cmd+Shift+K) for
+  Arabic, Persian, Urdu, Ottoman Turkish, Hebrew, Biblical Hebrew, Ancient
+  Greek (dead keys or Beta Code), Syriac and Coptic. It can be tapped or put on
+  the computer's own keys, and has palettes for vowels, accents, cantillation,
+  punctuation and transliteration. It types into documents, sheets, slides and
+  text fields.
+- Type Arabic in Latin letters, as it sounds: `mar7aba` and a space give مرحبا,
+  with other spellings to choose from. Escape takes it back.
+- Add vowel points to Hebrew, accents to Ancient Greek and vowel signs to Arabic
+  text by rules, on this device, and remove them by kind. Convert Beta Code to
+  Greek and Latin letters to Arabic. Each is one undo step and keeps the
+  formatting. The results need checking.
+- Offer the fonts Tashkeel Kitab, which shows vowel signs, and Poetry Kitab,
+  which names the metre of a verse. What they add is not part of the text and
+  not in exported PDF files. See the [guide](docs/scripts.md).
+
 ## Unreleased — Studio assistant tools
 
 - Add reviewed BYOK tools for the current editor, native file workspaces,

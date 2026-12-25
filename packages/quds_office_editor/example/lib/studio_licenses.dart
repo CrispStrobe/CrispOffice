@@ -109,6 +109,20 @@ void registerStudioLicenses() {
     );
   });
   LicenseRegistry.addLicense(() async* {
+    const base = 'assets/licenses/kitab_fonts';
+    Future<String> load(String name) => rootBundle.loadString('$base/$name');
+    for (final font in const ['TashkeelKitab', 'PoetryKitab']) {
+      yield LicenseEntryWithLineBreaks(
+        [
+          font == 'PoetryKitab'
+              ? 'Poetry Kitab font (SIL Open Font License 1.1)'
+              : 'Tashkeel Kitab font (SIL Open Font License 1.1)',
+        ],
+        '${await load('$font-LICENSE')}\n\n${await load('OFL-ScheherazadeNew.txt')}',
+      );
+    }
+  });
+  LicenseRegistry.addLicense(() async* {
     const base = 'assets/licenses/language_id';
     Future<String> load(String name) => rootBundle.loadString('$base/$name');
     yield LicenseEntryWithLineBreaks(

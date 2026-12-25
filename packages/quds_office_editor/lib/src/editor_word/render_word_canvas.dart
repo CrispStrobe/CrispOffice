@@ -1468,7 +1468,8 @@ class RenderWordCanvas extends RenderBox
         (_contentSize.height <= 0
                 ? 22.0
                 : trackH * (size.height / _contentSize.height))
-            .clamp(22.0, trackH);
+            // A very low window has no room for the usual least size.
+            .clamp(math.min(22.0, trackH), trackH);
     final double y = maxY <= 0
         ? _vTrack.top
         : _vTrack.top + (trackH - thumbH) * (viewport.origin.dy / maxY);

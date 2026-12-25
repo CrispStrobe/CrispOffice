@@ -12,6 +12,8 @@ All notable changes to `quds_office_editor` are documented here.
   the letter before the caret. Add `captureTextScope` and `applyTextChanges` to
   `WordEditorController`, which change many places in a text as one undo step
   and keep its formatting.
+- Paint right-to-left text that ends in a combining mark where its line begins.
+  It stood one letter too far to the left of its caret and underlines.
 
 - Keep assistant inference payloads free of filenames and local edit guards.
   Capture the actual endpoint, requested/reported models and an unsigned text

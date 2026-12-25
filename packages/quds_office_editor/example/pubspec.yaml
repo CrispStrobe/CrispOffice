@@ -89,9 +89,13 @@ flutter:
     - assets/licenses/arabic_morph/
     - assets/licenses/open_font_pack/
     - assets/licenses/language_id/
+    - assets/licenses/kitab_fonts/
     - assets/licenses/harper/
     - assets/licenses/spacy/
     - fonts/
-    # Rules that add Hebrew points and Greek accents.
+    # Rules that add Hebrew points, Greek accents and Arabic vowel signs.
     - packages/crisp_diacritics/assets/hebrew.cdr
     - packages/crisp_diacritics/assets/greek.cdr
+    - packages/crisp_diacritics/assets/arabic.cdr
+    # Words for Arabic typed in Latin letters.
+    - packages/crisp_diacritics/assets/arabic_words.xz
