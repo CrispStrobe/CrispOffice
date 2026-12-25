@@ -44,7 +44,8 @@ This repository is a Dart workspace. Each published package keeps its own change
 - Type Arabic in Latin letters, as it sounds: `mar7aba` and a space give مرحبا,
   with other spellings to choose from. Escape takes it back.
 - Add vowel points to Hebrew, accents to Ancient Greek and vowel signs to Arabic
-  text by rules, on this device, and remove them by kind. Convert Beta Code to
+  text by rules, on this device, and remove them by kind. Hebrew can also get
+  dagesh and the dots of shin and sin alone. Convert Beta Code to
   Greek and Latin letters to Arabic. Each is one undo step and keeps the
   formatting. The results need checking.
 - Add vowel signs to Arabic and points to modern Hebrew with a language model,

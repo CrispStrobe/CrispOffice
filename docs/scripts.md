@@ -46,7 +46,8 @@ selected. Conversions need a selection. Each is one undo step. Track changes
 must be off, since every sign would become a change of its own.
 
 - **Hebrew points**: "known words only" leaves words bare that the lexicon
-  lacks, such as names and loan words. "All words" guesses them too.
+  lacks, such as names and loan words. "All words" guesses them too. A third
+  command writes only dagesh, mappiq and the dots of shin and sin.
 - **Greek accents**: for texts without punctuation there is a command that writes
   acutes only, as nothing tells there which words stand before a pause.
 - **Arabic vowel signs**: with or without case endings. The rules are those of

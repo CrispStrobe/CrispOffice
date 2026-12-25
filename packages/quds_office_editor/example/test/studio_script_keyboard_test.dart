@@ -446,6 +446,22 @@ void main() {
       ),
       genesis,
     );
+    // Only dagesh and the dots of shin and sin
+    const story = 'הדברים האלה שמע ישראל';
+    expect(
+      after(
+        story,
+        run(
+          const StudioAddMarks(
+            MarkedScript.hebrew,
+            options: {MarkOption.dageshAndShinOnly},
+          ),
+          story,
+          file: 'hebrew.cdr',
+        ),
+      ),
+      'הדּברים האלּה שׁמע ישׂראל',
+    );
     // Only the second word
     final part = run(
       const StudioAddMarks(MarkedScript.hebrew),

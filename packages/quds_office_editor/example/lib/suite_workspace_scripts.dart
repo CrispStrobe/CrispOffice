@@ -198,6 +198,19 @@ extension _ScriptCommands on _SuiteWorkspaceState {
             change(
               Icons.add,
               _t(
+                'Hebrew dagesh and shin dots, no vowels',
+                'Hebräisch: Dagesch und Schin-Punkte, keine Vokale',
+                'العبرية: الداجش ونقاط الشين دون حركات',
+              ),
+              const StudioAddMarks(
+                MarkedScript.hebrew,
+                options: {MarkOption.dageshAndShinOnly},
+              ),
+              tooltip: check,
+            ),
+            change(
+              Icons.add,
+              _t(
                 'Greek accents and breathings',
                 'Griechische Akzente und Hauchzeichen',
                 'نبرات اليونانية وعلامات النفس',
