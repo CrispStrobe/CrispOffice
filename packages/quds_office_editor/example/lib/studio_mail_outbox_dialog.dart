@@ -6,12 +6,13 @@ import 'package:flutter/material.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
 
 import 'studio_command_menu.dart';
-import 'studio_mail_outbox.dart';
+import 'studio_dialog_heading.dart';
 import 'studio_mail_draft.dart';
+import 'studio_mail_outbox.dart';
 import 'studio_mail_outbox_export.dart';
 import 'studio_mail_outbox_review.dart';
-import 'studio_mail_outbox_strings.dart';
 import 'studio_mail_outbox_schedule_session.dart';
+import 'studio_mail_outbox_strings.dart';
 import 'studio_mail_schedule_dialog.dart';
 import 'studio_mail_schedule_strings.dart';
 import 'studio_strings.dart';
@@ -858,14 +859,12 @@ class _StudioMailOutboxDialogState extends State<StudioMailOutboxDialog>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  strings.mailOutbox,
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
-              ),
+          StudioDialogHeading(
+            strings: strings,
+            title: strings.mailOutbox,
+            explanation: strings.mailOutboxExplanation,
+            hasContent: _entries.isNotEmpty,
+            actions: [
               IconButton(
                 tooltip: strings.refresh,
                 onPressed: _busy ? null : _refresh,
@@ -880,8 +879,6 @@ class _StudioMailOutboxDialogState extends State<StudioMailOutboxDialog>
               ),
             ],
           ),
-          Text(strings.mailOutboxExplanation),
-          const SizedBox(height: 12),
           if (_busy) const LinearProgressIndicator(),
           if (_error != null)
             Text(
@@ -907,7 +904,12 @@ class _StudioMailOutboxDialogState extends State<StudioMailOutboxDialog>
     if (_inline) return content;
     return PopScope(
       canPop: !_busy,
-      child: Dialog(child: SizedBox(width: 760, height: 620, child: content)),
+      child: Dialog(
+        insetPadding: MediaQuery.sizeOf(context).width < 600
+            ? const EdgeInsets.all(12)
+            : null,
+        child: SizedBox(width: 760, height: 620, child: content),
+      ),
     );
   }
 }

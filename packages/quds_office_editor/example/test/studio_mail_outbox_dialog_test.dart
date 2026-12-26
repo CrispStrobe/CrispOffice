@@ -204,6 +204,16 @@ void main() {
     expect(_action('review', entry), findsOneWidget);
     expect(_action('cancel', entry), findsNothing);
 
+    // What the outbox is for makes room for the messages.
+    final help = find.byKey(const ValueKey('studio-dialog-explanation'));
+    expect(find.text(_strings.mailOutboxExplanation), findsNothing);
+    await tester.tap(help);
+    await _pump(tester);
+    expect(find.text(_strings.mailOutboxExplanation), findsOneWidget);
+    await tester.tap(help);
+    await _pump(tester);
+    expect(find.text(_strings.mailOutboxExplanation), findsNothing);
+
     await tester.ensureVisible(_action('more', entry));
     await tester.pumpAndSettle();
     await tester.tap(_action('more', entry));
