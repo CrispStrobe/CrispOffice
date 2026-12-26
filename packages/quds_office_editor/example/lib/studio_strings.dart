@@ -1,4 +1,7 @@
+import 'package:flutter/widgets.dart';
+
 import 'studio_de_strings.dart';
+import 'studio_language_tools_strings.dart';
 import 'studio_mail_setup_strings.dart';
 import 'studio_productivity_strings.dart';
 
@@ -8,11 +11,21 @@ enum StudioLanguage { en, de, ar }
 final class StudioStrings {
   const StudioStrings(this.language);
 
+  /// In the language that [context] is shown in.
+  factory StudioStrings.of(BuildContext context) => StudioStrings(
+    StudioLanguage.values.asNameMap()[Localizations.localeOf(
+          context,
+        ).languageCode] ??
+        StudioLanguage.en,
+  );
+
   final StudioLanguage language;
 
   static String de(String english) => studioGerman[english] ?? english;
 
-  String _t(String en, String de, String ar) => switch (language) {
+  String _t(String en, String de, String ar) => choose(en, de, ar);
+
+  String choose(String en, String de, String ar) => switch (language) {
     StudioLanguage.en => en,
     StudioLanguage.de => de,
     StudioLanguage.ar => ar,
@@ -106,7 +119,9 @@ final class StudioStrings {
     ),
     _ => switch ((
       language,
-      studioProductivityTexts[text] ?? studioMailSetupTexts[text],
+      studioProductivityTexts[text] ??
+          studioMailSetupTexts[text] ??
+          studioLanguageToolsTexts[text],
     )) {
       (StudioLanguage.de, (final de, _)) => de,
       (StudioLanguage.ar, (_, final ar)) => ar,
@@ -114,13 +129,17 @@ final class StudioStrings {
     },
   };
 
-  /// [productivity] with [values] in the places marked `{}`.
+  /// [productivity] with [values] in the places marked `{}`. In Arabic each
+  /// name or size is isolated, so that `7.4 MB` keeps its order.
   String filled(String text, List<Object> values) {
     final parts = productivity(text).split('{}');
     return [
       for (final (index, part) in parts.indexed) ...[
         part,
-        if (index < values.length) '${values[index]}',
+        if (index < values.length)
+          language == StudioLanguage.ar && values[index] is! num
+              ? '\u2068${values[index]}\u2069'
+              : '${values[index]}',
       ],
     ].join();
   }

@@ -6855,6 +6855,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       final outbox = owner as StudioMailOutboxStore;
       actions.add(
         studioMcpSendAction(
+          strings: widget.strings,
           sender: sender,
           send: (draft, current) async {
             bool allowed() =>
@@ -6950,8 +6951,10 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         : session.begin();
     return StudioLiveProductivityButton(
       kind: ProductivityKind.mail,
-      scope:
-          'loaded headers in ${_mailbox?.displayName ?? 'the current mailbox'}',
+      scope: widget.strings.filled('loaded headers in {}', [
+        _mailbox?.displayName ??
+            widget.strings.productivity('the current mailbox'),
+      ]),
       scopeKey: scope,
       scopeIsCurrent: () =>
           mounted && lease?.isCurrent == true && scope == _liveScope(),

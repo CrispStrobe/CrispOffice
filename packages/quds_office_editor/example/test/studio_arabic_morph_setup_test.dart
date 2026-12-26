@@ -159,7 +159,7 @@ void main() {
       expect(text(), contains('New York University Abu Dhabi'));
       expect(text(), contains('github.com/CAMeL-Lab/camel_morph'));
       expect(text(), contains('11.6 MB'));
-      expect(text(), contains('database fc9d9109ddb5'));
+      expect(text(), contains('proofing.cmorph fc9d9109ddb5'));
       expect(
         find.descendant(
           of: section,

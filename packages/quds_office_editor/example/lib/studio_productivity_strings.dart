@@ -4,6 +4,7 @@ const studioProductivityTexts = <String, (String, String)>{
   // The commands of Mail, Calendar, Tasks and Contacts
   'Previous commands': ('Vorherige Befehle', 'الأوامر السابقة'),
   'More commands': ('Weitere Befehle', 'المزيد من الأوامر'),
+  'Explanation': ('Erklärung', 'شرح'),
   'All commands': ('Alle Befehle', 'كل الأوامر'),
 
   // Export of what a view shows

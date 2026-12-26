@@ -1260,7 +1260,9 @@ final class _StudioTasksPageState extends State<StudioTasksPage>
     final liveScope = _liveScope();
     final live = StudioLiveProductivityButton(
       kind: ProductivityKind.tasks,
-      scope: '${_selection.list.name} and its current filter',
+      scope: StudioStrings(
+        widget.language,
+      ).filled('{} and its current filter', [_selection.list.name]),
       scopeKey: liveScope,
       scopeIsCurrent: () => mounted && liveScope == _liveScope(),
       readRows: () => _taskDisplayRows(exportable),

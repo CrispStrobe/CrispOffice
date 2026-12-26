@@ -1,7 +1,7 @@
 {
   "repository": "CrispStrobe/crisp-diacritics",
   "path": "dart",
-  "commit": "6e778043f3fc58363bea0e34aefc519b0546b4dd",
+  "commit": "22dc600ab7e8af2a2a5c63f5da3396aef847ac88",
   "patches": [
     "Workspace resolution and shared development constraints (archive 4.6, test 1.26) only; sources and tests are unchanged but for `dart format`."
   ]
