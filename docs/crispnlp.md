@@ -33,6 +33,20 @@ Only the explicit download contacts Hugging Face. Analysis sends at most 64 KiB 
 
 ## Command line
 
+### Choosing a tool
+
+| What you need | Command | Result |
+| --- | --- | --- |
+| Grammatical analysis of a passage | `nlp analyze` | Experimental POS, dependencies and word splits in five languages |
+| German, English or French analysis | `linguistics analyze` | spaCy tokens, lemmas, syntax and available entities |
+| Alternative Arabic readings | `linguistics morphology --rank` | CAMeL readings ordered using the context model |
+| Language or script | `linguistics detect` or `linguistics convert` | Language ranges or converted text |
+| Proofreading or synonyms | `proof check` or `proof thesaurus` | Suggestions for review |
+
+Use [the CLI guide](../packages/crispoffice_cli/README.md) for each engine's installation and flags. POS accuracy does not measure the quality of spelling corrections, names or dependency trees.
+
+### Using the same models as Word
+
 The [CLI](../packages/crispoffice_cli/README.md#local-linguistic-analysis) shares the desktop model directory, verifier and analysis engine. Use `crispoffice nlp models` to inspect the catalogue, `crispoffice nlp install -l ar` to fetch Arabic, then `crispoffice --json nlp analyze -l ar --document report.docx` to analyze the extracted text. The CLI also accepts plain UTF-8 files or stdin.
 
 ## Verification

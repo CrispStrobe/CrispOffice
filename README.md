@@ -105,6 +105,11 @@ passage or paragraph in Arabic, Ancient Greek, Hebrew, Persian or Latin.
 The same models are available in the terminal with `crispoffice nlp`.
 See [local setup and model downloads](docs/crispnlp.md).
 
+For other languages and tasks, the [linguistics and proof commands](packages/crispoffice_cli/README.md#other-local-language-tools)
+cover German, English and French spaCy analysis, Arabic morphology, language detection,
+script conversion, English and Arabic proofing and German and English thesauri.
+Each provider uses its own resources. Installing a CrispNLP model enables only its language analysis.
+
 ## CLI, MCP, and macros
 
 The [CrispOffice CLI](packages/crispoffice_cli/README.md) runs without the desktop
