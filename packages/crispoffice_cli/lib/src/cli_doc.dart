@@ -1287,3 +1287,60 @@ final class _DocJoin extends _DocWriteCommand {
     );
   }
 }
+
+final class _DocZoteroLibrary extends _DocCommand {
+  _DocZoteroLibrary(super.context) {
+    addLimits();
+    argParser
+      ..addOption(
+        'collection',
+        help: 'Include direct members of this collection key.',
+      )
+      ..addMultiOption('item', help: 'Select these Zotero item keys.')
+      ..addFlag(
+        'csl',
+        negatable: false,
+        help: 'Produce CSL JSON for the citation editor.',
+      )
+      ..addOption(
+        'output',
+        help: 'Create a new ZIP or, with --csl, a JSON file.',
+      );
+  }
+
+  @override
+  final name = 'zotero-library';
+  @override
+  final description =
+      'Verify and filter a portable CrispZotLib archive offline.';
+  @override
+  String get invocation =>
+      'crispoffice doc zotero-library FILE.zip [--collection KEY] [--item KEY] [--csl] [--output FILE]';
+  @override
+  Future<DocOutcome> execute() => docZoteroLibrary(
+    input,
+    collection: option('collection'),
+    keys: argResults!.multiOption('item'),
+    output: option('output'),
+    csl: argResults!.flag('csl'),
+    limits: limits,
+  );
+
+  @override
+  void describe(DocOutcome outcome) {
+    final data = outcome.result;
+    if (data.containsKey('itemsCsl')) {
+      context.out.write(jsonEncode(data['itemsCsl']));
+      return;
+    }
+    context.out.writeln(
+      '${(data['items']! as List<Object?>).length} records, ${data['attachments']} attachments, ${data['notes']} notes, ${data['annotations']} annotations, ${data['unresolved']} unresolved',
+    );
+    for (final row
+        in (data['collections']! as List<Object?>)
+            .cast<Map<String, dynamic>>()) {
+      context.out.writeln('${row['key']}  ${row['name']}');
+    }
+    if (data['output'] != null) context.out.writeln(data['output']);
+  }
+}

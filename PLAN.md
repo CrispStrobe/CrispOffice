@@ -8,6 +8,8 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
 
 ## Next
 
+- [ ] **Portable Zotero libraries** — Qualify the new ZIP picker in installed desktop and web editors, including cancellation, file-provider streaming and collection selection. Check linked user and group items against the original Zotero profile. See [Zotero support](docs/zotero-support.md#portable-crispzotlib-libraries).
+
 Taken on 25 December 2026 by `claude/zen-faraday-sl211x`:
 
 - [ ] **Fidelity oracles on `main`**: the four causes of the failure on 25 December are fixed ([HISTORY.md](HISTORY.md)). See whether the workflow passes once they are there.

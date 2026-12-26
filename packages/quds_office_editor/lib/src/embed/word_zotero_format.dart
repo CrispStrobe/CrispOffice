@@ -167,6 +167,11 @@ List<ZoteroCitationItem> zoteroImportCslJson(String input) {
   } on FormatException {
     throw const FormatException('Paste a valid CSL JSON object or array.');
   }
+  if (decoded is Map<String, dynamic> &&
+      decoded['format'] is String &&
+      (decoded['format'] as String).startsWith('CrispZotLib/')) {
+    decoded = PortableZoteroLibrary.fromManifest(decoded).citations();
+  }
   final records = decoded is List
       ? decoded
       : decoded is Map && decoded['items'] is List
