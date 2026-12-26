@@ -49,6 +49,26 @@ Use [the CLI guide](../packages/crispoffice_cli/README.md) for each engine's ins
 
 The [CLI](../packages/crispoffice_cli/README.md#local-linguistic-analysis) shares the desktop model directory, verifier and analysis engine. Use `crispoffice nlp models` to inspect the catalogue, `crispoffice nlp install -l ar` to fetch Arabic, then `crispoffice --json nlp analyze -l ar --document report.docx` to analyze the extracted text. The CLI also accepts plain UTF-8 files or stdin.
 
+## Trying the new Greek and Hebrew models
+
+Set `CRISPNLP_REFINED=1` before starting the desktop app or CLI. Then use the usual model download action. The [separate files](https://huggingface.co/cstr/CrispNLP-GGUF/tree/b077e72a6a20e0814ed8a4982213e0e1cd4d6127/refinement) preserve the original downloads. Unset the variable and restart to return to the original models. Arabic, Persian and Latin are unchanged.
+
+Expanded Greek Q8 scored 87.50% POS on Perseus, up from 85.25%. Hebrew with component supervision scored 91.27% on Knesset, up from 90.62%. The Hebrew improvement remains uncertain. Both are below 95%. See [the paired comparison](https://github.com/CrispStrobe/CrispEmbed/blob/feature/crisp-arabic/docs/validation/nlp/refinement/README.md).
+
+```sh
+export CRISPNLP_REFINED=1
+crispoffice nlp install -l grc
+crispoffice nlp install -l he
+printf 'Ὁ παῖς γράφει.' | crispoffice --json nlp analyze -l grc -
+printf 'הכנסת דנה בהצעה.' | crispoffice --json nlp analyze -l he -
+```
+
+On hosted Linux the compiled commands matched standalone C++ on all 37 sample tokens across five languages with each setting. To repeat the [comparison](https://github.com/CrispStrobe/CrispEmbed/blob/feature/crisp-arabic/tools/nlp/check_apps.py), put the five original Q8 files and both experimental Q8 files in the same model directory. Run the following from the CrispEmbed feature checkout, then repeat without `--refined`.
+
+```sh
+python tools/nlp/check_apps.py /path/to/crisp-ar /path/to/models /path/to/folio /path/to/crispoffice --refined
+```
+
 ## Verification
 
 From `packages/quds_office_editor/example` after Flutter package resolution, run the focused tests and check the desktop adapter with the real executable. An empty model directory downloads all five checkpoints in the second command.

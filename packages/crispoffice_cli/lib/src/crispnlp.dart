@@ -1,6 +1,8 @@
 import 'dart:convert';
 
-/// Only the five compact Q8 checkpoints in the published CrispEmbed scorecard.
+import 'nlp_preference.dart' if (dart.library.io) 'nlp_preference_io.dart';
+
+/// One pinned Q8 checkpoint per language for the current process.
 enum CrispNlpModel {
   arabic(
     'ar',
@@ -33,17 +35,35 @@ enum CrispNlpModel {
     '11e420f236ba67bc17ea78ade712dbe297ccd3e616f036293b76cbb592391e85',
   );
 
-  const CrispNlpModel(this.code, this.label, this.bytes, this.sha256);
+  const CrispNlpModel(this.code, this.label, this._bytes, this._sha256);
   final String code;
   final String label;
-  final int bytes;
-  final String sha256;
+  final int _bytes;
+  final String _sha256;
 
-  String get filename => '${code}_v3_md-q8_0.gguf';
+  static const _refinements = {
+    'grc': (
+      variant: 'expanded',
+      size: 6737024,
+      hash: 'fc904bcb519342154fd0e5465c97566530ede95bf3705ef48f1f42bb16d54cd1',
+    ),
+    'he': (
+      variant: 'components',
+      size: 9336480,
+      hash: 'cfe18de674282c349ec758fe1318f8507895106c4b077c23e524e19ff7cfc8ac',
+    ),
+  };
+
+  ({String variant, int size, String hash})? get _alternative =>
+      useRefinedNlp ? _refinements[code] : null;
+  int get bytes => _alternative?.size ?? _bytes;
+  String get sha256 => _alternative?.hash ?? _sha256;
+  String get filename => '${code}_v3_${_alternative?.variant ?? "md"}-q8_0.gguf';
   static const revision = '87678f0c067aca28ae0e8730777e9a775290ea35';
+  static const _updated = 'b077e72a6a20e0814ed8a4982213e0e1cd4d6127/refinement';
   Uri get uri => Uri.https(
     'huggingface.co',
-    '/cstr/CrispNLP-GGUF/resolve/$revision/$filename',
+    '/cstr/CrispNLP-GGUF/resolve/${_alternative == null ? revision : _updated}/$filename',
   );
 }
 
