@@ -24,6 +24,14 @@ This repository is a Dart workspace. Each published package keeps its own change
 - Move Sign and Encrypt to the composer's tools, in all three languages. As
   buttons beside Send they did not fit a phone.
 
+## Unreleased — Studio in German and Arabic
+
+- Show the buttons and dates of all dialogs in the language chosen in Studio,
+  and Arabic dialogs from right to left.
+- Translate search and replace, the messages for files that do not open, PDF
+  conversion, comment replies, style and animation names, the list of
+  shortcuts, text analysis, dictionaries, font packs and live access.
+
 ## Unreleased — Writing in Arabic, Hebrew, Greek and related scripts
 
 - Add a keyboard to Studio (Insert > Scripts > Keyboard, Ctrl/Cmd+Shift+K) for

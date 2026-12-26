@@ -135,3 +135,12 @@ Archive of completed tasks moved out of [PLAN.md](PLAN.md) so the active plan re
 - **[x] `crisp_diacritics` as it is upstream**: 1,900 more full spellings of Rabbinic Hebrew, Beta Code in both directions, points removed from a part of a text only.
 - **[x] Undo with a PDF open** acted on the Word document behind it when it was chosen from the title bar.
 - **[x] Greek editorial signs**: `tool/fonts/build_signs_font.py` makes a font of 3 KB with ⟦ ⟧ ⟨ ⟩ ⸏ ⁝ and the critical signs of New Testament editions, for the screen and for PDF export. A test keeps every sign of the palettes covered.
+- **[x] One watermark, however often a Word document is saved** (26 December 2026)
+  - Each save added the watermark to the headers once more, and removing it did nothing in a file opened before. `WordWatermarkIo` recognizes Studio's own watermark, also several of them, so that such files are put right when they are opened and saved.
+  - It was one of four causes why `Office fidelity oracles` failed on `main`. The others were in the checks: one cycle of saving instead of three, a reference table with outdated results, and marks of moved text without author and date.
+- **[x] Explanations in mail dialogs**: on a phone, the paragraph at the top of the outbox and the drafts is behind a question mark, and the one of the search in saved mail is with the rest of its help (`StudioDialogHeading`).
+- **[x] Dialogs in the language of Studio**
+  - `StudioLocale` stands above the workspace and gives dialogs its language: `Cancel` and dates came from Flutter in English everywhere, and some Arabic dialogs ran from left to right. `StudioStrings.of(context)` reads the language there.
+  - Translated into German and Arabic: the list of shortcuts, the text analysis and its setup, dictionaries, font packs and live access (`studio_language_tools_strings.dart`).
+  - About 80 texts were in Arabic and English only: search and replace, errors when a file does not open, conversion of a PDF, replies to comments, and the names of styles, equations, transitions and animations. A test finds new ones.
+  - Names, sizes and paths keep their order in an Arabic sentence.

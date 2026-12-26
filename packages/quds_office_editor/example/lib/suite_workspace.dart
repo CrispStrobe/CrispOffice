@@ -29,6 +29,7 @@ import 'studio_assistant_panel.dart';
 import 'studio_assistant_settings.dart';
 import 'studio_assistant_tools.dart';
 import 'studio_file_assistant.dart';
+import 'studio_catalog_strings.dart';
 import 'studio_chrome.dart';
 import 'studio_table_size_picker.dart';
 import 'studio_material_theme.dart';
@@ -59,6 +60,7 @@ import 'studio_iso_image_dialog.dart';
 import 'studio_linguistic_analysis.dart';
 import 'studio_link_dialog.dart';
 import 'studio_link_safety.dart';
+import 'studio_locale.dart';
 import 'studio_mail.dart';
 import 'studio_demo_data_stub.dart'
     if (dart.library.io) 'studio_demo_data.dart'
@@ -506,7 +508,11 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     _bindHostActions(controller);
     controller.onPlayMedia = (PmlShape shape) {
       _toast(
-        _arabic ? 'تشغيل ${shape.mediaName}' : 'Playing ${shape.mediaName}',
+        _t(
+          'Playing ${shape.mediaName}',
+          '${shape.mediaName} wird abgespielt',
+          'تشغيل ${shape.mediaName}',
+        ),
       );
     };
     return controller;
@@ -949,6 +955,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     _persistSettingsIfChanged();
     _loadKitabFonts();
     _updateScriptKeyboardHost();
+    StudioLocale.show(context, _language);
     final bool dark = _look != SuiteLook.light;
     return _documentDropTarget(
       _materialTheme.colorScheme.primary,
@@ -3262,7 +3269,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                   final binding = resolved[action.id];
                   return ListTile(
                     dense: true,
-                    title: Text(action.label),
+                    title: Text(_strings.productivity(action.label)),
                     subtitle: Text(
                       binding?.label ??
                           _t('Not assigned', 'Nicht zugewiesen', 'غير معيّن'),
@@ -3271,12 +3278,12 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                       spacing: 4,
                       children: [
                         IconButton(
-                          tooltip: 'Change shortcut',
+                          tooltip: _strings.productivity('Change shortcut'),
                           icon: const Icon(Icons.edit_outlined, size: 18),
                           onPressed: () => unawaited(change(action)),
                         ),
                         IconButton(
-                          tooltip: 'Reset to default',
+                          tooltip: _strings.productivity('Reset to default'),
                           icon: const Icon(Icons.restart_alt, size: 18),
                           onPressed: _shortcutOverrides.containsKey(action.id)
                               ? () {
@@ -5011,7 +5018,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     }
     final PdfOfficeExportResult? result = await studioPdfOfficeDialog(
       context: _themedContext,
-      arabic: _arabic,
+      strings: _strings,
       extension: extension,
       readBytes: _pdf.saveBytes,
     );
@@ -5027,7 +5034,11 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                 StudioStrings.de('This PDF has no pages.'),
                 'الملف بلا صفحات.',
               ))
-            : (_arabic ? 'تعذّر التحويل: $error' : 'Convert failed: $error'),
+            : (_t(
+                'Convert failed: $error',
+                'Umwandeln fehlgeschlagen: $error',
+                'تعذّر التحويل: $error',
+              )),
       );
       return;
     }
@@ -5048,7 +5059,13 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     try {
       await File(path).writeAsBytes(bytes, flush: true);
     } on FileSystemException catch (error) {
-      _toast(_arabic ? 'تعذّر الحفظ: $error' : 'Save failed: $error');
+      _toast(
+        _t(
+          'Save failed: $error',
+          'Speichern fehlgeschlagen: $error',
+          'تعذّر الحفظ: $error',
+        ),
+      );
       return;
     }
     if (!mounted) {
@@ -5057,7 +5074,9 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     final List<String> notes = _pdfConvertNotes(result.notes);
     final String saved = StudioFiles.nameOf(path);
     if (notes.isEmpty) {
-      _toast(_arabic ? 'تم التحويل: $saved' : 'Converted $saved');
+      _toast(
+        _t('Converted $saved', 'Umgewandelt: $saved', 'تم التحويل: $saved'),
+      );
       return;
     }
     await showDialog<void>(
@@ -5076,7 +5095,13 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              Text(_arabic ? 'تم التحويل: $saved' : 'Converted $saved'),
+              Text(
+                _t(
+                  'Converted $saved',
+                  'Umgewandelt: $saved',
+                  'تم التحويل: $saved',
+                ),
+              ),
               const SizedBox(height: 12),
               for (final String line in notes.take(12))
                 Padding(
@@ -5105,31 +5130,42 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
 
   String _pdfConvertLine(int? page, String message) {
     final int number = (page ?? 0) + 1;
-    return _arabic ? 'الصفحة $number: $message' : 'Page $number: $message';
+    return _t(
+      'Page $number: $message',
+      'Seite $number: $message',
+      'الصفحة $number: $message',
+    );
   }
 
   String _pdfExportNoteText(PdfOfficeExportNote note) {
     return switch (note.kind) {
-      'noExtractableText' =>
-        _arabic
-            ? 'لا يوجد نص قابل للاستخراج. الصفحات الممسوحة لا تُقرأ.'
-            : 'No extractable text on this page. Scanned pages are not read.',
-      'rotationFlattened' =>
-        _arabic
-            ? 'كُتب النص المدار كسطر أفقي.'
-            : 'Rotated text was written as a horizontal line.',
-      'jpegOnSlide' =>
-        _arabic
-            ? 'صور JPEG تُحفظ في Writer. العروض تضمّن PNG فقط.'
-            : 'JPEG pictures are saved in Writer. Presentations embed PNG only.',
+      'noExtractableText' => _t(
+        'No extractable text on this page. Scanned pages are not read.',
+        'Auf dieser Seite gibt es keinen lesbaren Text. Gescannte Seiten werden nicht gelesen.',
+        'لا يوجد نص قابل للاستخراج. الصفحات الممسوحة لا تُقرأ.',
+      ),
+      'rotationFlattened' => _t(
+        'Rotated text was written as a horizontal line.',
+        'Gedrehter Text wurde als waagerechte Zeile geschrieben.',
+        'كُتب النص المدار كسطر أفقي.',
+      ),
+      'jpegOnSlide' => _t(
+        'JPEG pictures are saved in Writer. Presentations embed PNG only.',
+        'JPEG-Bilder werden in Writer gespeichert. Präsentationen betten nur PNG ein.',
+        'صور JPEG تُحفظ في Writer. العروض تضمّن PNG فقط.',
+      ),
       'imageSkipped' =>
         note.message.startsWith('JPX')
-            ? (_arabic
-                  ? 'صور JPX وJBIG2 لا تُضمَّن.'
-                  : 'JPX and JBIG2 images are not embedded.')
-            : (_arabic
-                  ? 'تُضمَّن صور JPEG وPNG فقط.'
-                  : 'Only JPEG and PNG images are embedded.'),
+            ? (_t(
+                'JPX and JBIG2 images are not embedded.',
+                'JPX- und JBIG2-Bilder werden nicht eingebettet.',
+                'صور JPX وJBIG2 لا تُضمَّن.',
+              ))
+            : (_t(
+                'Only JPEG and PNG images are embedded.',
+                'Nur JPEG- und PNG-Bilder werden eingebettet.',
+                'تُضمَّن صور JPEG وPNG فقط.',
+              )),
       _ => note.message,
     };
   }
@@ -5664,7 +5700,11 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              _arabic ? 'تعذّر إنشاء العينة: $error' : 'Sample failed: $error',
+              _t(
+                'Sample failed: $error',
+                'Beispiel fehlgeschlagen: $error',
+                'تعذّر إنشاء العينة: $error',
+              ),
             ),
           ),
         );
@@ -6116,9 +6156,11 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                       StudioStrings.de('Link open allowed'),
                       'فتح الروابط مسموح',
                     ))
-                  : (_arabic
-                        ? 'الروابط تُبلَّغ فقط دون فتح'
-                        : 'Links reported only'),
+                  : (_t(
+                      'Links reported only',
+                      'Links werden nur gemeldet',
+                      'الروابط تُبلَّغ فقط دون فتح',
+                    )),
             ),
             selected: _pdfPreventLinks,
           ),
@@ -6136,7 +6178,11 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         ? ''
         : total == 0
         ? (_t('No matches', StudioStrings.de('No matches'), 'لا نتائج'))
-        : (_arabic ? '$current من $total' : '$current of $total');
+        : (_t(
+            '$current of $total',
+            '$current von $total',
+            '$current من $total',
+          ));
     return Material(
       elevation: 4,
       color: dark ? const Color(0xFF2A2A2A) : Colors.white,
@@ -6471,7 +6517,10 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           StudioCombo<String>(
             value: activeStyle.id,
             items: paragraphStyles.keys.toList(),
-            labelOf: (String id) => paragraphStyles[id]!.label(arabic: _arabic),
+            labelOf: (String id) => _catalogText(
+              paragraphStyles[id]!.name,
+              paragraphStyles[id]!.nameAr,
+            ),
             width: 168,
             enabled: _wordFullFormat,
             tooltip: _t(
@@ -7222,9 +7271,11 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                     ? () {
                         _word.insertParagraphBreak();
                         _word.insertText(
-                          _arabic
-                              ? 'فقرة يمكن تحريرها مباشرة من لوحة المفاتيح.'
-                              : 'A paragraph you can type into immediately.',
+                          _t(
+                            'A paragraph you can type into immediately.',
+                            'Ein Absatz, in dem Sie sofort schreiben können.',
+                            'فقرة يمكن تحريرها مباشرة من لوحة المفاتيح.',
+                          ),
                         );
                       }
                     : null,
@@ -7504,7 +7555,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                 if (item.id != 'blank')
                   _cmd(
                     Icons.functions,
-                    item.title(arabic: _arabic),
+                    _catalogText(item.en, item.ar),
                     _canMutate ? () => _insertWordEquation(id: item.id) : null,
                   ),
             ],
@@ -9441,7 +9492,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         .toStringAsFixed(3)
         .replaceFirst(RegExp(r'\.?0+$'), '');
     if (_language == StudioLanguage.de) value = value.replaceAll('.', ',');
-    return _arabic ? '$value ث' : '$value s';
+    return _t('$value s', '$value s', '$value ث');
   }
 
   String _advanceTimeLabel(int? milliseconds) => milliseconds == null
@@ -9451,6 +9502,20 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           'Nach ${_secondsLabel(milliseconds)}',
           'بعد ${_secondsLabel(milliseconds)}',
         );
+
+  /// A name from the engine, which knows English and Arabic.
+  String _catalogText(String en, String ar) =>
+      _t(en, studioGermanCatalog[en] ?? en, ar);
+
+  String _transitionLabel(PmlTransitionKind kind) => _catalogText(
+    PmlMotionCatalog.transitionLabel(kind, arabic: false),
+    PmlMotionCatalog.transitionLabel(kind, arabic: true),
+  );
+
+  String _animationLabel(PmlAnimPreset preset) => _catalogText(
+    PmlMotionCatalog.animLabel(preset, arabic: false),
+    PmlMotionCatalog.animLabel(preset, arabic: true),
+  );
 
   List<StudioRibbonGroup> _slideTransitions() {
     final current = _slides.slide.transition;
@@ -9488,7 +9553,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           for (final kind in PmlMotionCatalog.transitions)
             _cmd(
               _transitionIcon(kind),
-              PmlMotionCatalog.transitionLabel(kind, arabic: _arabic),
+              _transitionLabel(kind),
               _canMutate
                   ? () =>
                         _slides.setSlideTransition(current.copyWith(kind: kind))
@@ -9616,7 +9681,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
             for (final preset in group.$4)
               _cmd(
                 group.$3,
-                PmlMotionCatalog.animLabel(preset, arabic: _arabic),
+                _animationLabel(preset),
                 hasShape ? () => _slides.addShapeAnimation(preset) : null,
               ),
           ],
@@ -10854,36 +10919,45 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         : _pdfOpenErrorFromText('$error');
     if (kind != null) {
       return switch (kind) {
-        PdfOpenError.encrypted || PdfOpenError.wrongPassword =>
-          _arabic
-              ? 'الملف محمي بكلمة مرور.'
-              : 'This PDF is password-protected.',
-        PdfOpenError.unsupportedFilter =>
-          _arabic
-              ? 'المحرّك لا يفكّ هذا النوع من ضغط مجاري PDF بعد.'
-              : 'This PDF uses a stream filter that is not decoded yet.',
-        PdfOpenError.unsupportedHandler =>
-          _arabic
-              ? 'معالج حماية PDF غير مدعوم.'
-              : 'This PDF uses an unsupported security handler.',
-        PdfOpenError.limit =>
-          _arabic
-              ? 'الملف أكبر من حد الأمان.'
-              : 'The file exceeds the safety limit.',
-        PdfOpenError.badHeader || PdfOpenError.badXref =>
-          _arabic
-              ? 'ملف PDF تالف أو جدول الإسناد غير صالح.'
-              : 'The PDF is damaged or its cross-reference table is invalid.',
+        PdfOpenError.encrypted || PdfOpenError.wrongPassword => _t(
+          'This PDF is password-protected.',
+          'Diese PDF-Datei ist mit einem Passwort geschützt.',
+          'الملف محمي بكلمة مرور.',
+        ),
+        PdfOpenError.unsupportedFilter => _t(
+          'This PDF uses a stream filter that is not decoded yet.',
+          'Diese PDF-Datei nutzt eine Komprimierung, die noch nicht unterstützt wird.',
+          'المحرّك لا يفكّ هذا النوع من ضغط مجاري PDF بعد.',
+        ),
+        PdfOpenError.unsupportedHandler => _t(
+          'This PDF uses an unsupported security handler.',
+          'Diese PDF-Datei nutzt eine nicht unterstützte Verschlüsselung.',
+          'معالج حماية PDF غير مدعوم.',
+        ),
+        PdfOpenError.limit => _t(
+          'The file exceeds the safety limit.',
+          'Die Datei überschreitet die Sicherheitsgrenze.',
+          'الملف أكبر من حد الأمان.',
+        ),
+        PdfOpenError.badHeader || PdfOpenError.badXref => _t(
+          'The PDF is damaged or its cross-reference table is invalid.',
+          'Die PDF-Datei ist beschädigt oder ihre Querverweistabelle ist ungültig.',
+          'ملف PDF تالف أو جدول الإسناد غير صالح.',
+        ),
       };
     }
     if ('$error'.contains('ZipDeflate') || '$error'.contains('Flate')) {
-      return _arabic
-          ? 'تعذر فك ضغط مجرى في ملف PDF.'
-          : 'Could not inflate a stream inside the PDF.';
+      return _t(
+        'Could not inflate a stream inside the PDF.',
+        'Ein Teil der PDF-Datei konnte nicht entpackt werden.',
+        'تعذر فك ضغط مجرى في ملف PDF.',
+      );
     }
-    return _arabic
-        ? 'تعذر فتح الملف. قد يكون الأرشيف تالفاً أو مضغوطاً بطريقة غير مدعومة بعد.'
-        : 'Could not open the file. The archive may be damaged or use an unsupported compression stream.';
+    return _t(
+      'Could not open the file. The archive may be damaged or use an unsupported compression stream.',
+      'Die Datei konnte nicht geöffnet werden. Sie ist möglicherweise beschädigt oder nutzt eine nicht unterstützte Komprimierung.',
+      'تعذر فتح الملف. قد يكون الأرشيف تالفاً أو مضغوطاً بطريقة غير مدعومة بعد.',
+    );
   }
 
   PdfOpenError? _pdfOpenErrorFromText(String text) {
@@ -10937,7 +11011,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     final String name = _openName;
     final String action = name.isEmpty
         ? (_t('Opening', StudioStrings.de('Opening'), 'جاري الفتح'))
-        : (_arabic ? 'جاري فتح $name' : 'Opening $name');
+        : (_t('Opening $name', '$name wird geöffnet', 'جاري فتح $name'));
     final String stage =
         _openDetail ??
         switch (_openStage) {
@@ -11587,9 +11661,11 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         rethrow;
       }
       _toast(
-        _arabic
-            ? 'صحّح الخلية الحالية قبل المتابعة.'
-            : 'Correct the current cell before continuing.',
+        _t(
+          'Correct the current cell before continuing.',
+          'Korrigieren Sie zuerst die aktuelle Zelle.',
+          'صحّح الخلية الحالية قبل المتابعة.',
+        ),
       );
     }
   }
@@ -11630,9 +11706,11 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       await _word.checkDocumentProofing();
     } catch (_) {
       _toast(
-        _arabic
-            ? 'تعذر إكمال تدقيق المستند. حاول مجددًا.'
-            : 'The document check could not finish. Try again.',
+        _t(
+          'The document check could not finish. Try again.',
+          'Die Dokumentprüfung konnte nicht abgeschlossen werden. Versuchen Sie es erneut.',
+          'تعذر إكمال تدقيق المستند. حاول مجددًا.',
+        ),
       );
     }
   }
@@ -11771,9 +11849,11 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       if (!mounted || epoch != _spacyGrammarEpoch) return;
       _spacyGrammarKey = null;
       _toast(
-        _arabic
-            ? 'تعذر تشغيل التدقيق النحوي الألماني.'
-            : 'German grammar check unavailable: $error',
+        _t(
+          'German grammar check unavailable: $error',
+          'Die deutsche Grammatikprüfung ist nicht verfügbar: $error',
+          'تعذر تشغيل التدقيق النحوي الألماني.',
+        ),
       );
     }
   }
@@ -12381,9 +12461,11 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       rows: rows,
       columns: cols,
       columnWidths: List<double>.filled(cols, cols == 2 ? 180 : 120),
-      cellText: (row, column) => _arabic
-          ? 'خلية ${row + 1}×${column + 1}'
-          : 'Cell ${row + 1}×${column + 1}',
+      cellText: (row, column) => _t(
+        'Cell ${row + 1}×${column + 1}',
+        'Zelle ${row + 1}×${column + 1}',
+        'خلية ${row + 1}×${column + 1}',
+      ),
     );
   }
 
@@ -13093,9 +13175,11 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           ),
           OfficeContextAction(
             id: 'proofing:add',
-            label: _arabic
-                ? 'إضافة إلى الكلمات الشخصية'
-                : 'Add to personal words',
+            label: _t(
+              'Add to personal words',
+              'Zu eigenen Wörtern hinzufügen',
+              'إضافة إلى الكلمات الشخصية',
+            ),
           ),
         ],
       ],
@@ -13198,9 +13282,11 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     } on Object {
       if (!mounted) return;
       _toast(
-        _arabic
-            ? 'تعذر إكمال تدقيق المستند. حاول مجددًا.'
-            : 'The document check could not finish. Try again.',
+        _t(
+          'The document check could not finish. Try again.',
+          'Die Dokumentprüfung konnte nicht abgeschlossen werden. Versuchen Sie es erneut.',
+          'تعذر إكمال تدقيق المستند. حاول مجددًا.',
+        ),
       );
     }
   }
@@ -13319,9 +13405,11 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                               StudioStrings.de('No comments'),
                               'لا تعليقات',
                             ))
-                          : (_arabic
-                                ? '${roots.length} محادثة'
-                                : '${roots.length} threads'),
+                          : (_t(
+                              '${roots.length} threads',
+                              '${roots.length} Diskussionen',
+                              '${roots.length} محادثة',
+                            )),
                       style: TextStyle(
                         fontSize: 11,
                         color: _officeTheme.chromeText,
@@ -13345,9 +13433,11 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                     Padding(
                       padding: const EdgeInsets.all(12),
                       child: Text(
-                        _arabic
-                            ? 'حدّد فقرة أو جزءاً من النص ثم اضغط جديداً لإدراج تعليق.'
-                            : 'Select a paragraph or range, then insert a comment.',
+                        _t(
+                          'Select a paragraph or range, then insert a comment.',
+                          'Markieren Sie einen Absatz oder Text und fügen Sie dann einen Kommentar ein.',
+                          'حدّد فقرة أو جزءاً من النص ثم اضغط جديداً لإدراج تعليق.',
+                        ),
                         style: TextStyle(
                           fontSize: 12,
                           color: _officeTheme.chromeText.withValues(alpha: 0.7),
@@ -13404,7 +13494,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           _word.selectedCommentId != null &&
           WordComment.threadRootId(document, _word.selectedCommentId!) ==
               root.id,
-      arabic: _arabic,
+      strings: _strings,
       dark: dark,
       textColor: _officeTheme.chromeText,
       accent: _accent,
@@ -13669,9 +13759,11 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   void _insertQuote() {
     _word.insertParagraphBreak();
     _word.insertText(
-      _arabic
-          ? 'اقتباس: حدد النص ثم طبّق تنسيق التحديد فقط.'
-          : 'Quote: select a range, then apply formatting to that range only.',
+      _t(
+        'Quote: select a range, then apply formatting to that range only.',
+        'Zitat: Markieren Sie Text und formatieren Sie dann nur diesen Bereich.',
+        'اقتباس: حدد النص ثم طبّق تنسيق التحديد فقط.',
+      ),
     );
     final WmlParagraph para = _activeParagraph;
     para.properties.indent = const WmlIndent(left: 36);
@@ -14649,9 +14741,11 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                           : '?');
                   if (_pdfPreventLinks && action.uri != null) {
                     _toast(
-                      _arabic
-                          ? 'رابط بدون فتح: $target'
-                          : 'Link blocked: $target',
+                      _t(
+                        'Link blocked: $target',
+                        'Link blockiert: $target',
+                        'رابط بدون فتح: $target',
+                      ),
                     );
                   }
                 },
@@ -14667,7 +14761,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                 right: _arabic ? null : 0,
                 child: StudioFindPane(
                   controller: _active,
-                  arabic: _arabic,
+                  strings: _strings,
                   accent: _accent,
                   replaceMode: _findReplace,
                   onReplaceMode: (bool value) {
@@ -14919,9 +15013,11 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
               Text(
-                _arabic
-                    ? 'معاينة طباعة · ${pages.length} صفحة'
-                    : 'Print preview · ${pages.length} pages',
+                _t(
+                  'Print preview · ${pages.length} pages',
+                  'Druckvorschau · ${pages.length} Seiten',
+                  'معاينة طباعة · ${pages.length} صفحة',
+                ),
                 style: const TextStyle(color: Colors.white, fontSize: 12),
               ),
               IconButton(
@@ -15977,7 +16073,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                       ),
                     ),
                     title: Text(
-                      PmlMotionCatalog.animLabel(anim.preset, arabic: _arabic),
+                      _animationLabel(anim.preset),
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
@@ -16225,9 +16321,11 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                   decoration: InputDecoration(
                     isDense: true,
                     border: InputBorder.none,
-                    hintText: _arabic
-                        ? 'اكتب ملاحظات المتحدث…'
-                        : 'Type speaker notes…',
+                    hintText: _t(
+                      'Type speaker notes…',
+                      'Sprechernotizen eingeben…',
+                      'اكتب ملاحظات المتحدث…',
+                    ),
                   ),
                   onChanged: _slides.setSpeakerNotes,
                 ),
@@ -17321,7 +17419,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       '${_t('Slide', StudioStrings.de('Slide'), 'شريحة')} ${_slides.activeSlideIndex + 1}'
           '/${_slides.presentation.slides.length}'
           '${_slides.isPresenting ? (_t(' · slideshow · Esc to exit', StudioStrings.de(' · slideshow · Esc to exit'), ' · عرض الشرائح · Esc للخروج')) : ''}'
-          '${!_slides.slide.transition.isNone ? ' · ${PmlMotionCatalog.transitionLabel(_slides.slide.transition.kind, arabic: _arabic)}' : ''}'
+          '${!_slides.slide.transition.isNone ? ' · ${_transitionLabel(_slides.slide.transition.kind)}' : ''}'
           '${_slides.slide.animations.isNotEmpty ? ' · ${_slides.slide.animations.length} ${_t('fx', StudioStrings.de('fx'), 'حركة')}' : ''}'
           '${_slides.selected != null ? ' · ${_slides.selected!.name}' : ''}'
           '${_slides.editingText ? (_t(' · editing text', StudioStrings.de(' · editing text'), ' · تحرير النص')) : ''}'
@@ -17464,7 +17562,7 @@ class _CommentReplyComposer extends StatefulWidget {
     required this.draft,
     required this.proofing,
     required this.isCurrent,
-    required this.arabic,
+    required this.strings,
     required this.dark,
     required this.textColor,
     required this.accent,
@@ -17474,7 +17572,7 @@ class _CommentReplyComposer extends StatefulWidget {
   final _CommentReplyDraft draft;
   final WordProofingSession proofing;
   final bool Function() isCurrent;
-  final bool arabic;
+  final StudioStrings strings;
   final bool dark;
   final Color textColor;
   final Color accent;
@@ -17511,6 +17609,9 @@ class _CommentReplyComposerState extends State<_CommentReplyComposer> {
 
   List<OfficeProofingFinding> get _findings =>
       _result?.report.findings ?? const <OfficeProofingFinding>[];
+
+  String _t(String en, String de, String ar) =>
+      widget.strings.choose(en, de, ar);
 
   @override
   void initState() {
@@ -17709,48 +17810,70 @@ class _CommentReplyComposerState extends State<_CommentReplyComposer> {
 
   String get _checkStatus {
     if (!widget.proofing.enabled) {
-      return widget.arabic
-          ? 'تدقيق الرد متوقف مؤقتًا.'
-          : 'Reply checking paused.';
+      return _t(
+        'Reply checking paused.',
+        'Die Prüfung der Antwort ist angehalten.',
+        'تدقيق الرد متوقف مؤقتًا.',
+      );
     }
     if (_composing) {
-      return widget.arabic
-          ? 'أكمل الكتابة لتدقيق الرد.'
-          : 'Finish typing to check this reply.';
+      return _t(
+        'Finish typing to check this reply.',
+        'Schreiben Sie zu Ende, um diese Antwort zu prüfen.',
+        'أكمل الكتابة لتدقيق الرد.',
+      );
     }
     if (_checkTimer != null) {
-      return widget.arabic ? 'بانتظار توقف الكتابة…' : 'Waiting for a pause…';
+      return _t(
+        'Waiting for a pause…',
+        'Wartet auf eine Schreibpause…',
+        'بانتظار توقف الكتابة…',
+      );
     }
     if (_checking) {
-      return widget.arabic ? 'جارٍ تدقيق الرد…' : 'Checking reply…';
+      return _t('Checking reply…', 'Antwort wird geprüft…', 'جارٍ تدقيق الرد…');
     }
     if (_pendingCheck) {
-      return widget.arabic ? 'بانتظار تدقيق الرد…' : 'Waiting to check reply…';
+      return _t(
+        'Waiting to check reply…',
+        'Antwort wartet auf die Prüfung…',
+        'بانتظار تدقيق الرد…',
+      );
     }
     if (_checkError) {
-      return widget.arabic
-          ? 'تعذر إكمال تدقيق الرد. حاول مجددًا.'
-          : 'The reply check could not finish. Try again.';
+      return _t(
+        'The reply check could not finish. Try again.',
+        'Die Antwort konnte nicht vollständig geprüft werden. Versuchen Sie es erneut.',
+        'تعذر إكمال تدقيق الرد. حاول مجددًا.',
+      );
     }
     final report = _result?.report;
     if (report == null) {
-      return widget.arabic
-          ? 'لم يُدقّق الرد بعد.'
-          : 'Reply has not been checked.';
+      return _t(
+        'Reply has not been checked.',
+        'Die Antwort wurde noch nicht geprüft.',
+        'لم يُدقّق الرد بعد.',
+      );
     }
     if (!report.complete) {
-      return widget.arabic
-          ? '${_findings.length} اقتراحات؛ تدقيق الرد غير مكتمل.'
-          : '${_findings.length} suggestions; reply check incomplete.';
+      return _t(
+        '${_findings.length} suggestions; reply check incomplete.',
+        '${_findings.length} Vorschläge; Prüfung der Antwort unvollständig.',
+        '${_findings.length} اقتراحات؛ تدقيق الرد غير مكتمل.',
+      );
     }
     if (_findings.isEmpty) {
-      return widget.arabic
-          ? 'لم يُعثر على أخطاء في الرد.'
-          : 'No issues found in this reply.';
+      return _t(
+        'No issues found in this reply.',
+        'In dieser Antwort wurden keine Fehler gefunden.',
+        'لم يُعثر على أخطاء في الرد.',
+      );
     }
-    return widget.arabic
-        ? '${_findings.length} اقتراحات في الرد.'
-        : '${_findings.length} ${_findings.length == 1 ? 'suggestion' : 'suggestions'} in reply.';
+    return _t(
+      '${_findings.length} ${_findings.length == 1 ? 'suggestion' : 'suggestions'} in reply.',
+      '${_findings.length} ${_findings.length == 1 ? 'Vorschlag' : 'Vorschläge'} in dieser Antwort.',
+      '${_findings.length} اقتراحات في الرد.',
+    );
   }
 
   Widget _proofingStatus() {
@@ -17761,9 +17884,11 @@ class _CommentReplyComposerState extends State<_CommentReplyComposer> {
         : findings[_findingIndex.clamp(0, findings.length - 1)];
     final overLimit = _text.text.length > WordProofingSession.maxDraftLength;
     final problems = overLimit
-        ? (widget.arabic
-              ? 'يتجاوز هذا الرد حد التدقيق المباشر (${WordProofingSession.maxDraftLength}). يمكن تدقيقه بعد النشر.'
-              : 'This reply exceeds the live checking limit (${WordProofingSession.maxDraftLength}). Check it after posting.')
+        ? (_t(
+            'This reply exceeds the live checking limit (${WordProofingSession.maxDraftLength}). Check it after posting.',
+            'Diese Antwort ist für die Prüfung beim Schreiben zu lang (höchstens ${WordProofingSession.maxDraftLength} Zeichen). Prüfen Sie sie nach dem Senden.',
+            'يتجاوز هذا الرد حد التدقيق المباشر (${WordProofingSession.maxDraftLength}). يمكن تدقيقه بعد النشر.',
+          ))
         : result?.report.results
               .where(
                 (provider) => provider.status != OfficeProofingStatus.success,
@@ -17792,7 +17917,7 @@ class _CommentReplyComposerState extends State<_CommentReplyComposer> {
               ),
               if (_checkError || (result != null && !result.report.complete))
                 IconButton(
-                  tooltip: widget.arabic ? 'تدقيق الرد' : 'Check reply',
+                  tooltip: _t('Check reply', 'Antwort prüfen', 'تدقيق الرد'),
                   onPressed: _canCheck ? _checkDraft : null,
                   visualDensity: VisualDensity.compact,
                   icon: const Icon(Icons.refresh, size: 16),
@@ -17843,9 +17968,11 @@ class _CommentReplyComposerState extends State<_CommentReplyComposer> {
                           key: ValueKey<String>(
                             'studio-comment-draft-previous-${widget.draft.root.id}',
                           ),
-                          tooltip: widget.arabic
-                              ? 'الاقتراح السابق'
-                              : 'Previous reply suggestion',
+                          tooltip: _t(
+                            'Previous reply suggestion',
+                            'Vorheriger Vorschlag',
+                            'الاقتراح السابق',
+                          ),
                           onPressed: () => _stepFinding(-1),
                           visualDensity: VisualDensity.compact,
                           icon: const Icon(Icons.chevron_left, size: 16),
@@ -17861,9 +17988,11 @@ class _CommentReplyComposerState extends State<_CommentReplyComposer> {
                           key: ValueKey<String>(
                             'studio-comment-draft-next-${widget.draft.root.id}',
                           ),
-                          tooltip: widget.arabic
-                              ? 'الاقتراح التالي'
-                              : 'Next reply suggestion',
+                          tooltip: _t(
+                            'Next reply suggestion',
+                            'Nächster Vorschlag',
+                            'الاقتراح التالي',
+                          ),
                           onPressed: () => _stepFinding(1),
                           visualDensity: VisualDensity.compact,
                           icon: const Icon(Icons.chevron_right, size: 16),
@@ -17885,13 +18014,13 @@ class _CommentReplyComposerState extends State<_CommentReplyComposer> {
                             'studio-comment-draft-replace-${widget.draft.root.id}-$index',
                           ),
                           tooltip: finding.replacements[index].isEmpty
-                              ? (widget.arabic ? 'حذف' : 'Delete')
+                              ? (_t('Delete', 'Löschen', 'حذف'))
                               : finding.replacements[index],
                           label: ConstrainedBox(
                             constraints: const BoxConstraints(maxWidth: 170),
                             child: Text(
                               finding.replacements[index].isEmpty
-                                  ? (widget.arabic ? 'حذف' : 'Delete')
+                                  ? (_t('Delete', 'Löschen', 'حذف'))
                                   : finding.replacements[index],
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
@@ -17958,9 +18087,11 @@ class _CommentReplyComposerState extends State<_CommentReplyComposer> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           Text(
-            widget.arabic
-                ? 'رد على ${widget.draft.root.author}'
-                : 'Reply to ${widget.draft.root.author}',
+            _t(
+              'Reply to ${widget.draft.root.author}',
+              'Antwort an ${widget.draft.root.author}',
+              'رد على ${widget.draft.root.author}',
+            ),
             style: TextStyle(fontSize: 11, color: widget.textColor),
           ),
           const SizedBox(height: 4),
@@ -17980,7 +18111,11 @@ class _CommentReplyComposerState extends State<_CommentReplyComposer> {
                   style: TextStyle(fontSize: 12, color: widget.textColor),
                   decoration: InputDecoration(
                     isDense: true,
-                    hintText: widget.arabic ? 'كتابة رد…' : 'Write a reply…',
+                    hintText: _t(
+                      'Write a reply…',
+                      'Antwort schreiben…',
+                      'كتابة رد…',
+                    ),
                     filled: true,
                     fillColor: widget.dark
                         ? const Color(0xFF1E1E1E)
@@ -17993,9 +18128,11 @@ class _CommentReplyComposerState extends State<_CommentReplyComposer> {
                 key: ValueKey<String>(
                   'studio-comment-post-${widget.draft.root.id}',
                 ),
-                tooltip: widget.arabic
-                    ? 'نشر الرد (Ctrl+Enter)'
-                    : 'Post reply (Ctrl+Enter)',
+                tooltip: _t(
+                  'Post reply (Ctrl+Enter)',
+                  'Antwort senden (Strg+Eingabe)',
+                  'نشر الرد (Ctrl+Enter)',
+                ),
                 onPressed: _text.text.trim().isEmpty ? null : _post,
                 icon: Icon(Icons.send, size: 16, color: widget.accent),
               ),
@@ -18152,6 +18289,11 @@ class _ShortcutRecorderDialog extends StatefulWidget {
 class _ShortcutRecorderDialogState extends State<_ShortcutRecorderDialog> {
   String? _notice;
 
+  String _text(String text) => StudioStrings.of(context).productivity(text);
+
+  String _filled(String text, List<Object> values) =>
+      StudioStrings.of(context).filled(text, values);
+
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.handled;
     final key = event.logicalKey;
@@ -18172,7 +18314,9 @@ class _ShortcutRecorderDialogState extends State<_ShortcutRecorderDialog> {
       meta: meta,
     );
     if (StudioShortcutBinding.tryParse(candidate.encode()) == null) {
-      setState(() => _notice = 'Use a modifier (Ctrl, Alt, Shift or Command).');
+      setState(
+        () => _notice = _text('Use a modifier (Ctrl, Alt, Shift or Command).'),
+      );
       return KeyEventResult.handled;
     }
     final problem = widget.validate(candidate);
@@ -18196,7 +18340,7 @@ class _ShortcutRecorderDialogState extends State<_ShortcutRecorderDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: Text('Record shortcut: ${widget.action.label}'),
+    title: Text(_filled('Record shortcut: {}', [_text(widget.action.label)])),
     content: ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 460),
       child: Focus(
@@ -18206,11 +18350,16 @@ class _ShortcutRecorderDialogState extends State<_ShortcutRecorderDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Current: ${widget.current?.label ?? 'Not assigned'}'),
+            Text(
+              _filled('Current: {}', [
+                widget.current?.label ?? _text('Not assigned'),
+              ]),
+            ),
             const SizedBox(height: 12),
-            const Text(
-              'Press the new key combination now. Escape cancels. Function keys '
-              'may be used without a modifier.',
+            Text(
+              _text(
+                'Press the new key combination now. Escape cancels. Function keys may be used without a modifier.',
+              ),
             ),
             if (_notice != null) ...[
               const SizedBox(height: 12),
@@ -18226,7 +18375,7 @@ class _ShortcutRecorderDialogState extends State<_ShortcutRecorderDialog> {
     actions: [
       TextButton(
         onPressed: () => Navigator.pop(context),
-        child: const Text('Cancel'),
+        child: Text(_text('Cancel')),
       ),
     ],
   );

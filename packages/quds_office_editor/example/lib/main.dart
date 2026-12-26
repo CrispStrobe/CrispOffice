@@ -12,6 +12,7 @@ import 'studio_data_root.dart';
 import 'studio_diagnostics.dart';
 import 'studio_fonts.dart';
 import 'studio_licenses.dart';
+import 'studio_locale.dart';
 import 'studio_window.dart';
 import 'studio_script_keyboard_host.dart';
 import 'suite_workspace.dart';
@@ -87,7 +88,11 @@ class _QudsOfficeStudioAppState extends State<QudsOfficeStudioApp> {
           ),
           child: StudioWindow.wrap(
             StudioScriptKeyboardHost(
-              child: StudioDialogRoom(child: child ?? const SizedBox.shrink()),
+              child: StudioLocale(
+                child: StudioDialogRoom(
+                  child: child ?? const SizedBox.shrink(),
+                ),
+              ),
             ),
           ),
         );

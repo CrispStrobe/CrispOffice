@@ -7811,6 +7811,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       final catalog = owner as StudioMailDraftCatalog;
       actions.add(
         studioMcpSendAction(
+          strings: widget.strings,
           sender: account.email,
           send: (draft, current) async {
             bool allowed() =>
@@ -8057,8 +8058,10 @@ class _StudioMailDialogState extends State<StudioMailDialog>
           ),
           StudioLiveProductivityButton(
             kind: ProductivityKind.mail,
-            scope:
-                'loaded headers in ${_mailbox?.path ?? 'the current mailbox'}',
+            scope: widget.strings.filled('loaded headers in {}', [
+              _mailbox?.path ??
+                  widget.strings.productivity('the current mailbox'),
+            ]),
             scopeKey: liveScope,
             scopeIsCurrent: () => mounted && liveScope == _liveScope(),
             readRows: () {

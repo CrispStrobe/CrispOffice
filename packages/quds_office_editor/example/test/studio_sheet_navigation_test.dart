@@ -5,6 +5,7 @@ import 'package:quds_office_editor/quds_office_editor.dart';
 import 'package:quds_office_studio/main.dart';
 import 'package:quds_office_studio/studio_chrome.dart';
 import 'package:quds_office_studio/studio_find_pane.dart';
+import 'package:quds_office_studio/studio_strings.dart';
 import 'package:quds_office_studio/studio_print_dialog.dart';
 
 const _error = 'Correct the current cell before continuing.';
@@ -62,7 +63,7 @@ Future<void> _pane(
       home: Scaffold(
         body: StudioFindPane(
           controller: controller,
-          arabic: false,
+          strings: const StudioStrings(StudioLanguage.en),
           accent: Colors.green,
           replaceMode: false,
           onReplaceMode: (_) {},

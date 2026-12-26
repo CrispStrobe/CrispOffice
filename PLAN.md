@@ -10,9 +10,9 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
 
 Taken on 25 December 2026 by `claude/zen-faraday-sl211x`:
 
-- [ ] **Fidelity oracles**: every step of `tool/fidelity/check.sh` passes locally now. See whether the workflow does on `main`, too; it had stopped at an outdated list since 20 December.
-- [ ] **Explanations in mail dialogs**: on a phone, the paragraph at the top of the outbox, the drafts and the search in saved mail takes a fourth of the window each time. Show it once, or behind a question mark.
-- [ ] **Texts in English only**: outside of mail and accounts, about 180 are left. Most are in the list of shortcuts, the live view of productivity data, the downloads for spelling and grammar, and the linguistic analysis. Extend `studio_productivity_strings_test.dart` with each file.
+- [ ] **Fidelity oracles on `main`**: the four causes of the failure on 25 December are fixed ([HISTORY.md](HISTORY.md)). See whether the workflow passes once they are there.
+- [ ] **Reasons in English only**: what a download, the native analysis or a mail server reports as the cause of a failure (`StateError`, `SpacyUnavailableException`, the hosts of the downloads) is shown as it is, in English and with `Bad state:` before it.
+- [ ] **Language at the first start**: Studio begins in English on a German or Arabic system, too, until somebody finds the menu. Begin in the system's language and keep a choice once made.
 
 ## Vowel points and accents by a model (`packages/crisp_marker`)
 

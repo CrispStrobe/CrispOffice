@@ -2485,7 +2485,7 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
                 ],
                 StudioLiveProductivityButton(
                   kind: ProductivityKind.calendar,
-                  scope: 'the displayed calendars and date range',
+                  scope: _label('the displayed calendars and date range'),
                   scopeKey: liveScope,
                   scopeIsCurrent: () => mounted && liveScope == _liveScope(),
                   readRows: () {
