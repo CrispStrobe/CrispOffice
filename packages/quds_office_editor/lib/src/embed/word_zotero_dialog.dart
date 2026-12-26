@@ -9,6 +9,8 @@ import 'package:url_launcher/url_launcher.dart';
 import 'word_zotero_strings.dart';
 import 'office_controller.dart';
 import 'word_zotero_archive.dart';
+import 'word_zotero_host.dart' if (dart.library.io) 'word_zotero_host_io.dart';
+import 'word_zotero_transfer.dart';
 import 'word_zotero_children.dart';
 import 'word_zotero_composer.dart';
 import 'word_zotero_document_sources.dart';
@@ -3485,6 +3487,24 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
     _loadReferences(zoteroImportCslJson(jsonEncode(refs)));
   });
 
+  Future<void> _manageLibrary(Future<String> Function(List<String>) run) =>
+      _run(() async {
+        final document = _controller.document;
+        final csl = await showDialog<String>(
+          context: context,
+          barrierDismissible: false,
+          builder: (context) =>
+              ZoteroTransferDialog(run: run, browse: browseZoteroPath),
+        );
+        if (!mounted ||
+            csl == null ||
+            _controller.isDisposed ||
+            !(widget.isCurrent?.call() ?? true) ||
+            !identical(document, _controller.document))
+          return;
+        _loadReferences(zoteroImportCslJson(csl));
+      });
+
   Widget _importTab() {
     final visible = filterZoteroImportedReferences(
       _imported,
@@ -3546,6 +3566,13 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                   icon: const Icon(Icons.folder_open),
                   label: Text(zt('Open CrispZotLib ZIP')),
                 ),
+                if (zoteroHost case final host?)
+                  OutlinedButton.icon(
+                    key: const ValueKey('zotero-manage-library'),
+                    onPressed: _busy ? null : () => _manageLibrary(host),
+                    icon: const Icon(Icons.drive_file_move_outline),
+                    label: Text(zt('Manage Zotero libraries')),
+                  ),
                 _reviewSelectionButton('zotero-review-import-selection'),
                 if (_selected.isNotEmpty)
                   TextButton.icon(

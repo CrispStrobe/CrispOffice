@@ -60,6 +60,51 @@ extension ZoteroStateText<T extends StatefulWidget> on State<T> {
 
 /// German and Arabic by the English text. `{}` stands for a number or a name.
 const zoteroTranslations = <String, (String, String)>{
+  'Manage Zotero libraries': (
+    'Zotero-Bibliotheken verwalten',
+    'إدارة مكتبات زوتيرو',
+  ),
+  'Browse': ('Durchsuchen', 'تصفح'),
+  'Run': ('Ausführen', 'تنفيذ'),
+  'Verify ZIP': ('ZIP prüfen', 'التحقق من ZIP'),
+  'Compare ZIPs': ('ZIP-Dateien vergleichen', 'مقارنة ملفي ZIP'),
+  'Export library': ('Bibliothek exportieren', 'تصدير المكتبة'),
+  'Restore library': ('Bibliothek wiederherstellen', 'استعادة المكتبة'),
+  'Managed library': ('Verwaltete Bibliothek', 'المكتبة المُدارة'),
+  'Managed library (optional)': (
+    'Verwaltete Bibliothek (optional)',
+    'المكتبة المُدارة (اختياري)',
+  ),
+  'New library directory': ('Neuer Bibliotheksordner', 'مجلد مكتبة جديد'),
+  'ZIP archive': ('ZIP-Archiv', 'أرشيف ZIP'),
+  'New ZIP path': ('Pfad der neuen ZIP-Datei', 'مسار ملف ZIP الجديد'),
+  'Second ZIP archive': ('Zweites ZIP-Archiv', 'أرشيف ZIP الثاني'),
+  'Copy accessible linked files': (
+    'Erreichbare verknüpfte Dateien kopieren',
+    'نسخ الملفات المرتبطة المتاحة',
+  ),
+  'Use absolute paths.': ('Absolute Pfade verwenden.', 'استخدم مسارات مطلقة.'),
+  'No changes.': ('Keine Änderungen.', 'لا تغييرات.'),
+  '{} records, {} files, {} unresolved links.': (
+    '{} Einträge, {} Dateien, {} nicht aufgelöste Links.',
+    '{} سجلات، {} ملفات، {} روابط غير محلولة.',
+  ),
+  'Restore verified. Existing document citations still refer to the original library.': (
+    'Wiederherstellung geprüft. Vorhandene Zitate verweisen weiterhin auf die ursprüngliche Bibliothek.',
+    'تم التحقق من الاستعادة. لا تزال استشهادات المستند تشير إلى المكتبة الأصلية.',
+  ),
+  '{} changed citation IDs, {} added, {} missing.': (
+    'Zitierkennungen: {} geändert, {} hinzugefügt, {} fehlen.',
+    'معرّفات الاستشهاد: {} تغيّرت، {} أُضيفت، {} مفقودة.',
+  ),
+  'Load restored references': (
+    'Wiederhergestellte Titel laden',
+    'تحميل المراجع المستعادة',
+  ),
+  'Operation failed. Check the ZIP, library path and Zotero installation. New destinations must not exist.': (
+    'Vorgang fehlgeschlagen. ZIP, Bibliothekspfad und Zotero-Installation prüfen. Neue Ziele dürfen noch nicht existieren.',
+    'فشلت العملية. تحقق من الأرشيف ومسار المكتبة وتثبيت زوتيرو. يجب ألا تكون الوجهة الجديدة موجودة.',
+  ),
   'embedded content': ('eingebettete Inhalte', 'محتوى مضمّن'),
   'paragraph layout': ('Anordnung der Absätze', 'تخطيط الفقرات'),
   'unsupported inline style': (

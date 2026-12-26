@@ -1,6 +1,7 @@
 # CrispOffice Active Plan
 
 - [x] Zotero archive parity — Native Dart verification and field-level comparison for portable libraries alongside item selection and CSL export.
+- [x] Zotero transfers — Linux desktop bridge to the native CrispZotLib host. Compare, verify, export and restore archives, then explicitly load the restored CSL.
 - [ ] Zotero document validation — Confirm citation refresh after restoring to a new Zotero profile, including changed local identities.
 
 Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are archived in [HISTORY.md](HISTORY.md).

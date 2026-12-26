@@ -356,6 +356,25 @@ and PDF annotations. A selected ZIP can be restored using CrispZotLib into
 a fresh managed library. Checksums detect damaged files. They do not prove
 who created an archive.
 
+### Linux desktop transfers
+
+Build the [native CrispZotLib host](https://github.com/CrispStrobe/CrispZotLib#native-dart-launcher-for-linux)
+and launch CrispOffice with `CRISPZOT_DART_BIN` set to its absolute executable
+path. Set `ZOTERO_BIN` to the Zotero executable if it is outside PATH. The
+plugin XPI must be built in the CrispZotLib checkout. The editor takes the
+host path from its process environment only.
+
+In the Zotero dialog, choose **Import CSL JSON → Manage Zotero libraries**.
+
+- Verify a ZIP offline. Optionally select a managed library to check its stored files.
+- Compare two ZIPs by key and changed field. A change to `id` and `uris` can reflect a new local Zotero identity.
+- Export a CLI-managed library to a new ZIP. External linked files are copied only when requested.
+- Restore a ZIP into a new directory. Never select a desktop profile. After verification, review the changed or missing citation counts. Choose **Load restored references** to load the new library’s CSL for selection. This is limited to 500 records and 1 MiB. For larger sets, export a fresh ZIP and choose a collection with **Open CrispZotLib ZIP**.
+
+Existing document citations keep their original URIs. The transfer dialog
+does not silently redirect them based on item keys. Other platforms keep
+the offline ZIP picker.
+
 **Citation identity.** New exports include Zotero-generated CSL and the
 original library URI. A local URI identifies one particular profile. Restoring
 a library under a different profile does not retarget citations. For older

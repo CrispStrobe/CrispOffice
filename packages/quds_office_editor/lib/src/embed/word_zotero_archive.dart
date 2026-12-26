@@ -33,3 +33,13 @@ Future<PortableZoteroLibrary?> pickZoteroArchive() async {
     throw const FormatException('The selected ZIP is damaged or incomplete.');
   }
 }
+
+Future<String?> browseZoteroPath(bool directory) async {
+  if (directory) return FilePicker.platform.getDirectoryPath();
+  final result = await FilePicker.platform.pickFiles(
+    type: FileType.custom,
+    allowedExtensions: const ['zip'],
+    withData: false,
+  );
+  return result?.files.single.path;
+}
