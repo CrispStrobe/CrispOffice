@@ -53,12 +53,13 @@ class _TransferState extends State<ZoteroTransferDialog> {
                   ? null
                   : () async {
                       final path = await widget.browse(directory);
-                      if (mounted && path != null)
+                      if (mounted && path != null) {
                         setState(() {
                           field.text = path;
                           message = '';
                           restored = null;
                         });
+                      }
                     },
             )
           : null,
@@ -114,32 +115,36 @@ class _TransferState extends State<ZoteroTransferDialog> {
           restored = dir;
           final identities =
               report['citationIdentities'] as Map<String, dynamic>?;
-          message +=
-              '\n' +
-              zt(
-                'Restore verified. Existing document citations still refer to the original library.',
-              );
-          if (identities != null)
-            message +=
-                '\n' +
-                zt('{} changed citation IDs, {} added, {} missing.', [
-                  for (final k in ['changed', 'added', 'missing'])
-                    (identities[k] as List).length,
-                ]);
+          final verified = zt(
+            'Restore verified. Existing document citations still refer to the original library.',
+          );
+          message += '\n$verified';
+          if (identities != null) {
+            final summary = zt(
+              '{} changed citation IDs, {} added, {} missing.',
+              [
+                for (final k in ['changed', 'added', 'missing'])
+                  (identities[k] as List).length,
+              ],
+            );
+            message += '\n$summary';
+          }
         }
       }
     } catch (e) {
-      if (mounted)
+      if (mounted) {
         message = zt(
           e is FormatException && zoteroTranslations.containsKey(e.message)
               ? e.message
               : 'Operation failed. Check the ZIP, library path and Zotero installation. New destinations must not exist.',
         );
+      }
     } finally {
-      if (mounted)
+      if (mounted) {
         setState(() {
           busy = false;
         });
+      }
     }
   }
 
