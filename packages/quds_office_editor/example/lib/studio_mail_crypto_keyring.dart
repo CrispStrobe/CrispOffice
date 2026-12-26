@@ -8,6 +8,7 @@ import 'package:quds_mail_mime/quds_mail_mime.dart';
 
 import 'credentials/secure_storage_service.dart' show SecureStorage;
 import 'studio_command_menu.dart';
+import 'studio_error_text.dart';
 import 'studio_strings.dart';
 
 /// Shared credential-vault key matching `crispoffice_cli` (`cli_crypto_keys.dart`)
@@ -477,7 +478,7 @@ class _StudioMailKeyringDialogState extends State<_StudioMailKeyringDialog> {
       if (!mounted) return;
       setState(() {
         _busy = false;
-        _status = '$e';
+        _status = studioErrorText(e, widget.strings);
         _isError = true;
       });
     }

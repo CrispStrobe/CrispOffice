@@ -6,6 +6,7 @@ import 'package:quds_proofing_hunspell/quds_proofing_hunspell.dart';
 
 import 'studio_arabic_morph_host.dart';
 import 'studio_download_catalog.dart';
+import 'studio_error_text.dart';
 import 'studio_hunspell_host.dart';
 import 'studio_strings.dart';
 
@@ -44,6 +45,9 @@ class _StudioHunspellSetupDialogState extends State<StudioHunspellSetupDialog> {
   StudioHunspellCancellation? _cancellation;
 
   String _text(String text) => StudioStrings.of(context).productivity(text);
+
+  String _reason(String error) =>
+      studioErrorText(error, StudioStrings.of(context));
 
   String _filled(String text, List<Object> values) =>
       StudioStrings.of(context).filled(text, values);
@@ -232,7 +236,7 @@ class _StudioHunspellSetupDialogState extends State<StudioHunspellSetupDialog> {
           Padding(
             padding: const EdgeInsets.only(top: 4),
             child: Text(
-              _text(status.problem!),
+              _reason(status.problem!),
               style: TextStyle(color: theme.colorScheme.error),
             ),
           ),
@@ -321,7 +325,7 @@ class _StudioHunspellSetupDialogState extends State<StudioHunspellSetupDialog> {
           Padding(
             padding: const EdgeInsets.only(top: 4),
             child: Text(
-              _text(status.problem!),
+              _reason(status.problem!),
               style: TextStyle(color: theme.colorScheme.error),
             ),
           ),
@@ -395,7 +399,7 @@ class _StudioHunspellSetupDialogState extends State<StudioHunspellSetupDialog> {
           Padding(
             padding: const EdgeInsets.only(top: 4),
             child: Text(
-              _text(status.problem!),
+              _reason(status.problem!),
               style: TextStyle(color: theme.colorScheme.error),
             ),
           ),
@@ -473,7 +477,10 @@ class _StudioHunspellSetupDialogState extends State<StudioHunspellSetupDialog> {
     }
     if (_error != null) {
       children.add(
-        Text(_text(_error!), style: TextStyle(color: theme.colorScheme.error)),
+        Text(
+          _reason(_error!),
+          style: TextStyle(color: theme.colorScheme.error),
+        ),
       );
     }
     return AlertDialog(

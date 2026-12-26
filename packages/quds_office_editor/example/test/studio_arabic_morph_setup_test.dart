@@ -207,7 +207,7 @@ void main() {
     await tester.tap(find.text('Cancel'));
     host.installGate!.complete();
     await tester.pumpAndSettle();
-    expect(find.textContaining('Download cancelled.'), findsOneWidget);
+    expect(find.text('The download was cancelled.'), findsOneWidget);
     expect(find.byKey(const ValueKey('arabic-morph-install')), findsOneWidget);
   });
 
