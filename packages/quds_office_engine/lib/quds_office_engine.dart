@@ -70,6 +70,7 @@ export 'src/pdf/pdf_save_options.dart';
 export 'src/pdf/pdf_stream.dart';
 export 'src/pdf/raster/pdf_page_raster.dart';
 export 'src/proofing/arabic_morphology.dart';
+export 'src/proofing/arabic_vowel_readings.dart';
 export 'src/proofing/arabic_vowels.dart';
 export 'src/proofing/arabic_writing_rules.dart';
 export 'src/proofing/german_literal_ranges.dart';
