@@ -21,7 +21,7 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
 
 Taken on 26 December 2026 by `claude/zen-faraday-sl211x`:
 
-- [ ] **Names in Hebrew texts**: most mistakes that are left in the literary test texts are names and rare words, such as `זֵאוּס` and `אוֹדִיסֵס`. See whether pointing one place of a word can point its other places in the document, and whether names from open lists of the rules' sources help.
+- [ ] **Rarer Greek words with several forms**: in Hebrew, words of which no form prevails in the rules' sources are wrong in four of ten places, and flagging them caught 15 % more of the mistakes. See whether the same holds for Greek.
 
 ## Vowel points and accents by a model (`packages/crisp_marker`)
 

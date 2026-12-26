@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:archive/archive.dart';
 import 'package:crisp_diacritics/crisp_diacritics.dart';
 
 const _points = {MarkKind.hebrewPoints};
@@ -42,9 +43,15 @@ String? studioHebrewInPlace(String alone, String word, String marked) =>
 /// list and tells how. It has no meteg, and a dagesh in the first letter
 /// wherever there can be one: that depends on the word before.
 class StudioHebrewReadings {
-  /// Reads [list] in UTF-8, a word in each line, those in doubt after a question mark.
-  StudioHebrewReadings.read(Uint8List list) {
-    for (final line in const LineSplitter().convert(utf8.decode(list))) {
+  /// Reads [file], a list that is packed with xz; without one there are no
+  /// readings.
+  factory StudioHebrewReadings.read(Uint8List? file) => StudioHebrewReadings(
+    file == null ? '' : utf8.decode(XZDecoder().decodeBytes(file)),
+  );
+
+  /// Reads [list], a word in each line, those in doubt after a question mark.
+  StudioHebrewReadings(String list) {
+    for (final line in const LineSplitter().convert(list)) {
       if (line.isEmpty) continue;
       final doubtful = line.startsWith('? ');
       final readings = line.substring(doubtful ? 2 : 0).split(' ');

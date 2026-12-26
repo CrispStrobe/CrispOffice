@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:archive/archive.dart' show XZDecoder;
 import 'package:crisp_diacritics/crisp_diacritics.dart';
 import 'package:crisp_marker/crisp_marker.dart' show MarkedWord;
 import 'package:flutter/material.dart';
@@ -782,13 +783,14 @@ void main() {
       expect(other.expand((w) => w.others), isEmpty);
     }
     // Offered, but not in doubt; and left bare on purpose
-    final seldom = StudioHebrewReadings.read(utf8.encode('בָּרָא בָּרֵא\n'));
+    final seldom = StudioHebrewReadings('בָּרָא בָּרֵא\n');
     expect(seldom.of('ברא', 'בָּרָא'), hasLength(1));
     expect(seldom.isDoubtful('ברא'), isFalse);
     expect(list.isDoubtful('בבית'), isTrue);
     expect(review('יהוה', options: {MarkOption.divineNameBare}), isEmpty);
     // Each line has several readings of one word.
-    for (final line in utf8.decode(readings).trim().split('\n')) {
+    for (final line
+        in utf8.decode(XZDecoder().decodeBytes(readings)).trim().split('\n')) {
       final words = line.replaceFirst('? ', '').split(' ');
       expect(words.toSet().length, greaterThan(1), reason: line);
       expect(words.map(studioHebrewKey).toSet(), hasLength(1), reason: line);

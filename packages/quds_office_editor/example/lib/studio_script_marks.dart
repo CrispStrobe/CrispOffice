@@ -101,7 +101,7 @@ typedef StudioScriptJob = ({
 final class StudioScriptMarks {
   const StudioScriptMarks._();
 
-  static const hebrewReadings = 'assets/readings/hebrew.txt';
+  static const hebrewReadings = 'assets/readings/hebrew.xz';
   static const _assets = 'packages/crisp_diacritics/assets';
 
   static Future<Uint8List> _load(
@@ -289,9 +289,7 @@ final class StudioScriptMarks {
     final words = <StudioRuleWord>[];
     final greek =
         change.script == MarkedScript.greek && change.amount == Amount.full;
-    final hebrewReadings = StudioHebrewReadings.read(
-      change.readings ?? Uint8List(0),
-    );
+    final hebrewReadings = StudioHebrewReadings.read(change.readings);
     final hebrew =
         change.script == MarkedScript.hebrew &&
         change.amount == Amount.full &&
