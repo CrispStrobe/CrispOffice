@@ -44,6 +44,10 @@ Future<List<List<OfficeTextChange>>?> showStudioMarksReview(
       all[i].choice = all[i].readings.indexOf(reading);
     }
   }
+  final likely = {
+    for (final (i, word) in words.indexed)
+      if (word.unsure && word.likely) all[i],
+  };
   final first = <String, StudioDoubtfulWord>{};
   for (final (i, word) in words.indexed) {
     if (!word.unknown) continue;
@@ -76,6 +80,7 @@ Future<List<List<OfficeTextChange>>?> showStudioMarksReview(
     language: language,
     script: script,
     graves: graves,
+    likely: likely,
   );
   if (!insert) return null;
   if (onChosen != null) {
@@ -277,6 +282,7 @@ Future<bool> _review(
   required StudioLanguage language,
   MarkedScript? script,
   bool graves = true,
+  Set<StudioDoubtfulWord> likely = const {},
 }) async {
   final direction = Directionality.of(context);
   return await showDialog<bool>(
@@ -295,6 +301,7 @@ Future<bool> _review(
             language: language,
             script: script,
             graves: graves,
+            likely: likely,
           ),
         ),
       ) ??
@@ -325,6 +332,9 @@ typedef StudioRuleWord = ({
   /// The one of [others] that the user took for the word before, if any.
   String? learned,
   bool unsure,
+
+  /// Whether the word is [unsure] and rather wrong than right.
+  bool likely,
 });
 
 class _ReviewDialog extends StatefulWidget {
@@ -339,6 +349,7 @@ class _ReviewDialog extends StatefulWidget {
     required this.language,
     this.script,
     this.graves = true,
+    this.likely = const {},
   });
 
   /// [change] is on the button that takes the first reading of all words.
@@ -352,6 +363,9 @@ class _ReviewDialog extends StatefulWidget {
   final MarkedScript? script;
   final bool graves;
 
+  /// Those of [words] that are rather wrong than right.
+  final Set<StudioDoubtfulWord> likely;
+
   @override
   State<_ReviewDialog> createState() => _ReviewDialogState();
 }
@@ -362,10 +376,24 @@ class _ReviewDialogState extends State<_ReviewDialog> {
     for (final word in _all)
       if (word.word.sure == 0) word,
   ];
-  late final bool _split = _unsure.isNotEmpty && _unsure.length < _all.length;
-  late bool _onlyUnsure = _split;
 
-  List<StudioDoubtfulWord> get _shown => _onlyUnsure ? _unsure : _all;
+  /// What the user can look at, the shortest list first.
+  late final List<(String, List<StudioDoubtfulWord>)> _lists = [
+    if (widget.likely.isNotEmpty && widget.likely.length < _unsure.length)
+      (
+        _t('Probably wrong', 'Wohl falsch', 'خطأ على الأرجح'),
+        [
+          for (final word in _unsure)
+            if (widget.likely.contains(word)) word,
+        ],
+      ),
+    if (_unsure.isNotEmpty && _unsure.length < _all.length)
+      (_t('Uncertain', 'Unsicher', 'غير مؤكدة'), _unsure),
+    (_t('All', 'Alle', 'الكل'), _all),
+  ];
+  int _list = 0;
+
+  List<StudioDoubtfulWord> get _shown => _lists[_list].$2;
 
   String _t(String en, String de, String ar) =>
       _in(widget.language, en, de, ar);
@@ -397,35 +425,20 @@ class _ReviewDialogState extends State<_ReviewDialog> {
           runSpacing: 4,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            if (_split)
-              SegmentedButton<bool>(
+            if (_lists.length > 1)
+              DropdownButton<int>(
                 key: const ValueKey('studio-marks-review-filter'),
-                showSelectedIcon: false,
-                segments: [
-                  ButtonSegment(
-                    value: true,
-                    label: Text(
-                      _t(
-                        'Uncertain: ${_unsure.length}',
-                        'Unsicher: ${_unsure.length}',
-                        'غير مؤكدة: ${_unsure.length}',
-                      ),
+                value: _list,
+                isDense: true,
+                underline: const SizedBox.shrink(),
+                items: [
+                  for (final (i, (name, words)) in _lists.indexed)
+                    DropdownMenuItem(
+                      value: i,
+                      child: Text('$name: ${words.length}'),
                     ),
-                  ),
-                  ButtonSegment(
-                    value: false,
-                    label: Text(
-                      _t(
-                        'All: ${_all.length}',
-                        'Alle: ${_all.length}',
-                        'الكل: ${_all.length}',
-                      ),
-                    ),
-                  ),
                 ],
-                selected: {_onlyUnsure},
-                onSelectionChanged: (now) =>
-                    setState(() => _onlyUnsure = now.single),
+                onChanged: (list) => setState(() => _list = list!),
               )
             else
               Text(

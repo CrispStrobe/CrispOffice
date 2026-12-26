@@ -49,24 +49,31 @@ class StudioHebrewReadings {
     file == null ? '' : utf8.decode(XZDecoder().decodeBytes(file)),
   );
 
-  /// Reads [list], a word in each line, those in doubt after a question mark.
+  /// Reads [list], a word in each line, those in doubt after a question mark,
+  /// and those that are probably wrong after an exclamation mark.
   StudioHebrewReadings(String list) {
     for (final line in const LineSplitter().convert(list)) {
       if (line.isEmpty) continue;
-      final doubtful = line.startsWith('? ');
+      final likely = line.startsWith('! ');
+      final doubtful = likely || line.startsWith('? ');
       final readings = line.substring(doubtful ? 2 : 0).split(' ');
       final word = withoutMarks(readings.first, _points);
       _byWord[word] = readings;
       if (doubtful) _doubtful.add(word);
+      if (likely) _likelyWrong.add(word);
     }
   }
 
   final _byWord = <String, List<String>>{};
-  final _doubtful = <String>{};
+  final _doubtful = <String>{}, _likelyWrong = <String>{};
 
   /// Whether the rules often confuse the readings of [word].
   bool isDoubtful(String word) =>
       _doubtful.contains(withoutMarks(word, _points));
+
+  /// Whether the rules get [word] wrong in two of five places or more.
+  bool isLikelyWrong(String word) =>
+      _likelyWrong.contains(withoutMarks(word, _points));
 
   /// The readings of [word] that have the points it has already. [marked] is
   /// the reading that the rules chose; it is not among them.

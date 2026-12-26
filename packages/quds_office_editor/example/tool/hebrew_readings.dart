@@ -17,6 +17,7 @@
 // how good the list is.
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:math';
 
 import 'package:crisp_diacritics/crisp_diacritics.dart';
 
@@ -39,6 +40,11 @@ const _rareFrom = 4, _rareTo = 100, _divided = .25;
 /// A word is offered with its readings if one of them would have mended so many
 /// mistakes, and is in doubt if it would have done so in so many of its places.
 const _offered = 2, _doubted = 3, _doubtedShare = .2;
+
+/// A word in doubt is probably wrong if the rules get so many of its places
+/// wrong. Words with the same share of places without the most frequent form
+/// are taken together, and count as [_weight] places of the word itself.
+const _likely = .4, _weight = 5;
 
 Future<void> main(List<String> arguments) async {
   final data = arguments.single;
@@ -76,8 +82,9 @@ Future<void> main(List<String> arguments) async {
   }
 
   final lines = <String>[];
+  final inDoubt = <({String word, List<String> readings, int share})>[];
   for (final MapEntry(key: word, value: found) in forms.entries) {
-    final (readings, divided) = _readings(found);
+    final (readings, divided, share) = _readings(found);
     final mistakes = wrong[word] ?? const {};
     final soft = readings.map(_soft).toSet();
     var mended = 0;
@@ -87,18 +94,41 @@ Future<void> main(List<String> arguments) async {
     if (readings.length < 2 || !divided && mended < _offered) continue;
     final doubted =
         divided || mended >= _doubted && mended >= _doubtedShare * all[word]!;
-    lines.add('${doubted ? '? ' : ''}${readings.map(compose).join(' ')}');
+    if (doubted) {
+      inDoubt.add((word: word, readings: readings, share: share));
+    } else {
+      lines.add(readings.map(compose).join(' '));
+    }
   }
+  int places(String word) => all[word] ?? 0;
+  int errors(String word) =>
+      wrong[word]?.values.fold<int>(0, (a, b) => a + b) ?? 0;
+  final placesOf = <int, int>{}, errorsOf = <int, int>{};
+  for (final (:word, readings: _, :share) in inDoubt) {
+    placesOf[share] = (placesOf[share] ?? 0) + places(word);
+    errorsOf[share] = (errorsOf[share] ?? 0) + errors(word);
+  }
+  var likely = 0;
+  for (final (:word, :readings, :share) in inDoubt) {
+    final like = errorsOf[share]! / max(1, placesOf[share]!);
+    final isLikely =
+        errors(word) + _weight * like >= _likely * (places(word) + _weight);
+    if (isLikely) likely++;
+    lines.add('${isLikely ? '!' : '?'} ${readings.map(compose).join(' ')}');
+  }
+  final sign = RegExp('^[?!] ');
   lines.sort(
-    (a, b) => a.replaceAll('? ', '').compareTo(b.replaceAll('? ', '')),
+    (a, b) => a.replaceFirst(sign, '').compareTo(b.replaceFirst(sign, '')),
   );
   final file = File('assets/readings/hebrew')
     ..parent.createSync(recursive: true)
     ..writeAsStringSync('${lines.join('\n')}\n');
   final packed = await Process.run('xz', ['-9e', '-f', '-S', '.xz', file.path]);
   if (packed.exitCode != 0) throw StateError('xz: ${packed.stderr}');
-  final doubted = lines.where((line) => line.startsWith('?')).length;
-  stdout.writeln('${lines.length} words, $doubted of them in doubt');
+  stdout.writeln(
+    '${lines.length} words, ${inDoubt.length} of them in doubt, '
+    '$likely probably wrong',
+  );
 }
 
 /// How often each pointed form stands in every [of]th line from [first] on.
@@ -161,8 +191,9 @@ Map<String, int> _count(String file, int first, int of) {
 
 /// The forms that are frequent enough, the most frequent first, and only one of
 /// those that differ in nothing but dagesh; and whether the word is a rarer one
-/// of which no form prevails.
-(List<String>, bool) _readings(Map<String, int> forms) {
+/// of which no form prevails; and how many tenths of its places have not the
+/// most frequent form.
+(List<String>, bool, int) _readings(Map<String, int> forms) {
   final places = <String, int>{}, best = <String, String>{};
   final byCount = forms.entries.toList()
     ..sort(
@@ -193,6 +224,7 @@ Map<String, int> _count(String file, int first, int of) {
           best[soft]!,
     ],
     divided,
+    ranked.isEmpty ? 0 : 10 * (total - ranked.first.value) ~/ total,
   );
 }
 

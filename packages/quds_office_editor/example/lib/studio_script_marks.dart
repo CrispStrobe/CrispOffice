@@ -346,7 +346,7 @@ final class StudioScriptMarks {
             change.options.contains(MarkOption.bareWordsOnly) ||
             withoutMarks(letters, _marks) != letters;
         marked.write(text.substring(at, match.end));
-        var unknown = hebrew && unsure;
+        var unknown = hebrew && unsure, likely = unknown;
         String? learned;
         if (unknown) {
           if (change.learned[studioHebrewKey(letters)] case final own?) {
@@ -358,6 +358,9 @@ final class StudioScriptMarks {
           others = hebrewReadings.of(letters, '$marked');
           unsure =
               unsure || others.isNotEmpty && hebrewReadings.isDoubtful(letters);
+          likely =
+              likely ||
+              others.isNotEmpty && hebrewReadings.isLikelyWrong(letters);
         }
         // A word that the rules do not know: it has no accent.
         final forms = greek
@@ -366,7 +369,7 @@ final class StudioScriptMarks {
         if (forms.isNotEmpty) {
           others = {...others, ...forms}.toList();
           stays = false;
-          unsure = unknown = true;
+          unsure = unknown = likely = true;
           if (change.learned[studioGreekKey(letters)] case final own?
               when unknown) {
             learned = studioGreekInPlace(own, '$marked', after, graves: graves);
@@ -389,6 +392,7 @@ final class StudioScriptMarks {
           others: others,
           unknown: unknown,
           learned: learned,
+          likely: likely && learned == null,
           unsure:
               learned == null &&
               (unsure ||
