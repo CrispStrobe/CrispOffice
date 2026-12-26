@@ -12,6 +12,7 @@ import 'package:quds_office_studio/studio_script_keyboard.dart';
 import 'package:quds_office_studio/studio_script_keyboard_host.dart';
 import 'package:quds_office_studio/studio_script_keyboard_pane.dart';
 import 'package:quds_office_studio/studio_greek_readings.dart';
+import 'package:quds_office_studio/studio_hebrew_readings.dart';
 import 'package:quds_office_studio/studio_marker_review.dart';
 import 'package:quds_office_studio/studio_marks_review_dialog.dart';
 import 'package:quds_office_studio/studio_script_marks.dart';
@@ -731,6 +732,54 @@ void main() {
     expect(words.first.others, contains('συμπεράσματι'));
     expect(words.last.others, contains('ἀφορίσθη'));
   });
+
+  test(
+    'Hebrew words that the rules often confuse come with other readings',
+    () {
+      for (final (word, marked, others) in const [
+        ('רוצה', 'רוֹצֶה', ['רוֹצָה']),
+        ('רוצה', 'רוֹצָה', ['רוֹצֶה']),
+        // A dagesh in the first letter only if the rules set one
+        ('בבית', 'בְּבֵית', ['בַּבַּיִת', 'בְּבַיִת']),
+        ('בבית', 'בְבֵית', ['בַבַּיִת', 'בְבַיִת']),
+        // The points that are there stay
+        ('שָם', 'שָׁם', ['שָׂם']),
+        ('שֵׁם', 'שֵׁם', <String>[]),
+        ('קרוקודילוס', 'קְרוֹקוֹדִילוֹס', <String>[]),
+      ]) {
+        expect(
+          studioHebrewReadings(word, marked).map(decompose),
+          others.map(decompose),
+          reason: '$word $marked',
+        );
+      }
+
+      List<StudioRuleWord> review(
+        String text, {
+        Amount amount = Amount.full,
+        Set<MarkOption> options = const {},
+      }) => StudioScriptMarks.reviewed((
+        change: StudioAddMarks(
+          MarkedScript.hebrew,
+          amount: amount,
+          options: options,
+        ),
+        rules: File('$_rules/hebrew.cdr').readAsBytesSync(),
+        texts: [text],
+        ranges: [(start: 0, end: text.length)],
+      )).$2;
+      final words = review('בראשית רוצה');
+      expect(words.map((w) => w.unsure), [false, true]);
+      expect(words.last.others, hasLength(1));
+      // Other points than these, or not all of them
+      for (final other in [
+        review('רוצה', amount: Amount.reduced),
+        review('רוצה', options: {MarkOption.dageshAndShinOnly}),
+      ]) {
+        expect(other.expand((w) => w.others), isEmpty);
+      }
+    },
+  );
 
   testWidgets('a reading that the rules did not choose gets into the text', (
     tester,

@@ -35,6 +35,7 @@ This repository is a Dart workspace. Each published package keeps its own change
   check in German and Arabic.
 - Choose between the spellings when Latin letters become Arabic. The Studio remembers the choice on this device, for the keyboard too, until you let it forget.
 - Checking Greek accents word by word shows the words first that are wrong most often, and offers their other readings. For a word that the rules do not know it offers the forms that are possible.
+- Checking Hebrew points word by word offers other readings, too, for 512 words that are often pointed wrongly.
 - Hebrew points and Greek accents by the rules of Niqqud Noto 2.007 and Polytonic Gentium 6.106: `לשון הכתוב`, `על מנת`, `οὔ` before punctuation, `ἆρ’`.
 - Greek that has accents in part: labels of diagrams stay bare, and `του` after a word gets its accent where it needs one.
 - Check the words before Hebrew points, Greek accents or Arabic vowel signs are added by rules, the uncertain ones first.

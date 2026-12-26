@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
 
 import 'studio_greek_readings.dart';
+import 'studio_hebrew_readings.dart';
 import 'studio_marks_review_dialog.dart' show StudioRuleWord, StudioSpelledWord;
 
 /// A change of the marks or letters of a text.
@@ -218,6 +219,11 @@ final class StudioScriptMarks {
     MarkKind.greekBreathings,
     MarkKind.greekOther,
   };
+  static const _marks = {
+    ..._greekMarks,
+    MarkKind.hebrewPoints,
+    MarkKind.hebrewAccents,
+  };
   static final _apostrophe = RegExp('[\'’ʼ᾽]');
   static final _label = RegExp(r'^[Α-Ω]$');
 
@@ -245,6 +251,10 @@ final class StudioScriptMarks {
     final words = <StudioRuleWord>[];
     final greek =
         change.script == MarkedScript.greek && change.amount == Amount.full;
+    final hebrew =
+        change.script == MarkedScript.hebrew &&
+        change.amount == Amount.full &&
+        !change.options.contains(MarkOption.dageshAndShinOnly);
     for (final (index, text) in job.texts.indexed) {
       final added = changes[index], sure = known?[index].toSet();
       final range = job.ranges[index];
@@ -273,8 +283,12 @@ final class StudioScriptMarks {
         // An edition with accents in part leaves some words bare on purpose.
         var stays =
             change.options.contains(MarkOption.bareWordsOnly) ||
-            withoutMarks(letters, _greekMarks) != letters;
+            withoutMarks(letters, _marks) != letters;
         marked.write(text.substring(at, match.end));
+        if (hebrew) {
+          others = studioHebrewReadings(letters, '$marked');
+          unsure = unsure || others.isNotEmpty;
+        }
         // A word that the rules do not know: it has no accent.
         if (greek && others.isEmpty) {
           others = studioGreekForms('$marked', after, graves: graves);
