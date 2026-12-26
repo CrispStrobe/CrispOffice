@@ -3,6 +3,8 @@ name: CI
 # Runners are shared by all repositories of the account and often have to be
 # waited for an hour. So there are few jobs, they do not wait for each other,
 # and each finds out by itself (tool/ci/plan.py) what the change can affect.
+# On main, it does nothing if the pull request was tested with the same files
+# (tool/ci/tested.py).
 # A job goes on after a failure, so that one run shows everything that is wrong.
 # full-ci.yml calls this workflow with full: true to run everything.
 on:
@@ -22,6 +24,9 @@ on:
 
 permissions:
   contents: read
+  # For tool/ci/tested.py
+  checks: read
+  pull-requests: read
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -47,6 +52,7 @@ jobs:
         with:
           parts: engine
           full: ${{ inputs.full }}
+          check: quds_office_engine
       - name: Analyze
         if: ${{ !cancelled() && steps.prepare.outputs.run == 'true' }}
         run: dart analyze --fatal-infos
@@ -144,6 +150,7 @@ jobs:
         with:
           parts: editor
           full: ${{ inputs.full }}
+          check: quds_office_editor
       - name: Analyze
         if: ${{ !cancelled() && steps.prepare.outputs.run == 'true' }}
         run: flutter analyze
@@ -176,6 +183,7 @@ jobs:
         with:
           parts: studio
           full: ${{ inputs.full }}
+          check: Studio
       - name: Analyze
         if: ${{ !cancelled() && steps.prepare.outputs.run == 'true' }}
         run: >-
@@ -247,6 +255,7 @@ jobs:
         with:
           parts: packages report_studio credentials hosted_mcp
           full: ${{ inputs.full }}
+          check: Dart packages
       - name: Test the CI scripts
         if: ${{ !cancelled() }}
         run: python3 tool/ci/test_plan.py

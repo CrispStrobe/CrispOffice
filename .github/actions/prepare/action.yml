@@ -11,6 +11,11 @@ inputs:
   full:
     description: Run everything
     default: 'false'
+  check:
+    description: >-
+      Name of the job. A push to main does nothing if this check already passed
+      in the pull request with exactly the same files.
+    default: ''
 
 outputs:
   run:
@@ -38,7 +43,14 @@ runs:
         PARTS: ${{ inputs.parts }}
         FULL: ${{ inputs.full == 'true' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' }}
         BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
+        CHECK: ${{ inputs.check }}
+        GH_TOKEN: ${{ github.token }}
       run: |
+        if [[ -n $BEFORE && -n $CHECK && $(python3 tool/ci/tested.py --check "$CHECK") == true ]]; then
+          echo "::notice::$CHECK passed in the pull request with the same files"
+          echo 'run=false' >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
         # HEAD is the merge of the pull request into its base branch.
         base=${BEFORE:-HEAD^1}
         if [[ $FULL == true ]]; then
