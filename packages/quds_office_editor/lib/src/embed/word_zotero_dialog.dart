@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:quds_office_engine/quds_office_engine.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'word_zotero_strings.dart';
 import 'office_controller.dart';
 import 'word_zotero_children.dart';
 import 'word_zotero_composer.dart';
@@ -26,7 +27,11 @@ class ZoteroSession {
   bool useLocal = false;
   ZoteroLibrary? library;
   String style = 'apa';
-  String locale = 'en-US';
+  String? _locale;
+
+  /// The language of citations. It begins as that of the user interface.
+  String get locale => _locale ?? 'en-US';
+  set locale(String value) => _locale = value;
 }
 
 class _ZoteroSelectionExport {
@@ -75,9 +80,12 @@ Future<void> showWordZoteroDialog(
   if (!(isCurrent?.call() ?? true)) return;
   if (_hasZoteroComposition(controller)) {
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      const SnackBar(
+      SnackBar(
         content: Text(
-          'Finish the current text composition before using Zotero.',
+          zoteroText(
+            context,
+            'Finish the current text composition before using Zotero.',
+          ),
         ),
       ),
     );
@@ -85,13 +93,21 @@ Future<void> showWordZoteroDialog(
   }
   controller.commitPendingEdits();
   final document = controller.document;
+  final zotero = session ?? ZoteroSession();
+  zotero._locale ??= switch (Localizations.maybeLocaleOf(
+    context,
+  )?.languageCode) {
+    'de' => 'de-DE',
+    'ar' => 'ar',
+    _ => null,
+  };
   final destination = await showDialog<WmlZoteroField>(
     context: context,
     builder: (_) => _WordZoteroDialog(
       controller: controller,
       transport: transport,
       localTransport: localTransport,
-      session: session ?? ZoteroSession(),
+      session: zotero,
       isCurrent: isCurrent,
       persistApiKey: persistApiKey,
       initialTab: initialTab,
@@ -320,17 +336,20 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
           _error = switch (error) {
             ZoteroCitingException e =>
               e.desktopMayNeedRestart
-                  ? '${e.message} Finish or cancel the open Zotero dialog. If Zotero remains busy, restart Zotero before trying again.'
-                  : e.message,
-            ZoteroApiException e => e.message,
-            FormatException e => e.message,
-            UnsupportedError e =>
-              e.message ?? 'This field cannot be changed safely.',
-            StateError e => e.message,
-            ArgumentError _ =>
+                  ? '${zt(e.message)} ${zt('Finish or cancel the open Zotero dialog. If Zotero remains busy, restart Zotero before trying again.')}'
+                  : zt(e.message),
+            ZoteroApiException e => zt(e.message),
+            FormatException e => zt(e.message),
+            UnsupportedError e => zt(
+              e.message ?? zt('This field cannot be changed safely.'),
+            ),
+            StateError e => zt(e.message),
+            ArgumentError _ => zt(
               'Check the library ID, search text, selected sources, style, and locale.',
-            _ =>
+            ),
+            _ => zt(
               'The operation could not finish. Existing document content was kept.',
+            ),
           };
         });
       }
@@ -356,7 +375,7 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
     _checkTarget();
     action();
     _target = _editTarget(_controller);
-    setState(() => _notice = 'Document updated. You can undo this change.');
+    setState(() => _notice = zt('Document updated. You can undo this change.'));
   }
 
   Future<void> _unlinkAll() => _run(() async {
@@ -370,26 +389,39 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
     final damaged = fields.where((field) => !field.isValid).length;
     final confirmed = await _showReview<bool>(
       (dialogContext) => AlertDialog(
-        title: const Text('Unlink all Zotero citations?'),
+        title: Text(zt('Unlink all Zotero citations?')),
         scrollable: true,
         content: SizedBox(
           width: 480,
           child: Text(
-            'Convert $citations citation field(s) and $bibliographies bibliography field(s) throughout this document to ordinary text.\n\n'
-            '${damaged == 0 ? '' : '$damaged field(s) have damaged reference data. Their displayed text will be kept when the field can be converted safely.\n\n'}'
-            'The visible text, formatting and notes will stay in place. Zotero will no longer be able to update these references. Save a linked copy first if you will need citation updates later.\n\n'
-            'You can undo the complete conversion while this document remains open. If any field cannot be converted safely, the whole document will be kept unchanged.',
+            [
+              zt(
+                'Convert {} citation field(s) and {} bibliography field(s) throughout this document to ordinary text.',
+                [citations, bibliographies],
+              ),
+              if (damaged > 0)
+                zt(
+                  '{} field(s) have damaged reference data. Their displayed text will be kept when the field can be converted safely.',
+                  [damaged],
+                ),
+              zt(
+                'The visible text, formatting and notes will stay in place. Zotero will no longer be able to update these references. Save a linked copy first if you will need citation updates later.',
+              ),
+              zt(
+                'You can undo the complete conversion while this document remains open. If any field cannot be converted safely, the whole document will be kept unchanged.',
+              ),
+            ].join('\n\n'),
           ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancel'),
+            child: Text(zt('Cancel')),
           ),
           FilledButton(
             key: const ValueKey('zotero-confirm-unlink-all'),
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Unlink all'),
+            child: Text(zt('Unlink all')),
           ),
         ],
       ),
@@ -398,8 +430,10 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
     var count = 0;
     _write(() => count = _controller.unlinkZoteroFields());
     setState(
-      () => _notice =
-          '$count Zotero field(s) converted to ordinary text. You can undo the complete conversion.',
+      () => _notice = zt(
+        '{} Zotero field(s) converted to ordinary text. You can undo the complete conversion.',
+        [count],
+      ),
     );
   });
 
@@ -408,20 +442,22 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
     if (!field.isValid) {
       final confirmed = await _showReview<bool>(
         (dialogContext) => AlertDialog(
-          title: const Text('Convert damaged reference to text?'),
+          title: Text(zt('Convert damaged reference to text?')),
           scrollable: true,
-          content: const Text(
-            'The stored reference metadata is damaged. Converting this reference keeps its visible text and formatting, but Zotero will no longer update it. You can undo this change while the document remains open.',
+          content: Text(
+            zt(
+              'The stored reference metadata is damaged. Converting this reference keeps its visible text and formatting, but Zotero will no longer update it. You can undo this change while the document remains open.',
+            ),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('Cancel'),
+              child: Text(zt('Cancel')),
             ),
             FilledButton(
               key: const ValueKey('zotero-confirm-unlink-damaged'),
               onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text('Convert to text'),
+              child: Text(zt('Convert to text')),
             ),
           ],
         ),
@@ -482,8 +518,9 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
     await _loadLibrary();
     if (mounted) {
       setState(
-        () => _notice =
-            'Connected to Zotero desktop. Local library access is read-only; no API key is used.',
+        () => _notice = zt(
+          'Connected to Zotero desktop. Local library access is read-only; no API key is used.',
+        ),
       );
     }
   });
@@ -493,7 +530,9 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
       _clearLibrary();
       _client = null;
       _error = null;
-      _notice = 'Desktop Zotero disconnected. Citations stay in the document.';
+      _notice = zt(
+        'Desktop Zotero disconnected. Citations stay in the document.',
+      );
     });
   }
 
@@ -535,8 +574,9 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
     if (_session.library != null) await _loadLibrary();
     if (mounted) {
       setState(
-        () => _notice =
-            'Connected as ${identity.username}. Library access is read-only.',
+        () => _notice = zt('Connected as {}. Library access is read-only.', [
+          identity.username,
+        ]),
       );
     }
   });
@@ -660,7 +700,7 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
         _tagError = null;
       });
     } on FormatException catch (error) {
-      setState(() => _tagError = error.message);
+      setState(() => _tagError = zt(error.message));
       return;
     }
     // Tag actions filter the current search. Draft text in either input is
@@ -680,7 +720,9 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
         item: item,
         activeTags: _tags,
         childrenUnavailableReason: client.isLocal && item.localServerId == null
-            ? 'Use Zotero 10 or later and reconnect to inspect notes and attachments.'
+            ? zt(
+                'Use Zotero 10 or later and reconnect to inspect notes and attachments.',
+              )
             : null,
         onBrowseChildren: client.isLocal && item.localServerId == null
             ? null
@@ -720,10 +762,12 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
         collectionKey: collectionKey,
         activeTags: _tags,
         scopeLabel: collectionKey != null
-            ? 'Collection tags: ${collectionNames.firstOrNull ?? collectionKey}'
+            ? zt('Collection tags: {}', [
+                collectionNames.firstOrNull ?? collectionKey,
+              ])
             : _savedSearchMode
-            ? 'Library tags (not limited to the saved search)'
-            : 'Library tags',
+            ? zt('Library tags (not limited to the saved search)')
+            : zt('Library tags'),
       ),
     );
     if (tags == null || !_catalogIsCurrent(client, library, generation)) return;
@@ -844,7 +888,7 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
     key: ValueKey(key),
     onPressed: _busy || _selected.isEmpty ? null : _reviewSelection,
     icon: const Icon(Icons.checklist),
-    label: const Text('Review selected'),
+    label: Text(zt('Review selected')),
   );
 
   Future<void> _removeTag(String tag) async {
@@ -944,8 +988,9 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
             backoffState: _session._onlineBackoff,
           );
     setState(
-      () => _notice =
-          'Disconnected. The saved key was removed; citations remain in the document.',
+      () => _notice = zt(
+        'Disconnected. The saved key was removed; citations remain in the document.',
+      ),
     );
   });
 
@@ -959,8 +1004,9 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
       if (mounted) {
         setState(() {
           _session.rememberKey = false;
-          _notice =
-              'The saved key was removed. This connection is session-only.';
+          _notice = zt(
+            'The saved key was removed. This connection is session-only.',
+          );
         });
       }
     });
@@ -1030,8 +1076,9 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
     });
     if (uri == null) {
       setState(
-        () => _notice =
-            'This source will be embedded without a Zotero link because the desktop library did not provide a persistent item URI.',
+        () => _notice = zt(
+          'This source will be embedded without a Zotero link because the desktop library did not provide a persistent item URI.',
+        ),
       );
     }
   });
@@ -1233,10 +1280,14 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                 }
                 final buttons = arguments[3] as int;
                 final choices = switch (buttons) {
-                  0 => <(String, int)>[('OK', 1)],
-                  1 => <(String, int)>[('Cancel', 0), ('OK', 1)],
-                  2 => <(String, int)>[('No', 0), ('Yes', 1)],
-                  3 => <(String, int)>[('Cancel', 0), ('No', 1), ('Yes', 2)],
+                  0 => <(String, int)>[(zt('OK'), 1)],
+                  1 => <(String, int)>[(zt('Cancel'), 0), (zt('OK'), 1)],
+                  2 => <(String, int)>[(zt('No'), 0), (zt('Yes'), 1)],
+                  3 => <(String, int)>[
+                    (zt('Cancel'), 0),
+                    (zt('No'), 1),
+                    (zt('Yes'), 2),
+                  ],
                   _ => throw const FormatException(
                     'Zotero requested an unsupported dialog.',
                   ),
@@ -1290,8 +1341,9 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
             ) ==
             null) {
           setState(
-            () => _notice =
-                'No document style was selected. The document and selected sources were kept.',
+            () => _notice = zt(
+              'No document style was selected. The document and selected sources were kept.',
+            ),
           );
           return;
         }
@@ -1302,33 +1354,32 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
       transaction.assertCurrent();
       final result = transaction.session;
       if (command.insertsNoteText && !result.hasInsertedNoteText) {
-        final content = command == ZoteroCitingCommand.addAnnotation
-            ? 'annotation'
-            : 'note';
         setState(
-          () => _notice =
-              'No Zotero $content was inserted. The document was kept.',
+          () => _notice = command == ZoteroCitingCommand.addAnnotation
+              ? zt('No Zotero annotation was inserted. The document was kept.')
+              : zt('No Zotero note was inserted. The document was kept.'),
         );
         return;
       }
       result.prepareReview();
       if (seed != null && !result.hasAcceptedSeedCitation) {
         setState(
-          () => _notice =
-              'No citation was inserted. The document and selected sources were kept.',
+          () => _notice = zt(
+            'No citation was inserted. The document and selected sources were kept.',
+          ),
         );
         return;
       }
       if (!result.hasChanges) {
         setState(
-          () => _notice = 'Zotero finished without changing the document.',
+          () => _notice = zt('Zotero finished without changing the document.'),
         );
         return;
       }
       if (result.formattingWarnings.isNotEmpty) {
         final apply = await _showReview<bool>(
           (dialogContext) => AlertDialog(
-            title: const Text('Review Zotero formatting'),
+            title: Text(zt('Review Zotero formatting')),
             content: SizedBox(
               width: 600,
               child: SingleChildScrollView(
@@ -1336,7 +1387,10 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '${result.changedFieldCount} citation or bibliography field(s) will be updated.',
+                      zt(
+                        '{} citation or bibliography field(s) will be updated.',
+                        [result.changedFieldCount],
+                      ),
                     ),
                     const SizedBox(height: 12),
                     for (final warning in result.formattingWarnings)
@@ -1344,8 +1398,10 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                         padding: const EdgeInsets.only(bottom: 8),
                         child: Text(warning),
                       ),
-                    const Text(
-                      'Citation identity, source data and Zotero style preferences will be kept. Review the resulting text before applying.',
+                    Text(
+                      zt(
+                        'Citation identity, source data and Zotero style preferences will be kept. Review the resulting text before applying.',
+                      ),
                     ),
                     const Divider(),
                     for (final text in result.previewTexts.take(20))
@@ -1364,11 +1420,11 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(dialogContext, false),
-                child: const Text('Cancel'),
+                child: Text(zt('Cancel')),
               ),
               FilledButton(
                 onPressed: () => Navigator.pop(dialogContext, true),
-                child: const Text('Apply Zotero result'),
+                child: Text(zt('Apply Zotero result')),
               ),
             ],
           ),
@@ -1376,7 +1432,9 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
         if (apply != true) {
           if (mounted) {
             setState(
-              () => _notice = 'Zotero result discarded. The document was kept.',
+              () => _notice = zt(
+                'Zotero result discarded. The document was kept.',
+              ),
             );
           }
           return;
@@ -1386,10 +1444,16 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
       if (items != null) _selected.clear();
       setState(
         () => _notice = result.hasExportedDocument
-            ? 'The document is prepared for Zotero transfer. Save a copy as DOCX for Word or ODT for LibreOffice, open it in the destination word processor, and use Zotero Refresh to restore active citations. You can undo this operation.'
+            ? zt(
+                'The document is prepared for Zotero transfer. Save a copy as DOCX for Word or ODT for LibreOffice, open it in the destination word processor, and use Zotero Refresh to restore active citations. You can undo this operation.',
+              )
             : result.hasImportedDocument
-            ? 'Zotero restored and formatted the transferred references. Save the document to keep the active fields. You can undo the complete import.'
-            : 'Zotero updated the document using its selected style. You can undo the complete operation.',
+            ? zt(
+                'Zotero restored and formatted the transferred references. Save the document to keep the active fields. You can undo the complete import.',
+              )
+            : zt(
+                'Zotero updated the document using its selected style. You can undo the complete operation.',
+              ),
       );
     } finally {
       transaction.clearFieldContext();
@@ -1412,15 +1476,19 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
-            'Zotero desktop citation tools',
+          Text(
+            zt('Zotero desktop citation tools'),
             style: TextStyle(fontWeight: FontWeight.bold),
           ),
           const SizedBox(height: 6),
           Text(
             _isTransferDocument
-                ? 'This document contains Zotero transfer data. Import the transferred references with Zotero before editing citations. The original document stays intact until the import finishes.'
-                : 'Use Zotero’s source picker and installed citation styles. Refresh processes the whole document together, including numbering, disambiguation and style-dependent ibid. / Ebd. with page locators.',
+                ? zt(
+                    'This document contains Zotero transfer data. Import the transferred references with Zotero before editing citations. The original document stays intact until the import finishes.',
+                  )
+                : zt(
+                    'Use Zotero’s source picker and installed citation styles. Refresh processes the whole document together, including numbering, disambiguation and style-dependent ibid. / Ebd. with page locators.',
+                  ),
           ),
           const SizedBox(height: 8),
           _documentStyleSummary(),
@@ -1434,36 +1502,38 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                     ? null
                     : () =>
                           _citeWithDesktop(ZoteroCitingCommand.addEditCitation),
-                child: const Text('Citation in Zotero…'),
+                child: Text(zt('Citation in Zotero…')),
               ),
               Tooltip(
-                message:
-                    'Insert research content at the body or Notes caret, or replace selected ordinary text across paragraphs in the same body section or authored note.',
+                message: zt(
+                  'Insert research content at the body or Notes caret, or replace selected ordinary text across paragraphs in the same body section or authored note.',
+                ),
                 child: OutlinedButton(
                   key: const ValueKey('zotero-add-note'),
                   onPressed: _busy || !_canEdit || _isTransferDocument
                       ? null
                       : () => _citeWithDesktop(ZoteroCitingCommand.addNote),
-                  child: const Text('Add note from Zotero…'),
+                  child: Text(zt('Add note from Zotero…')),
                 ),
               ),
               Tooltip(
-                message:
-                    'Insert text, image and ink annotations at the body or Notes caret, or replace selected ordinary text across paragraphs in the same body section or authored note. Requires Zotero 9 or later.',
+                message: zt(
+                  'Insert text, image and ink annotations at the body or Notes caret, or replace selected ordinary text across paragraphs in the same body section or authored note. Requires Zotero 9 or later.',
+                ),
                 child: OutlinedButton(
                   key: const ValueKey('zotero-add-annotation'),
                   onPressed: _busy || !_canEdit || _isTransferDocument
                       ? null
                       : () =>
                             _citeWithDesktop(ZoteroCitingCommand.addAnnotation),
-                  child: const Text('Add annotation from Zotero…'),
+                  child: Text(zt('Add annotation from Zotero…')),
                 ),
               ),
               OutlinedButton(
                 onPressed: _busy || !_canEdit || _isTransferDocument
                     ? null
                     : () => _citeWithDesktop(ZoteroCitingCommand.setDocPrefs),
-                child: const Text('Document style…'),
+                child: Text(zt('Document style…')),
               ),
               OutlinedButton(
                 key: const ValueKey('zotero-refresh-or-import'),
@@ -1472,8 +1542,8 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                     : () => _citeWithDesktop(ZoteroCitingCommand.refresh),
                 child: Text(
                   _isTransferDocument
-                      ? 'Import transferred references…'
-                      : 'Refresh all with Zotero',
+                      ? zt('Import transferred references…')
+                      : zt('Refresh all with Zotero'),
                 ),
               ),
               OutlinedButton(
@@ -1482,11 +1552,12 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                     : () => _citeWithDesktop(
                         ZoteroCitingCommand.addEditBibliography,
                       ),
-                child: const Text('Bibliography in Zotero…'),
+                child: Text(zt('Bibliography in Zotero…')),
               ),
               Tooltip(
-                message:
-                    'Convert active citations to Zotero transfer links, then save a DOCX copy for Word or an ODT copy for LibreOffice. Zotero Refresh restores the active fields in the destination.',
+                message: zt(
+                  'Convert active citations to Zotero transfer links, then save a DOCX copy for Word or an ODT copy for LibreOffice. Zotero Refresh restores the active fields in the destination.',
+                ),
                 child: OutlinedButton(
                   key: const ValueKey('zotero-export-document'),
                   onPressed: _busy || !_canEdit || _isTransferDocument
@@ -1494,14 +1565,16 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                       : () => _citeWithDesktop(
                           ZoteroCitingCommand.exportDocument,
                         ),
-                  child: const Text('Prepare document for transfer…'),
+                  child: Text(zt('Prepare document for transfer…')),
                 ),
               ),
             ],
           ),
           const SizedBox(height: 8),
-          const Text(
-            'Open Zotero on this computer. In Document style, choose a style that uses ibid. and German for Ebd.; the selected style controls punctuation and pages. Footnotes and endnotes are supported. Moving an existing note citation between formats requires a note containing only that citation.',
+          Text(
+            zt(
+              'Open Zotero on this computer. In Document style, choose a style that uses ibid. and German for Ebd.; the selected style controls punctuation and pages. Footnotes and endnotes are supported. Moving an existing note citation between formats requires a note containing only that citation.',
+            ),
             style: TextStyle(fontSize: 12),
           ),
         ],
@@ -1511,8 +1584,10 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
 
   Widget _documentStyleSummary() {
     if (_isTransferDocument) {
-      return const Text(
-        'The transferred style and language will be restored during import.',
+      return Text(
+        zt(
+          'The transferred style and language will be restored during import.',
+        ),
         key: ValueKey('zotero-document-style-summary'),
       );
     }
@@ -1522,14 +1597,18 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
         WordZoteroDocumentData.read(_controller.document),
       );
     } on FormatException {
-      return const Text(
-        'The saved Zotero document style could not be read. Open Document style… to review it.',
+      return Text(
+        zt(
+          'The saved Zotero document style could not be read. Open Document style… to review it.',
+        ),
         key: ValueKey('zotero-document-style-summary'),
       );
     }
     if (preferences == null) {
-      return const Text(
-        'No document style selected. Insert with Zotero… opens the style chooser before inserting your first catalog citation.',
+      return Text(
+        zt(
+          'No document style selected. Insert with Zotero… opens the style chooser before inserting your first catalog citation.',
+        ),
         key: ValueKey('zotero-document-style-summary'),
       );
     }
@@ -1539,13 +1618,14 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
         ? uri.pathSegments.last
         : id;
     final placement = switch (preferences.noteType) {
-      1 => 'Footnotes',
-      2 => 'Endnotes',
-      _ => 'In text',
+      1 => zt('Footnotes'),
+      2 => zt('Endnotes'),
+      _ => zt('In text'),
     };
     return Text(
-      'Document style: $style\n'
-      'Language: ${preferences.locale ?? 'Style default'} · $placement',
+      '${zt('Document style: {}', [style])}\n'
+      '${zt('Language: {}', [preferences.locale ?? zt('Style default')])}'
+      ' · $placement',
       key: const ValueKey('zotero-document-style-summary'),
     );
   }
@@ -1621,7 +1701,7 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
       throw const FormatException('No bibliography text was returned.');
     }
     final reviewed = await _reviewBibliography(
-      online ? 'Review Zotero bibliography' : 'Basic bibliography',
+      online ? zt('Review Zotero bibliography') : zt('Basic bibliography'),
       text,
       formattedText: formattedText,
     );
@@ -1787,7 +1867,7 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
     if (!mounted) return;
     await Clipboard.setData(ClipboardData(text: text));
     if (mounted) {
-      setState(() => _notice = 'Reference data copied to the clipboard.');
+      setState(() => _notice = zt('Reference data copied to the clipboard.'));
     }
   });
 
@@ -1802,7 +1882,8 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
     }
     if (mounted) {
       setState(
-        () => _notice = 'Stored reference metadata copied to the clipboard.',
+        () =>
+            _notice = zt('Stored reference metadata copied to the clipboard.'),
       );
     }
   });
@@ -1837,14 +1918,14 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
             child: Column(
               children: [
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 12, 8, 0),
+                  padding: const EdgeInsetsDirectional.fromSTEB(20, 12, 8, 0),
                   child: Row(
                     children: [
                       const Icon(Icons.menu_book_outlined),
                       const SizedBox(width: 10),
-                      const Expanded(
+                      Expanded(
                         child: Text(
-                          'Zotero references',
+                          zt('Zotero references'),
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
@@ -1857,7 +1938,7 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                         onPressed: _citingCancellation != null
                             ? null
                             : () => Navigator.pop(context),
-                        tooltip: 'Close Zotero',
+                        tooltip: zt('Close Zotero'),
                         icon: const Icon(Icons.close),
                       ),
                     ],
@@ -1873,10 +1954,12 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                             constraints: BoxConstraints(
                               maxHeight: min(96, size.height * 0.18),
                             ),
-                            child: const SingleChildScrollView(
+                            child: SingleChildScrollView(
                               key: ValueKey('zotero-workspace-instructions'),
                               child: Text(
-                                'Finish or cancel the citation/style dialog in Zotero to continue. Changes are staged until the operation finishes.',
+                                zt(
+                                  'Finish or cancel the citation/style dialog in Zotero to continue. Changes are staged until the operation finishes.',
+                                ),
                               ),
                             ),
                           ),
@@ -1889,20 +1972,20 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                                 },
                           child: Text(
                             _citingCancellation!.isCancelled
-                                ? 'Cancelling…'
-                                : 'Cancel operation',
+                                ? zt('Cancelling…')
+                                : zt('Cancel operation'),
                           ),
                         ),
                       ],
                     ),
                   ),
-                const TabBar(
+                TabBar(
                   isScrollable: true,
                   tabAlignment: TabAlignment.start,
                   tabs: [
-                    Tab(text: 'Library'),
-                    Tab(text: 'Document'),
-                    Tab(text: 'Import CSL JSON'),
+                    Tab(text: zt('Library')),
+                    Tab(text: zt('Document')),
+                    Tab(text: zt('Import CSL JSON')),
                   ],
                 ),
                 if (_busy && !_reviewing)
@@ -1938,8 +2021,12 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                           if (!_canEdit)
                             _banner(
                               _controller.document.trackRevisions
-                                  ? 'Turn off Track changes to insert or edit citations. Existing fields remain preserved.'
-                                  : 'This document is read-only. You can browse and export reference data.',
+                                  ? zt(
+                                      'Turn off Track changes to insert or edit citations. Existing fields remain preserved.',
+                                    )
+                                  : zt(
+                                      'This document is read-only. You can browse and export reference data.',
+                                    ),
                             ),
                           if (_error != null) _banner(_error!, error: true),
                           if (_notice != null) _banner(_notice!),
@@ -1970,14 +2057,16 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
   Widget _commandDialog() {
     final command = widget.initialCommand!;
     final title = switch (command) {
-      ZoteroCitingCommand.addEditCitation => 'Zotero citation',
-      ZoteroCitingCommand.addEditBibliography => 'Zotero bibliography',
-      ZoteroCitingCommand.addNote => 'Add note from Zotero',
-      ZoteroCitingCommand.addAnnotation => 'Add annotation from Zotero',
-      ZoteroCitingCommand.refresh => 'Refresh Zotero citations',
-      ZoteroCitingCommand.setDocPrefs => 'Zotero document style',
-      ZoteroCitingCommand.removeCodes => 'Unlink Zotero citations',
-      ZoteroCitingCommand.exportDocument => 'Prepare Zotero document transfer',
+      ZoteroCitingCommand.addEditCitation => zt('Zotero citation'),
+      ZoteroCitingCommand.addEditBibliography => zt('Zotero bibliography'),
+      ZoteroCitingCommand.addNote => zt('Add note from Zotero'),
+      ZoteroCitingCommand.addAnnotation => zt('Add annotation from Zotero'),
+      ZoteroCitingCommand.refresh => zt('Refresh Zotero citations'),
+      ZoteroCitingCommand.setDocPrefs => zt('Zotero document style'),
+      ZoteroCitingCommand.removeCodes => zt('Unlink Zotero citations'),
+      ZoteroCitingCommand.exportDocument => zt(
+        'Prepare Zotero document transfer',
+      ),
     };
     final cancellation = _citingCancellation;
     return PopScope(
@@ -1999,7 +2088,9 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
               Text(
                 _error ??
                     _notice ??
-                    'Finish or cancel the open dialog in Zotero. You will return to your document when Zotero finishes.',
+                    zt(
+                      'Finish or cancel the open dialog in Zotero. You will return to your document when Zotero finishes.',
+                    ),
                 key: const ValueKey('zotero-command-status'),
               ),
               if (_busy && !_reviewing && _citingTransaction != null)
@@ -2011,8 +2102,10 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                 ),
               if (command == ZoteroCitingCommand.addAnnotation) ...[
                 const SizedBox(height: 12),
-                const Text(
-                  'Requires Zotero 9 or later. Insert text, image or ink annotations with active citations.',
+                Text(
+                  zt(
+                    'Requires Zotero 9 or later. Insert text, image or ink annotations with active citations.',
+                  ),
                   key: ValueKey('zotero-annotation-requirements'),
                 ),
               ],
@@ -2026,7 +2119,9 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                   ? null
                   : () => setState(cancellation.cancel),
               child: Text(
-                cancellation.isCancelled ? 'Cancelling…' : 'Cancel operation',
+                cancellation.isCancelled
+                    ? zt('Cancelling…')
+                    : zt('Cancel operation'),
               ),
             )
           else
@@ -2034,7 +2129,7 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
               onPressed: _busy || _reviewing
                   ? null
                   : () => Navigator.of(context).pop(),
-              child: const Text('Return to document'),
+              child: Text(zt('Return to document')),
             ),
         ],
       ),
@@ -2097,18 +2192,18 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                   key: const ValueKey('zotero-search-mode'),
                   initialValue: _searchMode,
                   isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Search in',
+                  decoration: InputDecoration(
+                    labelText: zt('Search in'),
                     isDense: true,
                   ),
-                  items: const [
+                  items: [
                     DropdownMenuItem(
                       value: ZoteroSearchMode.titleCreatorYear,
-                      child: Text('Titles, creators and years'),
+                      child: Text(zt('Titles, creators and years')),
                     ),
                     DropdownMenuItem(
                       value: ZoteroSearchMode.everything,
-                      child: Text('Include full text'),
+                      child: Text(zt('Include full text')),
                     ),
                   ],
                   onChanged: !enabled
@@ -2126,28 +2221,37 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                   key: const ValueKey('zotero-item-type'),
                   initialValue: _itemType ?? '',
                   isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Reference type',
+                  decoration: InputDecoration(
+                    labelText: zt('Reference type'),
                     isDense: true,
                   ),
-                  items: const [
-                    DropdownMenuItem(value: '', child: Text('All types')),
-                    DropdownMenuItem(value: 'book', child: Text('Book')),
+                  items: [
+                    DropdownMenuItem(value: '', child: Text(zt('All types'))),
+                    DropdownMenuItem(value: 'book', child: Text(zt('Book'))),
                     DropdownMenuItem(
                       value: 'bookSection',
-                      child: Text('Book section'),
+                      child: Text(zt('Book section')),
                     ),
                     DropdownMenuItem(
                       value: 'journalArticle',
-                      child: Text('Journal article'),
+                      child: Text(zt('Journal article')),
                     ),
                     DropdownMenuItem(
                       value: 'conferencePaper',
-                      child: Text('Conference paper'),
+                      child: Text(zt('Conference paper')),
                     ),
-                    DropdownMenuItem(value: 'thesis', child: Text('Thesis')),
-                    DropdownMenuItem(value: 'report', child: Text('Report')),
-                    DropdownMenuItem(value: 'webpage', child: Text('Web page')),
+                    DropdownMenuItem(
+                      value: 'thesis',
+                      child: Text(zt('Thesis')),
+                    ),
+                    DropdownMenuItem(
+                      value: 'report',
+                      child: Text(zt('Report')),
+                    ),
+                    DropdownMenuItem(
+                      value: 'webpage',
+                      child: Text(zt('Web page')),
+                    ),
                   ],
                   onChanged: !enabled
                       ? null
@@ -2163,34 +2267,34 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                   key: const ValueKey('zotero-item-sort'),
                   initialValue: _itemSort,
                   isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Sort by',
+                  decoration: InputDecoration(
+                    labelText: zt('Sort by'),
                     isDense: true,
                   ),
-                  items: const [
+                  items: [
                     DropdownMenuItem(
                       value: ZoteroItemSort.dateModified,
-                      child: Text('Date modified'),
+                      child: Text(zt('Date modified')),
                     ),
                     DropdownMenuItem(
                       value: ZoteroItemSort.dateAdded,
-                      child: Text('Date added'),
+                      child: Text(zt('Date added')),
                     ),
                     DropdownMenuItem(
                       value: ZoteroItemSort.title,
-                      child: Text('Title'),
+                      child: Text(zt('Title')),
                     ),
                     DropdownMenuItem(
                       value: ZoteroItemSort.creator,
-                      child: Text('Creator'),
+                      child: Text(zt('Creator')),
                     ),
                     DropdownMenuItem(
                       value: ZoteroItemSort.date,
-                      child: Text('Publication date'),
+                      child: Text(zt('Publication date')),
                     ),
                     DropdownMenuItem(
                       value: ZoteroItemSort.itemType,
-                      child: Text('Reference type'),
+                      child: Text(zt('Reference type')),
                     ),
                   ],
                   onChanged: !enabled
@@ -2208,18 +2312,18 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                   key: const ValueKey('zotero-sort-direction'),
                   initialValue: _sortDirection,
                   isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Order',
+                  decoration: InputDecoration(
+                    labelText: zt('Order'),
                     isDense: true,
                   ),
-                  items: const [
+                  items: [
                     DropdownMenuItem(
                       value: ZoteroSortDirection.ascending,
-                      child: Text('Ascending'),
+                      child: Text(zt('Ascending')),
                     ),
                     DropdownMenuItem(
                       value: ZoteroSortDirection.descending,
-                      child: Text('Descending'),
+                      child: Text(zt('Descending')),
                     ),
                   ],
                   onChanged: !enabled
@@ -2243,8 +2347,8 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                   controller: _tag,
                   enabled: enabled,
                   decoration: InputDecoration(
-                    labelText: 'Filter by tag',
-                    hintText: 'Enter an exact tag name',
+                    labelText: zt('Filter by tag'),
+                    hintText: zt('Enter an exact tag name'),
                     isDense: true,
                     errorText: _tagError,
                     errorMaxLines: 4,
@@ -2257,7 +2361,7 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
               ),
               IconButton(
                 key: const ValueKey('zotero-add-tag'),
-                tooltip: 'Add tag',
+                tooltip: zt('Add tag'),
                 onPressed: enabled ? _addTag : null,
                 icon: const Icon(Icons.add),
               ),
@@ -2271,13 +2375,15 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                   ? _browseTags
                   : null,
               icon: const Icon(Icons.label_outline),
-              label: const Text('Browse tags…'),
+              label: Text(zt('Browse tags…')),
             ),
           ),
-          const Padding(
+          Padding(
             padding: EdgeInsets.only(top: 6, bottom: 8),
             child: Text(
-              'Match every added tag. Press Enter or + to add one. Capitalization is kept as entered.',
+              zt(
+                'Match every added tag. Press Enter or + to add one. Capitalization is kept as entered.',
+              ),
               style: TextStyle(fontSize: 12),
             ),
           ),
@@ -2307,7 +2413,9 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                             ),
                           ),
                           tooltip: tag,
-                          deleteButtonTooltipMessage: 'Remove tag $tag',
+                          deleteButtonTooltipMessage: zt('Remove tag {}', [
+                            tag,
+                          ]),
                           onDeleted: enabled ? () => _removeTag(tag) : null,
                         ),
                     ],
@@ -2320,14 +2428,16 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
               child: TextButton(
                 key: const ValueKey('zotero-clear-tags'),
                 onPressed: enabled ? _clearTags : null,
-                child: const Text('Clear tags'),
+                child: Text(zt('Clear tags')),
               ),
             ),
           ],
-          const Padding(
+          Padding(
             padding: EdgeInsets.symmetric(vertical: 8),
             child: Text(
-              'Options apply to the complete result set. Full-text matches depend on what Zotero has indexed.',
+              zt(
+                'Options apply to the complete result set. Full-text matches depend on what Zotero has indexed.',
+              ),
               style: TextStyle(fontSize: 12),
             ),
           ),
@@ -2345,14 +2455,14 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
           ),
           initialValue: _savedSearchKey,
           isExpanded: true,
-          decoration: const InputDecoration(
-            labelText: 'Saved search',
+          decoration: InputDecoration(
+            labelText: zt('Saved search'),
             isDense: true,
           ),
           hint: Text(
             _savedSearches.isEmpty
-                ? 'No saved searches in this library'
-                : 'Choose a saved search',
+                ? zt('No saved searches in this library')
+                : zt('Choose a saved search'),
             overflow: TextOverflow.ellipsis,
           ),
           items: _savedSearches
@@ -2377,10 +2487,10 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
               ? null
               : () =>
                     _run(() => _loadSavedSearches(start: _moreSavedSearches!)),
-          child: const Text('More searches'),
+          child: Text(zt('More searches')),
         ),
       IconButton(
-        tooltip: 'Refresh saved searches',
+        tooltip: zt('Refresh saved searches'),
         onPressed: _busy ? null : () => _run(_loadSavedSearches),
         icon: const Icon(Icons.refresh),
       ),
@@ -2396,18 +2506,18 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
             key: const ValueKey('zotero-library-source'),
             initialValue: _useLocal,
             isExpanded: true,
-            decoration: const InputDecoration(
-              labelText: 'Reference library source',
+            decoration: InputDecoration(
+              labelText: zt('Reference library source'),
               isDense: true,
             ),
-            items: const [
+            items: [
               DropdownMenuItem(
                 value: false,
-                child: Text('Online Zotero library'),
+                child: Text(zt('Online Zotero library')),
               ),
               DropdownMenuItem(
                 value: true,
-                child: Text('Zotero desktop (this computer)'),
+                child: Text(zt('Zotero desktop (this computer)')),
               ),
             ],
             onChanged: _busy
@@ -2419,8 +2529,10 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
           const SizedBox(height: 12),
         ],
         if (_useLocal) ...[
-          const Text(
-            'Open Zotero on this computer. In Settings → Advanced, enable “Allow other applications on this computer to communicate with Zotero”. No API key is needed.',
+          Text(
+            zt(
+              'Open Zotero on this computer. In Settings → Advanced, enable “Allow other applications on this computer to communicate with Zotero”. No API key is needed.',
+            ),
           ),
           const SizedBox(height: 8),
           Wrap(
@@ -2429,12 +2541,12 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
               FilledButton(
                 key: const ValueKey('zotero-connect-desktop'),
                 onPressed: _busy ? null : _connectLocal,
-                child: const Text('Connect desktop'),
+                child: Text(zt('Connect desktop')),
               ),
               if (_client != null)
                 TextButton(
                   onPressed: _busy ? null : _disconnectLocal,
-                  child: const Text('Disconnect desktop'),
+                  child: Text(zt('Disconnect desktop')),
                 ),
             ],
           ),
@@ -2450,8 +2562,8 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                   obscureText: true,
                   autocorrect: false,
                   enableSuggestions: false,
-                  decoration: const InputDecoration(
-                    labelText: 'Read-only Zotero API key',
+                  decoration: InputDecoration(
+                    labelText: zt('Read-only Zotero API key'),
                     border: OutlineInputBorder(),
                     isDense: true,
                   ),
@@ -2463,7 +2575,7 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
               const SizedBox(width: 8),
               FilledButton(
                 onPressed: _busy || widget.transport == null ? null : _connect,
-                child: const Text('Connect'),
+                child: Text(zt('Connect')),
               ),
             ],
           ),
@@ -2476,7 +2588,7 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                   Uri.parse('https://www.zotero.org/settings/keys/new'),
                   mode: LaunchMode.externalApplication,
                 ),
-                child: const Text('Create a read-only key'),
+                child: Text(zt('Create a read-only key')),
               ),
               if (widget.persistApiKey != null)
                 Row(
@@ -2488,20 +2600,22 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                           ? null
                           : (value) => _remember(value ?? false),
                     ),
-                    const Text('Remember key when connecting'),
+                    Text(zt('Remember key when connecting')),
                   ],
                 ),
               if (_session.apiKey != null)
                 TextButton(
                   onPressed: _busy ? null : _disconnect,
-                  child: const Text('Disconnect & forget'),
+                  child: Text(zt('Disconnect & forget')),
                 ),
             ],
           ),
         ],
         if (!_useLocal && widget.transport == null)
-          const Text(
-            'Online access is unavailable in this host. Import CSL JSON to work offline.',
+          Text(
+            zt(
+              'Online access is unavailable in this host. Import CSL JSON to work offline.',
+            ),
           ),
         if ((_useLocal && _client != null) ||
             _identity != null ||
@@ -2515,8 +2629,8 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                       ? _session.library
                       : null,
                   isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Library',
+                  decoration: InputDecoration(
+                    labelText: zt('Library'),
                     isDense: true,
                   ),
                   items: _libraryOptions().entries
@@ -2558,15 +2672,15 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                             });
                           }
                         }),
-                  child: const Text('More groups'),
+                  child: Text(zt('More groups')),
                 ),
             ],
           ),
         if (!_useLocal)
           ExpansionTile(
             tilePadding: EdgeInsets.zero,
-            title: const Text(
-              'Open a library by ID',
+            title: Text(
+              zt('Open a library by ID'),
               style: TextStyle(fontSize: 13),
             ),
             children: [
@@ -2577,9 +2691,9 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                 children: [
                   DropdownButton<bool>(
                     value: _publicGroup,
-                    items: const [
-                      DropdownMenuItem(value: true, child: Text('Group')),
-                      DropdownMenuItem(value: false, child: Text('User')),
+                    items: [
+                      DropdownMenuItem(value: true, child: Text(zt('Group'))),
+                      DropdownMenuItem(value: false, child: Text(zt('User'))),
                     ],
                     onChanged: _busy
                         ? null
@@ -2591,8 +2705,8 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                       controller: _libraryId,
                       enabled: !_busy,
                       keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(
-                        labelText: 'Numeric library ID',
+                      decoration: InputDecoration(
+                        labelText: zt('Numeric library ID'),
                         isDense: true,
                       ),
                     ),
@@ -2601,14 +2715,16 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                     onPressed: _busy || widget.transport == null
                         ? null
                         : _openPublic,
-                    child: const Text('Open library'),
+                    child: Text(zt('Open library')),
                   ),
                 ],
               ),
-              const Padding(
+              Padding(
                 padding: EdgeInsets.only(bottom: 8),
                 child: Text(
-                  'Public libraries work without a key. Private libraries need read access.',
+                  zt(
+                    'Public libraries work without a key. Private libraries need read access.',
+                  ),
                   style: TextStyle(fontSize: 12),
                 ),
               ),
@@ -2617,17 +2733,17 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
         if (_session.library != null) ...[
           if (_useLocal) ...[
             Align(
-              alignment: Alignment.centerLeft,
+              alignment: AlignmentDirectional.centerStart,
               child: Wrap(
                 spacing: 8,
                 children: [
                   ChoiceChip(
-                    label: const Text('Collections'),
+                    label: Text(zt('Collections')),
                     selected: !_savedSearchMode,
                     onSelected: _busy ? null : (_) => _showSavedSearches(false),
                   ),
                   ChoiceChip(
-                    label: const Text('Saved searches'),
+                    label: Text(zt('Saved searches')),
                     selected: _savedSearchMode,
                     onSelected: _busy ? null : (_) => _showSavedSearches(true),
                   ),
@@ -2648,15 +2764,12 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                     ),
                     initialValue: _collectionKey ?? '',
                     isExpanded: true,
-                    decoration: const InputDecoration(
-                      labelText: 'Collection',
+                    decoration: InputDecoration(
+                      labelText: zt('Collection'),
                       isDense: true,
                     ),
                     items: [
-                      const DropdownMenuItem(
-                        value: '',
-                        child: Text('All items'),
-                      ),
+                      DropdownMenuItem(value: '', child: Text(zt('All items'))),
                       ..._collections.map(
                         (collection) => DropdownMenuItem(
                           value: collection.key,
@@ -2678,7 +2791,7 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                 if (_moreCollections != null)
                   TextButton(
                     onPressed: _busy ? null : () => _run(_loadMoreCollections),
-                    child: const Text('More collections'),
+                    child: Text(zt('More collections')),
                   ),
               ],
             ),
@@ -2692,10 +2805,10 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                       !_busy && (!_savedSearchMode || _savedSearchKey != null),
                   decoration: InputDecoration(
                     labelText: _savedSearchMode
-                        ? 'Search within saved search'
+                        ? zt('Search within saved search')
                         : _searchMode == ZoteroSearchMode.everything
-                        ? 'Search references and full text'
-                        : 'Search title, creator, or year',
+                        ? zt('Search references and full text')
+                        : zt('Search title, creator, or year'),
                     isDense: true,
                     prefixIcon: const Icon(Icons.search),
                     suffixIcon: IconButton(
@@ -2703,7 +2816,7 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                           _busy || (_savedSearchMode && _savedSearchKey == null)
                           ? null
                           : () => _run(_loadItems),
-                      tooltip: 'Search',
+                      tooltip: zt('Search'),
                       icon: const Icon(Icons.arrow_forward),
                     ),
                   ),
@@ -2714,7 +2827,7 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
               ),
               IconButton(
                 key: const ValueKey('zotero-search-options'),
-                tooltip: 'Search options',
+                tooltip: zt('Search options'),
                 isSelected: _searchOptionsExpanded,
                 onPressed: () => setState(
                   () => _searchOptionsExpanded = !_searchOptionsExpanded,
@@ -2734,16 +2847,18 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
               ? Center(
                   child: Text(
                     _session.library == null
-                        ? 'Connect a Zotero library to browse references.'
+                        ? zt('Connect a Zotero library to browse references.')
                         : _savedSearchMode && _savedSearchKey == null
-                        ? 'Choose a saved search to browse its references.'
+                        ? zt('Choose a saved search to browse its references.')
                         : _busy
-                        ? 'Loading references…'
-                        : 'No references loaded. Choose a view or search again.',
+                        ? zt('Loading references…')
+                        : zt(
+                            'No references loaded. Choose a view or search again.',
+                          ),
                   ),
                 )
               : _page!.items.where((item) => item.isCitable).isEmpty
-              ? const Center(child: Text('No citable references on this page.'))
+              ? Center(child: Text(zt('No citable references on this page.')))
               : ListView.builder(
                   itemCount: _page!.items.length,
                   itemBuilder: (context, index) {
@@ -2764,9 +2879,9 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                               [
                                 item.creatorSummary,
                                 item.year,
-                                item.itemType,
+                                zt(item.itemType),
                                 if (item.citationUri == null)
-                                  'Embedded source only',
+                                  zt('Embedded source only'),
                               ].where((text) => text.isNotEmpty).join(' · '),
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
@@ -2779,7 +2894,7 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                         ),
                         IconButton(
                           key: ValueKey('zotero-details-${item.sourceId}'),
-                          tooltip: 'Reference details',
+                          tooltip: zt('Reference details'),
                           onPressed: _busy
                               ? null
                               : () => _showItemDetails(item),
@@ -2797,8 +2912,14 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
               Expanded(
                 child: Text(
                   _page!.items.isEmpty
-                      ? '0 references'
-                      : '${_page!.start + 1}–${_page!.start + _page!.items.length}${_page!.totalResults == null ? '' : ' of ${_page!.totalResults}'}',
+                      ? zt('0 references')
+                      : _page!.totalResults == null
+                      ? '${_page!.start + 1}–${_page!.start + _page!.items.length}'
+                      : zt('{}–{} of {}', [
+                          _page!.start + 1,
+                          _page!.start + _page!.items.length,
+                          _page!.totalResults!,
+                        ]),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -2806,7 +2927,7 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
               Row(
                 children: [
                   IconButton(
-                    tooltip: 'Previous page',
+                    tooltip: zt('Previous page'),
                     onPressed: _busy || _page!.start == 0
                         ? null
                         : () => _run(
@@ -2818,7 +2939,7 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                     icon: const Icon(Icons.chevron_left),
                   ),
                   IconButton(
-                    tooltip: 'Next page',
+                    tooltip: zt('Next page'),
                     onPressed: _busy || !_page!.hasMore
                         ? null
                         : () => _run(
@@ -2838,13 +2959,13 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
           runSpacing: 4,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            Text('${_selected.length} selected'),
+            Text(zt('{} selected', [_selected.length])),
             _reviewSelectionButton('zotero-review-library-selection'),
             TextButton(
               onPressed: _busy || _selected.isEmpty
                   ? null
                   : () => setState(_selected.clear),
-              child: const Text('Clear selection'),
+              child: Text(zt('Clear selection')),
             ),
             if (widget.localTransport != null)
               FilledButton(
@@ -2858,10 +2979,11 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                         ZoteroCitingCommand.addEditCitation,
                         items: _selected.values.toList(),
                       ),
-                child: const Tooltip(
-                  message:
-                      'Insert selected sources using the document style. Zotero asks for a style when none has been selected.',
-                  child: Text('Insert with Zotero…'),
+                child: Tooltip(
+                  message: zt(
+                    'Insert selected sources using the document style. Zotero asks for a style when none has been selected.',
+                  ),
+                  child: Text(zt('Insert with Zotero…')),
                 ),
               ),
             if (widget.localTransport != null)
@@ -2870,7 +2992,7 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                     ? null
                     : () => _compose(_selected.values.toList()),
                 icon: const Icon(Icons.format_quote),
-                label: const Text('Insert basic citation'),
+                label: Text(zt('Insert basic citation')),
               )
             else
               FilledButton.icon(
@@ -2878,11 +3000,11 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                     ? null
                     : () => _compose(_selected.values.toList()),
                 icon: const Icon(Icons.format_quote),
-                label: const Text('Insert citation'),
+                label: Text(zt('Insert citation')),
               ),
             PopupMenuButton<_ZoteroSelectionExport>(
               enabled: !_busy && _selected.isNotEmpty,
-              tooltip: 'Copy selected references',
+              tooltip: zt('Copy selected references'),
               onSelected: (choice) {
                 final format = choice.format;
                 if (format == null) {
@@ -2892,20 +3014,26 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                 }
               },
               itemBuilder: (_) => [
-                const PopupMenuItem(
+                PopupMenuItem(
                   value: _ZoteroSelectionExport.stored(),
-                  child: Text('Copy stored CSL JSON'),
+                  child: Text(zt('Copy stored CSL JSON')),
                 ),
                 const PopupMenuDivider(),
                 for (final format in ZoteroExportFormat.values)
                   PopupMenuItem(
                     value: _ZoteroSelectionExport.connected(format),
-                    child: Text('Copy ${format.name}'),
+                    child: Text(zt('Copy {}', [format.name])),
                   ),
               ],
-              child: const Padding(
+              child: Padding(
                 padding: EdgeInsets.all(10),
-                child: Text('Export selected ▾'),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(child: Text(zt('Export selected'))),
+                    const Icon(Icons.arrow_drop_down),
+                  ],
+                ),
               ),
             ),
           ],
@@ -2942,8 +3070,10 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
               children: [
                 if (current != null) _currentFieldTools(current),
                 if (widget.localTransport != null) _desktopTools(),
-                const Text(
-                  'Citation fields retain source data in DOCX. Basic author–year text supports offline work; Zotero-formatted bibliographies use your selected style.',
+                Text(
+                  zt(
+                    'Citation fields retain source data in DOCX. Basic author–year text supports offline work; Zotero-formatted bibliographies use your selected style.',
+                  ),
                 ),
                 const SizedBox(height: 10),
                 Row(
@@ -2952,8 +3082,8 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                       child: TextField(
                         controller: _style,
                         enabled: !_busy,
-                        decoration: const InputDecoration(
-                          labelText: 'Preview / export style ID',
+                        decoration: InputDecoration(
+                          labelText: zt('Preview / export style ID'),
                           hintText: 'apa',
                           isDense: true,
                         ),
@@ -2965,8 +3095,8 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                       child: TextField(
                         controller: _locale,
                         enabled: !_busy,
-                        decoration: const InputDecoration(
-                          labelText: 'Locale',
+                        decoration: InputDecoration(
+                          labelText: zt('Locale'),
                           hintText: 'en-US',
                           isDense: true,
                         ),
@@ -2985,7 +3115,7 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                           ? null
                           : _showDocumentSources,
                       icon: const Icon(Icons.library_books_outlined),
-                      label: const Text('Cited references…'),
+                      label: Text(zt('Cited references…')),
                     ),
                     FilledButton(
                       onPressed:
@@ -2995,25 +3125,25 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                               _client == null
                           ? null
                           : () => _bibliography(online: true),
-                      child: const Text('Zotero bibliography'),
+                      child: Text(zt('Zotero bibliography')),
                     ),
                     OutlinedButton(
                       onPressed: _busy || !_canEdit || !hasDocumentItems
                           ? null
                           : () => _bibliography(online: false),
-                      child: const Text('Basic bibliography'),
+                      child: Text(zt('Basic bibliography')),
                     ),
                     OutlinedButton(
                       onPressed: _busy || !_canEdit || _client == null
                           ? null
                           : _refresh,
-                      child: const Text('Refresh basic citations'),
+                      child: Text(zt('Refresh basic citations')),
                     ),
                     TextButton(
                       onPressed: _busy || !hasDocumentItems
                           ? null
                           : () => _copySources(),
-                      child: const Text('Copy embedded CSL JSON'),
+                      child: Text(zt('Copy embedded CSL JSON')),
                     ),
                     OutlinedButton.icon(
                       key: const ValueKey('zotero-unlink-all'),
@@ -3021,13 +3151,13 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                           ? null
                           : _unlinkAll,
                       icon: const Icon(Icons.link_off),
-                      label: const Text('Unlink all citations…'),
+                      label: Text(zt('Unlink all citations…')),
                     ),
                   ],
                 ),
                 if (_selected.isNotEmpty) ...[
                   const SizedBox(height: 10),
-                  Text('${_selected.length} selected across all tabs'),
+                  Text(zt('{} selected across all tabs', [_selected.length])),
                   Wrap(
                     spacing: 8,
                     runSpacing: 6,
@@ -3039,7 +3169,7 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                         key: const ValueKey('zotero-copy-document-selection'),
                         onPressed: _busy ? null : _copyStoredSelection,
                         icon: const Icon(Icons.copy),
-                        label: const Text('Copy stored CSL JSON'),
+                        label: Text(zt('Copy stored CSL JSON')),
                       ),
                       if (widget.localTransport != null)
                         FilledButton(
@@ -3057,22 +3187,24 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                                   ZoteroCitingCommand.addEditCitation,
                                   items: _selected.values.toList(),
                                 ),
-                          child: const Text('Insert with Zotero…'),
+                          child: Text(zt('Insert with Zotero…')),
                         ),
                       OutlinedButton(
                         key: const ValueKey('zotero-cite-document-selection'),
                         onPressed: _busy || !_canEdit
                             ? null
                             : () => _compose(_selected.values.toList()),
-                        child: const Text('Review and insert citation…'),
+                        child: Text(zt('Review and insert citation…')),
                       ),
                     ],
                   ),
                 ],
-                const Padding(
+                Padding(
                   padding: EdgeInsets.symmetric(vertical: 8),
                   child: Text(
-                    'Basic refresh updates only citations created with basic author–year format. Desktop citation tools process the document using Zotero’s selected CSL style; preview/export settings above are separate.',
+                    zt(
+                      'Basic refresh updates only citations created with basic author–year format. Desktop citation tools process the document using Zotero’s selected CSL style; preview/export settings above are separate.',
+                    ),
                     style: TextStyle(fontSize: 12),
                   ),
                 ),
@@ -3080,9 +3212,11 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
             ),
           ),
           if (fields.isEmpty)
-            const SliverFillRemaining(
+            SliverFillRemaining(
               hasScrollBody: false,
-              child: Center(child: Text('No Zotero fields in this document.')),
+              child: Center(
+                child: Text(zt('No Zotero fields in this document.')),
+              ),
             )
           else
             SliverList.separated(
@@ -3097,13 +3231,19 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                 return ListTile(
                   title: Text(
                     field.cachedText.isEmpty
-                        ? '(Empty cached text)'
+                        ? zt('(Empty cached text)')
                         : field.cachedText,
                     maxLines: 3,
                     overflow: TextOverflow.ellipsis,
                   ),
                   subtitle: Text(
-                    '${field.kind.name}${field.isValid ? '' : ' · damaged reference metadata'}${nativeResult ? '' : ' · preserved, read-only structure'}${citation == null ? '' : ' · ${citation.items.length} source(s)'}',
+                    [
+                      zt(field.kind.name),
+                      if (!field.isValid) zt('damaged reference metadata'),
+                      if (!nativeResult) zt('preserved, read-only structure'),
+                      if (citation != null)
+                        zt('{} source(s)', [citation.items.length]),
+                    ].join(' · '),
                   ),
                   trailing: PopupMenuButton<String>(
                     key: ValueKey('zotero-reference-actions-$index'),
@@ -3111,7 +3251,7 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                         !_busy &&
                         !_controller.isDisposed &&
                         (field.isValid || nativeResult),
-                    tooltip: 'Reference actions',
+                    tooltip: zt('Reference actions'),
                     onSelected: (action) {
                       if (action == 'reveal') {
                         Navigator.of(context).pop(field);
@@ -3141,7 +3281,7 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                       PopupMenuItem(
                         value: 'reveal',
                         enabled: _controller.canRevealZoteroField(field),
-                        child: const Text('Go to reference'),
+                        child: Text(zt('Go to reference')),
                       ),
                       if (_canEdit &&
                           widget.localTransport != null &&
@@ -3150,35 +3290,35 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                           value: 'native',
                           child: Text(
                             field.isValid
-                                ? 'Edit in Zotero…'
-                                : 'Repair in Zotero…',
+                                ? zt('Edit in Zotero…')
+                                : zt('Repair in Zotero…'),
                           ),
                         ),
                       if (_canEdit && citation != null && field.canEdit)
-                        const PopupMenuItem(
+                        PopupMenuItem(
                           value: 'edit',
-                          child: Text('Edit citation'),
+                          child: Text(zt('Edit citation')),
                         ),
                       if (_canEdit &&
                           field.kind == ZoteroFieldKind.bibliography &&
                           field.canEdit) ...[
-                        const PopupMenuItem(
+                        PopupMenuItem(
                           value: 'basic',
-                          child: Text('Update basic bibliography'),
+                          child: Text(zt('Update basic bibliography')),
                         ),
                         if (_client != null)
-                          const PopupMenuItem(
+                          PopupMenuItem(
                             value: 'online',
-                            child: Text('Update Zotero bibliography'),
+                            child: Text(zt('Update Zotero bibliography')),
                           ),
                       ],
                       if (_canEdit &&
                           !field.locked &&
                           !field.nested &&
                           (field.isValid || nativeResult))
-                        const PopupMenuItem(
+                        PopupMenuItem(
                           value: 'unlink',
-                          child: Text('Convert to text (undoable)'),
+                          child: Text(zt('Convert to text (undoable)')),
                         ),
                     ],
                   ),
@@ -3199,16 +3339,20 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
         children: [
           Text(
             field.kind == ZoteroFieldKind.citation
-                ? 'Citation at the caret'
-                : 'Bibliography at the caret',
+                ? zt('Citation at the caret')
+                : zt('Bibliography at the caret'),
             style: const TextStyle(fontWeight: FontWeight.bold),
           ),
           if (!field.isValid) ...[
             const SizedBox(height: 8),
             Text(
               _controller.canEditZoteroFieldNatively(field)
-                  ? 'Stored reference metadata is damaged. Repair it with Zotero or convert this reference to keep its visible text.'
-                  : 'This damaged reference has a structure that cannot be repaired safely here. Its original text and metadata are preserved.',
+                  ? zt(
+                      'Stored reference metadata is damaged. Repair it with Zotero or convert this reference to keep its visible text.',
+                    )
+                  : zt(
+                      'This damaged reference has a structure that cannot be repaired safely here. Its original text and metadata are preserved.',
+                    ),
               key: const ValueKey('zotero-current-field-damaged'),
             ),
           ],
@@ -3231,8 +3375,8 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                           ),
                     child: Text(
                       field.isValid
-                          ? 'Edit current reference in Zotero…'
-                          : 'Repair current reference in Zotero…',
+                          ? zt('Edit current reference in Zotero…')
+                          : zt('Repair current reference in Zotero…'),
                     ),
                   ),
                 if (field.citation != null && field.canEdit)
@@ -3241,7 +3385,7 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                     onPressed: _busy || !_canEdit
                         ? null
                         : () => _compose(field.citation!.items, field: field),
-                    child: const Text('Edit current citation…'),
+                    child: Text(zt('Edit current citation…')),
                   ),
                 if (!field.isValid)
                   OutlinedButton(
@@ -3249,7 +3393,7 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                     onPressed: _busy || !_canEdit
                         ? null
                         : () => _unlinkField(field),
-                    child: const Text('Convert to text…'),
+                    child: Text(zt('Convert to text…')),
                   ),
               ],
             ),
@@ -3285,8 +3429,10 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Text(
-              'In Zotero, export references as CSL JSON, then paste the file contents here. Sources stay embedded in the document. Records without a Zotero item URI remain offline references.',
+            Text(
+              zt(
+                'In Zotero, export references as CSL JSON, then paste the file contents here. Sources stay embedded in the document. Records without a Zotero item URI remain offline references.',
+              ),
             ),
             const SizedBox(height: 12),
             SizedBox(
@@ -3296,10 +3442,11 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                 controller: _import,
                 expands: true,
                 minLines: null,
+                textAlignVertical: TextAlignVertical.top,
                 maxLines: null,
                 enabled: !_busy,
-                decoration: const InputDecoration(
-                  labelText: 'CSL JSON (up to 1 MB / 500 sources)',
+                decoration: InputDecoration(
+                  labelText: zt('CSL JSON (up to 1 MB / 500 sources)'),
                   alignLabelWithHint: true,
                   border: OutlineInputBorder(),
                 ),
@@ -3327,14 +3474,16 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                               ..clear()
                               ..addAll(references);
                             _importSearch.clear();
-                            _notice =
-                                '${items.length} references loaded. Search or choose sources below.';
+                            _notice = zt(
+                              '{} references loaded. Search or choose sources below.',
+                              [items.length],
+                            );
                           });
                           if (_importResultsScroll.hasClients) {
                             _importResultsScroll.jumpTo(0);
                           }
                         }),
-                  child: const Text('Load references'),
+                  child: Text(zt('Load references')),
                 ),
                 _reviewSelectionButton('zotero-review-import-selection'),
                 if (_selected.isNotEmpty)
@@ -3342,7 +3491,7 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                     key: const ValueKey('zotero-copy-import-selection'),
                     onPressed: _busy ? null : _copyStoredSelection,
                     icon: const Icon(Icons.copy),
-                    label: const Text('Copy stored CSL JSON'),
+                    label: Text(zt('Copy stored CSL JSON')),
                   ),
               ],
             ),
@@ -3353,9 +3502,10 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                 controller: _importSearch,
                 enabled: !_busy,
                 decoration: InputDecoration(
-                  labelText: 'Search imported references',
-                  helperText:
-                      'Title, creator, year or DOI. All words must match.',
+                  labelText: zt('Search imported references'),
+                  helperText: zt(
+                    'Title, creator, year or DOI. All words must match.',
+                  ),
                   helperMaxLines: 3,
                   isDense: true,
                   prefixIcon: const Icon(Icons.search),
@@ -3363,7 +3513,7 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                       ? null
                       : IconButton(
                           key: const ValueKey('zotero-clear-import-search'),
-                          tooltip: 'Clear imported reference search',
+                          tooltip: zt('Clear imported reference search'),
                           onPressed: _busy
                               ? null
                               : () => _filterImportedReferences(clear: true),
@@ -3374,17 +3524,25 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
               ),
               const SizedBox(height: 8),
               Text(
-                '${visible.length} of ${_imported.length} shown · ${_selected.length} selected'
-                '${outsideResults == 0 ? '' : ' ($outsideResults outside these results)'}',
+                [
+                  zt('{} of {} shown', [visible.length, _imported.length]),
+                  if (outsideResults == 0)
+                    zt('{} selected', [_selected.length])
+                  else
+                    zt('{} selected ({} outside these results)', [
+                      _selected.length,
+                      outsideResults,
+                    ]),
+                ].join(' · '),
                 key: const ValueKey('zotero-import-result-count'),
               ),
               const SizedBox(height: 4),
               SizedBox(
                 height: 160 * textScale,
                 child: visible.isEmpty
-                    ? const Center(
+                    ? Center(
                         child: Text(
-                          'No imported references match this search.',
+                          zt('No imported references match this search.'),
                           key: ValueKey('zotero-import-no-matches'),
                         ),
                       )
@@ -3423,15 +3581,16 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                                           } else if (_selected.length < 20) {
                                             _selected[key] = entry.item;
                                           } else {
-                                            _error =
-                                                'Select at most 20 sources per citation.';
+                                            _error = zt(
+                                              'Select at most 20 sources per citation.',
+                                            );
                                           }
                                         }),
                                 ),
                               ),
                               IconButton(
                                 key: ValueKey('zotero-import-details-$key'),
-                                tooltip: 'Stored reference details',
+                                tooltip: zt('Stored reference details'),
                                 onPressed: _busy
                                     ? null
                                     : () => _showStoredReferenceDetails(
@@ -3449,7 +3608,9 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
               onPressed: _busy || !_canEdit || _selected.isEmpty
                   ? null
                   : () => _compose(_selected.values.toList()),
-              child: Text('Insert ${_selected.length} selected source(s)'),
+              child: Text(
+                zt('Insert {} selected source(s)', [_selected.length]),
+              ),
             ),
           ],
         ),
@@ -3506,9 +3667,9 @@ class _BibliographyReviewState extends State<_BibliographyReview> {
               CheckboxListTile(
                 key: const ValueKey('zotero-keep-formatting'),
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Keep Zotero formatting'),
-                subtitle: const Text(
-                  'Turn off to edit the bibliography as plain text.',
+                title: Text(zt('Keep Zotero formatting')),
+                subtitle: Text(
+                  zt('Turn off to edit the bibliography as plain text.'),
                 ),
                 value: _keepFormatting,
                 onChanged: (value) => setState(() => _keepFormatting = value!),
@@ -3517,7 +3678,9 @@ class _BibliographyReviewState extends State<_BibliographyReview> {
                 Padding(
                   padding: const EdgeInsets.only(bottom: 12),
                   child: Text(
-                    'Some source formatting is simplified: ${formatted.unsupportedFormatting.join(', ')}.',
+                    zt('Some source formatting is simplified: {}.', [
+                      formatted.unsupportedFormatting.map(zt).join(', '),
+                    ]),
                   ),
                 ),
             ],
@@ -3536,8 +3699,8 @@ class _BibliographyReviewState extends State<_BibliographyReview> {
                 controller: _text,
                 minLines: 3,
                 maxLines: 10,
-                decoration: const InputDecoration(
-                  labelText: 'Review before inserting',
+                decoration: InputDecoration(
+                  labelText: zt('Review before inserting'),
                 ),
               ),
           ],
@@ -3546,7 +3709,7 @@ class _BibliographyReviewState extends State<_BibliographyReview> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
+          child: Text(zt('Cancel')),
         ),
         FilledButton(
           onPressed: () {
@@ -3556,7 +3719,7 @@ class _BibliographyReviewState extends State<_BibliographyReview> {
               Navigator.pop(context, (text: text, formattedText: result));
             }
           },
-          child: const Text('Use bibliography'),
+          child: Text(zt('Use bibliography')),
         ),
       ],
     );

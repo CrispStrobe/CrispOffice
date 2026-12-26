@@ -10,7 +10,6 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
 
 Taken on 26 December 2026 by `claude/zen-faraday-sl211x`:
 
-- [ ] **Zotero in English only**: citation, bibliography, search, notes and tags in `word_zotero_*.dart`, about 250 texts. A test finds what has no German or Arabic, and the dialogs are looked at on a phone.
 - [ ] **Thesaurus, spelling dialog and report designer**: what is left in English there after that, about 200 texts, most of them names of properties in the report designer.
 - [ ] **Fidelity oracles on `main`**: the four causes of the failure on 25 December are fixed ([HISTORY.md](HISTORY.md)). See whether the workflow passes once they are there.
 

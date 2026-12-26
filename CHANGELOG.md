@@ -30,6 +30,7 @@ This repository is a Dart workspace. Each published package keeps its own change
   and Arabic dialogs from right to left.
 - Start in the language of the device until another one is chosen.
 - Name the cause of a failed download or save in plain words.
+- Show everything about Zotero in German and Arabic.
 - Translate search and replace, the messages for files that do not open, PDF
   conversion, comment replies, style and animation names, the list of
   shortcuts, text analysis, dictionaries, font packs and live access.
