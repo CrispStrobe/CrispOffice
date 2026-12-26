@@ -239,6 +239,12 @@ class _WordThesaurusDialogState extends State<WordThesaurusDialog> {
           lookup != null &&
           _selected != null &&
           widget.controller.canApplyThesaurusTerm(lookup, _selected!);
+      // One sentence needs no tall window.
+      final brief =
+          target == null ||
+          !_loading &&
+              result != null &&
+              result.status != OfficeThesaurusStatus.ready;
       final height = math.min(720.0, MediaQuery.sizeOf(context).height - 48);
       final language = _languageOverride ?? target?.language ?? 'en-US';
       return Dialog(
@@ -247,8 +253,9 @@ class _WordThesaurusDialogState extends State<WordThesaurusDialog> {
         clipBehavior: Clip.antiAlias,
         child: SizedBox(
           width: 760,
-          height: math.max(120, height),
+          height: brief ? null : math.max(120, height),
           child: Column(
+            mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Padding(
@@ -276,9 +283,11 @@ class _WordThesaurusDialogState extends State<WordThesaurusDialog> {
                 )
               else
                 const Divider(height: 4),
-              Expanded(
+              Flexible(
+                fit: brief ? FlexFit.loose : FlexFit.tight,
                 child: ListView(
                   key: const ValueKey('thesaurus-content'),
+                  shrinkWrap: brief,
                   padding: const EdgeInsets.fromLTRB(24, 12, 24, 16),
                   children: [
                     if (target != null) ...[

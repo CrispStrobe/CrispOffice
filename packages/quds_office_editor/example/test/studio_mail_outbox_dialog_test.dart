@@ -181,6 +181,38 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('on a phone the rarer commands of a message are in a menu', (
+    tester,
+  ) async {
+    tester.view
+      ..physicalSize = const Size(360, 640)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final (:store, fixture: _) = await _fixture(tester);
+    final entry = await awaitOutboxOperation(
+      tester,
+      store.enqueueOutbox(outboxFixtureDraft(), _sender),
+    );
+    await _show(
+      tester,
+      store: store,
+      size: const Size(360, 640),
+      submit: (_, {required attemptId}) => throw StateError('nothing is sent'),
+    );
+    expect(tester.takeException(), isNull);
+    expect(_action('send', entry), findsOneWidget);
+    expect(_action('review', entry), findsOneWidget);
+    expect(_action('cancel', entry), findsNothing);
+
+    await tester.ensureVisible(_action('more', entry));
+    await tester.pumpAndSettle();
+    await tester.tap(_action('more', entry));
+    await tester.pumpAndSettle();
+    await tester.tap(_action('cancel', entry));
+    await _pump(tester);
+    expect(find.text(_strings.mailOutboxCancelExplanation), findsOneWidget);
+  });
+
   testWidgets(
     'one in-flight action blocks duplicate callbacks and navigation',
     (tester) async {

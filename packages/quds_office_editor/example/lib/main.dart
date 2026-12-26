@@ -86,7 +86,9 @@ class _QudsOfficeStudioAppState extends State<QudsOfficeStudioApp> {
             systemNavigationBarIconBrightness: Brightness.light,
           ),
           child: StudioWindow.wrap(
-            StudioScriptKeyboardHost(child: child ?? const SizedBox.shrink()),
+            StudioScriptKeyboardHost(
+              child: StudioDialogRoom(child: child ?? const SizedBox.shrink()),
+            ),
           ),
         );
       },
@@ -95,6 +97,32 @@ class _QudsOfficeStudioAppState extends State<QudsOfficeStudioApp> {
           SuiteWorkspace(
             demoData: Platform.environment['CRISPOFFICE_DEMO_DATA'] == '1',
           ),
+    );
+  }
+}
+
+/// Gives dialogs more of a window as narrow as a phone's than the usual 40
+/// pixels on either side leave them.
+class StudioDialogRoom extends StatelessWidget {
+  const StudioDialogRoom({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Theme(
+      data: MediaQuery.sizeOf(context).width < 600
+          ? theme.copyWith(
+              dialogTheme: theme.dialogTheme.copyWith(
+                insetPadding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 16,
+                ),
+              ),
+            )
+          : theme,
+      child: child,
     );
   }
 }

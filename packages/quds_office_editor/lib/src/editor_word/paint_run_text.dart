@@ -23,6 +23,7 @@ abstract final class PaintRunText {
     'Liberation Sans',
     'Noto Serif Hebrew',
     'Noto Sans Syriac',
+    'Office Editorial Signs',
     'DejaVu Sans',
     'Segoe UI',
     'Tahoma',
@@ -42,6 +43,7 @@ abstract final class PaintRunText {
     'DejaVu Serif',
     'Georgia',
     'Noto Sans Coptic',
+    'Office Editorial Signs',
     'serif',
   ];
 

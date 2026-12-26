@@ -34,8 +34,41 @@ This repository is a Dart workspace. Each published package keeps its own change
   text fields, and into messages, notes, tasks, events and contacts: there it
   opens with the button in the title bar or in the message's own tools, and
   dialogs move up to make room for it.
+- Give the keyboard one slim row of icons: a globe with a menu for the layout,
+  one for the computer's keys, and a sign for each palette. The space bar names
+  the layout. On phones the keys no longer show the letters of a US keyboard.
+- Fix the palette of Arabic vowel signs, which showed empty circles.
+- Choose the category in the function guide, the group of PDF templates and the
+  category of notes from a menu instead of rows of buttons.
 - Fix Home and End in Arabic and Hebrew lines, and place spaces at the end of a
   line on the side where the paragraph ends.
+
+## Unreleased — Documents on a phone
+
+- Wrap the text of a document to the window with View > Wrap text to window, or
+  the button in the status bar on a phone. The letters have their real size
+  there, larger ones after zooming in, and nothing has to be moved sideways. The
+  document keeps its pages for saving, printing and export.
+- Write messages in the whole window of a phone: Send stands at the top, the
+  tools in one row above the keyboard, and the addresses and the subject fold
+  into one line while the text is written. Before, the keyboard left the text
+  one line or none. Letters follow the size set in the system.
+- Dialogs are 56 pixels wider on a phone.
+- Quoted messages say `2026-11-19 08:15 UTC` instead of
+  `2026-11-19T08:15:00.000Z`.
+
+## Unreleased — Clearer dialogs
+
+- Link dialogs start empty, not with a sample address or `/etc/os-release`. A
+  web address may be typed without `https://`, and a reference is chosen from a
+  menu of the document's headings.
+- Page Layout shows A4 as 210 × 297 mm, not 210.002 × 297 mm. Sizes are kept
+  exactly.
+- Document review has its comparison options in one menu. On a phone they took
+  three rows, and the hint below them was out of sight.
+- Local text analysis folds in the source, checksums and licences of the German
+  model, as for the other languages.
+- Thesaurus and Text analysis are no larger than what they have to say.
 
 ## Unreleased — PDF files on Linux
 

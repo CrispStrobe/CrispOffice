@@ -317,7 +317,7 @@ abstract final class StudioFiles {
   /// Tajawal or Cairo face so those bytes are embedded instead of Noto.
   ///
   /// Characters neither face can draw bring in the bundled faces for Hebrew,
-  /// Syriac, Coptic and the wider Arabic alphabet.
+  /// Syriac, Coptic, the wider Arabic alphabet and the signs of text editions.
   static OfficeFontSet exportFontSetCovering(
     Iterable<String> texts, {
     SfntFont? arabic,
@@ -339,6 +339,7 @@ abstract final class StudioFiles {
     'NotoSerifHebrew-Regular.ttf',
     'NotoSansSyriac-Regular.ttf',
     'NotoSansCoptic-Regular.ttf',
+    'OfficeEditorialSigns-Regular.ttf',
   ];
 
   static List<SfntFont> _scriptFonts(

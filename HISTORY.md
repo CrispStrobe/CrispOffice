@@ -106,3 +106,32 @@ Archive of completed tasks moved out of [PLAN.md](PLAN.md) so the active plan re
   - Raised CLI IMAP `MailTransportLimits` (`maxProtocolLineBytes: 1 MiB`, `maxDiscoveredUids: 100000`, `boundedSyncDiscovery: true`) for large real-world inboxes, wired `maxContacts` through `openContactClient` for fast bounded CardDAV reads, and unified `cliEwsConfiguration` (ActiveSync basic auth + inactivity-lock attestation across CLI Mail, Calendar, Contacts, Tasks, Notes).
 - **[x] Opt-In Live Qualification Harnesses for Graph, Google & JMAP**
   - Added ready-to-run opt-in read-only live suites in `packages/quds_mail_transport/test/phase3_live_smoke_test.dart` for Microsoft 365 Graph (`CRISPOFFICE_LIVE_GRAPH_*`), Google (`CRISPOFFICE_LIVE_GOOGLE_*`), and JMAP (`JMAP_URL`/`JMAP_LOGIN`/`JMAP_TOKEN`).
+
+---
+
+## Phones, Editorial Signs & the Queue for the Checks (Completed 25 December 2026)
+
+- **[x] Shorter queue for the checks**
+  - `ci.yml` needs four runners and one round of waiting instead of up to thirteen and two: `.github/actions/prepare` decides in each job what the change concerns, a job goes on after a failure, and `pdf` and `PDF codec qualification` only report the engine's result. The macro and parser workflows are part of the engine job; `tool/ci/macros.py` compiles all macro programs once (one minute instead of thirteen). macOS and Windows credentials have a workflow of their own. Nightlies are published before the Mac packages, which are added when a Mac was free.
+- **[x] Studio in a window as narrow as a phone's**
+  - The title bar has one menu for the apps and one for the rest, and the ribbon tabs have the room of five buttons more. A document opens at the width of the page and without rulers. The animation pane, the chart editor and the presenter view stand below the slide instead of leaving it a few pixels. The function guide opens a function in its list.
+  - `Page width` is a zoom command in every window, also with a click on the percentage in the status bar.
+  - The ribbon begins with the commands for what is selected, a table, a picture or an object of a slide, and then with those for text. One button instead of two arrows unfolds all commands of a tab, with their names and room for a finger, over less than half of the window. Mail, Calendar, Tasks and Contacts have it, too (`StudioRibbon`).
+- **[x] Text size on a phone**
+  - `Wrap text to window` in the View tab, and in the status bar of a narrow window: the letters of a document have their real size instead of 40 percent, and their lines end at the window. Studio remembers the choice.
+  - The pages of the document stay what they are (`WordWindowView`): saving, printing, page numbers, tables of contents and measures of tables come from them (`WordEditorController.pagedLayout`). Tables become narrower with the window, and text boxes stand between the paragraphs. Columns, headers and footers are not shown; editing a header shows the pages.
+- **[x] Mail, Calendar, Tasks and Notes on a phone**
+  - Notes shows either the list or one note there, with a way back; they stood side by side before, and the note had 50 pixels. The menu of mail accounts and the overview of the inboxes keep within the window.
+  - Tasks, Calendar and the calendar assistant are in German and Arabic throughout. About 130 texts, most dialogs and all error messages among them, were in English only. `studio_productivity_strings_test.dart` finds texts without a translation.
+  - A message is written in the whole window: Send at the top, the tools in one row above the keyboard, the text wrapped to the window, and one line for addresses and subject while the keyboard is open. The text had one line or none before. Dialogs leave 12 pixels at the sides instead of 40.
+- **[x] Accounts, server rules, keys and passwords**
+  - About 120 texts of these dialogs were in English only and are now in German and Arabic, too (`studio_mail_setup_strings.dart`); the test for missing translations covers their files. `studio_mail_setup_phone_test.dart` opens the dialogs in each language at 360 by 640, also with the keyboard on the screen.
+  - Deleting a key asks first and says what is lost: without the private key, messages encrypted for it can never be read again. The list names keys by person and kind instead of `smime-id`.
+  - The form for a JMAP, CardDAV or POP3 account scrolls. Fields no longer touch each other, and long choices are cut off inside their field instead of running out of it.
+- **[x] The other mail dialogs on a phone**
+  - All dialogs of mail were gone through at 360 by 640, in the tests they have and as pictures. The archive begins with its search instead of ten buttons, which are in a menu of the title bar (`StudioCommandMenu`). A message in the outbox shows what is done most with it, and a menu for the rest.
+  - The search on the server has its three fields below each other and room for the results. Outbox review and server search scroll when the keyboard leaves too little room (`StudioRoomOrScroll`).
+  - The badges of signed and encrypted messages and four notices of the reader are translated. A test compares the texts of the reader with their translations.
+- **[x] `crisp_diacritics` as it is upstream**: 1,900 more full spellings of Rabbinic Hebrew, Beta Code in both directions, points removed from a part of a text only.
+- **[x] Undo with a PDF open** acted on the Word document behind it when it was chosen from the title bar.
+- **[x] Greek editorial signs**: `tool/fonts/build_signs_font.py` makes a font of 3 KB with ⟦ ⟧ ⟨ ⟩ ⸏ ⁝ and the critical signs of New Testament editions, for the screen and for PDF export. A test keeps every sign of the palettes covered.

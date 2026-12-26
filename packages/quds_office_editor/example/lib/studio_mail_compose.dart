@@ -283,6 +283,7 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
       if (!mounted) return;
       _focusBody(atStart: widget.originalMessage != null);
     });
+    _bodyFocus.addListener(_bodyFocusChanged);
     _toolsOwner = widget.composeToolsStore;
     _toolsAccount = _toolsOwner?.account;
     _initialToolsPending = _toolsOwner != null && widget.initialDraft == null;
@@ -310,6 +311,10 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
     _bodyFocus.dispose();
     _body.dispose();
     super.dispose();
+  }
+
+  void _bodyFocusChanged() {
+    if (mounted && _phone) setState(() {});
   }
 
   StudioMailDraft _snapshot() {
@@ -1975,11 +1980,20 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
     if (changed) _body.relayout();
   }
 
-  static final _compactButtonStyle = IconButton.styleFrom(
-    fixedSize: const Size.square(32),
-    minimumSize: const Size.square(32),
+  /// Whether the window is as narrow as a phone's. The message then fills it.
+  bool _phone = false;
+
+  static final _smallButtonStyle = _toolButtonStyle(32);
+  static final _fingerButtonStyle = _toolButtonStyle(40);
+
+  ButtonStyle get _compactButtonStyle =>
+      _phone ? _fingerButtonStyle : _smallButtonStyle;
+
+  static ButtonStyle _toolButtonStyle(double size) => IconButton.styleFrom(
+    fixedSize: Size.square(size),
+    minimumSize: Size.square(size),
     padding: EdgeInsets.zero,
-    iconSize: 19,
+    iconSize: size == 32 ? 19 : 22,
     visualDensity: VisualDensity.compact,
     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
   );
@@ -2068,14 +2082,87 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
     );
   }
 
-  Widget _composeHeader() {
+  Widget _composeHeader() => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      _composeTitle(),
+      _composeFields(),
+      _composeToolbar(),
+      _composeNotices(),
+    ],
+  );
+
+  Widget _composeTitle() {
+    final strings = widget.strings;
+    final info = '${strings.mailRecipientListHint}\n\n${strings.mailRichHelp}';
+    // Not next to the button that sends the message.
+    final discard = IconButton(
+      key: const ValueKey('studio-mail-compose-discard'),
+      tooltip: _preserveSavedDraft
+          ? strings.mailDraftCloseUnsaved
+          : strings.mailComposeDiscard,
+      style: _compactButtonStyle,
+      icon: const Icon(Icons.close, size: 19),
+      onPressed: _discardDraft,
+    );
+    return Row(
+      children: [
+        if (_phone) ...[discard, const SizedBox(width: 4)],
+        Expanded(
+          child: Text(
+            strings.compose,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+        ),
+        if (widget.originalMessage != null)
+          IconButton(
+            key: const ValueKey('studio-mail-compose-view-original'),
+            tooltip: strings.mailComposeViewOriginal,
+            style: _compactButtonStyle,
+            icon: const Icon(Icons.mark_email_read_outlined, size: 19),
+            onPressed: _showOriginalMessage,
+          ),
+        IconButton(
+          key: const ValueKey('studio-mail-compose-help'),
+          tooltip: strings.mailComposeHelp,
+          style: _compactButtonStyle,
+          icon: const Icon(Icons.help_outline, size: 19),
+          onPressed: () => showDialog<void>(
+            context: context,
+            builder: (context) => AlertDialog(
+              title: Text(strings.mailComposeHelp),
+              content: Text(info),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: Text(
+                    MaterialLocalizations.of(context).closeButtonLabel,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (!_phone) discard,
+        if (_phone) ...[const SizedBox(width: 6), _sendButton()],
+      ],
+    );
+  }
+
+  /// Larger letters need more room for the names of the fields.
+  double _labelWidth() =>
+      MediaQuery.textScalerOf(context).scale(68).clamp(68, 104);
+
+  Widget _composeFields() {
     final strings = widget.strings;
     Widget row(String label, Widget field) => Padding(
       padding: const EdgeInsets.only(bottom: 3),
       child: Row(
         children: [
           SizedBox(
-            width: 68,
+            width: _labelWidth(),
             child: Text(
               '$label:',
               maxLines: 2,
@@ -2121,58 +2208,9 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
       );
     }
 
-    final info = '${strings.mailRecipientListHint}\n\n${strings.mailRichHelp}';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                strings.compose,
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-            ),
-            if (widget.originalMessage != null)
-              IconButton(
-                key: const ValueKey('studio-mail-compose-view-original'),
-                tooltip: strings.mailComposeViewOriginal,
-                style: _compactButtonStyle,
-                icon: const Icon(Icons.mark_email_read_outlined, size: 19),
-                onPressed: _showOriginalMessage,
-              ),
-            IconButton(
-              key: const ValueKey('studio-mail-compose-help'),
-              tooltip: strings.mailComposeHelp,
-              style: _compactButtonStyle,
-              icon: const Icon(Icons.help_outline, size: 19),
-              onPressed: () => showDialog<void>(
-                context: context,
-                builder: (context) => AlertDialog(
-                  title: Text(strings.mailComposeHelp),
-                  content: Text(info),
-                  actions: [
-                    TextButton(
-                      onPressed: () => Navigator.pop(context),
-                      child: Text(
-                        MaterialLocalizations.of(context).closeButtonLabel,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            IconButton(
-              key: const ValueKey('studio-mail-compose-discard'),
-              tooltip: _preserveSavedDraft
-                  ? strings.mailDraftCloseUnsaved
-                  : strings.mailComposeDiscard,
-              style: _compactButtonStyle,
-              icon: const Icon(Icons.close, size: 19),
-              onPressed: _discardDraft,
-            ),
-          ],
-        ),
         row(StudioMailReaderLabels(strings.language).from, _senderControl()),
         field(
           strings.to,
@@ -2203,74 +2241,94 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
           ),
         ],
         field(strings.subject, _subject),
-        IconButtonTheme(
-          data: IconButtonThemeData(style: _compactButtonStyle),
-          child: Wrap(
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              IconButton(
-                key: const ValueKey('studio-mail-add-attachments'),
-                onPressed: _pickingAttachments ? null : _pickAttachments,
-                icon: _pickingAttachments
-                    ? const SizedBox.square(
-                        dimension: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.attach_file),
-                tooltip: _pickingAttachments
-                    ? strings.mailReadingAttachments
-                    : strings.mailAddAttachments,
-              ),
-              IconButton(
-                key: const ValueKey('studio-mail-paste-attachment'),
-                tooltip: strings.mailPasteAttachment,
-                onPressed: _pickingAttachments || _finishing || _recoveringCache
-                    ? null
-                    : _pasteAttachment,
-                icon: const Icon(Icons.content_paste),
-              ),
-              if (_pickingAttachments)
-                IconButton(
-                  key: const ValueKey('studio-mail-abort-attachments'),
-                  tooltip: MaterialLocalizations.of(context).cancelButtonLabel,
-                  onPressed: () => _attachmentLoader?.cancel(),
-                  icon: const Icon(Icons.stop_circle_outlined),
-                ),
-              ..._richTools(),
-              if (_toolsOwner != null) ..._composeTools(),
-              if (StudioScriptKeyboardHost.maybeOf(context)?.toggle
-                  case final toggle?)
-                IconButton(
-                  key: const ValueKey('studio-mail-script-keyboard'),
-                  tooltip: StudioScriptStrings(strings.language).keyboard,
-                  onPressed: toggle,
-                  icon: const Icon(Icons.keyboard_outlined),
-                ),
-              _cryptoTool(
-                key: 'studio-compose-sign-mode',
-                name: strings.mailCryptoSign,
-                off: Icons.verified_user_outlined,
-                on: Icons.verified_user,
-                mode: _signMode,
-                onSelected: (mode) {
-                  setState(() => _signMode = mode);
-                  _edited();
-                },
-              ),
-              _cryptoTool(
-                key: 'studio-compose-encrypt-mode',
-                name: strings.mailCryptoEncrypt,
-                off: Icons.lock_open_outlined,
-                on: Icons.lock_outline,
-                mode: _encryptMode,
-                onSelected: (mode) {
-                  setState(() => _encryptMode = mode);
-                  _edited();
-                },
-              ),
-            ],
-          ),
+      ],
+    );
+  }
+
+  /// The tools in as many rows as they need; on a phone in one that scrolls.
+  Widget _composeToolbar() {
+    final strings = widget.strings;
+    final tools = <Widget>[
+      IconButton(
+        key: const ValueKey('studio-mail-add-attachments'),
+        onPressed: _pickingAttachments ? null : _pickAttachments,
+        icon: _pickingAttachments
+            ? const SizedBox.square(
+                dimension: 16,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : const Icon(Icons.attach_file),
+        tooltip: _pickingAttachments
+            ? strings.mailReadingAttachments
+            : strings.mailAddAttachments,
+      ),
+      IconButton(
+        key: const ValueKey('studio-mail-paste-attachment'),
+        tooltip: strings.mailPasteAttachment,
+        onPressed: _pickingAttachments || _finishing || _recoveringCache
+            ? null
+            : _pasteAttachment,
+        icon: const Icon(Icons.content_paste),
+      ),
+      if (_pickingAttachments)
+        IconButton(
+          key: const ValueKey('studio-mail-abort-attachments'),
+          tooltip: MaterialLocalizations.of(context).cancelButtonLabel,
+          onPressed: () => _attachmentLoader?.cancel(),
+          icon: const Icon(Icons.stop_circle_outlined),
         ),
+      ..._richTools(),
+      if (_toolsOwner != null) ..._composeTools(),
+      if (StudioScriptKeyboardHost.maybeOf(context)?.toggle case final toggle?)
+        IconButton(
+          key: const ValueKey('studio-mail-script-keyboard'),
+          tooltip: StudioScriptStrings(strings.language).keyboard,
+          onPressed: toggle,
+          icon: const Icon(Icons.keyboard_outlined),
+        ),
+      _cryptoTool(
+        key: 'studio-compose-sign-mode',
+        name: strings.mailCryptoSign,
+        off: Icons.verified_user_outlined,
+        on: Icons.verified_user,
+        mode: _signMode,
+        onSelected: (mode) {
+          setState(() => _signMode = mode);
+          _edited();
+        },
+      ),
+      _cryptoTool(
+        key: 'studio-compose-encrypt-mode',
+        name: strings.mailCryptoEncrypt,
+        off: Icons.lock_open_outlined,
+        on: Icons.lock_outline,
+        mode: _encryptMode,
+        onSelected: (mode) {
+          setState(() => _encryptMode = mode);
+          _edited();
+        },
+      ),
+    ];
+    return IconButtonTheme(
+      data: IconButtonThemeData(style: _compactButtonStyle),
+      child: _phone
+          ? SingleChildScrollView(
+              key: const ValueKey('studio-mail-compose-strip'),
+              scrollDirection: Axis.horizontal,
+              child: Row(children: tools),
+            )
+          : Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: tools,
+            ),
+    );
+  }
+
+  Widget _composeNotices() {
+    final strings = widget.strings;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
         if (_attachments.items.isNotEmpty)
           Wrap(
             spacing: 4,
@@ -2373,6 +2431,20 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
     );
   }
 
+  Widget _sendButton() => FilledButton.icon(
+    onPressed:
+        !widget.canSend ||
+            !_senderAllowed ||
+            _finishing ||
+            _recoveringCache ||
+            _pickingAttachments ||
+            (widget.previousSubmissionUncertain && !_retryAcknowledged)
+        ? null
+        : () => _finish(send: true),
+    icon: const Icon(Icons.send),
+    label: Text(widget.strings.send),
+  );
+
   Widget _composeFooter() {
     final strings = widget.strings;
     Widget? status;
@@ -2437,19 +2509,7 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
             icon: const Icon(Icons.outbox_outlined),
             label: Text(strings.mailQueue),
           ),
-        FilledButton.icon(
-          onPressed:
-              !widget.canSend ||
-                  !_senderAllowed ||
-                  _finishing ||
-                  _recoveringCache ||
-                  _pickingAttachments ||
-                  (widget.previousSubmissionUncertain && !_retryAcknowledged)
-              ? null
-              : () => _finish(send: true),
-          icon: const Icon(Icons.send),
-          label: Text(strings.send),
-        ),
+        if (!_phone) _sendButton(),
       ],
     );
     return Padding(
@@ -2465,7 +2525,92 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
     );
   }
 
+  Widget _limited(Widget child, double height) => ConstrainedBox(
+    constraints: BoxConstraints(maxHeight: height),
+    child: SingleChildScrollView(child: child),
+  );
+
+  /// On a phone the text gets what the rest leaves. While it is written with
+  /// the keyboard on the screen, that is most of the window. In a window too
+  /// low for that, all below the title scrolls.
+  Widget _composePhoneLayout(String? feedback) {
+    final keyboard =
+        MediaQuery.viewInsetsOf(context).bottom > 0 ||
+        (StudioScriptKeyboardHost.maybeOf(context)?.isShown ?? false);
+    final folded = keyboard && _bodyFocus.hasFocus;
+    final least = folded
+        ? 230
+        : keyboard
+        ? 300
+        : 420;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _composeTitle(),
+        Expanded(
+          child: LayoutBuilder(
+            builder: (context, room) {
+              final height = room.maxHeight < least ? 640.0 : room.maxHeight;
+              return SingleChildScrollView(
+                child: SizedBox(
+                  height: height,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (folded)
+                        _foldedFields()
+                      else
+                        _limited(_composeFields(), height * .42),
+                      const SizedBox(height: 4),
+                      Expanded(child: _composeEditor()),
+                      _limited(
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            _composeNotices(),
+                            _composeWarnings(feedback),
+                          ],
+                        ),
+                        height * .2,
+                      ),
+                      _composeToolbar(),
+                      if (!keyboard) _composeFooter(),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _foldedFields() => InkWell(
+    key: const ValueKey('studio-mail-compose-fields'),
+    onTap: _bodyFocus.unfocus,
+    child: Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              [
+                for (final text in [_to.text, _subject.text])
+                  if (text.trim().isNotEmpty) text.trim(),
+              ].join(' · '),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          const Icon(Icons.expand_more, size: 20),
+        ],
+      ),
+    ),
+  );
+
   Widget _composeLayout(double height, String? feedback) {
+    if (_phone) return _composePhoneLayout(feedback);
     final header = _composeHeader();
     final body = _composeEditor();
     final warnings = _composeWarnings(feedback);
@@ -2484,17 +2629,13 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
         ),
       );
     }
-    Widget limit(Widget child, double height) => ConstrainedBox(
-      constraints: BoxConstraints(maxHeight: height),
-      child: SingleChildScrollView(child: child),
-    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        limit(header, height * .48),
+        _limited(header, height * .48),
         const SizedBox(height: 4),
         Expanded(child: body),
-        limit(warnings, height * .25),
+        _limited(warnings, height * .25),
         footer,
       ],
     );
@@ -2508,7 +2649,7 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
     ),
     child: LayoutBuilder(
       builder: (context, bodyConstraints) {
-        _fitBodyToWidth(bodyConstraints.maxWidth);
+        if (!_phone) _fitBodyToWidth(bodyConstraints.maxWidth);
         return QudsWordEditor(
           key: const ValueKey<String>('studio-mail-compose-body'),
           controller: _body,
@@ -2516,6 +2657,7 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
           enableLiveProofing: false,
           showReviewStatus: false,
           trimTrailingPageWhitespace: true,
+          wrapsToWindow: _phone,
           // Word's viewport changes repaint the canvas. Mail has no page or
           // zoom chrome to rebuild in response.
           onViewportChanged: _viewportChanged,
@@ -2624,6 +2766,7 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
   @override
   Widget build(BuildContext context) {
     final strings = widget.strings;
+    _phone = MediaQuery.sizeOf(context).width < 600;
     final feedback = switch (_problem) {
       StudioMailDraftProblem.recipient => strings.mailInvalidRecipient,
       StudioMailDraftProblem.subject => strings.mailInvalidSubject,
@@ -2648,7 +2791,8 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
             if (!didPop) unawaited(_finish(send: false));
           },
           child: Dialog(
-            insetPadding: const EdgeInsets.all(12),
+            insetPadding: _phone ? EdgeInsets.zero : const EdgeInsets.all(12),
+            shape: _phone ? const RoundedRectangleBorder() : null,
             child: DropTarget(
               onDragEntered: (_) {
                 if (_finishing ||
@@ -2679,8 +2823,8 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
                     _recoveringCache ||
                     _initialToolsPending,
                 child: SizedBox(
-                  width: 720,
-                  height: 760,
+                  width: _phone ? double.infinity : 720,
+                  height: _phone ? double.infinity : 760,
                   child: Padding(
                     padding: const EdgeInsets.all(10),
                     child: LayoutBuilder(
@@ -2700,7 +2844,7 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
             child: TextButton(
               key: const ValueKey('studio-mail-abort'),
               onPressed: _abortFinish,
-              child: const Text('Abort'),
+              child: Text(MaterialLocalizations.of(context).cancelButtonLabel),
             ),
           ),
       ],

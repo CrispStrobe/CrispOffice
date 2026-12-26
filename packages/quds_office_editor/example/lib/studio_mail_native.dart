@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' as io;
+import 'dart:math' show min;
 import 'dart:typed_data';
 
 import 'package:enough_mail/enough_mail.dart' as mail;
@@ -2928,7 +2929,11 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     if (!mounted) return;
     setState(() => _dialogOpen = true);
     try {
-      await showStudioMailKeyringDialog(context, store: store);
+      await showStudioMailKeyringDialog(
+        context,
+        strings: widget.strings,
+        store: store,
+      );
     } finally {
       if (mounted) setState(() => _dialogOpen = false);
     }
@@ -2942,8 +2947,9 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     if (auth is! mail.PlainAuthentication) {
       if (mounted) {
         setState(
-          () => _error =
-              'ManageSieve rules require username/password authentication.',
+          () => _error = widget.strings.productivity(
+            'ManageSieve rules require username/password authentication.',
+          ),
         );
       }
       return;
@@ -7103,12 +7109,24 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     ]) {
       senderCounts.update(sender, (count) => count + 1, ifAbsent: () => 1);
     }
+    // A menu is as wide as its longest line, also where the window is narrower.
+    final room = min(376.0, MediaQuery.sizeOf(context).width - 32);
+    Widget message(String text) => Padding(
+      padding: const EdgeInsets.all(8),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: room),
+        child: Text(text),
+      ),
+    );
     Widget accountLabel(String sender, String label, String provider) =>
         Tooltip(
           message: provider,
-          child: Text(
-            (senderCounts[sender] ?? 0) > 1 ? '$label · $provider' : label,
-            overflow: TextOverflow.ellipsis,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: room - 60),
+            child: Text(
+              (senderCounts[sender] ?? 0) > 1 ? '$label · $provider' : label,
+              overflow: TextOverflow.ellipsis,
+            ),
           ),
         );
 
@@ -7178,19 +7196,13 @@ class _StudioMailDialogState extends State<StudioMailDialog>
             child: LinearProgressIndicator(),
           ),
         if (_workspaceAccountsFailed || _inboxLayoutFailed)
-          Padding(
-            padding: const EdgeInsets.all(8),
-            child: Text(
-              _workspaceAccountsFailed
-                  ? strings.mailAccountNavigationFailed
-                  : strings.mailInboxLayoutFailed,
-            ),
+          message(
+            _workspaceAccountsFailed
+                ? strings.mailAccountNavigationFailed
+                : strings.mailInboxLayoutFailed,
           ),
         if (_workspaceSavedSignInsUnavailable)
-          Padding(
-            padding: const EdgeInsets.all(8),
-            child: Text(strings.mailSavedSignInsUnavailable),
-          ),
+          message(strings.mailSavedSignInsUnavailable),
         if (_sharedStorage?.mode == StudioCredentialMode.customKeychain ||
             _sharedStorage?.mode == StudioCredentialMode.encryptedVault)
           MenuItemButton(
@@ -7522,7 +7534,9 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         _clearAccountSettings();
       }
       _credentialError = _client != null && _lastCredentialSnapshot != null
-          ? 'Save this connected account to the selected credential store.'
+          ? widget.strings.productivity(
+              'Save this connected account to the selected credential store.',
+            )
           : null;
     });
     await _loadCredentials();
@@ -7641,6 +7655,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       context,
       kind: ProductivityKind.mail,
       scope: 'the loaded headers in this mailbox view',
+      translate: widget.strings.productivity,
       isCurrent: () =>
           mounted &&
           generation == _mailboxGeneration &&
@@ -7857,10 +7872,14 @@ class _StudioMailDialogState extends State<StudioMailDialog>
             subject: subject,
             fields: const {},
             prepare: (_) => ProductivityActionPlan(
-              label: 'Approve marking message deleted',
+              label: widget.strings.productivity(
+                'Approve marking message deleted',
+              ),
               destination: mailbox.path,
               subject: subject,
-              details: 'Sets the IMAP Deleted flag.',
+              details: widget.strings.productivity(
+                'Sets the IMAP Deleted flag.',
+              ),
               execute: (current) async {
                 if (!current() ||
                     scope != _liveScope() ||
@@ -7932,7 +7951,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     final groups = <StudioRibbonGroup>[
       StudioRibbonGroup(
         id: 'compose',
-        title: 'Compose',
+        title: widget.strings.compose,
         children: <Widget>[
           TextButton.icon(
             key: const ValueKey('studio-mail-compose'),
@@ -7950,7 +7969,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       ),
       StudioRibbonGroup(
         id: 'mailbox',
-        title: 'Mailbox',
+        title: widget.strings.mailMailboxGroup,
         children: <Widget>[
           command(
             icon: Icons.refresh,
@@ -7978,7 +7997,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
           command(
             key: const ValueKey('studio-mail-imap-sieve-rules'),
             icon: Icons.rule_outlined,
-            tooltip: 'Server Rules (ManageSieve)',
+            tooltip: widget.strings.productivity('Server Rules (ManageSieve)'),
             onPressed:
                 _client == null || _account == null || _busy || _dialogOpen
                 ? null
@@ -7987,7 +8006,9 @@ class _StudioMailDialogState extends State<StudioMailDialog>
           command(
             key: const ValueKey('studio-mail-imap-crypto-keyring'),
             icon: Icons.vpn_key_outlined,
-            tooltip: 'Encryption Keys (S/MIME & OpenPGP)',
+            tooltip: widget.strings.productivity(
+              'Encryption Keys (S/MIME & OpenPGP)',
+            ),
             onPressed: _busy || _dialogOpen ? null : _openCryptoKeyring,
           ),
           if (widget.openConnections != null &&
@@ -8028,7 +8049,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
             ),
           command(
             icon: Icons.file_download_outlined,
-            tooltip: studioProductivityExportLabel,
+            tooltip: widget.strings.productivity(studioProductivityExportLabel),
             onPressed:
                 _busy || _dialogOpen || _mailbox == null || _messages.isEmpty
                 ? null
@@ -8120,7 +8141,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       ),
       StudioRibbonGroup(
         id: 'view',
-        title: 'View',
+        title: widget.strings.mailViewGroup,
         children: <Widget>[
           if (_reader case final reader?)
             ListenableBuilder(
@@ -8166,7 +8187,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
             command(
               key: const ValueKey('studio-mail-credential-storage'),
               icon: Icons.key,
-              tooltip: 'Credential storage',
+              tooltip: widget.strings.productivity('Credential storage'),
               onPressed: _canChangeCredentialStorage
                   ? _openCredentialStorage
                   : null,
@@ -8187,18 +8208,14 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         ],
       ),
     ];
-    return StudioRibbonSurface(
-      child: StudioRibbonStyle(
-        compact: true,
-        showCommandLabels: false,
-        child: SizedBox(
-          height: StudioRibbonStrip.preferredHeight(
-            context,
-            showCommandLabels: false,
-          ),
-          child: StudioRibbonStrip(groups: groups, showDividers: false),
-        ),
-      ),
+    return StudioRibbon(
+      compact: true,
+      showCommandLabels: false,
+      previousTooltip: widget.strings.productivity('Previous commands'),
+      nextTooltip: widget.strings.productivity('More commands'),
+      allTooltip: widget.strings.productivity('All commands'),
+      showDividers: false,
+      groups: groups,
     );
   }
 
@@ -8227,14 +8244,18 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         const SizedBox(height: 16),
         Text(
           _email.text.trim().isEmpty
-              ? 'Connecting to your saved account…'
-              : 'Connecting to ${_email.text.trim()}…',
+              ? widget.strings.productivity('Connecting to your saved account…')
+              : widget.strings.filled('Connecting to {}…', [
+                  _email.text.trim(),
+                ]),
           key: const ValueKey('studio-mail-restoring-account'),
           textAlign: TextAlign.center,
         ),
         const SizedBox(height: 8),
         Text(
-          'Your Mail workspace is kept open while you work in other apps.',
+          widget.strings.productivity(
+            'Your Mail workspace is kept open while you work in other apps.',
+          ),
           style: Theme.of(context).textTheme.bodySmall,
           textAlign: TextAlign.center,
         ),
@@ -8367,7 +8388,9 @@ class _StudioMailDialogState extends State<StudioMailDialog>
                         : null,
                     icon: const Icon(Icons.key),
                     label: Text(
-                      'Credential storage: ${StudioCredentialStorage.instance.label}',
+                      widget.strings.filled('Credential storage: {}', [
+                        StudioCredentialStorage.instance.label,
+                      ]),
                     ),
                   ),
                 for (final service in MailCloudService.values)
@@ -8545,7 +8568,9 @@ class _StudioMailDialogState extends State<StudioMailDialog>
                     widget.credentialStore != null ||
                             StudioCredentialStorage.instance.persistent
                         ? widget.strings.rememberAccount
-                        : 'Remember this account for this session',
+                        : widget.strings.productivity(
+                            'Remember this account for this session',
+                          ),
                   ),
                   value: _remember,
                   onChanged: _connecting
@@ -8835,7 +8860,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
                       true,
                     ),
               icon: const Icon(Icons.save_outlined),
-              label: const Text('Retry saving account'),
+              label: Text(widget.strings.productivity('Retry saving account')),
             ),
           if (_client == null && _vaultUnlockAvailable)
             TextButton.icon(
@@ -8848,7 +8873,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
                   ? null
                   : _promptVaultUnlock,
               icon: const Icon(Icons.lock_open),
-              label: const Text('Unlock saved accounts'),
+              label: Text(widget.strings.productivity('Unlock saved accounts')),
             ),
         ],
       ),

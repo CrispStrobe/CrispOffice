@@ -7,7 +7,7 @@ The rules of the [Crisp Diacritics](../README.md) fonts for Dart, and what else 
 - **`LatinToArabic`** reads Arabic typed as it sounds: `mar7aba keef 7alak` is مرحبا كيف حالك, `inshallah` is إن شاء الله. See below.
 - **`KeyboardLayout` / `KeyboardComposer`** type Arabic, Persian (ISIRI 9147), Urdu, Ottoman, Hebrew (SI 1452, phonetic), Biblical Hebrew with cantillation (Tiro, SIL), polytonic Greek (dead keys or Beta Code), Syriac and Coptic, on any physical keyboard or on one drawn on the screen.
 - **`paletteFor`** lists marks, signs and transliteration letters with their names.
-- **`betaCodeToGreek`** converts `mh=nin a)/eide` to μῆνιν ἄειδε.
+- **`betaCodeToGreek` / `greekToBetaCode`** convert `mh=nin a)/eide` to μῆνιν ἄειδε and back.
 
 ```dart
 import 'dart:io';
@@ -46,6 +46,19 @@ How often the word meant is offered (hamza, ة and ى not counted):
 The chat messages are from [arabizi-kit-corpus](https://huggingface.co/datasets/rabeeeehh/arabizi-kit-corpus) (MIT). Their Arabic side was written by a language model and has mistakes, so 100 % cannot be reached; and 46 words are few. The engine of Yoom.ly (commit `13aa5a4`), measured with the same script, puts 48 % of them first.
 
 The list holds words and frequencies counted from [Wikipedia](https://huggingface.co/datasets/wikimedia/wikipedia) in Arabic and Moroccan Arabic (CC BY-SA 4.0), [tweets in five dialects](https://huggingface.co/datasets/amgadhasan/arabic_tweets_dialects) (MIT) and the [Arabic Dialects Dataset](https://huggingface.co/datasets/drelhaj/Arabic-Dialects) by El-Haj, Rayson and Aboelezz (CC BY 4.0). `scripts/build_latin_arabic.py` builds it.
+
+## Command line
+
+```sh
+dart run crisp_diacritics hebrew "בראשית ברא אלהים"
+dart run crisp_diacritics hebrew --known-only --bare-name "סעראדאריו יהוה מלך"
+dart run crisp_diacritics greek --no-grave "αυτον και θεον ειδεν"
+dart run crisp_diacritics arabic --reduced "ذهب الرجل إلى المدرسة"
+dart run crisp_diacritics beta "mh=nin a)/eide"
+dart run crisp_diacritics latin "mar7aba keef 7alak"
+```
+
+Pass `--strip` to remove marks instead of adding them, or pipe UTF-8 lines on stdin.
 
 ## Development
 

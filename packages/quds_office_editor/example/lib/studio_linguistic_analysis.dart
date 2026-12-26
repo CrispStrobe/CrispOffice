@@ -536,11 +536,15 @@ class _StudioLinguisticAnalysisDialogState
       title: const Text('Text analysis'),
       content: SizedBox(
         width: 760,
-        height: math.max(
-          180,
-          math.min(600, MediaQuery.sizeOf(context).height - 230),
-        ),
+        // As small as its text until there are tokens to list.
+        height: result == null || !result.isSuccess
+            ? null
+            : math.max(
+                180,
+                math.min(600, MediaQuery.sizeOf(context).height - 230),
+              ),
         child: Column(
+          mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
@@ -642,8 +646,7 @@ class _StudioLinguisticAnalysisDialogState
                   ),
                 ),
               ),
-            ] else
-              const Spacer(),
+            ],
           ],
         ),
       ),

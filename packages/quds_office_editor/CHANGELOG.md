@@ -4,9 +4,25 @@ All notable changes to `quds_office_editor` are documented here.
 
 ## Unreleased
 
+- The status bar for spelling and changes shows icons only where it has less
+  than 340 pixels.
+- Add `QudsWordEditor.wrapsToWindow`: the text is wrapped to the width of the
+  editor instead of being shown on the pages of the document. The caret, search
+  and editing work there; rulers and the handles of objects are left out, and a
+  header or footer is edited on its pages. `WordEditorController.pagedLayout` is
+  the layout on the pages in both views, and `documentLaidOut` the one shown.
+  The text starts at the size of letters set in the system.
+- Add `WordEditorController.fitPageWidth` and `VirtualViewport.fit`: the zoom
+  follows the width of the view until the user chooses another one, always or
+  only in a view as narrow as a phone's. There, `adaptiveChrome` now leaves out
+  the rulers, as it says, and the pages have a narrower margin around them.
+- The document review keeps its comparison options in one menu, and it and the
+  thesaurus are no taller than what they show.
 - Bundle Noto Serif Hebrew, Noto Sans Syriac and Noto Sans Coptic. Text in
   these scripts uses them on the screen, and Studio's PDF export embeds them
   when the document's own faces lack a character.
+- Bundle Office Editorial Signs, a small font with the brackets ⟦ ⟧ ⟨ ⟩, the
+  tricolon, the paragraphos and the critical signs of New Testament editions.
 - Add `textBeforeCaret` and `typeText` to `OfficeController` for keyboards that
   the host draws: they type into Word text, cells and shapes, and can replace
   the letter before the caret. Add `captureTextScope` and `applyTextChanges` to

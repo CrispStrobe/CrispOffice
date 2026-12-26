@@ -1,4 +1,6 @@
+import 'package:crisp_diacritics/crisp_diacritics.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:quds_office_editor/quds_office_editor.dart';
 import 'package:quds_office_studio/studio_files.dart';
 
 void main() {
@@ -12,6 +14,7 @@ void main() {
       'Ϩⲛ ⲧⲉϩⲟⲩⲉⲓⲧⲉ',
       'گچپژ ٹڈڑے ڭ',
       'ἐν ἀρχῇ ἦν ὁ λόγος',
+      '⟦ὁ⟧ ⟨λόγος⟩ ⁝ ⸏ ⸀ἐν ⸂ἀρχῇ⸃',
     ]) {
       final fonts = StudioFiles.exportFontSetCovering([text]);
       final faces = [?fonts.primary, ...fonts.fallbacks];
@@ -24,5 +27,22 @@ void main() {
         reason: text,
       );
     }
+  });
+
+  test('every sign of the palettes can be drawn and exported', () {
+    final signs = {
+      for (final layout in KeyboardLayout.all)
+        for (final group in paletteFor(layout.language))
+          for (final sign in group.characters) sign.text,
+    }.join();
+    final fonts = StudioFiles.exportFontSetCovering([signs]);
+    final faces = [?fonts.primary, ...fonts.fallbacks];
+    expect(
+      signs.runes
+          .where((rune) => !Uax9Bidi.isInvisibleFormat(rune))
+          .where((rune) => !faces.any((face) => face.glyphIdFor(rune) != 0))
+          .map((rune) => 'U+${rune.toRadixString(16)}'),
+      isEmpty,
+    );
   });
 }

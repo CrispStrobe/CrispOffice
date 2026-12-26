@@ -63,6 +63,15 @@ void main() {
       // Delete generated identity
       await tester.tap(find.byKey(ValueKey('keyring-delete-$entryId')));
       await tester.pumpAndSettle();
+      expect(find.textContaining('can never be read again'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(store.entries, hasLength(1), reason: 'only after a confirmation');
+
+      await tester.tap(find.byKey(ValueKey('keyring-delete-$entryId')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('keyring-delete-confirm')));
+      await tester.pumpAndSettle();
       expect(store.entries, isEmpty);
     },
   );

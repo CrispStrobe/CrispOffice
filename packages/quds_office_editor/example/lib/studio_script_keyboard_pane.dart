@@ -83,13 +83,6 @@ final class StudioScriptStrings {
     'اكتب العربية كما تُنطق، مثل mar7aba أو marhaba. تحوّلها المسافة إلى '
         'العربية، ويلغي مفتاح Escape ذلك.',
   );
-  String get turnOnLatin => _t(
-    'Turn on “Use on my keyboard” to type Arabic in Latin letters.',
-    'Schalten Sie „Auf meiner Tastatur“ ein, um Arabisch in lateinischen '
-        'Buchstaben zu schreiben.',
-    'فعّل «على لوحة مفاتيحي» لكتابة العربية بحروف لاتينية.',
-  );
-
   String palette(PaletteTitle title) => switch (title) {
     PaletteTitle.letters => _t('Letters', 'Buchstaben', 'حروف'),
     PaletteTitle.vowels => _t('Vowels', 'Vokale', 'الحركات'),
@@ -151,10 +144,22 @@ class _StudioScriptKeyboardPaneState extends State<StudioScriptKeyboardPane> {
     'Noto Sans Syriac',
     'Noto Sans Coptic',
     'Liberation Serif',
+    'Office Editorial Signs',
   ];
+
+  /// Whether the computer's keys were turned on only for Latin letters.
+  bool _latinTurnedKeysOn = false;
 
   void _choose(String id) {
     _keyboard.layoutId = id;
+    // Latin letters are typed on the usual keys, there is nothing else to use.
+    if (_keyboard.usesLatinLetters) {
+      if (!_keyboard.usesHardwareKeys) {
+        _latinTurnedKeysOn = _keyboard.usesHardwareKeys = true;
+      }
+    } else if (_latinTurnedKeysOn) {
+      _latinTurnedKeysOn = _keyboard.usesHardwareKeys = false;
+    }
     setState(() {
       _shift = _altGr = false;
       _palette = null;
@@ -208,81 +213,154 @@ class _StudioScriptKeyboardPaneState extends State<StudioScriptKeyboardPane> {
   PaletteGroup? get _group =>
       _groups.where((group) => group.title == _palette).firstOrNull;
 
-  Widget _bar(ColorScheme colors) => Row(
-    children: [
-      Expanded(
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              _layoutMenu(),
-              const SizedBox(width: 8),
-              FilterChip(
-                key: const ValueKey('studio-script-keyboard-hardware'),
-                label: Text(_strings.myKeyboard),
-                selected: _keyboard.usesHardwareKeys,
-                onSelected: (value) => _keyboard.usesHardwareKeys = value,
+  /// One slim row of icons: which layout, whether the computer's own keys use
+  /// it, and what the pane shows. The names are in tooltips and in the menu.
+  Widget _bar(ColorScheme colors) => SizedBox(
+    height: 36,
+    child: Row(
+      children: [
+        _layoutMenu(),
+        _tool(
+          key: const ValueKey('studio-script-keyboard-hardware'),
+          name: _strings.myKeyboard,
+          selected: _keyboard.usesHardwareKeys,
+          onTap: () {
+            _latinTurnedKeysOn = false;
+            _keyboard.usesHardwareKeys = !_keyboard.usesHardwareKeys;
+          },
+          child: Icon(
+            _keyboard.usesHardwareKeys
+                ? Icons.keyboard
+                : Icons.keyboard_outlined,
+            size: 20,
+          ),
+        ),
+        if (_groups.isNotEmpty) ...[
+          const VerticalDivider(width: 13, indent: 8, endIndent: 8),
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  _tab(
+                    null,
+                    _strings.letters,
+                    _keyboard.layout.character('KeyA') ?? '',
+                  ),
+                  for (final group in _groups)
+                    _tab(
+                      group.title,
+                      _strings.palette(group.title),
+                      _sampleOf(group),
+                    ),
+                ],
               ),
-              if (_groups.isNotEmpty) ...[
-                const SizedBox(width: 12),
-                _tab(null, _strings.letters),
-                for (final group in _groups)
-                  _tab(group.title, _strings.palette(group.title)),
-              ],
-            ],
+            ),
+          ),
+        ] else
+          const Spacer(),
+        _tool(
+          name: _strings.close,
+          onTap: widget.onClose,
+          child: const Icon(Icons.close, size: 18),
+        ),
+      ],
+    ),
+  );
+
+  Widget _tool({
+    Key? key,
+    required String name,
+    required VoidCallback onTap,
+    required Widget child,
+    bool selected = false,
+  }) {
+    final colors = Theme.of(context).colorScheme;
+    return Tooltip(
+      message: name,
+      child: Semantics(
+        button: true,
+        selected: selected,
+        child: Material(
+          color: selected ? colors.primaryContainer : Colors.transparent,
+          borderRadius: BorderRadius.circular(5),
+          child: InkWell(
+            key: key,
+            canRequestFocus: false,
+            borderRadius: BorderRadius.circular(5),
+            onTap: onTap,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 36, minHeight: 32),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: Center(widthFactor: 1, heightFactor: 1, child: child),
+              ),
+            ),
           ),
         ),
       ),
-      IconButton(
-        tooltip: _strings.close,
-        onPressed: widget.onClose,
-        icon: const Icon(Icons.close, size: 18),
-      ),
-    ],
-  );
+    );
+  }
+
+  /// The script of a layout, by which the menu is divided.
+  static String _scriptOf(String id) => switch (id.split('-').first) {
+    'persian' || 'urdu' || 'ottoman' => 'arabic',
+    final script => script,
+  };
 
   Widget _layoutMenu() => MenuAnchor(
     // The menu takes the focus to be used with the arrow keys.
     onOpen: () => _focusBeforeMenu = FocusManager.instance.primaryFocus,
     onClose: () => _focusBeforeMenu?.requestFocus(),
     menuChildren: [
-      for (final id in StudioScriptKeyboard.layoutIds)
+      for (final (index, id) in StudioScriptKeyboard.layoutIds.indexed) ...[
+        if (index > 0 &&
+            _scriptOf(id) !=
+                _scriptOf(StudioScriptKeyboard.layoutIds[index - 1]))
+          const Divider(height: 5),
         MenuItemButton(
           key: ValueKey('studio-script-layout-$id'),
-          trailingIcon: id == _keyboard.layoutId
-              ? const Icon(Icons.check, size: 18)
-              : null,
+          style: MenuItemButton.styleFrom(visualDensity: VisualDensity.compact),
+          leadingIcon: Icon(
+            Icons.check,
+            size: 18,
+            color: id == _keyboard.layoutId ? null : Colors.transparent,
+          ),
           onPressed: () => _choose(id),
           child: Text(_strings.layout(id)),
         ),
+      ],
     ],
-    builder: (context, menu, _) => Tooltip(
-      message: _strings.chooseLayout,
-      child: TextButton.icon(
-        key: const ValueKey('studio-script-keyboard-layout'),
-        onPressed: () => menu.isOpen ? menu.close() : menu.open(),
-        icon: const Icon(Icons.keyboard_outlined, size: 18),
-        label: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(_strings.layout(_keyboard.layoutId)),
-            const Icon(Icons.arrow_drop_up, size: 18),
-          ],
-        ),
+    builder: (context, menu, _) => _tool(
+      key: const ValueKey('studio-script-keyboard-layout'),
+      name: '${_strings.chooseLayout}: ${_strings.layout(_keyboard.layoutId)}',
+      onTap: () => menu.isOpen ? menu.close() : menu.open(),
+      child: const Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.language, size: 20),
+          Icon(Icons.arrow_drop_up, size: 16),
+        ],
       ),
     ),
   );
 
-  Widget _tab(PaletteTitle? title, String label) => TextButton(
+  /// What stands for the group: the first sign, if it is not a mere dot.
+  static String _sampleOf(PaletteGroup group) {
+    const telling = {'؟', '٣', 'ā', '״', ';'};
+    for (final character in group.characters) {
+      if (telling.contains(character.text)) return character.text;
+    }
+    return group.characters.first.text;
+  }
+
+  /// A sign of the group stands for it, as on the keyboards of phones.
+  Widget _tab(PaletteTitle? title, String name, String sample) => _tool(
     key: ValueKey('studio-script-palette-${title?.name ?? 'keys'}'),
-    onPressed: () => setState(() => _palette = title),
-    style: TextButton.styleFrom(
-      foregroundColor: title == _palette ? widget.accent : null,
-      textStyle: Theme.of(context).textTheme.labelLarge?.copyWith(
-        fontWeight: title == _palette ? FontWeight.w700 : null,
-      ),
-    ),
-    child: Text(label),
+    name: name,
+    selected: title == _palette,
+    onTap: () => setState(() => _palette = title),
+    child: _glyph(sample),
   );
 
   /// Marks and signs without a form of their own are shown by name or on a
@@ -300,6 +378,9 @@ class _StudioScriptKeyboardPaneState extends State<StudioScriptKeyboardPane> {
       0x200E => 'LRM',
       0x200F => 'RLM',
       0x61C => 'ALM',
+      0x70F => 'SAM',
+      // It encloses the number that follows and is wider than it says.
+      0x6DD => '\u2002\u06DD\u0661',
       0x202F => 'NNBSP',
       0x2060 => 'WJ',
       >= 0x202A && <= 0x202E || >= 0x2066 && <= 0x2069 => const {
@@ -313,9 +394,14 @@ class _StudioScriptKeyboardPaneState extends State<StudioScriptKeyboardPane> {
         0x2068: 'FSI',
         0x2069: 'PDI',
       }[rune]!,
+      // Arabic signs stand on a stroke: fonts leave them out on the circle.
+      _ when _isArabic(rune) && isMark(rune) => '\u0640$written',
       _ => isMark(rune) ? '\u25CC$written' : written,
     };
   }
+
+  static bool _isArabic(int rune) =>
+      rune >= 0x600 && rune <= 0x6FF || rune >= 0x8A0 && rune <= 0x8FF;
 
   Widget _glyph(String written, {double size = 20}) {
     final text = shown(written);
@@ -330,7 +416,12 @@ class _StudioScriptKeyboardPaneState extends State<StudioScriptKeyboardPane> {
         style: name
             ? const TextStyle(fontSize: 10)
             : TextStyle(
-                fontFamily: 'Liberation Serif',
+                // The serif font has some of the signs, but not on a letter.
+                fontFamily: text.runes.any(_isArabic)
+                    ? 'Noto Naskh Arabic'
+                    : _keyboard.layoutId == 'coptic'
+                    ? 'Noto Sans Coptic'
+                    : 'Liberation Serif',
                 fontFamilyFallback: _fonts,
                 fontSize: size,
                 height: 1.3,
@@ -365,29 +456,32 @@ class _StudioScriptKeyboardPaneState extends State<StudioScriptKeyboardPane> {
             onTap: onTap,
             child: SizedBox(
               height: 36,
-              child: Stack(
-                children: [
-                  if (legend != null)
-                    PositionedDirectional(
-                      start: 4,
-                      top: 1,
-                      child: ExcludeSemantics(
-                        child: Text(
-                          legend,
-                          style: TextStyle(
-                            fontSize: 9,
-                            color: colors.onSurfaceVariant,
+              child: LayoutBuilder(
+                builder: (_, size) => Stack(
+                  children: [
+                    // On a phone there is no room, and no such keyboard.
+                    if (legend != null && size.maxWidth >= 40)
+                      PositionedDirectional(
+                        start: 4,
+                        top: 1,
+                        child: ExcludeSemantics(
+                          child: Text(
+                            legend,
+                            style: TextStyle(
+                              fontSize: 9,
+                              color: colors.onSurfaceVariant,
+                            ),
                           ),
                         ),
                       ),
+                    Positioned.fill(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 2),
+                        child: Center(child: child),
+                      ),
                     ),
-                  Positioned.fill(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 2),
-                      child: Center(child: child),
-                    ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
@@ -474,6 +568,7 @@ class _StudioScriptKeyboardPaneState extends State<StudioScriptKeyboardPane> {
                         key: const ValueKey('studio-script-key-Space'),
                         colors: colors,
                         flex: 16,
+                        label: _strings.space,
                         onTap: () => _press('Space'),
                         child:
                             (layout.character(
@@ -484,9 +579,14 @@ class _StudioScriptKeyboardPaneState extends State<StudioScriptKeyboardPane> {
                                     '')
                                 .trim()
                                 .isEmpty
+                            // It names the layout, as on phones.
                             ? Text(
-                                _strings.space,
-                                style: const TextStyle(fontSize: 12),
+                                _strings.layout(_keyboard.layoutId),
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: colors.onSurfaceVariant,
+                                ),
                               )
                             : _glyph(
                                 layout.character(
@@ -548,12 +648,19 @@ class _StudioScriptKeyboardPaneState extends State<StudioScriptKeyboardPane> {
     if (word == null) {
       return Padding(
         padding: const EdgeInsets.all(8),
-        child: Text(
-          _keyboard.usesHardwareKeys
-              ? _strings.typeLatin
-              : _strings.turnOnLatin,
-          style: TextStyle(color: colors.onSurfaceVariant),
-        ),
+        child: _keyboard.usesHardwareKeys
+            ? Text(
+                _strings.typeLatin,
+                style: TextStyle(color: colors.onSurfaceVariant),
+              )
+            : Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: OutlinedButton.icon(
+                  onPressed: () => _keyboard.usesHardwareKeys = true,
+                  icon: const Icon(Icons.keyboard_outlined, size: 18),
+                  label: Text(_strings.myKeyboard),
+                ),
+              ),
       );
     }
     final now = word.written ?? word.latin;

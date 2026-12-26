@@ -176,6 +176,7 @@ void main() {
       'Noto Sans Coptic',
       'Noto Sans Syriac',
       'Noto Serif Hebrew',
+      'Office Editorial Signs',
     ]);
     final ReportFontFiles sans = (await device.load('Liberation Sans'))!;
     expect(

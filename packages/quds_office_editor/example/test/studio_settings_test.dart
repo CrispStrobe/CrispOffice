@@ -37,6 +37,7 @@ StudioSettings _changed() => StudioSettings.defaults().copyWith({
   StudioSettingKeys.look: 'dark',
   StudioSettingKeys.lengthUnit: 'inches',
   StudioSettingKeys.wordRulers: false,
+  StudioSettingKeys.wordWrapsToWindow: true,
   StudioSettingKeys.showComments: true,
   StudioSettingKeys.pdfFitPolicy: 'page',
   StudioSettingKeys.pdfNightMode: true,

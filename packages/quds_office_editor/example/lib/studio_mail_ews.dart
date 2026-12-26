@@ -896,6 +896,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       if (!mounted) return;
       await showStudioMailKeyringDialog(
         context,
+        strings: widget.strings,
         store: store,
         initialEmail: _sender.isNotEmpty ? _sender : _email.text.trim(),
       );
@@ -925,8 +926,10 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     switch (res) {
       case MailFailure(:final problem):
         setState(
-          () =>
-              _error = 'Failed to list Public Folders (${problem.code.name}).',
+          () => _error = widget.strings.filled(
+            'Failed to list Public Folders ({}).',
+            [problem.code.name],
+          ),
         );
         return;
       case MailSuccess(:final value):
@@ -936,12 +939,20 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
           chosen = await showDialog<MailMailbox>(
             context: context,
             builder: (ctx) => AlertDialog(
-              title: const Text('Exchange Public Folders'),
+              title: Text(
+                widget.strings.productivity('Exchange Public Folders'),
+              ),
               content: SizedBox(
                 width: 440,
                 height: 360,
                 child: value.isEmpty
-                    ? const Center(child: Text('No Public Folders available.'))
+                    ? Center(
+                        child: Text(
+                          widget.strings.productivity(
+                            'No Public Folders available.',
+                          ),
+                        ),
+                      )
                     : ListView.builder(
                         itemCount: value.length,
                         itemBuilder: (ctx, i) {
@@ -960,7 +971,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
               actions: [
                 TextButton(
                   onPressed: () => Navigator.pop(ctx),
-                  child: const Text('Close'),
+                  child: Text(widget.strings.productivity('Close')),
                 ),
               ],
             ),
@@ -985,12 +996,16 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       sharedEmail = await showDialog<String>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: const Text('Open Shared / Delegated Mailbox'),
+          title: Text(
+            widget.strings.productivity('Open Shared / Delegated Mailbox'),
+          ),
           content: TextField(
             key: const ValueKey('studio-shared-mailbox-input'),
             controller: ctrl,
-            decoration: const InputDecoration(
-              labelText: 'Shared mailbox email address',
+            decoration: InputDecoration(
+              labelText: widget.strings.productivity(
+                'Shared mailbox email address',
+              ),
               hintText: 'shared@example.com',
               border: OutlineInputBorder(),
             ),
@@ -998,12 +1013,12 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
+              child: Text(widget.strings.productivity('Cancel')),
             ),
             FilledButton(
               key: const ValueKey('studio-shared-mailbox-open'),
               onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
-              child: const Text('Open'),
+              child: Text(widget.strings.productivity('Open mailbox')),
             ),
           ],
         ),
@@ -1029,13 +1044,17 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         _readerConfiguration = delegated;
         _busy = true;
         _error = null;
-        _notice = 'Opened shared mailbox $sharedEmail';
+        _notice = widget.strings.filled('Opened shared mailbox {}', [
+          ?sharedEmail,
+        ]);
       });
       await _establish(provider, session, session.begin(), sharedEmail);
     } on Object {
       if (mounted) {
         setState(
-          () => _error = 'Invalid or inaccessible shared mailbox address.',
+          () => _error = widget.strings.productivity(
+            'Invalid or inaccessible shared mailbox address.',
+          ),
         );
       }
     }
@@ -6664,6 +6683,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       context,
       kind: ProductivityKind.mail,
       scope: 'the loaded headers in this mailbox',
+      translate: widget.strings.productivity,
       isCurrent: () =>
           mounted &&
           !_routeRetired &&
@@ -6880,10 +6900,12 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
           subject: header.envelope.subject,
           fields: const {},
           prepare: (_) => ProductivityActionPlan(
-            label: 'Approve and delete message',
+            label: widget.strings.productivity('Approve and delete message'),
             destination: mailbox.displayName,
             subject: header.envelope.subject,
-            details: 'Use this account’s normal Delete action.',
+            details: widget.strings.productivity(
+              'Use this account’s normal Delete action.',
+            ),
             execute: (current) async {
               bool approved() =>
                   current() &&
@@ -7018,7 +7040,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         ),
         _liveButton(),
         IconButton(
-          tooltip: studioProductivityExportLabel,
+          tooltip: widget.strings.productivity(studioProductivityExportLabel),
           icon: const Icon(Icons.file_download_outlined),
           onPressed: _blocked || _mailbox == null || _headers.isEmpty
               ? null
@@ -7092,7 +7114,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         if (_provider is MailServerRulesProvider)
           IconButton(
             key: const ValueKey('studio-mail-server-rules'),
-            tooltip: 'Server Inbox Rules',
+            tooltip: widget.strings.productivity('Server Inbox Rules'),
             icon: const Icon(Icons.rule_folder_outlined),
             onPressed: _blocked
                 ? null
@@ -7101,7 +7123,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         if (_provider is EwsPublicFolderProvider)
           IconButton(
             key: const ValueKey('studio-mail-public-folders'),
-            tooltip: 'Exchange Public Folders',
+            tooltip: widget.strings.productivity('Exchange Public Folders'),
             icon: const Icon(Icons.folder_shared_outlined),
             onPressed: _blocked
                 ? null
@@ -7110,7 +7132,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         if (!_cloud && !_jmap && !_pop3 && _readerConfiguration != null)
           IconButton(
             key: const ValueKey('studio-mail-shared-mailbox'),
-            tooltip: 'Open Shared Mailbox',
+            tooltip: widget.strings.productivity('Open Shared Mailbox'),
             icon: const Icon(Icons.group_outlined),
             onPressed: _blocked
                 ? null
@@ -7118,7 +7140,9 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
           ),
         IconButton(
           key: const ValueKey('studio-mail-crypto-keyring'),
-          tooltip: 'Encryption Keys (S/MIME & OpenPGP)',
+          tooltip: widget.strings.productivity(
+            'Encryption Keys (S/MIME & OpenPGP)',
+          ),
           icon: const Icon(Icons.vpn_key_outlined),
           onPressed: _blocked
               ? null
@@ -7172,46 +7196,36 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     if (widget.onClose != null) {
       return Column(
         children: [
-          StudioRibbonSurface(
-            child: StudioRibbonStyle(
-              compact: true,
-              showCommandLabels: false,
-              showGroupLabels: false,
-              child: SizedBox(
-                height: StudioRibbonStrip.preferredHeight(
-                  context,
-                  compact: true,
-                  showCommandLabels: false,
-                  showGroupLabels: false,
-                ),
-                child: StudioRibbonStrip(
-                  showDividers: false,
-                  groups: [
-                    if (!widget.inboxTab)
-                      StudioRibbonGroup(
-                        id: 'provider-navigation',
-                        title: widget.strings.productivity('Accounts'),
-                        children: [
-                          IconButton(
-                            key: const ValueKey('studio-mail-provider-back'),
-                            tooltip: widget.strings.mailBackToPreviousAccount,
-                            icon: const Icon(Icons.arrow_back),
-                            onPressed:
-                                _dialogOpen || _navigating || _routeRetired
-                                ? null
-                                : _requestClose,
-                          ),
-                        ],
-                      ),
-                    StudioRibbonGroup(
-                      id: 'provider-actions',
-                      title: widget.strings.mail,
-                      children: actions,
+          StudioRibbon(
+            compact: true,
+            showCommandLabels: false,
+            showGroupLabels: false,
+            previousTooltip: widget.strings.productivity('Previous commands'),
+            nextTooltip: widget.strings.productivity('More commands'),
+            allTooltip: widget.strings.productivity('All commands'),
+            showDividers: false,
+            groups: [
+              if (!widget.inboxTab)
+                StudioRibbonGroup(
+                  id: 'provider-navigation',
+                  title: widget.strings.productivity('Accounts'),
+                  children: [
+                    IconButton(
+                      key: const ValueKey('studio-mail-provider-back'),
+                      tooltip: widget.strings.mailBackToPreviousAccount,
+                      icon: const Icon(Icons.arrow_back),
+                      onPressed: _dialogOpen || _navigating || _routeRetired
+                          ? null
+                          : _requestClose,
                     ),
                   ],
                 ),
+              StudioRibbonGroup(
+                id: 'provider-actions',
+                title: widget.strings.mail,
+                children: actions,
               ),
-            ),
+            ],
           ),
           Expanded(child: content),
         ],
@@ -7437,35 +7451,50 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
             if (_localAccounts != null) _localAccountsButton(),
             const Icon(Icons.alternate_email, size: 40),
             const SizedBox(height: 12),
-            const Text(
-              'Connect to a JMAP (RFC 8620/8621) mail server over HTTPS.',
+            Text(
+              widget.strings.productivity(
+                'Connect to a JMAP (RFC 8620/8621) mail server over HTTPS.',
+              ),
               textAlign: TextAlign.center,
             ),
             _field(
               _endpoint,
               'jmap-endpoint',
-              'JMAP Session URL',
+              widget.strings.productivity('JMAP Session URL'),
               hint: 'https://api.fastmail.com/jmap/session',
             ),
-            _field(_login, 'jmap-login', 'Username / Email'),
-            _field(_email, 'jmap-mailbox', 'Sender Email (optional)'),
+            _field(
+              _login,
+              'jmap-login',
+              widget.strings.productivity('Username / Email'),
+            ),
+            _field(
+              _email,
+              'jmap-mailbox',
+              widget.strings.productivity('Sender Email (optional)'),
+            ),
             Padding(
               padding: const EdgeInsets.only(top: 12),
               child: DropdownButtonFormField<MailJmapAuthentication>(
                 key: const ValueKey('jmap-auth'),
+                isExpanded: true,
                 initialValue: _jmapAuthentication,
-                decoration: const InputDecoration(
-                  labelText: 'Authentication',
+                decoration: InputDecoration(
+                  labelText: widget.strings.productivity('Authentication'),
                   border: OutlineInputBorder(),
                 ),
-                items: const [
+                items: [
                   DropdownMenuItem(
                     value: MailJmapAuthentication.bearer,
-                    child: Text('Bearer API Token / OAuth2'),
+                    child: Text(
+                      widget.strings.productivity('Bearer API Token / OAuth2'),
+                    ),
                   ),
                   DropdownMenuItem(
                     value: MailJmapAuthentication.basic,
-                    child: Text('Basic (App Password)'),
+                    child: Text(
+                      widget.strings.productivity('Basic (App Password)'),
+                    ),
                   ),
                 ],
                 onChanged: _blocked
@@ -7481,8 +7510,8 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
               _password,
               'jmap-secret',
               _jmapAuthentication == MailJmapAuthentication.bearer
-                  ? 'API Token'
-                  : 'Password',
+                  ? widget.strings.productivity('API Token')
+                  : widget.strings.productivity('Password'),
               secret: true,
             ),
             const SizedBox(height: 12),
@@ -7504,7 +7533,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
                   : const Icon(Icons.login),
-              label: const Text('Connect JMAP'),
+              label: Text(widget.strings.productivity('Connect JMAP')),
             ),
           ],
         ),
@@ -7525,18 +7554,29 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
             if (_localAccounts != null) _localAccountsButton(),
             const Icon(Icons.mark_email_read_outlined, size: 40),
             const SizedBox(height: 12),
-            const Text(
-              'Connect to a POP3 (RFC 1939) mail server over TLS (995) or STARTTLS (110).',
+            Text(
+              widget.strings.productivity(
+                'Connect to a POP3 (RFC 1939) mail server over TLS (995) or STARTTLS (110).',
+              ),
               textAlign: TextAlign.center,
             ),
             _field(
               _endpoint,
               'pop3-endpoint',
-              'POP3 Host / URL',
+              widget.strings.productivity('POP3 Host / URL'),
               hint: 'pop3s://pop3.mailbox.org:995',
             ),
-            _field(_login, 'pop3-login', 'Username / Email'),
-            _field(_password, 'pop3-secret', 'Password', secret: true),
+            _field(
+              _login,
+              'pop3-login',
+              widget.strings.productivity('Username / Email'),
+            ),
+            _field(
+              _password,
+              'pop3-secret',
+              widget.strings.productivity('Password'),
+              secret: true,
+            ),
             const SizedBox(height: 12),
             if (_error != null)
               Padding(
@@ -7556,7 +7596,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
                   : const Icon(Icons.login),
-              label: const Text('Connect POP3'),
+              label: Text(widget.strings.productivity('Connect POP3')),
             ),
           ],
         ),
@@ -7702,6 +7742,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
                       MailEwsConfiguration.isActiveSyncEndpoint(uri);
                   return DropdownButtonFormField<MailEwsAuthentication>(
                     key: ValueKey(activeSync),
+                    isExpanded: true,
                     initialValue: activeSync
                         ? MailEwsAuthentication.basic
                         : _authentication,
