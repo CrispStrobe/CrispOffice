@@ -39,6 +39,25 @@ List<StudioDoubtfulWord> studioReadOtherwise(
   ];
 }
 
+/// Takes [reading] for [word], and offers it for those of [words] with the same
+/// letters, too.
+void studioAddReading(
+  List<String> texts,
+  List<StudioDoubtfulWord> words,
+  StudioDoubtfulWord word,
+  String reading,
+) {
+  String letters(StudioDoubtfulWord w) =>
+      texts[w.text].substring(w.word.start, w.word.end);
+  final own = letters(word);
+  for (final w in {word, ...words}) {
+    if (letters(w) == own && !w.readings.contains(reading)) {
+      w.readings.add(reading);
+    }
+  }
+  word.choice = word.readings.indexOf(reading);
+}
+
 /// [changes] with the readings that the user has chosen.
 List<List<OfficeTextChange>> studioWithReadings(
   List<String> texts,
@@ -89,6 +108,8 @@ class StudioMarkerReview extends StatefulWidget {
     required this.texts,
     required this.words,
     this.header,
+    this.write,
+    this.writeTooltip,
   });
 
   /// These stand above the words and scroll with them.
@@ -105,6 +126,11 @@ class StudioMarkerReview extends StatefulWidget {
   /// Stands below the introduction.
   final Widget? header;
 
+  /// Asks for a reading that is not among those of a word, if the user can give
+  /// one, and what its button says.
+  final Future<String?> Function(StudioDoubtfulWord word)? write;
+  final String? writeTooltip;
+
   @override
   State<StudioMarkerReview> createState() => _StudioMarkerReviewState();
 }
@@ -119,6 +145,15 @@ class _StudioMarkerReviewState extends State<StudioMarkerReview> {
 
   /// The word that was changed last.
   StudioDoubtfulWord? _last;
+
+  Future<void> _write(StudioDoubtfulWord entry) async {
+    final reading = await widget.write!(entry);
+    if (reading == null || !mounted) return;
+    setState(() {
+      studioAddReading(widget.texts, widget.words, entry, reading);
+      _last = entry;
+    });
+  }
 
   /// Up to [_context] characters before and after a word, cut at spaces.
   static const _context = 40;
@@ -209,6 +244,13 @@ class _StudioMarkerReviewState extends State<StudioMarkerReview> {
                           entry.choice = k;
                           _last = entry;
                         }),
+                      ),
+                    if (widget.write != null)
+                      IconButton(
+                        key: ValueKey('studio-reading-$i-own'),
+                        tooltip: widget.writeTooltip,
+                        icon: const Icon(Icons.edit_outlined, size: 20),
+                        onPressed: () => _write(entry),
                       ),
                   ],
                 ),

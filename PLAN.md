@@ -21,7 +21,7 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
 
 Taken on 26 December 2026 by `claude/zen-faraday-sl211x`:
 
-- [ ] **Readings of one's own**: let the user write a reading that the review does not offer, and remember readings of Greek and Hebrew words that the rules do not know, as for the Arabic spellings.
+- [ ] **Remembered readings**: keep the readings that the user chose for Greek and Hebrew words that the rules do not know, offer them first, and let the user forget them, as for the Arabic spellings.
 
 ## Vowel points and accents by a model (`packages/crisp_marker`)
 

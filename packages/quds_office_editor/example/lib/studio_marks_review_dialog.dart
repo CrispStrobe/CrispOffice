@@ -1,9 +1,11 @@
-import 'package:crisp_diacritics/crisp_diacritics.dart' show LatinToArabic;
+import 'package:crisp_diacritics/crisp_diacritics.dart'
+    show LatinToArabic, MarkedScript;
 import 'package:crisp_marker/crisp_marker.dart';
 import 'package:flutter/material.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
 
 import 'studio_marker_review.dart';
+import 'studio_reading_editor.dart';
 import 'studio_strings.dart';
 
 /// Which of the words get marks by the rules: shows each of [words] with them,
@@ -15,7 +17,7 @@ Future<List<List<OfficeTextChange>>?> showStudioMarksReview(
   required List<String> texts,
   required List<List<OfficeTextChange>> changes,
   required List<StudioRuleWord> words,
-  required TextDirection textDirection,
+  required MarkedScript script,
   required StudioLanguage language,
 }) async {
   final all = [
@@ -50,8 +52,11 @@ Future<List<List<OfficeTextChange>>?> showStudioMarksReview(
     insert: t('Insert marks', 'Zeichen einfügen', 'إدراج العلامات'),
     texts: texts,
     words: all,
-    textDirection: textDirection,
+    textDirection: script == MarkedScript.greek
+        ? TextDirection.ltr
+        : TextDirection.rtl,
     language: language,
+    script: script,
   );
   return insert ? studioWithReadings(texts, changes, all) : null;
 }
@@ -175,6 +180,7 @@ Future<bool> _review(
   required List<StudioDoubtfulWord> words,
   required TextDirection textDirection,
   required StudioLanguage language,
+  MarkedScript? script,
 }) async {
   final direction = Directionality.of(context);
   return await showDialog<bool>(
@@ -191,6 +197,7 @@ Future<bool> _review(
             words: words,
             textDirection: textDirection,
             language: language,
+            script: script,
           ),
         ),
       ) ??
@@ -227,6 +234,7 @@ class _ReviewDialog extends StatefulWidget {
     required this.words,
     required this.textDirection,
     required this.language,
+    this.script,
   });
 
   /// [change] is on the button that takes the first reading of all words.
@@ -235,6 +243,9 @@ class _ReviewDialog extends StatefulWidget {
   final List<StudioDoubtfulWord> words;
   final TextDirection textDirection;
   final StudioLanguage language;
+
+  /// The marks that the user can set themselves, if any.
+  final MarkedScript? script;
 
   @override
   State<_ReviewDialog> createState() => _ReviewDialogState();
@@ -338,6 +349,16 @@ class _ReviewDialogState extends State<_ReviewDialog> {
           'Bei diesem Wort überall so (+$words)',
           'الأمر نفسه لهذه الكلمة في كل موضع (+$words)',
         ),
+        write: switch (widget.script) {
+          null => null,
+          final script => (word) => showStudioReadingEditor(
+            context,
+            word: word.readings[word.choice],
+            script: script,
+            language: widget.language,
+          ),
+        },
+        writeTooltip: _t('Another reading', 'Andere Lesart', 'قراءة أخرى'),
         direction: widget.textDirection,
         texts: widget.texts,
         words: _shown,

@@ -13,6 +13,7 @@ import 'package:quds_office_studio/studio_script_keyboard_host.dart';
 import 'package:quds_office_studio/studio_script_keyboard_pane.dart';
 import 'package:quds_office_studio/studio_greek_readings.dart';
 import 'package:quds_office_studio/studio_hebrew_readings.dart';
+import 'package:quds_office_studio/studio_reading_editor.dart';
 import 'package:quds_office_studio/studio_marker_review.dart';
 import 'package:quds_office_studio/studio_marks_review_dialog.dart';
 import 'package:quds_office_studio/studio_script_marks.dart';
@@ -781,6 +782,112 @@ void main() {
     },
   );
 
+  test('the marks of a word change letter by letter', () {
+    final greek = StudioReading(MarkedScript.greek, 'ἀρχη’');
+    expect(greek.letters, ['α', 'ρ', 'χ', 'η', '’']);
+    expect(greek.canMark(3), isTrue);
+    expect(greek.canMark(4), isFalse);
+    greek
+      ..toggle(3, 0x301)
+      ..toggle(3, 0x342)
+      ..toggle(3, 0x345);
+    expect('$greek', 'ἀρχῇ’');
+    greek
+      ..toggle(0, 0x314)
+      ..toggle(3, 0x342);
+    expect('$greek', 'ἁρχῃ’');
+
+    final hebrew = StudioReading(MarkedScript.hebrew, 'שלמה')
+      ..toggle(0, 0x5B0)
+      ..toggle(0, 0x5C1)
+      ..toggle(1, 0x5B7)
+      ..toggle(1, 0x5B9)
+      ..toggle(2, 0x5B9)
+      ..toggle(1, 0x5B9)
+      ..toggle(2, 0x5B9)
+      ..toggle(2, 0x5B8)
+      ..toggle(1, 0x5BC);
+    expect(decompose('$hebrew'), decompose('שְׁלּמָה'));
+
+    // The hamza belongs to the letter, whether apart from it or not.
+    for (final word in ['سأل', 'سا\u0654ل']) {
+      final arabic = StudioReading(MarkedScript.arabic, word);
+      expect(arabic.letters, hasLength(3));
+      arabic
+        ..toggle(1, 0x64E)
+        ..toggle(1, 0x651);
+      expect(withoutMarks('$arabic', {MarkKind.arabicVowels}), 'سأل');
+      expect(
+        arabic.palette.map((mark) => mark.name),
+        isNot(contains('Hamza above')),
+      );
+    }
+    for (final script in MarkedScript.values) {
+      expect(StudioReading(script, '').palette, isNotEmpty);
+    }
+  });
+
+  testWidgets('the user can write a reading of their own', (tester) async {
+    const text = 'νους και νους';
+    List<List<OfficeTextChange>>? result;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () async => result = await showStudioMarksReview(
+              context,
+              title: 'Greek',
+              texts: const [text],
+              changes: const [[]],
+              words: [
+                for (final start in [0, 9])
+                  (
+                    text: 0,
+                    start: start,
+                    end: start + 4,
+                    marked: 'νους',
+                    others: const ['νούς'],
+                    unsure: true,
+                  ),
+              ],
+              script: MarkedScript.greek,
+              language: StudioLanguage.en,
+            ),
+            child: const Text('review'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('review'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('studio-reading-0-own')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('studio-own-letter-2')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('studio-own-mark-342')));
+    await tester.pump();
+    expect(
+      tester
+          .widget<Text>(find.byKey(const ValueKey('studio-own-reading')))
+          .data,
+      'νοῦς',
+    );
+    await tester.tap(find.byKey(const ValueKey('studio-own-reading-take')));
+    await tester.pumpAndSettle();
+    // The other one can have it, too.
+    expect(find.text('νοῦς'), findsNWidgets(2));
+    await tester.tap(find.byKey(const ValueKey('studio-reading-everywhere')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('studio-marks-review-insert')));
+    await tester.pumpAndSettle();
+    expect(
+      applyChanges(text, [
+        for (final c in result!.single) TextChange(c.start, c.end, c.text),
+      ]),
+      'νοῦς και νοῦς',
+    );
+  });
+
   testWidgets('a reading that the rules did not choose gets into the text', (
     tester,
   ) async {
@@ -816,7 +923,7 @@ void main() {
                     unsure: false,
                   ),
                 ],
-                textDirection: TextDirection.ltr,
+                script: MarkedScript.greek,
                 language: StudioLanguage.de,
               ),
             ),
@@ -989,7 +1096,7 @@ void main() {
                         unsure: w.start == 11,
                       ),
                   ],
-                  textDirection: TextDirection.rtl,
+                  script: MarkedScript.hebrew,
                   language: language,
                 ),
                 child: const Text('open'),

@@ -643,9 +643,7 @@ extension _ScriptCommands on _SuiteWorkspaceState {
       texts: texts,
       changes: changes,
       words: words,
-      textDirection: marks.script == MarkedScript.greek
-          ? TextDirection.ltr
-          : TextDirection.rtl,
+      script: marks.script,
       language: _language,
     );
   }
