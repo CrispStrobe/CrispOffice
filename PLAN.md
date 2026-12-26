@@ -10,7 +10,7 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
 
 Taken on 26 December 2026 by `claude/zen-faraday-sl211x`:
 
-- [ ] **Thesaurus, spelling dialog and report designer**: what is left in English there after that, about 200 texts, most of them names of properties in the report designer.
+- [ ] **Report designer in German**: it has English and Arabic only, about 570 texts, and the Report Studio around it. Find the texts that lack Arabic, too.
 - [ ] **Fidelity oracles on `main`**: the four causes of the failure on 25 December are fixed ([HISTORY.md](HISTORY.md)). See whether the workflow passes once they are there.
 
 ## Vowel points and accents by a model (`packages/crisp_marker`)

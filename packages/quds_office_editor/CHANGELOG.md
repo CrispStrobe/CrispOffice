@@ -8,6 +8,9 @@ All notable changes to `quds_office_editor` are documented here.
   bibliography, search, notes, tags, and what Zotero answers. The language is
   that of `Localizations`; English is shown for the others. Citations begin in
   that language too, until another one is chosen.
+- The thesaurus, the dialog for spelling and grammar, and the state of a check
+  are there in German and Arabic. Add `WordProofingSummary.messageFor` and
+  `WordProofingStatus.messageFor`; `statusMessage` and `message` stay English.
 - The status bar for spelling and changes shows icons only where it has less
   than 340 pixels.
 - Add `QudsWordEditor.wrapsToWindow`: the text is wrapped to the width of the
