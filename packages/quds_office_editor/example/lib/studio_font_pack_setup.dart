@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'studio_error_text.dart';
 import 'studio_font_pack_host.dart';
 import 'studio_strings.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
@@ -56,12 +57,15 @@ class StudioFontPackSetupDialog extends StatelessWidget {
                 ),
                 if (current?.problem != null || status.problem != null)
                   Text(
-                    current?.problem ?? status.problem!,
+                    studioErrorText(
+                      current?.problem ?? status.problem!,
+                      strings,
+                    ),
                     style: TextStyle(color: theme.colorScheme.error),
                   ),
                 if (host.error != null)
                   Text(
-                    host.error!,
+                    studioErrorText(host.error!, strings),
                     style: TextStyle(color: theme.colorScheme.error),
                   ),
                 const SizedBox(height: 12),

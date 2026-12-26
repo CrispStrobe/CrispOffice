@@ -28,6 +28,7 @@ import 'studio_assistant_client.dart';
 import 'studio_assistant_panel.dart';
 import 'studio_assistant_settings.dart';
 import 'studio_assistant_tools.dart';
+import 'studio_error_text.dart';
 import 'studio_file_assistant.dart';
 import 'studio_catalog_strings.dart';
 import 'studio_chrome.dart';
@@ -43,6 +44,7 @@ import 'studio_script_keyboard_host.dart';
 import 'studio_script_keyboard_pane.dart';
 import 'studio_marker_dialog.dart';
 import 'studio_marker_models.dart';
+import 'studio_marks_review_dialog.dart';
 import 'studio_script_marks.dart';
 import 'studio_settings.dart';
 import 'studio_shortcuts.dart';
@@ -233,7 +235,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   OfficeInteractionMode _mode = OfficeInteractionMode.editing;
   _RibbonTab _tab = _RibbonTab.home;
   final _editorTabs = <SuiteApp, _RibbonTab>{};
-  StudioLanguage _language = StudioLanguage.en;
+  StudioLanguage _language = StudioLanguage.ofDevice();
   bool get _arabic => _language == StudioLanguage.ar;
   set _arabic(bool value) =>
       _language = value ? StudioLanguage.ar : StudioLanguage.en;
@@ -270,6 +272,9 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   _scriptKeyboardHosted;
   bool _showScriptKeyboard = false;
   bool _changingScript = false;
+
+  /// Whether each word is shown before the rules add marks to it.
+  bool _reviewMarks = false;
   WmlDocument? _kitabCheckedFor;
   late final _StudioSettingsBinding _settings = _StudioSettingsBinding(
     widget.settingsStore ?? StudioSettingsStore(),
@@ -5027,6 +5032,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     }
     final String? error = result.error;
     if (error != null) {
+      final reason = studioErrorText(error, _strings);
       _toast(
         error == 'empty'
             ? (_t(
@@ -5035,9 +5041,9 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                 'الملف بلا صفحات.',
               ))
             : (_t(
-                'Convert failed: $error',
-                'Umwandeln fehlgeschlagen: $error',
-                'تعذّر التحويل: $error',
+                'Convert failed: $reason',
+                'Umwandeln fehlgeschlagen: $reason',
+                'تعذّر التحويل: $reason',
               )),
       );
       return;
@@ -5059,11 +5065,12 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     try {
       await File(path).writeAsBytes(bytes, flush: true);
     } on FileSystemException catch (error) {
+      final reason = studioErrorText(error, _strings);
       _toast(
         _t(
-          'Save failed: $error',
-          'Speichern fehlgeschlagen: $error',
-          'تعذّر الحفظ: $error',
+          'Save failed: $reason',
+          'Speichern fehlgeschlagen: $reason',
+          'تعذّر الحفظ: $reason',
         ),
       );
       return;
@@ -5697,13 +5704,14 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     } catch (error, stack) {
       debugPrint('PDF sample failed: $error\n$stack');
       if (mounted) {
+        final reason = studioErrorText(error, _strings);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
               _t(
-                'Sample failed: $error',
-                'Beispiel fehlgeschlagen: $error',
-                'تعذّر إنشاء العينة: $error',
+                'Sample failed: $reason',
+                'Beispiel fehlgeschlagen: $reason',
+                'تعذّر إنشاء العينة: $reason',
               ),
             ),
           ),
@@ -11848,11 +11856,12 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     } on Object catch (error) {
       if (!mounted || epoch != _spacyGrammarEpoch) return;
       _spacyGrammarKey = null;
+      final reason = studioErrorText(error, _strings);
       _toast(
         _t(
-          'German grammar check unavailable: $error',
-          'Die deutsche Grammatikprüfung ist nicht verfügbar: $error',
-          'تعذر تشغيل التدقيق النحوي الألماني.',
+          'German grammar check unavailable: $reason',
+          'Die deutsche Grammatikprüfung ist nicht verfügbar: $reason',
+          'تعذر تشغيل التدقيق النحوي الألماني: $reason',
         ),
       );
     }

@@ -213,6 +213,7 @@ abstract final class StudioSettingKeys {
   static const shortcuts = 'ui.shortcuts';
 
   static const scriptKeyboard = 'ui.scriptKeyboard';
+  static const reviewMarks = 'ui.reviewMarks';
 
   static const wordRulers = 'view.wordRulers';
   static const wordWrapsToWindow = 'view.wordWrapsToWindow';
@@ -280,6 +281,7 @@ final class StudioSettings {
           StudioScriptKeyboard.layoutIds,
           StudioScriptKeyboard.defaultLayoutId,
         ),
+        StudioSettingKeys.reviewMarks: const _Flag(false),
         StudioSettingKeys.wordRulers: const _Flag(true),
         StudioSettingKeys.wordWrapsToWindow: const _Flag(false),
         StudioSettingKeys.sheetGridlines: const _Flag(true),

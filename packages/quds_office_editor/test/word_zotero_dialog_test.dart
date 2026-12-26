@@ -1234,7 +1234,7 @@ void main() {
       await _connectDesktop(tester);
       await _selectDesktopItem(tester);
       final revision = controller.contentRevision;
-      final export = find.text('Export selected ▾');
+      final export = find.text('Export selected');
       await tester.ensureVisible(export);
       await tester.tap(export);
       await tester.pumpAndSettle();
@@ -1292,7 +1292,7 @@ void main() {
           uri: 'http://zotero.org/users/local/OTHERKEY/items/ABCD1234',
         ),
       ];
-      final export = find.text('Export selected ▾');
+      final export = find.text('Export selected');
       await tester.ensureVisible(export);
       await tester.tap(export);
       await tester.pumpAndSettle();

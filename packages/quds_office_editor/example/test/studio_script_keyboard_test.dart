@@ -10,6 +10,7 @@ import 'package:quds_office_studio/studio_ribbon_preferences.dart';
 import 'package:quds_office_studio/studio_script_keyboard.dart';
 import 'package:quds_office_studio/studio_script_keyboard_host.dart';
 import 'package:quds_office_studio/studio_script_keyboard_pane.dart';
+import 'package:quds_office_studio/studio_marks_review_dialog.dart';
 import 'package:quds_office_studio/studio_script_marks.dart';
 import 'package:quds_office_studio/studio_settings.dart';
 import 'package:quds_office_studio/studio_strings.dart';
@@ -505,6 +506,36 @@ void main() {
       ),
       'הדּברים האלּה שׁמע ישׂראל',
     );
+    const mishnah = 'רבי יהודה אומר';
+    expect(
+      after(
+        mishnah,
+        run(
+          const StudioAddMarks(
+            MarkedScript.hebrew,
+            options: {MarkOption.mishnah},
+          ),
+          mishnah,
+          file: 'hebrew.cdr',
+        ),
+      ),
+      'רְבִּי יְהוּדָה אוֹמֵר',
+    );
+    const mixed = 'ἁ ἀγαθος, ανθρωπος';
+    expect(
+      after(
+        mixed,
+        run(
+          const StudioAddMarks(
+            MarkedScript.greek,
+            options: {MarkOption.bareWordsOnly},
+          ),
+          mixed,
+          file: 'greek.cdr',
+        ),
+      ),
+      'ἁ ἀγαθος, ἄνθρωπος',
+    );
     // Only the second word
     final part = run(
       const StudioAddMarks(MarkedScript.hebrew),
@@ -539,6 +570,143 @@ void main() {
       'مرحبا',
     );
   });
+
+  test('the words that rules add marks to, and which are uncertain', () {
+    (List<List<OfficeTextChange>>, List<StudioRuleWord>) run(
+      StudioAddMarks change,
+      List<String> texts,
+    ) => StudioScriptMarks.reviewed((
+      change: change,
+      rules: File('$_rules/${change.script.name}.cdr').readAsBytesSync(),
+      texts: texts,
+      ranges: [for (final text in texts) (start: 0, end: text.length)],
+    ));
+
+    const hebrew = ['בראשית ברא אלהים', '', 'אמר קרוקודילוס, ברא'];
+    final (changes, words) = run(
+      const StudioAddMarks(MarkedScript.hebrew),
+      hebrew,
+    );
+    expect(
+      [
+        for (final w in words)
+          (w.text, hebrew[w.text].substring(w.start, w.end)),
+      ],
+      [
+        (0, 'בראשית'),
+        (0, 'ברא'),
+        (0, 'אלהים'),
+        (2, 'אמר'),
+        (2, 'קרוקודילוס'),
+        (2, 'ברא'),
+      ],
+    );
+    expect(words.first.marked, 'בְּרֵאשִׁית');
+    expect(
+      [
+        for (final w in words)
+          if (w.unsure) hebrew[w.text].substring(w.start, w.end),
+      ],
+      ['קרוקודילוס'],
+    );
+    // The words together are the whole change.
+    for (final (i, text) in hebrew.indexed) {
+      var after = text;
+      for (final w in words.reversed) {
+        if (w.text == i) after = after.replaceRange(w.start, w.end, w.marked);
+      }
+      expect(
+        after,
+        applyChanges(text, [
+          for (final c in changes[i]) TextChange(c.start, c.end, c.text),
+        ]),
+      );
+    }
+
+    const greek = ['ανθρωπος τις Α του λογου'];
+    final (_, readings) = run(const StudioAddMarks(MarkedScript.greek), greek);
+    final unsure = {
+      for (final w in readings)
+        greek.single.substring(w.start, w.end): w.unsure,
+    };
+    expect(unsure['ανθρωπος'], isFalse);
+    expect(unsure['λογου'], isFalse);
+    expect(unsure['του'], isTrue);
+  });
+
+  for (final language in StudioLanguage.values) {
+    testWidgets('the review of the marks on a phone: ${language.name}', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(360, 640);
+      addTearDown(tester.view.reset);
+      const text = 'בראשית ברא אלהים ברא';
+      final (changes, words) = StudioScriptMarks.reviewed((
+        change: const StudioAddMarks(MarkedScript.hebrew),
+        rules: File('$_rules/hebrew.cdr').readAsBytesSync(),
+        texts: const [text],
+        ranges: const [(start: 0, end: text.length)],
+      ));
+      List<List<OfficeTextChange>>? chosen;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Directionality(
+            textDirection: language == StudioLanguage.ar
+                ? TextDirection.rtl
+                : TextDirection.ltr,
+            child: Builder(
+              builder: (context) => TextButton(
+                onPressed: () async => chosen = await showStudioMarksReview(
+                  context,
+                  title: 'Points',
+                  texts: const [text],
+                  changes: changes,
+                  words: [
+                    for (final w in words)
+                      (
+                        text: w.text,
+                        start: w.start,
+                        end: w.end,
+                        marked: w.marked,
+                        // As if it were a guess
+                        unsure: w.start == 11,
+                      ),
+                  ],
+                  textDirection: TextDirection.rtl,
+                  language: language,
+                ),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      // First only the uncertain ones
+      expect(find.byKey(const ValueKey('studio-reading-0-1')), findsOne);
+      expect(find.byKey(const ValueKey('studio-reading-1-1')), findsNothing);
+      expect(
+        find.byKey(const ValueKey('studio-reading-0-2')).hitTestable(),
+        findsOne,
+        reason: 'the first word is there without scrolling',
+      );
+      await tester.tap(find.byKey(const ValueKey('studio-reading-0-2')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('studio-marks-review-insert')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        applyChanges(text, [
+          for (final c in chosen!.single) TextChange(c.start, c.end, c.text),
+        ]),
+        'בְּרֵאשִׁית בָּרָא אלהים בָּרָא',
+      );
+    });
+  }
 
   testWidgets('the Studio points a document and keeps the layout', (
     tester,
@@ -623,5 +791,26 @@ void main() {
     expect(find.textContaining('Please check'), findsOne);
     word.undo();
     expect(_text(word), 'בראשית ברא אלהים');
+
+    // The words can be checked first.
+    await tester.tap(add);
+    await frames();
+    await tester.tap(find.byKey(const ValueKey('studio-review-marks')));
+    await frames();
+    expect(backend.contents, contains('"ui.reviewMarks": true'));
+    await tester.tap(find.text('Hebrew points, all words'));
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(seconds: 6)),
+    );
+    await frames();
+    expect(_text(word), 'בראשית ברא אלהים');
+    await tester.tap(find.byKey(const ValueKey('studio-marks-review-none')));
+    await frames();
+    await tester.tap(find.byKey(const ValueKey('studio-reading-1-1')));
+    await frames();
+    await tester.tap(find.byKey(const ValueKey('studio-marks-review-insert')));
+    await frames();
+    expect(_text(word), 'בראשית בָּרָא אלהים');
   });
 }

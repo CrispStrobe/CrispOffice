@@ -27,6 +27,33 @@ void main() {
     }
   });
 
+  test('Mishnah readings keep manual points and combine with other display options', () {
+    const m = MarkOption.mishnah;
+    expect(compose(hebrew.convert('רבי אינו הלל')), compose('רַבִּי אֵינוֹ הִלֵּל'));
+    expect(compose(hebrew.convert('רבי אינו הלל', options: {m})), compose('רְבִּי אֵינוּ הֶלֵּל'));
+    expect(compose(hebrew.convert('רבי יהוה', options: {m, MarkOption.divineNameBare})), compose('רְבִּי יהוה'));
+    expect(compose(hebrew.convert('רבי אינו', options: {m}, amount: Amount.reduced)), compose('רְבִי אֵינוּ'));
+    expect(compose(hebrew.convert('רַבי', options: {m})), contains('רַ'));
+  });
+
+  test('short Greek forms preserve the selected breathing and resolve in context', () {
+    for (final (source, expected) in [
+      ('Ὠ ανδρες', 'Ὦ ἄνδρες'),
+      ('ἠ καλος', 'ἢ καλός'),
+      ('ᾩ', 'ᾯ'),
+      ('Ἠν ο λογος', 'Ἦν ὁ λόγος'),
+      ('ἑν και', 'ἓν καί'),
+      ('οὐκ ἐστιν', 'οὐκ ἔστιν'),
+      ('το εν', 'τὸ ἕν'),
+      ('το εν τω κοσμω', 'τὸ ἐν τῷ κόσμῳ'),
+      ('η γαρ γνωσις', 'ἡ γὰρ γνῶσις'),
+      ('εστιν η ουκ εστιν', 'ἐστιν ἢ οὐκ ἔστιν'),
+    ]) {
+      expect(compose(greek.convert(source)), expected);
+      expect(compose(greek.convert(String.fromCharCodes(decompose(source)))), expected);
+    }
+  });
+
   test('says where each mark goes', () {
     expect(greek.changes('ο λογος'), const [TextChange(0, 1, 'ὁ'), TextChange(3, 4, 'ό')]);
     expect(hebrew.changes('ברא').first, const TextChange(1, 1, '\u05B8\u05BC'));
@@ -101,6 +128,12 @@ void main() {
     expect(compose(hebrew.convert('שמע ישראל', options: opts)), compose('שׁמע ישׂראל'));
     expect(compose(hebrew.convert('שוב', options: opts)), compose('שׁוב'));
     expect(compose(hebrew.convert('וצונו', options: opts)), compose('וצוּנו'));
+  });
+
+  test('preserve editorial readings beside bare words', () {
+    const opts = {MarkOption.bareWordsOnly};
+    expect(greek.convert('ἁ ἀγαθος, ανθρωπος', options: opts), 'ἁ ἀγαθος, ἄνθρωπος');
+    expect(greek.convert('Ανθρωπῳ τιμῃ', options: opts), 'Ανθρωπῳ τιμῃ');
   });
 
   test('texts without punctuation get no grave', () {

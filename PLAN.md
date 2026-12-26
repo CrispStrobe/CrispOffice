@@ -13,11 +13,10 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
 
 - [ ] **Portable Zotero libraries** — Qualify the new ZIP picker in installed desktop and web editors, including cancellation, file-provider streaming and collection selection. Check linked user and group items against the original Zotero profile. See [Zotero support](docs/zotero-support.md#portable-crispzotlib-libraries).
 
-Taken on 25 December 2026 by `claude/zen-faraday-sl211x`:
+Taken on 26 December 2026 by `claude/zen-faraday-sl211x`:
 
-- [ ] **Fidelity oracles on `main`**: the four causes of the failure on 25 December are fixed ([HISTORY.md](HISTORY.md)). See whether the workflow passes once they are there.
-- [ ] **Reasons in English only**: what a download, the native analysis or a mail server reports as the cause of a failure (`StateError`, `SpacyUnavailableException`, the hosts of the downloads) is shown as it is, in English and with `Bad state:` before it.
-- [ ] **Language at the first start**: Studio begins in English on a German or Arabic system, too, until somebody finds the menu. Begin in the system's language and keep a choice once made.
+- [ ] **Latin letters to Arabic, word by word**: `LatinToArabic` knows several spellings of most words, but the command "Convert" takes the first one of each. Offer them in the same review as the marks (`studio_marks_review_dialog.dart`), the ambiguous words first.
+- [ ] **Fidelity oracles on `main`**: on 26 December the workflow stopped at its first step, at an entry of `output_manifest.json` in the wrong list. That is put right, and `tool/ci/test_plan.py` reads both lists in every pull request. See whether the whole workflow passes after the merge.
 
 ## Vowel points and accents by a model (`packages/crisp_marker`)
 

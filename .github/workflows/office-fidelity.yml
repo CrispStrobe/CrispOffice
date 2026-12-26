@@ -89,9 +89,10 @@ jobs:
         run: |
           python3 -m unittest discover -s tool/office-validation -p 'test_*.py'
           python3 tool/office-validation/render.py build/office-evidence build/external-render --schema-report build/external/schema-report.json
-      # Last, because it takes longest and nothing above needs it.
+      # Half an hour, for tests that ci.yml runs in ten minutes. So line coverage
+      # is measured once a week (full-ci.yml) or by hand.
       - name: Engine suite and line coverage
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && github.event_name != 'push' }}
         working-directory: packages/quds_office_engine
         run: |
           dart analyze

@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
 
+import 'studio_marks_review_dialog.dart' show StudioRuleWord;
+
 /// A change of the marks or letters of a text.
 sealed class StudioScriptChange {
   const StudioScriptChange();
@@ -85,6 +87,90 @@ final class StudioScriptMarks {
       texts: texts,
       ranges: ranges,
     ));
+  }
+
+  /// [changes] and the words that they add marks to.
+  static Future<(List<List<OfficeTextChange>>, List<StudioRuleWord>)> review(
+    StudioAddMarks change,
+    List<String> texts,
+    List<({int start, int end})> ranges,
+  ) async => compute(reviewed, (
+    change: change,
+    rules: await _load('${change.script.name}.cdr'),
+    texts: texts,
+    ranges: ranges,
+  ));
+
+  static final _word = RegExp(r"[\p{L}\p{M}'’ʼ᾽׳״]+", unicode: true);
+
+  /// Greek words that are written with or without an accent, by their place or
+  /// their meaning, as in the review of the Crisp Diacritics playground.
+  static final _enclitics = {
+    ...'γε ειμι εισι εισιν εσμεν εστε εστι εστιν εστον κε κεν με μιν μοι μου '
+            'νιν νυ νυν περ πη ποθεν ποθι ποι ποτε που πω πως ρα σε σοι σου '
+            'σφι σφιν σφισι σφισιν σφωιν σφων τε τι τινα τινας τινες τινι '
+            'τινοιν τινος τινων τις τισι τισιν τοι του φαμεν φασι φασιν φατε '
+            'φατον φημι φησι φησιν'
+        .split(' '),
+  };
+  static final _label = RegExp(r'^[Α-Ω]$');
+
+  @visibleForTesting
+  static (List<List<OfficeTextChange>>, List<StudioRuleWord>) reviewed(
+    StudioScriptJob job,
+  ) {
+    final change = job.change as StudioAddMarks;
+    final changes = work(job);
+    // What the rules know, to tell it from what they guess.
+    final known =
+        change.script == MarkedScript.hebrew &&
+            !change.options.contains(MarkOption.knownWordsOnly)
+        ? work((
+            change: StudioAddMarks(
+              change.script,
+              amount: change.amount,
+              options: {...change.options, MarkOption.knownWordsOnly},
+            ),
+            rules: job.rules,
+            texts: job.texts,
+            ranges: job.ranges,
+          ))
+        : null;
+    final words = <StudioRuleWord>[];
+    for (final (index, text) in job.texts.indexed) {
+      final added = changes[index], sure = known?[index].toSet();
+      var next = 0;
+      for (final match in _word.allMatches(text)) {
+        while (next < added.length && added[next].start < match.start) {
+          next++;
+        }
+        final marked = StringBuffer();
+        var at = match.start, unsure = false;
+        for (; next < added.length && added[next].end <= match.end; next++) {
+          final one = added[next];
+          marked
+            ..write(text.substring(at, one.start))
+            ..write(one.text);
+          at = one.end;
+          unsure = unsure || sure != null && !sure.contains(one);
+        }
+        if (marked.isEmpty) continue;
+        marked.write(text.substring(at, match.end));
+        final letters = match[0]!;
+        words.add((
+          text: index,
+          start: match.start,
+          end: match.end,
+          marked: '$marked',
+          unsure:
+              unsure ||
+              change.script == MarkedScript.greek &&
+                  (_enclitics.contains(letters.toLowerCase()) ||
+                      _label.hasMatch(letters)),
+        ));
+      }
+    }
+    return (changes, words);
   }
 
   @visibleForTesting

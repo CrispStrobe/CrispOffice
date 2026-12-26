@@ -410,6 +410,28 @@ void main() {
     expect(again.language, StudioLanguage.arabic);
   });
 
+  testWidgets('the studio in German', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1600, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final StudioSettings settings = StudioSettings(persist: false);
+    await settings.setLanguage(StudioLanguage.german);
+    await tester.pumpWidget(
+      ReportStudioApp(
+        templates: _catalog(),
+        recent: RecentFiles(store: File('${temp.path}/recent.json')),
+        settings: settings,
+      ),
+    );
+    await tester.pump();
+    expect(find.text('Datei'), findsOneWidget);
+    expect(find.text('Gespeichert'), findsOneWidget);
+    expect(find.text('Saved'), findsNothing);
+    await tester.tap(find.byTooltip('Einstellungen'));
+    await tester.pumpAndSettle();
+    expect(find.text('Erscheinungsbild'), findsOneWidget);
+  });
+
   testWidgets('settings switch the studio to Arabic and the dark theme', (
     WidgetTester tester,
   ) async {

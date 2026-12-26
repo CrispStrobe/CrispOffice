@@ -68,6 +68,7 @@ extension _StudioSettingsPersistence on _SuiteWorkspaceState {
       StudioSettingKeys.personalWords: _personalWords(),
       StudioSettingKeys.shortcuts: _shortcutOverrides,
       StudioSettingKeys.scriptKeyboard: _scriptKeyboard.layoutId,
+      StudioSettingKeys.reviewMarks: _reviewMarks,
     });
   }
 
@@ -84,11 +85,17 @@ extension _StudioSettingsPersistence on _SuiteWorkspaceState {
     }
     if (!mounted) return;
     final previousLanguage = _language;
-    _language = stored.choiceOf(
-      StudioSettingKeys.language,
-      StudioLanguage.values,
-      _language,
-    );
+    // Without stored settings, the language of the device stays.
+    _language = switch (binding.store.source) {
+      StudioSettingsSource.none ||
+      StudioSettingsSource.unavailable ||
+      StudioSettingsSource.corrupt => _language,
+      _ => stored.choiceOf(
+        StudioSettingKeys.language,
+        StudioLanguage.values,
+        _language,
+      ),
+    };
     _look = stored.choiceOf(StudioSettingKeys.look, SuiteLook.values, _look);
     _lengthUnit = stored.choiceOf(
       StudioSettingKeys.lengthUnit,
@@ -96,6 +103,7 @@ extension _StudioSettingsPersistence on _SuiteWorkspaceState {
       _lengthUnit,
     );
     _scriptKeyboard.layoutId = stored.choice(StudioSettingKeys.scriptKeyboard);
+    _reviewMarks = stored.flag(StudioSettingKeys.reviewMarks);
     _wordRulers = stored.flag(StudioSettingKeys.wordRulers);
     _wordWraps = stored.flag(StudioSettingKeys.wordWrapsToWindow);
     _sheetGridlines = stored.flag(StudioSettingKeys.sheetGridlines);

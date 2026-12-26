@@ -6,6 +6,7 @@ import 'package:quds_proofing_spacy/quds_proofing_spacy_grammar.dart'
     show SpacyGrammarFamily, spacyGrammarQualifiedFamilies;
 
 import 'studio_download_catalog.dart';
+import 'studio_error_text.dart';
 import 'studio_spacy_host.dart';
 import 'studio_strings.dart';
 
@@ -36,6 +37,9 @@ class _StudioSpacySetupDialogState extends State<StudioSpacySetupDialog> {
   StudioSpacyInstallCancellation? _cancellation;
 
   String _text(String text) => StudioStrings.of(context).productivity(text);
+
+  String _reason(String error) =>
+      studioErrorText(error, StudioStrings.of(context));
 
   String _filled(String text, List<Object> values) =>
       StudioStrings.of(context).filled(text, values);
@@ -167,7 +171,7 @@ class _StudioSpacySetupDialogState extends State<StudioSpacySetupDialog> {
         ),
         if (item.problem != null)
           Text(
-            _text(item.problem!),
+            _reason(item.problem!),
             style: TextStyle(color: theme.colorScheme.error),
           ),
         ExpansionTile(
@@ -371,7 +375,7 @@ class _StudioSpacySetupDialogState extends State<StudioSpacySetupDialog> {
         ),
         if (status.problem != null)
           Text(
-            _text(status.problem!),
+            _reason(status.problem!),
             style: TextStyle(color: theme.colorScheme.error),
           ),
         if (status.librarySha256 != null)
@@ -505,7 +509,7 @@ class _StudioSpacySetupDialogState extends State<StudioSpacySetupDialog> {
       children.addAll([
         const SizedBox(height: 12),
         Text(
-          _text(_error!),
+          _reason(_error!),
           key: const Key('spacy-setup-error'),
           style: TextStyle(color: theme.colorScheme.error),
         ),

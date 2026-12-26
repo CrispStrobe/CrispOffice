@@ -168,7 +168,7 @@ class _WordReviewStatusBarState extends State<WordReviewStatusBar> {
             children: [
               Expanded(
                 child: Tooltip(
-                  message: status.message,
+                  message: status.messageFor(controller.config),
                   child: TextButton.icon(
                     key: const ValueKey('word-review-writing-status'),
                     onPressed: () => controller.openReviewPane(),

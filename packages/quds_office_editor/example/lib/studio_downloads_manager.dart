@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'studio_arabic_morph_host.dart';
 import 'studio_download_catalog.dart';
 import 'studio_download_strings.dart';
+import 'studio_error_text.dart';
 import 'studio_font_pack_host.dart';
 import 'studio_font_pack_setup.dart';
 import 'studio_hunspell_host.dart';
@@ -561,7 +562,7 @@ class _StudioDownloadsManagerState extends State<StudioDownloadsManager> {
           if (_error != null) ...<Widget>[
             const SizedBox(height: 8),
             Text(
-              _error!,
+              studioErrorText(_error!, StudioStrings(widget.language)),
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.error,
               ),
@@ -923,7 +924,7 @@ class StudioDownloadTile extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(top: 2),
             child: Text(
-              problem,
+              studioErrorText(problem, StudioStrings(strings.language)),
               style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
             ),
           ),

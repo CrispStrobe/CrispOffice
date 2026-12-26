@@ -2,6 +2,8 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:quds_office_engine/quds_office_engine.dart';
 
+import 'word_zotero_strings.dart';
+
 /// Use the host picker so a library can also be opened without a local path.
 Future<PortableZoteroLibrary?> pickZoteroArchive() async {
   final result = await FilePicker.platform.pickFiles(
@@ -24,6 +26,10 @@ Future<PortableZoteroLibrary?> pickZoteroArchive() async {
   try {
     return await compute(PortableZoteroLibrary.openReferences, bytes);
   } on ZipException {
+    throw const FormatException('The selected ZIP is damaged or incomplete.');
+  } on FormatException catch (error) {
+    // The checks of the archive name fields and keys of its manifest.
+    if (zoteroTranslations.containsKey(error.message)) rethrow;
     throw const FormatException('The selected ZIP is damaged or incomplete.');
   }
 }

@@ -28,6 +28,17 @@ This repository is a Dart workspace. Each published package keeps its own change
 
 - Show the buttons and dates of all dialogs in the language chosen in Studio,
   and Arabic dialogs from right to left.
+- Start in the language of the device until another one is chosen.
+- Name the cause of a failed download or save in plain words.
+- Show everything about Zotero in German and Arabic.
+- Show the thesaurus, the dialog for spelling and grammar, and the state of a
+  check in German and Arabic.
+- Check the words before Hebrew points, Greek accents or Arabic vowel signs are added by rules, the uncertain ones first.
+- Show the problems of a report in German and Arabic, also with the names and values in them.
+- Show the menu of the text completely in German and Arabic.
+- Show the report designer and Report Studio in German, and in Arabic what was
+  still English there.
+- Complete only the bare words of a Greek edition that has accents in part.
 - Translate search and replace, the messages for files that do not open, PDF
   conversion, comment replies, style and animation names, the list of
   shortcuts, text analysis, dictionaries, font packs and live access.

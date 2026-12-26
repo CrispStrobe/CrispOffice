@@ -6,7 +6,22 @@ import 'studio_mail_setup_strings.dart';
 import 'studio_productivity_strings.dart';
 
 /// User-facing Studio chrome in English, German and Arabic.
-enum StudioLanguage { en, de, ar }
+enum StudioLanguage {
+  en,
+  de,
+  ar;
+
+  /// The first of the user's [locales] that Studio speaks, English if none.
+  /// Studio starts in it until a language is chosen.
+  static StudioLanguage ofDevice([List<Locale>? locales]) {
+    final names = values.asNameMap();
+    for (final locale
+        in locales ?? WidgetsBinding.instance.platformDispatcher.locales) {
+      if (names[locale.languageCode] case final language?) return language;
+    }
+    return en;
+  }
+}
 
 final class StudioStrings {
   const StudioStrings(this.language);

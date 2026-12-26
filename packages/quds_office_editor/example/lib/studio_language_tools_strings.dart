@@ -16,6 +16,64 @@ const studioLanguageToolsTexts = <String, (String, String)>{
   'English': ('Englisch', 'الإنجليزية'),
   'French': ('Französisch', 'الفرنسية'),
 
+  // Why something failed (studio_error_text.dart)
+  'The download was cancelled.': (
+    'Der Download wurde abgebrochen.',
+    'أُلغي التنزيل.',
+  ),
+  'No secure connection to the server is possible.': (
+    'Eine sichere Verbindung zum Server ist nicht möglich.',
+    'يتعذّر إجراء اتصال آمن بالخادم.',
+  ),
+  'The server did not answer in time. Please try again.': (
+    'Der Server hat nicht rechtzeitig geantwortet. Bitte versuchen Sie es noch einmal.',
+    'لم يُجب الخادم في الوقت المحدد. يُرجى إعادة المحاولة.',
+  ),
+  'No connection to the server. Please check the internet connection.': (
+    'Keine Verbindung zum Server. Bitte prüfen Sie die Internetverbindung.',
+    'لا اتصال بالخادم. يُرجى التحقق من الاتصال بالإنترنت.',
+  ),
+  'The server answered with error {}. Please try again later.': (
+    'Der Server hat mit Fehler {} geantwortet. Bitte versuchen Sie es später noch einmal.',
+    'أجاب الخادم بالخطأ {}. يُرجى إعادة المحاولة لاحقًا.',
+  ),
+  'There is not enough free storage.': (
+    'Es ist nicht genug Speicherplatz frei.',
+    'لا توجد مساحة تخزين كافية.',
+  ),
+  'Studio has no permission to write there.': (
+    'Studio darf dort nicht schreiben.',
+    'لا يملك Studio إذن الكتابة هناك.',
+  ),
+  'Another program is using the file.': (
+    'Ein anderes Programm verwendet die Datei.',
+    'يستخدم برنامج آخر الملف.',
+  ),
+  'The file or folder no longer exists.': (
+    'Die Datei oder der Ordner ist nicht mehr da.',
+    'لم يعد الملف أو المجلد موجودًا.',
+  ),
+  'The folder of the download has files that do not belong there.': (
+    'Im Ordner des Downloads liegen Dateien, die nicht dorthin gehören.',
+    'في مجلد التنزيل ملفات لا تنتمي إليه.',
+  ),
+  'This has to be downloaded first.': (
+    'Das muss zuerst heruntergeladen werden.',
+    'يجب تنزيل هذا أولًا.',
+  ),
+  'The files are incomplete or damaged. Please download them again.': (
+    'Die Dateien sind unvollständig oder beschädigt. Bitte laden Sie sie noch einmal herunter.',
+    'الملفات ناقصة أو تالفة. يُرجى تنزيلها من جديد.',
+  ),
+  'This is not available on this device.': (
+    'Das gibt es auf diesem Gerät nicht.',
+    'هذا غير متاح على هذا الجهاز.',
+  ),
+  'A component of Studio does not run. Please start Studio again.': (
+    'Ein Bestandteil von Studio läuft nicht. Bitte starten Sie Studio neu.',
+    'أحد مكوّنات Studio لا يعمل. يُرجى إعادة تشغيل Studio.',
+  ),
+
   // Keyboard shortcuts
   'New document': ('Neues Dokument', 'مستند جديد'),
   'Open…': ('Öffnen…', 'فتح…'),
