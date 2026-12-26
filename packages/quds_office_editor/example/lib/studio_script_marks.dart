@@ -1,11 +1,12 @@
 import 'package:crisp_diacritics/crisp_diacritics.dart';
-import 'package:crisp_marker/crisp_marker.dart' show MarkerModel;
+import 'package:crisp_marker/crisp_marker.dart' show MarkedWord, MarkerModel;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
 
 import 'studio_greek_readings.dart';
 import 'studio_hebrew_readings.dart';
+import 'studio_marker_review.dart' show StudioDoubtfulWord, studioWithReadings;
 import 'studio_marks_review_dialog.dart' show StudioRuleWord, StudioSpelledWord;
 
 /// A change of the marks or letters of a text.
@@ -20,14 +21,18 @@ final class StudioAddMarks extends StudioScriptChange {
     this.amount = Amount.full,
     this.options = const {},
     this.learned = const {},
+    this.readings,
   });
   final MarkedScript script;
   final Amount amount;
   final Set<MarkOption> options;
 
   /// Readings that the user has chosen before for words that the rules do not
-  /// know. Only a review uses them.
+  /// know.
   final Map<String, String> learned;
+
+  /// The list for [StudioHebrewReadings], for a review of Hebrew.
+  final Uint8List? readings;
 }
 
 /// Adds points or vowel signs with a language model, which the user may have
@@ -96,11 +101,15 @@ typedef StudioScriptJob = ({
 final class StudioScriptMarks {
   const StudioScriptMarks._();
 
+  static const hebrewReadings = 'assets/readings/hebrew.txt';
   static const _assets = 'packages/crisp_diacritics/assets';
 
-  static Future<Uint8List> _load(String file) async {
+  static Future<Uint8List> _load(
+    String file, {
+    String folder = '$_assets/',
+  }) async {
     // Large and used once: not kept by the bundle.
-    final data = await rootBundle.load('$_assets/$file');
+    final data = await rootBundle.load('$folder$file');
     return data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
   }
 
@@ -120,12 +129,28 @@ final class StudioScriptMarks {
       StudioLatinToArabic() => 'arabic_words.xz',
       _ => null,
     };
-    return compute(work, (
+    final remembers = change is StudioAddMarks && change.learned.isNotEmpty;
+    return compute(remembers ? remembered : work, (
       change: change,
       rules: file == null ? null : await _load(file),
       texts: texts,
       ranges: ranges,
     ));
+  }
+
+  /// The changes that a review proposes: what the rules say, but the words that
+  /// they do not know as the user read them before.
+  @visibleForTesting
+  static List<List<OfficeTextChange>> remembered(StudioScriptJob job) {
+    final (changes, words) = reviewed(job);
+    return studioWithReadings(job.texts, changes, [
+      for (final word in words)
+        if (word.learned case final reading? when reading != word.marked)
+          StudioDoubtfulWord(
+            word.text,
+            MarkedWord(word.start, word.end, word.marked, [reading], 1),
+          )..choice = 1,
+    ]);
   }
 
   /// [changes] and the words that they add marks to.
@@ -134,7 +159,15 @@ final class StudioScriptMarks {
     List<String> texts,
     List<({int start, int end})> ranges,
   ) async => compute(reviewed, (
-    change: change,
+    change: change.script == MarkedScript.hebrew
+        ? StudioAddMarks(
+            change.script,
+            amount: change.amount,
+            options: change.options,
+            learned: change.learned,
+            readings: await _load(hebrewReadings, folder: ''),
+          )
+        : change,
     rules: await _load('${change.script.name}.cdr'),
     texts: texts,
     ranges: ranges,
@@ -256,6 +289,9 @@ final class StudioScriptMarks {
     final words = <StudioRuleWord>[];
     final greek =
         change.script == MarkedScript.greek && change.amount == Amount.full;
+    final hebrewReadings = StudioHebrewReadings.read(
+      change.readings ?? Uint8List(0),
+    );
     final hebrew =
         change.script == MarkedScript.hebrew &&
         change.amount == Amount.full &&
@@ -297,9 +333,11 @@ final class StudioScriptMarks {
             learned = studioHebrewInPlace(own, letters, '$marked');
           }
         }
-        if (hebrew) {
-          others = studioHebrewReadings(letters, '$marked');
-          unsure = unsure || others.isNotEmpty;
+        // A word that the rules leave bare is so on purpose.
+        if (hebrew && !bare) {
+          others = hebrewReadings.of(letters, '$marked');
+          unsure =
+              unsure || others.isNotEmpty && hebrewReadings.isDoubtful(letters);
         }
         // A word that the rules do not know: it has no accent.
         if (greek && others.isEmpty) {

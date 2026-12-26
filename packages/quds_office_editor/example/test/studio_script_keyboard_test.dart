@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:crisp_diacritics/crisp_diacritics.dart';
@@ -734,53 +735,65 @@ void main() {
     expect(words.last.others, contains('ἀφορίσθη'));
   });
 
-  test(
-    'Hebrew words that the rules often confuse come with other readings',
-    () {
-      for (final (word, marked, others) in const [
-        ('רוצה', 'רוֹצֶה', ['רוֹצָה']),
-        ('רוצה', 'רוֹצָה', ['רוֹצֶה']),
-        // A dagesh in the first letter only if the rules set one
-        ('בבית', 'בְּבֵית', ['בַּבַּיִת', 'בְּבַיִת']),
-        ('בבית', 'בְבֵית', ['בַבַּיִת', 'בְבַיִת']),
-        // The points that are there stay
-        ('שָם', 'שָׁם', ['שָׂם']),
-        ('שֵׁם', 'שֵׁם', <String>[]),
-        ('קרוקודילוס', 'קְרוֹקוֹדִילוֹס', <String>[]),
-      ]) {
-        expect(
-          studioHebrewReadings(word, marked).map(decompose),
-          others.map(decompose),
-          reason: '$word $marked',
-        );
-      }
+  test('Hebrew words come with other readings', () {
+    final readings = File(StudioScriptMarks.hebrewReadings).readAsBytesSync();
+    final list = StudioHebrewReadings.read(readings);
+    for (final (word, marked, others) in const [
+      ('רוצה', 'רוֹצֶה', ['רוֹצָה']),
+      ('רוצה', 'רוֹצָה', ['רוֹצֶה']),
+      // A dagesh in the first letter only if the rules set one
+      ('בבית', 'בְּבֵית', ['בַּבַּיִת', 'בְּבַיִת', 'בַּבָּיִת']),
+      ('בבית', 'בְבֵית', ['בַבַּיִת', 'בְבַיִת', 'בַבָּיִת']),
+      // The points that are there stay
+      ('שָם', 'שָׁם', ['שָׂם']),
+      ('שֵׁם', 'שֵׁם', <String>[]),
+      ('קרוקודילוס', 'קְרוֹקוֹדִילוֹס', <String>[]),
+    ]) {
+      expect(
+        list.of(word, marked).map(decompose),
+        others.map(decompose),
+        reason: '$word $marked',
+      );
+    }
 
-      List<StudioRuleWord> review(
-        String text, {
-        Amount amount = Amount.full,
-        Set<MarkOption> options = const {},
-      }) => StudioScriptMarks.reviewed((
-        change: StudioAddMarks(
-          MarkedScript.hebrew,
-          amount: amount,
-          options: options,
-        ),
-        rules: File('$_rules/hebrew.cdr').readAsBytesSync(),
-        texts: [text],
-        ranges: [(start: 0, end: text.length)],
-      )).$2;
-      final words = review('בראשית רוצה');
-      expect(words.map((w) => w.unsure), [false, true]);
-      expect(words.last.others, hasLength(1));
-      // Other points than these, or not all of them
-      for (final other in [
-        review('רוצה', amount: Amount.reduced),
-        review('רוצה', options: {MarkOption.dageshAndShinOnly}),
-      ]) {
-        expect(other.expand((w) => w.others), isEmpty);
-      }
-    },
-  );
+    List<StudioRuleWord> review(
+      String text, {
+      Amount amount = Amount.full,
+      Set<MarkOption> options = const {},
+    }) => StudioScriptMarks.reviewed((
+      change: StudioAddMarks(
+        MarkedScript.hebrew,
+        amount: amount,
+        options: options,
+        readings: readings,
+      ),
+      rules: File('$_rules/hebrew.cdr').readAsBytesSync(),
+      texts: [text],
+      ranges: [(start: 0, end: text.length)],
+    )).$2;
+    final words = review('בראשית רוצה בבית');
+    expect(words.map((w) => w.unsure), [false, false, true]);
+    expect(words[1].others, hasLength(1));
+    // Other points than these, or not all of them
+    for (final other in [
+      review('רוצה', amount: Amount.reduced),
+      review('רוצה', options: {MarkOption.dageshAndShinOnly}),
+    ]) {
+      expect(other.expand((w) => w.others), isEmpty);
+    }
+    // Offered, but not in doubt; and left bare on purpose
+    final seldom = StudioHebrewReadings.read(utf8.encode('בָּרָא בָּרֵא\n'));
+    expect(seldom.of('ברא', 'בָּרָא'), hasLength(1));
+    expect(seldom.isDoubtful('ברא'), isFalse);
+    expect(list.isDoubtful('בבית'), isTrue);
+    expect(review('יהוה', options: {MarkOption.divineNameBare}), isEmpty);
+    // Each line has several readings of one word.
+    for (final line in utf8.decode(readings).trim().split('\n')) {
+      final words = line.replaceFirst('? ', '').split(' ');
+      expect(words.toSet().length, greaterThan(1), reason: line);
+      expect(words.map(studioHebrewKey).toSet(), hasLength(1), reason: line);
+    }
+  });
 
   test('the marks of a word change letter by letter', () {
     final greek = StudioReading(MarkedScript.greek, 'ἀρχη’');
@@ -966,6 +979,23 @@ void main() {
       decompose(review(hebrew, name, kept).single.learned!),
       decompose(own),
     );
+    // Without a review, too
+    for (final (script, text, learned, after) in [
+      (greek, two, learned, 'Συμπερασματὶ λέγει'),
+      (greek, two, const <String, String>{}, 'Συμπερασματι λέγει'),
+      (hebrew, name, kept, own),
+    ]) {
+      final changes = StudioScriptMarks.remembered((
+        change: StudioAddMarks(script, learned: learned),
+        rules: File('$_rules/${script.name}.cdr').readAsBytesSync(),
+        texts: [text],
+        ranges: [(start: 0, end: text.length)],
+      ));
+      final marked = applyChanges(text, [
+        for (final c in changes.single) TextChange(c.start, c.end, c.text),
+      ]);
+      expect(decompose(marked), decompose(after));
+    }
     // Soft only because of the word before
     expect(decompose(studioHebrewAlone('בַר', 'בָר')), decompose('בַּר'));
     expect(decompose(studioHebrewAlone('פַר', 'פָּר')), decompose('פַר'));
@@ -1466,6 +1496,24 @@ void main() {
     await frames();
     await review();
     await tester.tap(find.byKey(const ValueKey('studio-marks-review-insert')));
+    await frames();
+    expect(_text(word), 'συμπεράσματι');
+
+    // And without a review
+    word
+      ..selectAll()
+      ..insertText('συμπερασματι')
+      ..selectAll();
+    await frames();
+    await tester.tap(add);
+    await frames();
+    await tester.tap(find.byKey(const ValueKey('studio-review-marks')));
+    await frames();
+    await tester.tap(find.text('Greek accents and breathings'));
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(seconds: 4)),
+    );
     await frames();
     expect(_text(word), 'συμπεράσματι');
     await tester.tap(convert);
