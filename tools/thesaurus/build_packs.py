@@ -373,6 +373,6 @@ def build(output: Path, constants: Path | None = None) -> dict:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
-    parser.add_argument("--constants", type=Path, default=ROOT / "packages/quds_office_engine/lib/bundled_thesaurus_manifest.dart")
+    parser.add_argument("--constants", type=Path, default=ROOT / "packages/quds_office_editor/lib/src/thesaurus/bundled_thesaurus_manifest.dart")
     args = parser.parse_args()
     build(args.output, args.constants)
