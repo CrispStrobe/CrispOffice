@@ -43,3 +43,21 @@ From `packages/quds_office_editor/example` after Flutter package resolution, run
 flutter test test/studio_crispnlp_test.dart test/studio_linguistic_analysis_test.dart
 dart run tool/check_crispnlp.dart "$CRISPOFFICE_CRISP_AR" /path/to/compact-models
 ```
+
+From `packages/crispoffice_cli`, set the two desktop environment variables to absolute paths before running the live test. With both variables present the suite also reads a real DOCX and compares its first token and UTF-16 boundaries with the stdin example.
+
+```sh
+dart test test/nlp_test.dart test/linguistics_test.dart test/proof_test.dart
+```
+
+For the five-language comparison use [CrispEmbed's desktop replay](https://github.com/CrispStrobe/CrispEmbed/blob/42f26f1c8/tools/nlp/check_apps.py) in a checkout of CrispEmbed. It creates a temporary Folio library and uses existing Q8 files. The hosted Linux run matched all 37 sample tokens across the two commands and the standalone C++ implementation. That check measures agreement between interfaces. The held-out POS results above measure tag quality.
+
+```sh
+python tools/nlp/check_apps.py "$CRISPOFFICE_CRISP_AR" "$CRISPOFFICE_CRISPNLP_MODELS" /path/to/folio /path/to/crispoffice
+```
+
+### Related tools on Linux CPU
+
+The hosted run exercised the [other CLI providers](../packages/crispoffice_cli/README.md#other-local-language-tools) with their separate data files. German, English and French spaCy returned successful analyses. Camel Morph returned readings with and without contextual ranking. CLD3 identified the English sample. The conversion checks stripped Hebrew points and converted Greek Beta Code. The English and German thesauri returned senses. AyaSpell used its verified Arabic dictionary. Harper's debug library exceeded the 15-second timeout during a concurrent Flutter run and passed in 10 seconds on the idle worker with the same timeout. Prefer an optimized native build for deployment.
+
+To include live proofing cases, set `QUDS_HARPER_TEST_LIBRARY` and `QUDS_HUNSPELL_TEST_LIBRARY` to the respective library paths. Point `QUDS_HUNSPELL_TEST_ROOT` at a data directory with `ayaspell-ar` installed. Run `dart test test/proof_test.dart` from the CLI package. The editor checks are `flutter test test/word_thesaurus*test.dart` from `packages/quds_office_editor`.
