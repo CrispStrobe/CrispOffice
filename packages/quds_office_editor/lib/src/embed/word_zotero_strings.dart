@@ -972,10 +972,6 @@ const zoteroTranslations = <String, (String, String)>{
     'تحرير الاستشهاد الحالي…',
   ),
   'Convert to text…': ('In Text umwandeln …', 'تحويل إلى نص…'),
-  'In Zotero, export references as CSL JSON, then paste the file contents here. Sources stay embedded in the document. Records without a Zotero item URI remain offline references.': (
-    'Exportieren Sie Quellen in Zotero als CSL JSON und fügen Sie den Inhalt der Datei hier ein. Die Quellen werden im Dokument eingebettet. Einträge ohne Adresse von Zotero bleiben ohne Verknüpfung.',
-    'صدّر المراجع من Zotero بتنسيق CSL JSON ثم الصق محتوى الملف هنا. تبقى المصادر مضمّنة في المستند. السجلات التي لا تحمل عنوان عنصر Zotero تبقى مراجع دون اتصال.',
-  ),
   'CSL JSON (up to 1 MB / 500 sources)': (
     'CSL JSON (bis 1 MB / 500 Quellen)',
     'CSL JSON (حتى 1 م.ب / 500 مصدر)',
@@ -1516,4 +1512,113 @@ const zoteroTranslations = <String, (String, String)>{
   'document': ('Dokument', 'وثيقة'),
   'dataset': ('Datensatz', 'مجموعة بيانات'),
   'map': ('Karte', 'خريطة'),
+  'Paste CSL JSON from Zotero or manifest.json from a CrispZotLib ZIP. This imports citation metadata only. Records without a Zotero item URI remain offline references.': (
+    'Fügen Sie CSL JSON aus Zotero oder die manifest.json aus einem ZIP von CrispZotLib ein. Das übernimmt nur die Angaben zu den Titeln. Einträge ohne Zotero-Adresse bleiben Verweise ohne Verbindung.',
+    'ألصق CSL JSON من Zotero أو ملف manifest.json من ملف ZIP الخاص بـ CrispZotLib. يستورد ذلك بيانات الاستشهاد فقط. تبقى السجلات بلا معرّف Zotero مراجع غير متصلة.',
+  ),
+  'Choose references': ('Titel wählen', 'اختيار المراجع'),
+  'All references': ('Alle Titel', 'كل المراجع'),
+  'Select up to 500 records with the CLI first': (
+    'Wählen Sie erst auf der Kommandozeile höchstens 500 Einträge aus',
+    'اختر أولًا ما لا يزيد على 500 سجل عبر سطر الأوامر',
+  ),
+  'Open CrispZotLib ZIP': (
+    'ZIP von CrispZotLib öffnen',
+    'فتح ملف ZIP من CrispZotLib',
+  ),
+  'The file provider could not read this ZIP.': (
+    'Dieses ZIP ließ sich an seinem Speicherort nicht lesen.',
+    'تعذّرت قراءة ملف ZIP هذا من موقع حفظه.',
+  ),
+  'The selected ZIP is damaged or incomplete.': (
+    'Das gewählte ZIP ist beschädigt oder unvollständig.',
+    'ملف ZIP المحدد تالف أو غير مكتمل.',
+  ),
+  'Invalid Zotero key.': (
+    'Ungültiger Zotero-Schlüssel.',
+    'مفتاح Zotero غير صالح.',
+  ),
+  'Unsupported CrispZotLib format.': (
+    'Dieses Format von CrispZotLib wird nicht unterstützt.',
+    'تنسيق CrispZotLib غير مدعوم.',
+  ),
+  'Missing collection name.': (
+    'Einer Sammlung fehlt der Name.',
+    'اسم إحدى المجموعات مفقود.',
+  ),
+  'Invalid collection hierarchy.': (
+    'Die Ordnung der Sammlungen ist ungültig.',
+    'تسلسل المجموعات غير صالح.',
+  ),
+  'Invalid record or collection.': (
+    'Ungültiger Eintrag oder ungültige Sammlung.',
+    'سجل أو مجموعة غير صالحة.',
+  ),
+  'Invalid stored attachment.': (
+    'Ungültiger gespeicherter Anhang.',
+    'مرفق محفوظ غير صالح.',
+  ),
+  'Invalid note.': ('Ungültige Notiz.', 'ملاحظة غير صالحة.'),
+  'Invalid annotation position.': (
+    'Ungültige Stelle einer Anmerkung.',
+    'موضع تعليق غير صالح.',
+  ),
+  'Invalid attachment inventory.': (
+    'Die Liste der Anhänge ist ungültig.',
+    'قائمة المرفقات غير صالحة.',
+  ),
+  'Invalid citation index.': (
+    'Das Verzeichnis der Zitate ist ungültig.',
+    'فهرس الاستشهادات غير صالح.',
+  ),
+  'Invalid citation metadata.': (
+    'Ungültige Angaben zu einem Titel.',
+    'بيانات استشهاد غير صالحة.',
+  ),
+  'The selected ZIP exceeds the size limit.': (
+    'Das gewählte ZIP ist zu groß.',
+    'ملف ZIP المحدد يتجاوز الحجم المسموح.',
+  ),
+  'The ZIP changed size during the read.': (
+    'Die Größe des ZIP hat sich beim Lesen geändert.',
+    'تغيّر حجم ملف ZIP أثناء القراءة.',
+  ),
+  'Incomplete ZIP file.': ('Das ZIP ist unvollständig.', 'ملف ZIP غير مكتمل.'),
+  'Library exceeds 256 MiB.': (
+    'Die Bibliothek ist größer als 256 MiB.',
+    'المكتبة أكبر من 256 ميبيبايت.',
+  ),
+  'Invalid stored ZIP entry.': (
+    'Ungültige Datei im ZIP.',
+    'ملف غير صالح داخل ZIP.',
+  ),
+  'Missing library manifest.': (
+    'Im ZIP fehlt das Verzeichnis der Bibliothek.',
+    'بيان المكتبة مفقود في ملف ZIP.',
+  ),
+  'Unexpected ZIP contents.': (
+    'Unerwarteter Inhalt im ZIP.',
+    'محتوى غير متوقع في ملف ZIP.',
+  ),
+  'Unknown collection key.': ('Unbekannte Sammlung.', 'مجموعة غير معروفة.'),
+  'No match for the requested selection.': (
+    'Zu dieser Auswahl gibt es nichts.',
+    'لا نتائج مطابقة لهذا الاختيار.',
+  ),
+  'Manifest too large.': (
+    'Das Verzeichnis der Bibliothek ist zu groß.',
+    'بيان المكتبة كبير جدًا.',
+  ),
+  'Select up to 500 sources.': (
+    'Wählen Sie höchstens 500 Quellen.',
+    'اختر 500 مصدر كحد أقصى.',
+  ),
+  'Select 1–500 sources within 1 MiB.': (
+    'Wählen Sie 1 bis 500 Quellen, zusammen höchstens 1 MiB.',
+    'اختر من 1 إلى 500 مصدر ضمن 1 ميبيبايت.',
+  ),
+  'A manifest alone cannot verify stored files.': (
+    'Mit dem Verzeichnis allein lassen sich die gespeicherten Dateien nicht prüfen.',
+    'لا يمكن التحقق من الملفات المحفوظة بالبيان وحده.',
+  ),
 };
