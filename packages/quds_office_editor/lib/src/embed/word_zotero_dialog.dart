@@ -7,6 +7,7 @@ import 'package:quds_office_engine/quds_office_engine.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'office_controller.dart';
+import 'word_zotero_archive.dart';
 import 'word_zotero_children.dart';
 import 'word_zotero_composer.dart';
 import 'word_zotero_document_sources.dart';
@@ -20,6 +21,8 @@ import 'word_zotero_tags.dart';
 
 /// Connection preferences belong to the host session, never to a document.
 class ZoteroSession {
+  /// Hosts may provide an alternate, verified library picker.
+  Future<PortableZoteroLibrary?> Function()? pickPortableLibrary;
   final _onlineBackoff = ZoteroBackoffState();
   String? apiKey;
   bool rememberKey = false;
@@ -3266,6 +3269,77 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
     if (_importResultsScroll.hasClients) _importResultsScroll.jumpTo(0);
   }
 
+  void _loadReferences(List<ZoteroCitationItem> items) {
+    final references = [
+      for (final (index, item) in items.indexed)
+        ZoteroImportedReference(index: index, item: item),
+    ];
+    setState(() {
+      _selected.removeWhere((key, _) => key.startsWith('import:'));
+      _imported
+        ..clear()
+        ..addAll(references);
+      _importSearch.clear();
+      _notice =
+          '${items.length} references loaded. Search or choose sources below.';
+    });
+    if (_importResultsScroll.hasClients) _importResultsScroll.jumpTo(0);
+  }
+
+  Future<void> _openPortableLibrary() => _run(() async {
+    final document = _controller.document;
+    bool current() =>
+        mounted &&
+        !_controller.isDisposed &&
+        (widget.isCurrent?.call() ?? true) &&
+        identical(document, _controller.document);
+    final library = await (_session.pickPortableLibrary ?? pickZoteroArchive)();
+    if (!mounted || library == null || !current()) return;
+    final options = library.collectionChoices;
+    final key = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Choose references'),
+        content: SizedBox(
+          width: 440,
+          height: 320,
+          child: ListView.builder(
+            itemCount: options.length,
+            itemBuilder: (context, index) {
+              final choice = options[index];
+              final enabled = choice.count > 0 && choice.count <= 500;
+              return ListTile(
+                key: ValueKey('zotero-zip-${choice.key}'),
+                title: Text(choice.name),
+                subtitle: Text(
+                  [
+                    if (choice.key.isNotEmpty) choice.key,
+                    if (choice.count > 500)
+                      'Select up to 500 records with the CLI first',
+                  ].join(' · '),
+                ),
+                trailing: Text('${choice.count}'),
+                enabled: enabled,
+                onTap: enabled
+                    ? () => Navigator.pop(context, choice.key)
+                    : null,
+              );
+            },
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+        ],
+      ),
+    );
+    if (!current() || key == null) return;
+    final refs = library.citations(collection: key.isEmpty ? null : key);
+    _loadReferences(zoteroImportCslJson(jsonEncode(refs)));
+  });
+
   Widget _importTab() {
     final visible = filterZoteroImportedReferences(
       _imported,
@@ -3314,27 +3388,15 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                   onPressed: _busy
                       ? null
                       : () => _run(() async {
-                          final items = zoteroImportCslJson(_import.text);
-                          final references = [
-                            for (final (index, item) in items.indexed)
-                              ZoteroImportedReference(index: index, item: item),
-                          ];
-                          setState(() {
-                            _selected.removeWhere(
-                              (key, _) => key.startsWith('import:'),
-                            );
-                            _imported
-                              ..clear()
-                              ..addAll(references);
-                            _importSearch.clear();
-                            _notice =
-                                '${items.length} references loaded. Search or choose sources below.';
-                          });
-                          if (_importResultsScroll.hasClients) {
-                            _importResultsScroll.jumpTo(0);
-                          }
+                          _loadReferences(zoteroImportCslJson(_import.text));
                         }),
                   child: const Text('Load references'),
+                ),
+                OutlinedButton.icon(
+                  key: const ValueKey('zotero-open-zip'),
+                  onPressed: _busy ? null : _openPortableLibrary,
+                  icon: const Icon(Icons.folder_open),
+                  label: const Text('Open CrispZotLib ZIP'),
                 ),
                 _reviewSelectionButton('zotero-review-import-selection'),
                 if (_selected.isNotEmpty)

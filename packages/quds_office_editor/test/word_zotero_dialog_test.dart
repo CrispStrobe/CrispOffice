@@ -298,6 +298,66 @@ Future<void> _documentAction(
 }
 
 void main() {
+  testWidgets('ZIP imports one collection and cancellation preserves it', (
+    tester,
+  ) async {
+    final writer = ZipWriter()
+      ..addFile(
+        'manifest.json',
+        utf8.encode(
+          jsonEncode({
+            'format': 'CrispZotLib/1',
+            'collections': [
+              {'key': 'CCCCCCCC', 'name': 'Research', 'parent': null},
+            ],
+            'records': [
+              {
+                'key': 'AAAAAAAA',
+                'title': 'Selected study',
+                'itemType': 'book',
+                'collections': ['CCCCCCCC'],
+              },
+              {
+                'key': 'BBBBBBBB',
+                'title': 'Other study',
+                'itemType': 'book',
+                'collections': <String>[],
+              },
+            ],
+            'attachments': <Object>[],
+            'unresolved': <Object>[],
+            'sha256': <String, String>{},
+          }),
+        ),
+        store: true,
+      );
+    final library = PortableZoteroLibrary.openReferences(writer.close());
+    final session = ZoteroSession()..pickPortableLibrary = () async => library;
+    await _openDialog(tester, session: session);
+    Future<void> tap(Finder target) async {
+      await tester.ensureVisible(target);
+      await tester.pump();
+      await tester.tap(target);
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+
+    await tap(find.text('Import CSL JSON'));
+    await tester.pumpAndSettle();
+    final open = find.byKey(const ValueKey('zotero-open-zip'));
+    await tap(open);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tap(find.byKey(const ValueKey('zotero-zip-CCCCCCCC')));
+    await tester.pumpAndSettle();
+    final selected = find.widgetWithText(CheckboxListTile, 'Selected study');
+    expect(selected, findsOneWidget);
+    expect(find.text('Other study'), findsNothing);
+    await tap(selected);
+    session.pickPortableLibrary = () async => null;
+    await tap(open);
+    await tester.pumpAndSettle();
+    expect(tester.widget<CheckboxListTile>(selected).value, isTrue);
+  });
+
   testWidgets(
     'citation editing searches connected Zotero without leaving the editor',
     (tester) async {

@@ -88,6 +88,63 @@ Uint8List _zip(
 
 void main() {
   test(
+    'picker checks stream length and verifies files before returning references',
+    () async {
+      final bytes = _zip(_manifest());
+      final read = await PortableZoteroLibrary.readArchive(
+        Stream<List<int>>.fromIterable([
+          bytes.sublist(0, 17),
+          bytes.sublist(17),
+        ]),
+        size: bytes.length,
+      );
+      final library = PortableZoteroLibrary.openReferences(read);
+      expect(library.collectionChoices.map((e) => e.count), [2, 1, 0]);
+      expect(library.citations(collection: 'DDDDDDDD').single['id'], _uri);
+      expect(library.attachment('FFFFFFFF'), isNull);
+      expect(library.toBytes, throwsStateError);
+      expect(
+        () => PortableZoteroLibrary.openReferences(
+          _zip(_manifest(), corrupt: true),
+        ),
+        throwsFormatException,
+      );
+    },
+  );
+
+  test('picker refuses oversized, truncated and growing inputs', () async {
+    for (final size in [1, 3, 7]) {
+      await expectLater(
+        PortableZoteroLibrary.readArchive(
+          Stream<List<int>>.value([1, 2]),
+          size: size,
+          maxBytes: 4,
+        ),
+        throwsFormatException,
+      );
+    }
+  });
+
+  test(
+    'a small collection remains citable in a library over the editor limit',
+    () {
+      final doc = _manifest();
+      (doc['records'] as List<dynamic>).addAll(<Map<String, Object>>[
+        for (var i = 0; i < 500; i++)
+          {
+            'key': i.toString().padLeft(8, '0'),
+            'itemType': 'book',
+            'title': 'Book $i',
+            'collections': <String>[],
+          },
+      ]);
+      final library = PortableZoteroLibrary.openReferences(_zip(doc));
+      expect(() => library.citations(), throwsFormatException);
+      expect(library.citations(collection: 'DDDDDDDD').single['id'], _uri);
+    },
+  );
+
+  test(
     'a collection selection keeps parents, notes, PDF highlights and bytes',
     () {
       final original = PortableZoteroLibrary.open(_zip(_manifest()));

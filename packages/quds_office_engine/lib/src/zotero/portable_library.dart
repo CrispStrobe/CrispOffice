@@ -169,8 +169,57 @@ final class PortableZoteroLibrary {
     return PortableZoteroLibrary._(doc, null);
   }
 
+  /// Bound both the advertised size and the actual stream from a file picker.
+  static Future<Uint8List> readArchive(
+    Stream<List<int>> stream, {
+    required int size,
+    int maxBytes = _archiveLimit,
+  }) async {
+    if (size < 0 || size > maxBytes || size > _archiveLimit) {
+      throw const FormatException('The selected ZIP exceeds the size limit.');
+    }
+    final result = Uint8List(size);
+    var offset = 0;
+    await for (final chunk in stream) {
+      if (chunk.length > size - offset) {
+        throw const FormatException('The ZIP changed size during the read.');
+      }
+      result.setRange(offset, offset + chunk.length, chunk);
+      offset += chunk.length;
+    }
+    if (offset != size) throw const FormatException('Incomplete ZIP file.');
+    return result;
+  }
+
+  /// Verified metadata for the editor. Release stored bytes after hashing.
+  static PortableZoteroLibrary openReferences(Uint8List bytes) =>
+      PortableZoteroLibrary.open(bytes, retainFiles: false);
+
+  /// Direct membership counts. A book in two collections counts once in each.
+  List<({String key, String name, int count})> get collectionChoices {
+    final counts = <String, int>{};
+    for (final item in _rows(_doc, 'records')) {
+      for (final key
+          in (item['collections'] as List<dynamic>).cast<String>().toSet()) {
+        counts.update(key, (n) => n + 1, ifAbsent: () => 1);
+      }
+    }
+    return [
+      (key: '', name: 'All references', count: _rows(_doc, 'records').length),
+      for (final row in _rows(_doc, 'collections'))
+        (
+          key: row['key'] as String,
+          name: row['name'] as String,
+          count: counts[row['key']] ?? 0,
+        ),
+    ];
+  }
+
   /// Read stored entries only. Never resolve a filename from the manifest.
-  factory PortableZoteroLibrary.open(Uint8List bytes) {
+  factory PortableZoteroLibrary.open(
+    Uint8List bytes, {
+    bool retainFiles = true,
+  }) {
     if (bytes.length > _archiveLimit) {
       throw const FormatException('Library exceeds 256 MiB.');
     }
@@ -203,9 +252,9 @@ final class PortableZoteroLibrary {
       if (sha256.convert(data).toString() != hash.value) {
         throw FormatException('Checksum mismatch for ${hash.key}.');
       }
-      files[hash.key] = data;
+      if (retainFiles) files[hash.key] = data;
     }
-    return PortableZoteroLibrary._(doc, files);
+    return PortableZoteroLibrary._(doc, retainFiles ? files : null);
   }
 
   /// A copy of the metadata, including note HTML and PDF annotation positions.
@@ -291,10 +340,17 @@ final class PortableZoteroLibrary {
 
   /// Zotero's own CSL takes priority. Older files get offline references
   /// without a fabricated personal or group library URI.
-  List<Map<String, dynamic>> citations() {
+  List<Map<String, dynamic>> citations({String? collection}) {
     final csl = _doc['csl'] as _Row;
     final refs = <Map<String, dynamic>>[];
     for (final _Row row in _rows(_doc, 'records')) {
+      if (collection != null &&
+          !(row['collections'] as List<dynamic>).contains(collection)) {
+        continue;
+      }
+      if (refs.length == 500) {
+        throw const FormatException('Select up to 500 sources.');
+      }
       final ref = csl[row['key']];
       if (ref != null) {
         refs.add(jsonDecode(jsonEncode(ref)) as _Row);

@@ -314,7 +314,16 @@ import tab. The same field accepts the text of a CrispZotLib `manifest.json`.
 Pasting imports metadata only. It cannot verify attachment bytes. The field
 accepts up to 500 records and 1 MiB of UTF-8 input.
 
-Use the offline Dart CLI for a ZIP. The first command lists collection keys.
+To open a ZIP directly, choose **Insert → References → Import CSL JSON →
+Open CrispZotLib ZIP**. Pick a library of up to 64 MiB. The editor checks
+each stored file against its checksum and then releases the file bytes.
+Choose all references or a collection. Counts show direct membership only.
+A smaller collection can be loaded even when the complete library has more
+than 500 sources. The chosen citation metadata must fit in 1 MiB. Notes,
+attachments and annotations stay in the archive. Cancel the picker or the
+collection chooser to keep your current selection.
+
+Use the offline Dart CLI to inspect or filter a ZIP. The first command lists collection keys.
 Replace the examples with keys from your own library.
 
 ```sh
