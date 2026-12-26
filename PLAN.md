@@ -16,7 +16,7 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
 
 Taken on 26 December 2026 by `claude/zen-faraday-sl211x`:
 
-- [ ] **Greek words in doubt**: the review of accents marks as uncertain only what the rules themselves leave open. Measure on editions of CrispFolio which words they get wrong most, such as `τις` and single capitals, and show those first too.
+- [ ] **Greek words that stay bare**: the review of accents lists only words that get marks. In ten works from the sources of CrispFolio 1,940 of 10,328 mistakes are words that the rules leave without the right mark. See which of them are worth showing.
 
 ## Vowel points and accents by a model (`packages/crisp_marker`)
 

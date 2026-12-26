@@ -638,7 +638,7 @@ void main() {
       );
     }
 
-    const greek = ['ανθρωπος τις Α του λογου'];
+    const greek = ['ανθρωπος αυτη Α του λογου, ἀρ’ ἐστιν'];
     final (_, readings) = run(const StudioAddMarks(MarkedScript.greek), greek);
     final unsure = {
       for (final w in readings)
@@ -646,7 +646,10 @@ void main() {
     };
     expect(unsure['ανθρωπος'], isFalse);
     expect(unsure['λογου'], isFalse);
-    expect(unsure['του'], isTrue);
+    expect(unsure['του'], isFalse, reason: 'nearly always right');
+    expect(unsure['αυτη'], isTrue, reason: 'αὕτη or αὐτή');
+    // With its breathing already there
+    expect(unsure['ἀρ’'], isTrue);
   });
 
   test('the spellings of words in Latin letters', () {

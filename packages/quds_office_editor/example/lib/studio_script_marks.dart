@@ -198,16 +198,21 @@ final class StudioScriptMarks {
 
   static final _word = RegExp(r"[\p{L}\p{M}'’ʼ᾽׳״]+", unicode: true);
 
-  /// Greek words that are written with or without an accent, by their place or
-  /// their meaning, as in the review of the Crisp Diacritics playground.
-  static final _enclitics = {
-    ...'γε ειμι εισι εισιν εσμεν εστε εστι εστιν εστον κε κεν με μιν μοι μου '
-            'νιν νυ νυν περ πη ποθεν ποθι ποι ποτε που πω πως ρα σε σοι σου '
-            'σφι σφιν σφισι σφισιν σφωιν σφων τε τι τινα τινας τινες τινι '
-            'τινοιν τινος τινων τις τισι τισιν τοι του φαμεν φασι φασιν φατε '
-            'φατον φημι φησι φησιν'
+  /// Greek words with several readings that the rules often confuse, without
+  /// marks. In ten works from the sources of CrispFolio one in ten or more of
+  /// each was wrong. In ten others these are 7 % of the words with marks, and
+  /// 39 % of the wrong ones.
+  static final _ambiguous = {
+    ...'αιτια ακοη αλλη απαντα αρ αρα αυται αυτη γη δευτερα '
+            'διανοια διαφορα διαφορας διαφορων ειπε εισι εισιν εκαστη '
+            'εκατερα ενεργεια ενι επιστημων εστι εστιν ετερα ευθυ η ην '
+            'ιδια κοινη μια μονας μονη ο οια οιδε οικεια ολη ομοια ον '
+            'ορα ορος ορων οτε ου ουδεμια παντη πη ποια ποιας ποιον '
+            'πολλη ποσον προτερα πρωτη πως τεχνη τι τινα τινες τινος '
+            'τοτε υλη φης φησι φησιν ων'
         .split(' '),
   };
+  static final _apostrophe = RegExp('[\'’ʼ᾽]');
   static final _label = RegExp(r'^[Α-Ω]$');
 
   @visibleForTesting
@@ -260,7 +265,13 @@ final class StudioScriptMarks {
           unsure:
               unsure ||
               change.script == MarkedScript.greek &&
-                  (_enclitics.contains(letters.toLowerCase()) ||
+                  (_ambiguous.contains(
+                        withoutMarks(letters, {
+                          MarkKind.greekAccents,
+                          MarkKind.greekBreathings,
+                          MarkKind.greekOther,
+                        }).toLowerCase().replaceAll(_apostrophe, ''),
+                      ) ||
                       _label.hasMatch(letters)),
         ));
       }
