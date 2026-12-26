@@ -34,6 +34,7 @@ This repository is a Dart workspace. Each published package keeps its own change
 - Show the thesaurus, the dialog for spelling and grammar, and the state of a
   check in German and Arabic.
 - Choose between the spellings when Latin letters become Arabic.
+- Greek that has accents in part: labels of diagrams stay bare, and `του` after a word gets its accent where it needs one.
 - Check the words before Hebrew points, Greek accents or Arabic vowel signs are added by rules, the uncertain ones first.
 - Show the problems of a report in German and Arabic, also with the names and values in them.
 - Show the menu of the text completely in German and Arabic.
