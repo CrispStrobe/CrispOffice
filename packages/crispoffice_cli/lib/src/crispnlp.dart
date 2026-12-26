@@ -41,6 +41,29 @@ enum CrispNlpModel {
   final int _bytes;
   final String _sha256;
 
+  static const _distilled = {
+    'he': (
+      variant: 'distilled',
+      size: 9336480,
+      hash: '9755c059e8a95090d3c3492bf0b57569c58286ccd34946d20bd136e0173a8c9a',
+    ),
+    'fa': (
+      variant: 'distilled',
+      size: 9401376,
+      hash: 'b0cdc57464ef69c17ee785f33f1dbd54d79764243121352f9e8f2f2033afaec4',
+    ),
+    'la': (
+      variant: 'distilled',
+      size: 6107584,
+      hash: '6b52435c6663f52f38a70dbf51c921a7bac047ce29ae98a7abc1aa41cdcb63de',
+    ),
+    'ar': (
+      variant: 'distilled',
+      size: 12970528,
+      hash: 'a6924808a59a4b6ad920eeedb60c0a0201230f3f58484a218685bb3e52d156fe',
+    ),
+  };
+
   static const _refinements = {
     'grc': (
       variant: 'expanded',
@@ -55,15 +78,21 @@ enum CrispNlpModel {
   };
 
   ({String variant, int size, String hash})? get _alternative =>
-      useRefinedNlp ? _refinements[code] : null;
+      (useDistilledNlp ? _distilled[code] : null) ?? (useRefinedNlp ? _refinements[code] : null);
   int get bytes => _alternative?.size ?? _bytes;
   String get sha256 => _alternative?.hash ?? _sha256;
   String get filename => '${code}_v3_${_alternative?.variant ?? "md"}-q8_0.gguf';
   static const revision = '87678f0c067aca28ae0e8730777e9a775290ea35';
   static const _updated = 'b077e72a6a20e0814ed8a4982213e0e1cd4d6127/refinement';
+  static const _distilledPath = '934d40a24a42e39d5a577bf756dae58f9e01f211/distilled';
+  String get _path => switch (_alternative?.variant) {
+    null => revision,
+    'distilled' => _distilledPath,
+    _ => _updated,
+  };
   Uri get uri => Uri.https(
     'huggingface.co',
-    '/cstr/CrispNLP-GGUF/resolve/${_alternative == null ? revision : _updated}/$filename',
+    '/cstr/CrispNLP-GGUF/resolve/$_path/$filename',
   );
 }
 

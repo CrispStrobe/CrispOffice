@@ -1,3 +1,5 @@
 import 'dart:io';
 
-final useRefinedNlp = Platform.environment['CRISPNLP_REFINED'] == '1';
+final _setting = Platform.environment['CRISPNLP_REFINED'];
+final useDistilledNlp = _setting == '2';
+final useRefinedNlp = _setting == '1' || useDistilledNlp;

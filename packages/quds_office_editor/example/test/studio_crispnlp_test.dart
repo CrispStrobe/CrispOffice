@@ -96,9 +96,11 @@ void main() {
         model.uri.path,
         matches(RegExp(r'^/cstr/CrispNLP-GGUF/resolve/[0-9a-f]{40}/')),
       );
-      final variant = Platform.environment['CRISPNLP_REFINED'] == '1'
-          ? const {'grc': 'expanded', 'he': 'components'}[model.code]
-          : null;
+      final variant = switch (Platform.environment['CRISPNLP_REFINED']) {
+        '2' => const {'grc': 'expanded', 'he': 'distilled', 'fa': 'distilled', 'la': 'distilled', 'ar': 'distilled'}[model.code],
+        '1' => const {'grc': 'expanded', 'he': 'components'}[model.code],
+        _ => null,
+      };
       expect(model.uri.pathSegments.last, '${model.code}_v3_${variant ?? "md"}-q8_0.gguf');
       expect(model.sha256, matches(RegExp(r'^[0-9a-f]{64}$')));
     }
