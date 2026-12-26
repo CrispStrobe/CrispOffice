@@ -12,6 +12,8 @@ import 'package:quds_office_studio/studio_script_keyboard.dart';
 import 'package:quds_office_studio/studio_script_keyboard_host.dart';
 import 'package:quds_office_studio/studio_script_keyboard_pane.dart';
 import 'package:quds_office_studio/studio_greek_readings.dart';
+import 'package:quds_office_studio/studio_hebrew_readings.dart';
+import 'package:quds_office_studio/studio_reading_editor.dart';
 import 'package:quds_office_studio/studio_marker_review.dart';
 import 'package:quds_office_studio/studio_marks_review_dialog.dart';
 import 'package:quds_office_studio/studio_script_marks.dart';
@@ -689,6 +691,297 @@ void main() {
     );
   });
 
+  test('an unknown Greek word comes with the forms it can have', () {
+    for (final (word, after, forms) in const [
+      // Three syllables back only before a short last one
+      ('λογικος', '.', ['λόγικος', 'λογίκος', 'λογῖκος', 'λογικός']),
+      ('λογικων', '.', ['λογίκων', 'λογικών', 'λογικῶν']),
+      // Before another word, before one that leans on it
+      ('λογικος', ' νοῦς', ['λόγικος', 'λογίκος', 'λογῖκος', 'λογικὸς']),
+      ('λογικος', ' τις', ['λόγικός', 'λογίκος', 'λογῖκός', 'λογικός']),
+      // A long vowel before a short one has the circumflex
+      ('δωρον', '.', ['δῶρον', 'δωρόν']),
+      ('λυθη', '.', ['λύθη', 'λυθή', 'λυθῆ', 'λυθῇ']),
+      ('πολεως', '.', ['πόλεως', 'πολέως', 'πολεώς', 'πολεῶς']),
+      ('Ραβδοι', '.', ['Ῥάβδοι', 'Ῥᾶβδοι', 'Ῥαβδοί', 'Ῥαβδοῖ']),
+      ('αιρει', '.', ['αἴρει', 'αἰρεί', 'αἰρεῖ', 'αἵρει', 'αἱρεί', 'αἱρεῖ']),
+      // The breathing that is there stays
+      ('αἱρει', '.', ['αἵρει', 'αἱρεί', 'αἱρεῖ']),
+      ('ὑλων', '.', ['ὕλων', 'ὑλών', 'ὑλῶν']),
+    ]) {
+      expect(studioGreekForms(word, after), forms, reason: '$word$after');
+    }
+    for (final word in [
+      'λόγος', 'δε', 'ΛΟΓΟΣ', 'κατ’', 'εστε', 'τινα', 'ια', '', 'logos', //
+    ]) {
+      expect(studioGreekForms(word, '.'), isEmpty, reason: word);
+    }
+
+    // The rules leave it bare, or give it only a breathing.
+    const text = 'συμπερασματι αφορισθη';
+    final (_, words) = StudioScriptMarks.reviewed((
+      change: const StudioAddMarks(
+        MarkedScript.greek,
+        options: {MarkOption.bareWordsOnly},
+      ),
+      rules: File('$_rules/greek.cdr').readAsBytesSync(),
+      texts: const [text],
+      ranges: const [(start: 0, end: text.length)],
+    ));
+    expect(words.map((w) => w.unsure), [true, true]);
+    expect(words.first.marked, 'συμπερασματι');
+    expect(words.first.others, contains('συμπεράσματι'));
+    expect(words.last.others, contains('ἀφορίσθη'));
+  });
+
+  test(
+    'Hebrew words that the rules often confuse come with other readings',
+    () {
+      for (final (word, marked, others) in const [
+        ('רוצה', 'רוֹצֶה', ['רוֹצָה']),
+        ('רוצה', 'רוֹצָה', ['רוֹצֶה']),
+        // A dagesh in the first letter only if the rules set one
+        ('בבית', 'בְּבֵית', ['בַּבַּיִת', 'בְּבַיִת']),
+        ('בבית', 'בְבֵית', ['בַבַּיִת', 'בְבַיִת']),
+        // The points that are there stay
+        ('שָם', 'שָׁם', ['שָׂם']),
+        ('שֵׁם', 'שֵׁם', <String>[]),
+        ('קרוקודילוס', 'קְרוֹקוֹדִילוֹס', <String>[]),
+      ]) {
+        expect(
+          studioHebrewReadings(word, marked).map(decompose),
+          others.map(decompose),
+          reason: '$word $marked',
+        );
+      }
+
+      List<StudioRuleWord> review(
+        String text, {
+        Amount amount = Amount.full,
+        Set<MarkOption> options = const {},
+      }) => StudioScriptMarks.reviewed((
+        change: StudioAddMarks(
+          MarkedScript.hebrew,
+          amount: amount,
+          options: options,
+        ),
+        rules: File('$_rules/hebrew.cdr').readAsBytesSync(),
+        texts: [text],
+        ranges: [(start: 0, end: text.length)],
+      )).$2;
+      final words = review('בראשית רוצה');
+      expect(words.map((w) => w.unsure), [false, true]);
+      expect(words.last.others, hasLength(1));
+      // Other points than these, or not all of them
+      for (final other in [
+        review('רוצה', amount: Amount.reduced),
+        review('רוצה', options: {MarkOption.dageshAndShinOnly}),
+      ]) {
+        expect(other.expand((w) => w.others), isEmpty);
+      }
+    },
+  );
+
+  test('the marks of a word change letter by letter', () {
+    final greek = StudioReading(MarkedScript.greek, 'ἀρχη’');
+    expect(greek.letters, ['α', 'ρ', 'χ', 'η', '’']);
+    expect(greek.canMark(3), isTrue);
+    expect(greek.canMark(4), isFalse);
+    greek
+      ..toggle(3, 0x301)
+      ..toggle(3, 0x342)
+      ..toggle(3, 0x345);
+    expect('$greek', 'ἀρχῇ’');
+    greek
+      ..toggle(0, 0x314)
+      ..toggle(3, 0x342);
+    expect('$greek', 'ἁρχῃ’');
+
+    final hebrew = StudioReading(MarkedScript.hebrew, 'שלמה')
+      ..toggle(0, 0x5B0)
+      ..toggle(0, 0x5C1)
+      ..toggle(1, 0x5B7)
+      ..toggle(1, 0x5B9)
+      ..toggle(2, 0x5B9)
+      ..toggle(1, 0x5B9)
+      ..toggle(2, 0x5B9)
+      ..toggle(2, 0x5B8)
+      ..toggle(1, 0x5BC);
+    expect(decompose('$hebrew'), decompose('שְׁלּמָה'));
+
+    // The hamza belongs to the letter, whether apart from it or not.
+    for (final word in ['سأل', 'سا\u0654ل']) {
+      final arabic = StudioReading(MarkedScript.arabic, word);
+      expect(arabic.letters, hasLength(3));
+      arabic
+        ..toggle(1, 0x64E)
+        ..toggle(1, 0x651);
+      expect(withoutMarks('$arabic', {MarkKind.arabicVowels}), 'سأل');
+      expect(
+        arabic.palette.map((mark) => mark.name),
+        isNot(contains('Hamza above')),
+      );
+    }
+    for (final script in MarkedScript.values) {
+      expect(StudioReading(script, '').palette, isNotEmpty);
+    }
+  });
+
+  testWidgets('the user can write a reading of their own', (tester) async {
+    const text = 'νους και νους';
+    List<List<OfficeTextChange>>? result;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () async => result = await showStudioMarksReview(
+              context,
+              title: 'Greek',
+              texts: const [text],
+              changes: const [[]],
+              words: [
+                for (final start in [0, 9])
+                  (
+                    text: 0,
+                    start: start,
+                    end: start + 4,
+                    marked: 'νους',
+                    others: const ['νούς'],
+                    unknown: false,
+                    learned: null,
+                    unsure: true,
+                  ),
+              ],
+              script: MarkedScript.greek,
+              language: StudioLanguage.en,
+            ),
+            child: const Text('review'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('review'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('studio-reading-0-own')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('studio-own-letter-2')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('studio-own-mark-342')));
+    await tester.pump();
+    expect(
+      tester
+          .widget<Text>(find.byKey(const ValueKey('studio-own-reading')))
+          .data,
+      'νοῦς',
+    );
+    await tester.tap(find.byKey(const ValueKey('studio-own-reading-take')));
+    await tester.pumpAndSettle();
+    // The other one can have it, too.
+    expect(find.text('νοῦς'), findsNWidgets(2));
+    await tester.tap(find.byKey(const ValueKey('studio-reading-everywhere')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('studio-marks-review-insert')));
+    await tester.pumpAndSettle();
+    expect(
+      applyChanges(text, [
+        for (final c in result!.single) TextChange(c.start, c.end, c.text),
+      ]),
+      'νοῦς και νοῦς',
+    );
+  });
+
+  test('readings of unknown words are remembered', () {
+    List<StudioRuleWord> review(
+      MarkedScript script,
+      String text, [
+      Map<String, String> learned = const {},
+    ]) => StudioScriptMarks.reviewed((
+      change: StudioAddMarks(script, learned: learned),
+      rules: File('$_rules/${script.name}.cdr').readAsBytesSync(),
+      texts: [text],
+      ranges: [(start: 0, end: text.length)],
+    )).$2;
+    Map<String, String> choose(
+      MarkedScript script,
+      String text,
+      Map<int, String> readings, [
+      Map<String, String> learned = const {},
+    ]) {
+      final words = review(script, text, learned);
+      final choices = [
+        for (final w in words)
+          StudioDoubtfulWord(
+            0,
+            MarkedWord(w.start, w.end, w.marked, w.others, 0),
+          ),
+      ];
+      for (final (i, w) in words.indexed) {
+        if (w.learned case final reading?) {
+          choices[i].choice = choices[i].readings.indexOf(reading);
+        }
+      }
+      readings.forEach(
+        (i, reading) => studioAddReading([text], const [], choices[i], reading),
+      );
+      return studioChosenReadings([text], words, choices, script);
+    }
+
+    // Stored as the word stands alone
+    const greek = MarkedScript.greek;
+    const two = 'Συμπερασματι λεγει';
+    expect(choose(greek, two, {}), isEmpty);
+    expect(choose(greek, two, {0: 'Συμπεράσματι'}), {
+      'συμπερασματι': 'συμπεράσματι',
+    });
+    expect(choose(greek, two, {1: 'λεγεί'}), isEmpty, reason: 'known');
+    expect(studioGreekAlone('Ἄνθρωπός'), 'ἄνθρωπος');
+    expect(studioGreekAlone('σοφὸς'), 'σοφός');
+    const unlike = 'συμπερασματι, συμπερασματι';
+    expect(
+      choose(greek, unlike, {0: 'συμπεράσματι', 1: 'συμπερασμάτι'}),
+      isEmpty,
+    );
+
+    const learned = {'συμπερασματι': 'συμπερασματί'};
+    final again = review(greek, 'Συμπερασματι λεγει', learned).first;
+    expect(again.learned, 'Συμπερασματὶ');
+    expect(again.others.first, again.learned);
+    expect(again.unsure, isFalse);
+    expect(
+      review(greek, 'συμπερασματι.', learned).single.learned,
+      'συμπερασματί',
+    );
+    expect(choose(greek, two, {}, learned), isEmpty);
+    expect(choose(greek, two, {0: 'Συμπεράσματι'}, learned), {
+      'συμπερασματι': 'συμπεράσματι',
+    });
+
+    const hebrew = MarkedScript.hebrew, name = 'קרוקודילוס';
+    const own = 'קרוֹקוֹדיל\u05B9וס';
+    expect(choose(hebrew, name, {}), isEmpty);
+    final kept = choose(hebrew, name, {0: own});
+    expect(kept.keys, [name]);
+    expect(review(hebrew, name).single.learned, isNull);
+    expect(
+      decompose(review(hebrew, name, kept).single.learned!),
+      decompose(own),
+    );
+    // Soft only because of the word before
+    expect(decompose(studioHebrewAlone('בַר', 'בָר')), decompose('בַּר'));
+    expect(decompose(studioHebrewAlone('פַר', 'פָּר')), decompose('פַר'));
+
+    final keyboard =
+        StudioScriptKeyboard(
+            document: () => null,
+            loadArabic: () => throw UnimplementedError(),
+          )
+          ..learnReading('νους', 'νοῦς')
+          ..learnReading('νους', 'λόγος')
+          ..learnReading('νους', 'νους');
+    expect(keyboard.readings, {'νους': 'νοῦς'});
+    keyboard.dispose();
+  });
+
   testWidgets('a reading that the rules did not choose gets into the text', (
     tester,
   ) async {
@@ -713,6 +1006,8 @@ void main() {
                     end: 3,
                     marked: 'τις',
                     others: ['τις', 'τίς'],
+                    unknown: false,
+                    learned: null,
                     unsure: true,
                   ),
                   (
@@ -721,10 +1016,12 @@ void main() {
                     end: 9,
                     marked: 'λέγει',
                     others: [],
+                    unknown: false,
+                    learned: null,
                     unsure: false,
                   ),
                 ],
-                textDirection: TextDirection.ltr,
+                script: MarkedScript.greek,
                 language: StudioLanguage.de,
               ),
             ),
@@ -892,12 +1189,12 @@ void main() {
                         start: w.start,
                         end: w.end,
                         marked: w.marked,
-                        others: const [],
+                        others: const [], unknown: false, learned: null,
                         // As if it were a guess
                         unsure: w.start == 11,
                       ),
                   ],
-                  textDirection: TextDirection.rtl,
+                  script: MarkedScript.hebrew,
                   language: language,
                 ),
                 child: const Text('open'),
@@ -1137,5 +1434,44 @@ void main() {
     await tester.tap(find.text('Forget my Arabic spellings (1)'));
     await frames();
     expect(backend.contents, contains('"ui.arabicSpellings": {}'));
+
+    // A reading of one's own comes back, until it is forgotten.
+    word
+      ..selectAll()
+      ..insertText('συμπερασματι')
+      ..selectAll();
+    await frames();
+    Future<void> review() async {
+      await tester.tap(add);
+      await frames();
+      await tester.tap(find.text('Greek accents and breathings'));
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(seconds: 4)),
+      );
+      await frames();
+    }
+
+    await review();
+    await tester.tap(find.widgetWithText(ChoiceChip, 'συμπεράσματι'));
+    await frames();
+    await tester.tap(find.byKey(const ValueKey('studio-marks-review-insert')));
+    await frames();
+    expect(_text(word), 'συμπεράσματι');
+    expect(backend.contents, contains('"συμπερασματι": "συμπεράσματι"'));
+    word
+      ..selectAll()
+      ..insertText('συμπερασματι')
+      ..selectAll();
+    await frames();
+    await review();
+    await tester.tap(find.byKey(const ValueKey('studio-marks-review-insert')));
+    await frames();
+    expect(_text(word), 'συμπεράσματι');
+    await tester.tap(convert);
+    await frames();
+    await tester.tap(find.text('Forget my readings (1)'));
+    await frames();
+    expect(backend.contents, contains('"ui.markReadings": {}'));
   });
 }

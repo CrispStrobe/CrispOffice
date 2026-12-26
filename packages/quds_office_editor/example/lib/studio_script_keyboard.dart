@@ -149,15 +149,54 @@ class StudioScriptKeyboard extends ChangeNotifier {
   /// Remembers [spelling] for [latin].
   void learn(String latin, String spelling) {
     if (_learned[latin] == spelling || !LatinToArabic.isReadable(latin)) return;
-    final all = {..._learned}..remove(latin);
-    all[latin] = spelling;
-    learned = {
+    learned = _with(_learned, latin, spelling);
+  }
+
+  static Map<String, String> _with(
+    Map<String, String> map,
+    String key,
+    String value,
+  ) {
+    final all = {...map}..remove(key);
+    all[key] = value;
+    return {
       for (final e in all.entries.skip(
         all.length > maxLearned ? all.length - maxLearned : 0,
       ))
         e.key: e.value,
     };
   }
+
+  /// The readings with marks that the user has chosen for Greek and Hebrew
+  /// words that the rules do not know, by their letters. The latest is the last.
+  Map<String, String> get readings => _readings;
+  Map<String, String> _readings = const {};
+  set readings(Map<String, String> readings) {
+    if (mapEquals(readings, _readings)) return;
+    _readings = Map.unmodifiable(readings);
+    notifyListeners();
+  }
+
+  /// Remembers [reading] for [letters].
+  void learnReading(String letters, String reading) {
+    if (_readings[letters] == reading || !isReading(letters, reading)) return;
+    readings = _with(_readings, letters, reading);
+  }
+
+  /// Whether [reading] is [letters] with marks.
+  static bool isReading(String letters, String reading) =>
+      letters.isNotEmpty &&
+      reading.length <= 128 &&
+      reading != letters &&
+      withoutMarks(reading, _marks) == letters;
+
+  static const _marks = {
+    MarkKind.greekAccents,
+    MarkKind.greekBreathings,
+    MarkKind.greekOther,
+    MarkKind.hebrewPoints,
+    MarkKind.hebrewAccents,
+  };
 
   /// Whether Arabic is typed in Latin letters, not with [layout].
   bool get usesLatinLetters => _latin;

@@ -21,7 +21,7 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
 
 Taken on 26 December 2026 by `claude/zen-faraday-sl211x`:
 
-- [ ] **Greek words that the rules do not know**: rare words such as `συμπερασματι` stay without an accent, and the review does not tell. List them, and let the user write the reading.
+- [ ] **More Hebrew mistakes that the review points out**: only a third of the wrong words in the test texts of crisp-diacritics count as uncertain. See whether words whose choice hangs on the word before or after, such as construct forms, can be told from the rest.
 
 ## Vowel points and accents by a model (`packages/crisp_marker`)
 

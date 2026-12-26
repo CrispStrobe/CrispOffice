@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
 
 import 'studio_greek_readings.dart';
+import 'studio_hebrew_readings.dart';
 import 'studio_marks_review_dialog.dart' show StudioRuleWord, StudioSpelledWord;
 
 /// A change of the marks or letters of a text.
@@ -18,10 +19,15 @@ final class StudioAddMarks extends StudioScriptChange {
     this.script, {
     this.amount = Amount.full,
     this.options = const {},
+    this.learned = const {},
   });
   final MarkedScript script;
   final Amount amount;
   final Set<MarkOption> options;
+
+  /// Readings that the user has chosen before for words that the rules do not
+  /// know. Only a review uses them.
+  final Map<String, String> learned;
 }
 
 /// Adds points or vowel signs with a language model, which the user may have
@@ -218,6 +224,11 @@ final class StudioScriptMarks {
     MarkKind.greekBreathings,
     MarkKind.greekOther,
   };
+  static const _marks = {
+    ..._greekMarks,
+    MarkKind.hebrewPoints,
+    MarkKind.hebrewAccents,
+  };
   static final _apostrophe = RegExp('[\'’ʼ᾽]');
   static final _label = RegExp(r'^[Α-Ω]$');
 
@@ -245,6 +256,10 @@ final class StudioScriptMarks {
     final words = <StudioRuleWord>[];
     final greek =
         change.script == MarkedScript.greek && change.amount == Amount.full;
+    final hebrew =
+        change.script == MarkedScript.hebrew &&
+        change.amount == Amount.full &&
+        !change.options.contains(MarkOption.dageshAndShinOnly);
     for (final (index, text) in job.texts.indexed) {
       final added = changes[index], sure = known?[index].toSet();
       final range = job.ranges[index];
@@ -264,42 +279,67 @@ final class StudioScriptMarks {
           unsure = unsure || sure != null && !sure.contains(one);
         }
         final letters = match[0]!;
-        final others = greek
-            ? studioGreekReadings(
-                letters,
-                text.substring(match.end),
-                graves: !change.options.contains(MarkOption.acuteForGrave),
-              )
-            : const <String>[];
         final bare = marked.isEmpty;
-        // A word without marks is worth a look if it can have some, but not in
-        // an edition that leaves it bare.
+        final after = text.substring(match.end);
+        final graves = !change.options.contains(MarkOption.acuteForGrave);
+        var others = greek
+            ? studioGreekReadings(letters, after, graves: graves)
+            : const <String>[];
+        // An edition with accents in part leaves some words bare on purpose.
+        var stays =
+            change.options.contains(MarkOption.bareWordsOnly) ||
+            withoutMarks(letters, _marks) != letters;
+        marked.write(text.substring(at, match.end));
+        var unknown = hebrew && unsure;
+        String? learned;
+        if (unknown) {
+          if (change.learned[studioHebrewKey(letters)] case final own?) {
+            learned = studioHebrewInPlace(own, letters, '$marked');
+          }
+        }
+        if (hebrew) {
+          others = studioHebrewReadings(letters, '$marked');
+          unsure = unsure || others.isNotEmpty;
+        }
+        // A word that the rules do not know: it has no accent.
+        if (greek && others.isEmpty) {
+          others = studioGreekForms('$marked', after, graves: graves);
+          stays = false;
+          unsure = unknown = others.isNotEmpty;
+          if (change.learned[studioGreekKey(letters)] case final own?
+              when unknown) {
+            learned = studioGreekInPlace(own, '$marked', after, graves: graves);
+          }
+        }
+        if (learned != null) others = {learned, ...others}.toList();
+        // A word without new marks is worth a look if it can have some.
         if (bare &&
             (others.length < 2 ||
-                change.options.contains(MarkOption.bareWordsOnly) ||
+                stays ||
                 match.start < range.start ||
-                match.end > range.end ||
-                withoutMarks(letters, _greekMarks) != letters)) {
+                match.end > range.end)) {
           continue;
         }
-        marked.write(text.substring(at, match.end));
         words.add((
           text: index,
           start: match.start,
           end: match.end,
           marked: '$marked',
           others: others,
+          unknown: unknown,
+          learned: learned,
           unsure:
-              unsure ||
-              bare ||
-              greek &&
-                  (_ambiguous.contains(
-                        withoutMarks(
-                          letters,
-                          _greekMarks,
-                        ).toLowerCase().replaceAll(_apostrophe, ''),
-                      ) ||
-                      _label.hasMatch(letters)),
+              learned == null &&
+              (unsure ||
+                  bare ||
+                  greek &&
+                      (_ambiguous.contains(
+                            withoutMarks(
+                              letters,
+                              _greekMarks,
+                            ).toLowerCase().replaceAll(_apostrophe, ''),
+                          ) ||
+                          _label.hasMatch(letters))),
         ));
       }
     }

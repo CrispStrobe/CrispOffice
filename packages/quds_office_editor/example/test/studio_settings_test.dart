@@ -52,6 +52,8 @@ StudioSettings _changed() => StudioSettings.defaults().copyWith({
   StudioSettingKeys.backgroundCheck: false,
   StudioSettingKeys.hideTypingErrors: false,
   StudioSettingKeys.arabicSpellings: {'malik': 'مالك'},
+  // The second is not a reading of its word.
+  StudioSettingKeys.markReadings: {'νους': 'νοῦς', 'λογος': 'νόμος'},
   StudioSettingKeys.personalWords: {
     'de-DE': ['Quds', 'CrispOffice'],
     'ar': ['قدس'],
@@ -176,6 +178,7 @@ void main() {
         SuiteLook.dark,
       );
       expect(loaded.arabicSpellings, {'malik': 'مالك'});
+      expect(loaded.markReadings, {'νους': 'νοῦς'});
       expect(loaded.personalWords, {
         'ar': ['قدس'],
         'de-DE': ['CrispOffice', 'Quds'],
