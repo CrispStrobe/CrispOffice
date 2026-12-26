@@ -21,7 +21,7 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
 
 Taken on 26 December 2026 by `claude/zen-faraday-sl211x`:
 
-- [ ] **One choice for all places of a word**: in the literary Hebrew test texts 40 % of the mistakes in words that the rules do not know, most of them names, are repetitions within the texts. See whether the review can take a reading for all places of such a word at once, so that each name needs one look.
+- [ ] **Fewer uncertain words in Hebrew**: the review shows about 580 uncertain words in a literary text of 3,000 words, too many to look at one by one. See whether the words beside them, or how often the rules err in each word, can tell which places to show first.
 
 ## Vowel points and accents by a model (`packages/crisp_marker`)
 

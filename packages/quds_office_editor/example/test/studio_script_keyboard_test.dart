@@ -770,6 +770,101 @@ void main() {
     expect(words.last.others, contains('ἀφορίσθη'));
   });
 
+  testWidgets('one choice serves all places of an unknown word', (
+    tester,
+  ) async {
+    tester.view
+      ..physicalSize = const Size(900, 2400)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    const text =
+        'συμπερασματι. συμπερασματι δε συμπερασματι τι συμπερασματι. αυτη';
+    final (changes, words) = StudioScriptMarks.reviewed((
+      change: const StudioAddMarks(MarkedScript.greek),
+      rules: File('$_rules/greek.cdr').readAsBytesSync(),
+      texts: const [text],
+      ranges: const [(start: 0, end: text.length)],
+    ));
+    List<List<OfficeTextChange>>? result;
+    final chosen = <String, String>{};
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () async => result = await showStudioMarksReview(
+              context,
+              title: 'Greek',
+              texts: const [text],
+              changes: changes,
+              words: words,
+              script: MarkedScript.greek,
+              language: StudioLanguage.en,
+              onChosen: (letters, reading) => chosen[letters] = reading,
+            ),
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    );
+    Future<void> tap(Object finder) async {
+      final target = finder is Finder
+          ? finder
+          : find.byKey(ValueKey('$finder'));
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    Finder reading(String form) => find.widgetWithText(ChoiceChip, form);
+
+    await tap(find.text('open'));
+    // One row for the four places, and one for the other word
+    expect(find.text('Also in other places: 3'), findsOne);
+    expect(reading('συμπεράσματι'), findsOne);
+    await tap(reading('συμπεράσματι'));
+    await tap('studio-reading-0-places');
+    expect(reading('συμπεράσματι'), findsNWidgets(3));
+    expect(
+      tester.widget<ChoiceChip>(reading('συμπεράσματί')).selected,
+      isTrue,
+      reason: 'before an enclitic',
+    );
+    // The last place is to stay as it is, whatever the first one gets.
+    await tap(reading('συμπερασματι').last);
+    await tap(reading('συμπερασματί').first);
+    await tap('studio-reading-0-places');
+    expect(reading('συμπερασματί'), findsOne);
+    await tap('studio-marks-review-insert');
+    expect(
+      applyChanges(text, [
+        for (final c in result!.single) TextChange(c.start, c.end, c.text),
+      ]),
+      startsWith(
+        'συμπερασματί. συμπερασματὶ δὲ συμπερασματί τι συμπερασματι. ',
+      ),
+    );
+    expect(chosen, {'συμπερασματι': 'συμπερασματί'});
+  });
+
+  test('the reading of a word fits its other places', () {
+    const text = 'בבלאם בבלאם';
+    StudioDoubtfulWord at(int start, String marked) =>
+        StudioDoubtfulWord(0, MarkedWord(start, start + 5, marked, [], 0));
+    // The first letter keeps the dagesh that the word before calls for.
+    final word = at(0, 'בְּבַלְאָם'), other = at(6, 'בְבַלְאָם');
+    studioAddReading(
+      const [text],
+      const [],
+      word,
+      'בְּבִלְעָם'.replaceAll('ע', 'א'),
+    );
+    expect(
+      studioSameReading(const [text], word, other, MarkedScript.hebrew),
+      compose('בְבִלְאָם'),
+    );
+  });
+
   test('Hebrew words come with other readings', () {
     final readings = File(
       StudioScriptMarks.readingsOf(MarkedScript.hebrew)!,

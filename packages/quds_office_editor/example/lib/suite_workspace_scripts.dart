@@ -676,6 +676,7 @@ extension _ScriptCommands on _SuiteWorkspaceState {
       changes: changes,
       words: words,
       script: marks.script,
+      graves: !marks.options.contains(MarkOption.acuteForGrave),
       onChosen: _scriptKeyboard.learnReading,
       language: _language,
     );

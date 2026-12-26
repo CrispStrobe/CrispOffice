@@ -36,6 +36,7 @@ This repository is a Dart workspace. Each published package keeps its own change
 - Choose between the spellings when Latin letters become Arabic. The Studio remembers the choice on this device, for the keyboard too, until you let it forget.
 - Checking Greek accents word by word shows the words first that are wrong most often, and offers their other readings, for 10,000 words. For a word that the rules do not know it offers the forms that are possible.
 - If no reading fits when you check marks word by word, the pencil lets you set them yourself, letter by letter. Readings of words that the rules do not know are remembered; "Forget my readings" deletes them.
+- A name or another word that the rules do not know needs one choice when you check marks word by word: it goes to all places of the word, which you can still open and set one by one.
 - Checking Hebrew points word by word offers other readings, too, for 29,000 words that are sometimes pointed wrongly.
 - Hebrew points and Greek accents by the rules of Niqqud Noto 2.007 and Polytonic Gentium 6.106: `לשון הכתוב`, `על מנת`, `οὔ` before punctuation, `ἆρ’`.
 - Greek that has accents in part: labels of diagrams stay bare, and `του` after a word gets its accent where it needs one.

@@ -12,7 +12,9 @@ import 'studio_strings.dart';
 
 /// Which of the words get marks by the rules: shows each of [words] with them,
 /// in its other readings and as it is, and returns [changes] without those that the user does not
-/// want; null if the user cancels.
+/// want; null if the user cancels. The places of a word that the rules do not
+/// know get one reading, unless the user looks at them one by one. [graves] is
+/// whether Greek words end in a grave before others.
 Future<List<List<OfficeTextChange>>?> showStudioMarksReview(
   BuildContext context, {
   required String title,
@@ -21,6 +23,7 @@ Future<List<List<OfficeTextChange>>?> showStudioMarksReview(
   required List<StudioRuleWord> words,
   required MarkedScript script,
   required StudioLanguage language,
+  bool graves = true,
   void Function(String letters, String reading)? onChosen,
 }) async {
   final all = [
@@ -40,6 +43,13 @@ Future<List<List<OfficeTextChange>>?> showStudioMarksReview(
     if (word.learned case final reading?) {
       all[i].choice = all[i].readings.indexOf(reading);
     }
+  }
+  final first = <String, StudioDoubtfulWord>{};
+  for (final (i, word) in words.indexed) {
+    if (!word.unknown) continue;
+    final key = _key(script, texts[word.text].substring(word.start, word.end));
+    final entry = first[key] ??= all[i];
+    if (entry != all[i]) entry.repeats = [...entry.repeats, all[i]];
   }
   String t(String en, String de, String ar) => _in(language, en, de, ar);
   final insert = await _review(
@@ -65,6 +75,7 @@ Future<List<List<OfficeTextChange>>?> showStudioMarksReview(
         : TextDirection.rtl,
     language: language,
     script: script,
+    graves: graves,
   );
   if (!insert) return null;
   if (onChosen != null) {
@@ -86,17 +97,8 @@ Map<String, String> studioChosenReadings(
     if (!word.unknown) continue;
     final reading = choices[i].readings[choices[i].choice];
     final letters = texts[word.text].substring(word.start, word.end);
-    final (key, alone) = switch (script) {
-      MarkedScript.greek => (
-        studioGreekKey(letters),
-        studioGreekAlone(reading),
-      ),
-      MarkedScript.hebrew => (
-        studioHebrewKey(letters),
-        studioHebrewAlone(reading, word.marked),
-      ),
-      MarkedScript.arabic => ('', ''),
-    };
+    final key = _key(script, letters);
+    final alone = _alone(script, reading, word.marked);
     if (reading == letters || alone.isEmpty) continue;
     (taken[key] ??= {}).add(alone);
     if (reading != (word.learned ?? word.marked)) changed.add(key);
@@ -104,6 +106,53 @@ Map<String, String> studioChosenReadings(
   return {
     for (final MapEntry(:key, :value) in taken.entries)
       if (changed.contains(key) && value.length == 1) key: value.single,
+  };
+}
+
+/// The key of a word that the rules do not know.
+String _key(MarkedScript script, String letters) => switch (script) {
+  MarkedScript.greek => studioGreekKey(letters),
+  MarkedScript.hebrew => studioHebrewKey(letters),
+  MarkedScript.arabic => letters,
+};
+
+/// [reading], which the user took instead of [marked], as it stands alone.
+String _alone(MarkedScript script, String reading, String marked) =>
+    switch (script) {
+      MarkedScript.greek => studioGreekAlone(reading),
+      MarkedScript.hebrew => studioHebrewAlone(reading, marked),
+      MarkedScript.arabic => '',
+    };
+
+/// The reading that the user takes for [word], as it stands in the place of
+/// [other], which has the same letters; null if it does not fit there.
+String? studioSameReading(
+  List<String> texts,
+  StudioDoubtfulWord word,
+  StudioDoubtfulWord other,
+  MarkedScript script, {
+  bool graves = true,
+}) {
+  String letters(StudioDoubtfulWord w) =>
+      texts[w.text].substring(w.word.start, w.word.end);
+  final reading = word.readings[word.choice], place = letters(other);
+  if (reading == letters(word)) return place;
+  final alone = _alone(script, reading, word.word.text);
+  // Greek before an enclitic can have two accents.
+  for (final one in other.readings) {
+    if (one != place && _alone(script, one, other.word.text) == alone) {
+      return one;
+    }
+  }
+  return switch (script) {
+    MarkedScript.greek => studioGreekInPlace(
+      alone,
+      place,
+      texts[other.text].substring(other.word.end),
+      graves: graves,
+    ),
+    MarkedScript.hebrew => studioHebrewInPlace(alone, place, other.word.text),
+    MarkedScript.arabic => null,
   };
 }
 
@@ -227,6 +276,7 @@ Future<bool> _review(
   required TextDirection textDirection,
   required StudioLanguage language,
   MarkedScript? script,
+  bool graves = true,
 }) async {
   final direction = Directionality.of(context);
   return await showDialog<bool>(
@@ -244,6 +294,7 @@ Future<bool> _review(
             textDirection: textDirection,
             language: language,
             script: script,
+            graves: graves,
           ),
         ),
       ) ??
@@ -287,6 +338,7 @@ class _ReviewDialog extends StatefulWidget {
     required this.textDirection,
     required this.language,
     this.script,
+    this.graves = true,
   });
 
   /// [change] is on the button that takes the first reading of all words.
@@ -298,6 +350,7 @@ class _ReviewDialog extends StatefulWidget {
 
   /// The marks that the user can set themselves, if any.
   final MarkedScript? script;
+  final bool graves;
 
   @override
   State<_ReviewDialog> createState() => _ReviewDialogState();
@@ -411,6 +464,23 @@ class _ReviewDialogState extends State<_ReviewDialog> {
           ),
         },
         writeTooltip: _t('Another reading', 'Andere Lesart', 'قراءة أخرى'),
+        same: switch (widget.script) {
+          null => null,
+          final script => (word, other) => studioSameReading(
+            widget.texts,
+            word,
+            other,
+            script,
+            graves: widget.graves,
+          ),
+        },
+        places: widget.script == null
+            ? null
+            : (places) => _t(
+                'Also in other places: $places',
+                'Auch an anderen Stellen: $places',
+                'في مواضع أخرى أيضًا: $places',
+              ),
         direction: widget.textDirection,
         texts: widget.texts,
         words: _shown,
