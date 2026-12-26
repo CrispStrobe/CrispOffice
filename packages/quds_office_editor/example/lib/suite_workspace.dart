@@ -14213,6 +14213,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                     key: ObjectKey(_word),
                     controller: _word,
                     focusNode: _wordFocus,
+                    arabicMorphology: () => studioArabicMorphHost.morphology,
                     showReviewStatus: false,
                     enableImageDrop:
                         !_opening &&

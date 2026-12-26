@@ -15,11 +15,13 @@ import '../editor_sheet/render_sheet_grid.dart';
 import '../editor_slide/render_slide_stage.dart';
 import '../editor_word/paint_run_text.dart';
 import '../editor_word/render_word_canvas.dart';
+import '../l10n/office_language.dart';
 import 'office_clipboard.dart';
 import 'office_context_menu.dart';
 import 'office_controller.dart';
 import 'office_direction_keys.dart';
 import 'office_theme.dart';
+import 'word_arabic_readings.dart';
 import 'word_image_import.dart';
 import 'word_notes_pane.dart';
 import 'word_proofing_dialog.dart';
@@ -235,6 +237,7 @@ class QudsWordEditor extends StatefulWidget {
     this.enableLiveProofing = true,
     this.showReviewStatus = true,
     this.thesaurusService,
+    this.arabicMorphology,
     this.onPasteOverride,
   });
 
@@ -320,6 +323,9 @@ class QudsWordEditor extends StatefulWidget {
   /// Uses the installed offline packs by default. Hosts may inject their own
   /// verified pack loader without coupling the engine to Flutter assets.
   final OfficeThesaurusService? thesaurusService;
+
+  /// Retrieves the host’s current local analyzer when opening a word lookup.
+  final ArabicMorphology Function()? arabicMorphology;
 
   @override
   /// createState API.
@@ -639,6 +645,31 @@ class _QudsWordEditorState extends State<QudsWordEditor>
     }
   }
 
+  Future<void> _presentArabicReadings(
+    WordArabicReadingTarget target,
+    OfficeUiLanguage language,
+  ) async {
+    final getMorphology = widget.arabicMorphology;
+    final controller = _c;
+    if (!mounted ||
+        getMorphology == null ||
+        (controller.input.composing.isValid &&
+            !controller.input.composing.isCollapsed)) {
+      return;
+    }
+    await showWordArabicReadings(
+      context,
+      morphology: getMorphology(),
+      target: target,
+      language: language,
+    );
+    if (mounted &&
+        identical(controller, _c) &&
+        (_inputRoute?.isCurrent ?? true)) {
+      _focus.requestFocus();
+    }
+  }
+
   void _enableLiveProofing() {
     if (!widget.enableLiveProofing) return;
     final controller = _c;
@@ -886,6 +917,14 @@ class _QudsWordEditorState extends State<QudsWordEditor>
     }
     // Capture before the menu steals focus or detaches an active IME.
     final thesaurusCapture = _c.captureThesaurusTarget();
+    final officeLanguage = OfficeUiLanguage.of(_c.config);
+    final arabicTarget =
+        widget.arabicMorphology != null &&
+            hit.paragraph != null &&
+            hit.proofingOffset != null &&
+            !(_c.input.composing.isValid && !_c.input.composing.isCollapsed)
+        ? WordArabicReadingTarget.at(hit.paragraph!.text, hit.proofingOffset!)
+        : null;
     final issues = hit.paragraph != null && hit.proofingOffset != null
         ? _c.proofing.issuesAt(hit.paragraph!, hit.proofingOffset!)
         : const <WordProofingIssue>[];
@@ -964,6 +1003,11 @@ class _QudsWordEditorState extends State<QudsWordEditor>
         label: 'Thesaurus…',
         shortcut: 'Shift+F7',
       ),
+      if (arabicTarget != null)
+        OfficeContextAction(
+          id: 'arabic:readings',
+          label: '${wordArabicReadingsLabel(officeLanguage)}…',
+        ),
       if (!reviewOnly) ...OfficeContextMenu.word(hit: hit, controller: _c),
     ];
     _contextProofingIssue = issue;
@@ -985,6 +1029,10 @@ class _QudsWordEditorState extends State<QudsWordEditor>
         _contextMenu = null;
         if (id == 'thesaurus') {
           unawaited(_presentThesaurus(capture: thesaurusCapture));
+          return;
+        }
+        if (id == 'arabic:readings' && arabicTarget != null) {
+          unawaited(_presentArabicReadings(arabicTarget, officeLanguage));
           return;
         }
         if (id == 'proofing:review') {

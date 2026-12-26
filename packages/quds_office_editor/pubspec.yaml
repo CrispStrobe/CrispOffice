@@ -72,6 +72,10 @@ dev_dependencies:
 
 flutter:
   uses-material-design: false
+  fonts:
+    - family: Noto Naskh Arabic
+      fonts:
+        - asset: fonts/NotoNaskhArabic-Regular.ttf
   assets:
     - fonts/
     - templates/
