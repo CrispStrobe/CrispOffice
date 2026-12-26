@@ -42,6 +42,13 @@ class StudioReading {
       isMark(rune) &&
       withoutMarks('$_any${String.fromCharCode(rune)}', _optional) == _any;
 
+  /// What a mark stands on when it is shown alone: Arabic fonts put it on a
+  /// tatweel, others on a dotted circle.
+  String get carrier => switch (script) {
+    MarkedScript.arabic => '\u0640',
+    _ => '\u25CC',
+  };
+
   /// The marks to choose from, with their names.
   late final List<PaletteCharacter> palette = [
     for (final group in paletteFor(switch (script) {
@@ -201,10 +208,7 @@ class _ReadingEditorState extends State<_ReadingEditor> {
                   showCheckmark: false,
                   tooltip: mark.name,
                   label: Text(
-                    // Arabic fonts put marks on a tatweel, others on a circle.
-                    widget.script == MarkedScript.arabic
-                        ? '\u0640${mark.text}'
-                        : '\u25CC${mark.text}',
+                    '${_reading.carrier}${mark.text}',
                     semanticsLabel: mark.name,
                     style: _style,
                   ),
