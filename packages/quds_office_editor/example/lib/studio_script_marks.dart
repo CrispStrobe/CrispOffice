@@ -31,7 +31,7 @@ final class StudioAddMarks extends StudioScriptChange {
   /// know.
   final Map<String, String> learned;
 
-  /// The list for [StudioHebrewReadings], for a review of Hebrew.
+  /// The list for [StudioHebrewReadings] or [studioGreekList], for a review.
   final Uint8List? readings;
 }
 
@@ -101,7 +101,12 @@ typedef StudioScriptJob = ({
 final class StudioScriptMarks {
   const StudioScriptMarks._();
 
-  static const hebrewReadings = 'assets/readings/hebrew.xz';
+  /// The words of [script] with several readings.
+  static String? readingsOf(MarkedScript script) => switch (script) {
+    MarkedScript.hebrew ||
+    MarkedScript.greek => 'assets/readings/${script.name}.xz',
+    _ => null,
+  };
   static const _assets = 'packages/crisp_diacritics/assets';
 
   static Future<Uint8List> _load(
@@ -158,20 +163,23 @@ final class StudioScriptMarks {
     StudioAddMarks change,
     List<String> texts,
     List<({int start, int end})> ranges,
-  ) async => compute(reviewed, (
-    change: change.script == MarkedScript.hebrew
-        ? StudioAddMarks(
-            change.script,
-            amount: change.amount,
-            options: change.options,
-            learned: change.learned,
-            readings: await _load(hebrewReadings, folder: ''),
-          )
-        : change,
-    rules: await _load('${change.script.name}.cdr'),
-    texts: texts,
-    ranges: ranges,
-  ));
+  ) async {
+    final readings = readingsOf(change.script);
+    return compute(reviewed, (
+      change: readings == null
+          ? change
+          : StudioAddMarks(
+              change.script,
+              amount: change.amount,
+              options: change.options,
+              learned: change.learned,
+              readings: await _load(readings, folder: ''),
+            ),
+      rules: await _load('${change.script.name}.cdr'),
+      texts: texts,
+      ranges: ranges,
+    ));
+  }
 
   /// The changes that Latin letters to Arabic makes, and its words with their
   /// other spellings.
@@ -289,11 +297,17 @@ final class StudioScriptMarks {
     final words = <StudioRuleWord>[];
     final greek =
         change.script == MarkedScript.greek && change.amount == Amount.full;
-    final hebrewReadings = StudioHebrewReadings.read(change.readings);
     final hebrew =
         change.script == MarkedScript.hebrew &&
         change.amount == Amount.full &&
         !change.options.contains(MarkOption.dageshAndShinOnly);
+    final hebrewReadings = StudioHebrewReadings.read(
+      hebrew ? change.readings : null,
+    );
+    final greekList = switch (change.readings) {
+      final file? when greek => studioGreekList(file),
+      _ => const <String, List<String>>{},
+    };
     for (final (index, text) in job.texts.indexed) {
       final added = changes[index], sure = known?[index].toSet();
       final range = job.ranges[index];
@@ -317,8 +331,16 @@ final class StudioScriptMarks {
         final after = text.substring(match.end);
         final graves = !change.options.contains(MarkOption.acuteForGrave);
         var others = greek
-            ? studioGreekReadings(letters, after, graves: graves)
+            ? studioGreekReadings(
+                letters,
+                after,
+                graves: graves,
+                list: greekList,
+              )
             : const <String>[];
+        if (greek && greekList.containsKey(studioGreekKey(letters))) {
+          unsure = others.length > 1;
+        }
         // An edition with accents in part leaves some words bare on purpose.
         var stays =
             change.options.contains(MarkOption.bareWordsOnly) ||
@@ -338,10 +360,13 @@ final class StudioScriptMarks {
               unsure || others.isNotEmpty && hebrewReadings.isDoubtful(letters);
         }
         // A word that the rules do not know: it has no accent.
-        if (greek && others.isEmpty) {
-          others = studioGreekForms('$marked', after, graves: graves);
+        final forms = greek
+            ? studioGreekForms('$marked', after, graves: graves)
+            : const <String>[];
+        if (forms.isNotEmpty) {
+          others = {...others, ...forms}.toList();
           stays = false;
-          unsure = unknown = others.isNotEmpty;
+          unsure = unknown = true;
           if (change.learned[studioGreekKey(letters)] case final own?
               when unknown) {
             learned = studioGreekInPlace(own, '$marked', after, graves: graves);

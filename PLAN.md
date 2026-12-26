@@ -21,7 +21,7 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
 
 Taken on 26 December 2026 by `claude/zen-faraday-sl211x`:
 
-- [ ] **Rarer Greek words with several forms**: in Hebrew, words of which no form prevails in the rules' sources are wrong in four of ten places, and flagging them caught 15 % more of the mistakes. See whether the same holds for Greek.
+- [ ] **One choice for all places of a word**: in the literary Hebrew test texts 40 % of the mistakes in words that the rules do not know, most of them names, are repetitions within the texts. See whether the review can take a reading for all places of such a word at once, so that each name needs one look.
 
 ## Vowel points and accents by a model (`packages/crisp_marker`)
 

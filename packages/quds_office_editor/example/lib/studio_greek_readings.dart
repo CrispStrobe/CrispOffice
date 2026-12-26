@@ -1,3 +1,7 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:archive/archive.dart';
 import 'package:crisp_diacritics/crisp_diacritics.dart';
 
 /// Greek words with several readings, the most frequent first in ten works from
@@ -99,6 +103,16 @@ final Map<String, List<String>> _byWord = {
     if (line.split(' ') case final readings) _bare(readings.first): readings,
 };
 
+/// Reads [file], a list that is packed with xz and that
+/// `tool/greek_readings.dart` makes: rarer words, each with its readings in one
+/// line, the most frequent first. The rules often confuse them.
+Map<String, List<String>> studioGreekList(Uint8List file) => {
+  for (final line in const LineSplitter().convert(
+    utf8.decode(XZDecoder().decodeBytes(file)),
+  ))
+    if (line.split(' ') case final readings) _bare(readings.first): readings,
+};
+
 const _acutes = 'άέήίόύώἄἅἔἕἤἥἴἵὄὅὔὕὤὥᾴῄῴᾔᾕ';
 const _graves = 'ὰὲὴὶὸὺὼἂἃἒἓἢἣἲἳὂὃὒὓὢὣᾲῂῲᾒᾓ';
 
@@ -119,15 +133,17 @@ String _start(String text) =>
 
 /// The readings of [word], which stands before [after], as far as its marks
 /// allow them. With [graves], the last acute before another word is a grave.
+/// [list] is what [studioGreekList] read.
 List<String> studioGreekReadings(
   String word,
   String after, {
   bool graves = true,
+  Map<String, List<String>> list = const {},
 }) {
   final match = _word.firstMatch(word);
   if (match == null) return const [];
   final letters = match[1]!, bare = _bare(letters);
-  final found = _byWord[bare.toLowerCase()];
+  final key = bare.toLowerCase(), found = _byWord[key] ?? list[key];
   return found == null || _isHeading(bare)
       ? const []
       : _written(match, bare, found, after, graves: graves);

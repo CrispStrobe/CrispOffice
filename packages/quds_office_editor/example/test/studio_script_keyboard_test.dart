@@ -693,6 +693,40 @@ void main() {
     );
   });
 
+  test('rarer Greek words come with the readings of the list', () {
+    final file = File(
+      StudioScriptMarks.readingsOf(MarkedScript.greek)!,
+    ).readAsBytesSync();
+    final list = studioGreekList(file);
+    expect(studioGreekReadings('καλλιστω', '.', list: list), [
+      'καλλίστῳ',
+      'καλλιστώ',
+      'καλλίστω',
+    ]);
+    expect(studioGreekReadings('Διαγωγη', ' δὲ', list: list), [
+      'Διαγωγὴ',
+      'Διαγωγῇ',
+    ]);
+    // The marks that are there stay
+    expect(studioGreekReadings('αἱρειν', '.', list: list), [
+      'αἵρειν',
+      'αἱρεῖν',
+    ]);
+    // Those of the short list come first
+    expect(studioGreekReadings('αυτη', '.', list: list), hasLength(4));
+
+    const text = 'διαγωγη λογος διαγωγῃ';
+    final (_, words) = StudioScriptMarks.reviewed((
+      change: StudioAddMarks(MarkedScript.greek, readings: file),
+      rules: File('$_rules/greek.cdr').readAsBytesSync(),
+      texts: const [text],
+      ranges: const [(start: 0, end: text.length)],
+    ));
+    expect(words.map((w) => w.unsure), [true, false, false]);
+    expect(words.map((w) => w.unknown), everyElement(isFalse));
+    expect(words.first.others, ['διαγωγὴ', 'διαγωγῇ']);
+  });
+
   test('an unknown Greek word comes with the forms it can have', () {
     for (final (word, after, forms) in const [
       // Three syllables back only before a short last one
@@ -737,7 +771,9 @@ void main() {
   });
 
   test('Hebrew words come with other readings', () {
-    final readings = File(StudioScriptMarks.hebrewReadings).readAsBytesSync();
+    final readings = File(
+      StudioScriptMarks.readingsOf(MarkedScript.hebrew)!,
+    ).readAsBytesSync();
     final list = StudioHebrewReadings.read(readings);
     for (final (word, marked, others) in const [
       ('רוצה', 'רוֹצֶה', ['רוֹצָה']),
