@@ -21,7 +21,7 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
 
 Taken on 26 December 2026 by `claude/zen-faraday-sl211x`:
 
-- [ ] **Greek words that stay bare**: the review of accents lists only words that get marks. In ten works from the sources of CrispFolio 1,940 of 10,328 mistakes are words that the rules leave without the right mark. See which of them are worth showing.
+- [ ] **Greek words that the rules do not know**: rare words such as `συμπερασματι` stay without an accent, and the review does not tell. List them, and let the user write the reading.
 
 ## Vowel points and accents by a model (`packages/crisp_marker`)
 

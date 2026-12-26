@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
 
+import 'studio_greek_readings.dart';
 import 'studio_marks_review_dialog.dart' show StudioRuleWord, StudioSpelledWord;
 
 /// A change of the marks or letters of a text.
@@ -201,7 +202,7 @@ final class StudioScriptMarks {
   /// Greek words with several readings that the rules often confuse, without
   /// marks. In ten works from the sources of CrispFolio one in ten or more of
   /// each was wrong. In ten others these are 7 % of the words with marks, and
-  /// 39 % of the wrong ones.
+  /// 38 % of the wrong ones.
   static final _ambiguous = {
     ...'αιτια ακοη αλλη απαντα αρ αρα αυται αυτη γη δευτερα '
             'διανοια διαφορα διαφορας διαφορων ειπε εισι εισιν εκαστη '
@@ -211,6 +212,11 @@ final class StudioScriptMarks {
             'πολλη ποσον προτερα πρωτη πως τεχνη τι τινα τινες τινος '
             'τοτε υλη φης φησι φησιν ων'
         .split(' '),
+  };
+  static const _greekMarks = {
+    MarkKind.greekAccents,
+    MarkKind.greekBreathings,
+    MarkKind.greekOther,
   };
   static final _apostrophe = RegExp('[\'’ʼ᾽]');
   static final _label = RegExp(r'^[Α-Ω]$');
@@ -237,8 +243,11 @@ final class StudioScriptMarks {
           ))
         : null;
     final words = <StudioRuleWord>[];
+    final greek =
+        change.script == MarkedScript.greek && change.amount == Amount.full;
     for (final (index, text) in job.texts.indexed) {
       final added = changes[index], sure = known?[index].toSet();
+      final range = job.ranges[index];
       var next = 0;
       for (final match in _word.allMatches(text)) {
         while (next < added.length && added[next].start < match.start) {
@@ -254,23 +263,41 @@ final class StudioScriptMarks {
           at = one.end;
           unsure = unsure || sure != null && !sure.contains(one);
         }
-        if (marked.isEmpty) continue;
-        marked.write(text.substring(at, match.end));
         final letters = match[0]!;
+        final others = greek
+            ? studioGreekReadings(
+                letters,
+                text.substring(match.end),
+                graves: !change.options.contains(MarkOption.acuteForGrave),
+              )
+            : const <String>[];
+        final bare = marked.isEmpty;
+        // A word without marks is worth a look if it can have some, but not in
+        // an edition that leaves it bare.
+        if (bare &&
+            (others.length < 2 ||
+                change.options.contains(MarkOption.bareWordsOnly) ||
+                match.start < range.start ||
+                match.end > range.end ||
+                withoutMarks(letters, _greekMarks) != letters)) {
+          continue;
+        }
+        marked.write(text.substring(at, match.end));
         words.add((
           text: index,
           start: match.start,
           end: match.end,
           marked: '$marked',
+          others: others,
           unsure:
               unsure ||
-              change.script == MarkedScript.greek &&
+              bare ||
+              greek &&
                   (_ambiguous.contains(
-                        withoutMarks(letters, {
-                          MarkKind.greekAccents,
-                          MarkKind.greekBreathings,
-                          MarkKind.greekOther,
-                        }).toLowerCase().replaceAll(_apostrophe, ''),
+                        withoutMarks(
+                          letters,
+                          _greekMarks,
+                        ).toLowerCase().replaceAll(_apostrophe, ''),
                       ) ||
                       _label.hasMatch(letters)),
         ));
