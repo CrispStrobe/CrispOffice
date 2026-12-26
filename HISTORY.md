@@ -149,5 +149,6 @@ Archive of completed tasks moved out of [PLAN.md](PLAN.md) so the active plan re
   - `Office fidelity oracles` takes 17 minutes instead of 47 after a push. The other 30 were the engine's tests again, with line coverage, which `full-ci.yml` measures every week. Credentials on Mac and Windows are checked in pull requests and weekly.
 - **[x] First start in the language of the device**, if it is German or Arabic. A choice stays.
 - **[x] Reasons in plain words** (`studio_error_text.dart`): no connection, no storage, a damaged download and ten other causes are named in all three languages, instead of the text of an exception with `Bad state:` before it.
-- **[x] The Mishnah as in the Kaufmann manuscript**: a command of its own under `Add marks`, with `crisp_diacritics` as it is upstream at `89b31db`.
+- **[x] The Mishnah as in the Kaufmann manuscript**: a command of its own under `Add marks`, with `crisp_diacritics` as it is upstream.
+- **[x] Greek editions with accents in part**: another command under `Add marks` completes only the words without any, and leaves the edition's own (`crisp_diacritics` at `b4cc88d`).
 - **[x] Zotero in German and Arabic** (`word_zotero_strings.dart`): citations, bibliography, search, notes, tags, and what Zotero answers, about 570 texts. A test finds what has no translation, and the dialogs were looked at on a phone. Citations begin in the language of Studio instead of always `en-US`.

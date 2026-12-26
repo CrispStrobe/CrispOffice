@@ -520,6 +520,21 @@ void main() {
       ),
       'רְבִּי יְהוּדָה אוֹמֵר',
     );
+    const mixed = 'ἁ ἀγαθος, ανθρωπος';
+    expect(
+      after(
+        mixed,
+        run(
+          const StudioAddMarks(
+            MarkedScript.greek,
+            options: {MarkOption.bareWordsOnly},
+          ),
+          mixed,
+          file: 'greek.cdr',
+        ),
+      ),
+      'ἁ ἀγαθος, ἄνθρωπος',
+    );
     // Only the second word
     final part = run(
       const StudioAddMarks(MarkedScript.hebrew),

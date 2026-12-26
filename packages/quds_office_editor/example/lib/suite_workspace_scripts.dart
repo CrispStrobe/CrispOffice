@@ -234,6 +234,25 @@ extension _ScriptCommands on _SuiteWorkspaceState {
             change(
               Icons.add,
               _t(
+                'Greek accents, accented words stay',
+                'Griechische Akzente, akzentuierte Wörter bleiben',
+                'نبرات اليونانية مع إبقاء الكلمات المنبورة',
+              ),
+              const StudioAddMarks(
+                MarkedScript.greek,
+                options: {MarkOption.bareWordsOnly},
+              ),
+              tooltip: _t(
+                'For an edition with accents in part. Completes only the '
+                    'words that have none.',
+                'Für eine Ausgabe, die nur zum Teil Akzente hat. Ergänzt nur '
+                    'die Wörter ohne.',
+                'لطبعة منبورة جزئيًا. يكمل الكلمات الخالية من النبرات فقط.',
+              ),
+            ),
+            change(
+              Icons.add,
+              _t(
                 'Greek accents, text without punctuation',
                 'Griechische Akzente, Text ohne Satzzeichen',
                 'نبرات اليونانية لنص بلا ترقيم',
