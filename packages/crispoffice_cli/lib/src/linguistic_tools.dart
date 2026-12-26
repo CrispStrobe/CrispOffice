@@ -104,13 +104,15 @@ Future<Map<String, Object?>> morphology(
 }) async {
   final installer = MorphInstaller(root);
   final database = await installer.installed(camelMorphMsaProofingBin);
-  if (database == null)
+  if (database == null) {
     throw StateError(
       'Install the Camel Morph MSA database in CrispOffice first.',
     );
+  }
   final model = rank ? await installer.installed(camelMorphMsaDisambig) : null;
-  if (rank && model == null)
+  if (rank && model == null) {
     throw StateError('Install the Arabic context model before using --rank.');
+  }
   final analyzer = CamelArabicMorphology(
     database: database,
     disambiguator: model,
@@ -163,9 +165,11 @@ Future<Map<String, Object?>> morphology(
 }
 
 Future<Map<String, Object?>> detect(String text, String? modelPath) async {
-  final resolved = await Isolate.resolvePackageUri(
-    Uri.parse('package:quds_language_id/quds_language_id.dart'),
-  );
+  final resolved = modelPath != null
+      ? null
+      : await Isolate.resolvePackageUri(
+          Uri.parse('package:quds_language_id/quds_language_id.dart'),
+        );
   final file = modelPath != null
       ? File(modelPath)
       : resolved == null
@@ -184,8 +188,9 @@ Future<Map<String, Object?>> detect(String text, String? modelPath) async {
   );
   try {
     await id.load();
-    if (!id.isAvailable)
+    if (!id.isAvailable) {
       throw StateError('Cannot load CLD3. Check QUDS_LANGUAGE_ID_LIBRARY.');
+    }
     final result = await ParagraphLanguageDetector(id).detect(text);
     if (!id.isAvailable) throw StateError('CLD3 detection failed.');
     return {
@@ -240,10 +245,11 @@ Future<String> convert(
           Uri.parse('package:crisp_diacritics/assets/$name'),
         )
       : File(p.join(assets, name)).uri;
-  if (uri == null)
+  if (uri == null) {
     throw StateError(
       'Specify the crisp_diacritics assets directory with --assets.',
     );
+  }
   final bytes = await File.fromUri(uri).readAsBytes();
   if (action == 'arabizi') return LatinToArabic.read(bytes).convert(text);
   return Diacritizer.read(bytes).convert(

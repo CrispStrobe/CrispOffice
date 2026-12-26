@@ -32,16 +32,18 @@ Future<String> _readLinguisticInput(
       file,
       options: const ExtractOptions(format: 'text', maxChars: 65537),
     );
-    if (outcome.result['truncated'] == true)
+    if (outcome.result['truncated'] == true) {
       throw const CliException('Extracted text exceeds the 64 KiB limit.');
+    }
     text = outcome.result['text'] as String;
   } else {
     text = file == '-'
         ? await context.readStdin()
         : readTextFile(file, maxBytes: 65536);
   }
-  if (text.trim().isEmpty || utf8.encode(text).length > 65536)
+  if (text.trim().isEmpty || utf8.encode(text).length > 65536) {
     throw const CliException('Provide non-empty text of at most 64 KiB.');
+  }
   return text;
 }
 
@@ -154,8 +156,9 @@ final class _LinguisticCommand extends _Command {
   Future<void> run() async {
     final file = onlyArgument;
     final document = argResults!.flag('document');
-    if (document && file == '-')
+    if (document && file == '-') {
       usageException('--document requires a file path.');
+    }
     if (name == 'analyze' &&
         argResults!.flag('ner') &&
         option('language') != 'de') {

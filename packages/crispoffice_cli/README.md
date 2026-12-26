@@ -34,6 +34,48 @@ segments, dependencies, zero-based token heads and entity descriptions.
 Offsets refer to extracted text for Office documents and PDFs. Roots point
 to themselves.
 
+### Other local language tools
+
+`crispoffice linguistics` uses the editor’s analysis libraries. The same
+64 KiB input limit, `--document` extraction and `-` for standard input apply.
+The commands leave the file unchanged and never download data. Native
+libraries must be trusted local builds for your operating system.
+
+```sh
+crispoffice linguistics analyze -l en --document chapter.docx
+crispoffice linguistics analyze -l de --ner passage.txt
+crispoffice linguistics morphology --rank passage-ar.txt
+crispoffice linguistics detect --model packages/quds_language_id/assets/cld3-f16.gguf text.txt
+printf 'בְּרֵאשִׁית' | crispoffice linguistics convert --mode hebrew --strip -
+printf 'mh=nin' | crispoffice --json linguistics convert --mode beta -
+```
+
+- **Analyze** returns spaCy JSON for German (`de`), English (`en`) and French
+  (`fr`), with sentences, tokens, lemmas, morphology, dependencies and available
+  entities. Install a supported downloadable desktop package through Analysis
+  setup. English and French include NER. German `--ner` requires the optional
+  installed NER model. For model-only app installations supply a separate
+  [verified developer runtime](../quds_proofing_spacy/README.md) with
+  `QUDS_SPACY_BUNDLE`, `QUDS_SPACY_LIBRARY` and `QUDS_SPACY_LIBRARY_SHA256`.
+  Use a library inside its SHA-256 directory. Enable `CRISPEMBED_SPACY=1`
+  and, when needed, `CRISPEMBED_SPACY_NER=1` for older libraries.
+- **Morphology** uses the installed Camel Morph MSA proofing database and
+  `QUDS_ARABIC_MORPH_LIBRARY`. JSON lists each occurrence and its possible
+  readings. Use `--rank` with the optional context model to add ranks and scores.
+  For both analysis commands, `--root` selects the app's data directory
+  containing `spacy/` or `arabic_morph/`, useful with sandboxed installations.
+- **Detect** runs the editor’s CLD3 proofing policy through
+  `QUDS_LANGUAGE_ID_LIBRARY`. It returns UTF-16 ranges, scripts and languages.
+  A null language indicates an undecided run. Supply the verified model
+  explicitly with `--model` for compiled executables.
+- **Convert** outputs transformed UTF-8 text or JSON with `--json`.
+  Choose `arabic`, `hebrew` or `greek` to add marks, `--reduced` for fewer
+  marks, or `--strip` to remove them. Choose `beta` or `to-beta` for Greek
+  Beta Code and `arabizi` for Arabic written in Latin letters. When adding
+  marks or converting Arabizi with a compiled executable, pass
+  `--assets packages/crisp_diacritics/lib/assets`. See the [rules and
+  options](../crisp_diacritics/README.md).
+
 ## Accounts
 
 ```bash

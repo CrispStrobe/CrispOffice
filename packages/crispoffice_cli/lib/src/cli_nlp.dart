@@ -72,7 +72,7 @@ abstract class _NlpCommand extends _Command {
 }
 
 final class _NlpModels extends _NlpCommand {
-  _NlpModels(_Context context) : super(context, language: false);
+  _NlpModels(super.context) : super(language: false);
   @override
   final name = 'models';
   @override
@@ -153,17 +153,19 @@ final class _NlpAnalyze extends _NlpCommand {
     final selected = model;
     final file = onlyArgument;
     final document = argResults!.flag('document');
-    if (document && file == '-')
+    if (document && file == '-') {
       usageException('--document requires a file path.');
+    }
     if (!host.installed(selected)) {
       throw CliException(
         'Missing ${selected.filename}. Run nlp install --language ${selected.code} with the same model directory.',
       );
     }
-    if (!host.available)
+    if (!host.available) {
       throw const CliException(
         'Set CRISPOFFICE_CRISP_AR or pass --executable with the path to crisp-ar.',
       );
+    }
     final text = await _readLinguisticInput(context, file, document);
     final result = await host.analyze(selected, text);
     if (asJson) {
