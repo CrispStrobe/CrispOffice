@@ -15,7 +15,6 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
 
 Taken on 26 December 2026 by `claude/zen-faraday-sl211x`:
 
-- [ ] **Latin letters to Arabic, word by word**: `LatinToArabic` knows several spellings of most words, but the command "Convert" takes the first one of each. Offer them in the same review as the marks (`studio_marks_review_dialog.dart`), the ambiguous words first.
 - [ ] **Fidelity oracles on `main`**: on 26 December the workflow stopped at its first step, at an entry of `output_manifest.json` in the wrong list. That is put right, and `tool/ci/test_plan.py` reads both lists in every pull request. See whether the whole workflow passes after the merge.
 
 ## Vowel points and accents by a model (`packages/crisp_marker`)

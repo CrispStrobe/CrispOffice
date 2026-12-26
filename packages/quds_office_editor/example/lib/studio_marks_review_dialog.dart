@@ -1,3 +1,4 @@
+import 'package:crisp_diacritics/crisp_diacritics.dart' show LatinToArabic;
 import 'package:crisp_marker/crisp_marker.dart';
 import 'package:flutter/material.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
@@ -5,9 +6,9 @@ import 'package:quds_office_editor/quds_office_editor.dart';
 import 'studio_marker_review.dart';
 import 'studio_strings.dart';
 
-/// Which of the words get marks by the rules: shows each [StudioDoubtfulWord]
-/// of [words] with and without them, and returns [changes] without those that
-/// the user does not want; null if the user cancels.
+/// Which of the words get marks by the rules: shows each of [words] with and
+/// without them, and returns [changes] without those that the user does not
+/// want; null if the user cancels.
 Future<List<List<OfficeTextChange>>?> showStudioMarksReview(
   BuildContext context, {
   required String title,
@@ -16,24 +17,159 @@ Future<List<List<OfficeTextChange>>?> showStudioMarksReview(
   required List<StudioRuleWord> words,
   required TextDirection textDirection,
   required StudioLanguage language,
-}) {
-  final direction = Directionality.of(context);
-  return showDialog<List<List<OfficeTextChange>>>(
-    context: context,
-    barrierDismissible: false,
-    builder: (_) => Directionality(
-      textDirection: direction,
-      child: _MarksReviewDialog(
-        title,
-        texts,
-        changes,
-        words,
-        textDirection,
-        language,
+}) async {
+  final all = [
+    for (final word in words)
+      StudioDoubtfulWord(
+        word.text,
+        MarkedWord(word.start, word.end, word.marked, [
+          texts[word.text].substring(word.start, word.end),
+        ], word.unsure ? 0 : 1),
       ),
+  ];
+  String t(String en, String de, String ar) => _in(language, en, de, ar);
+  final insert = await _review(
+    context,
+    title: title,
+    introduction: t(
+      'With marks, or as it is now?',
+      'Mit Zeichen oder so, wie es jetzt ist?',
+      'بعلامات أم كما هي الآن؟',
     ),
+    change: t('Mark all', 'Alle mit Zeichen', 'الكل بعلامات'),
+    insert: t('Insert marks', 'Zeichen einfügen', 'إدراج العلامات'),
+    texts: texts,
+    words: all,
+    textDirection: textDirection,
+    language: language,
   );
+  return insert ? studioWithReadings(texts, changes, all) : null;
 }
+
+/// How the words in Latin letters are written in Arabic: shows the spellings
+/// of each of [words] and the word as it is, and returns [changes] with those
+/// that the user takes; null if the user cancels.
+Future<List<List<OfficeTextChange>>?> showStudioSpellingsReview(
+  BuildContext context, {
+  required String title,
+  required List<String> texts,
+  required List<List<OfficeTextChange>> changes,
+  required List<StudioSpelledWord> words,
+  required StudioLanguage language,
+}) async {
+  final all = [
+    for (final word in words)
+      StudioDoubtfulWord(
+        word.text,
+        MarkedWord(word.start, word.end, word.spellings.first, [
+          ...word.spellings.skip(1),
+          texts[word.text].substring(word.start, word.end),
+        ], word.unsure ? 0 : 1),
+      ),
+  ];
+  String t(String en, String de, String ar) => _in(language, en, de, ar);
+  final insert = await _review(
+    context,
+    title: title,
+    introduction: t(
+      'Which spelling is meant?',
+      'Welche Schreibung ist gemeint?',
+      'أي كتابة هي المقصودة؟',
+    ),
+    change: t('Convert all', 'Alle umwandeln', 'تحويل الكل'),
+    insert: t('Convert', 'Umwandeln', 'تحويل'),
+    texts: texts,
+    words: all,
+    textDirection: TextDirection.ltr,
+    language: language,
+  );
+  return insert ? studioWithSpellings(changes, all) : null;
+}
+
+/// [changes] with the spellings that the user has chosen. The last reading of
+/// each word is the word as it was.
+List<List<OfficeTextChange>> studioWithSpellings(
+  List<List<OfficeTextChange>> changes,
+  List<StudioDoubtfulWord> words,
+) {
+  final byPlace = {for (final w in words) (w.text, w.word.start): w};
+  final byEnd = {for (final w in words) (w.text, w.word.end): w};
+  bool stays(StudioDoubtfulWord? word) =>
+      word != null && word.choice == word.readings.length - 1;
+  return [
+    for (final (i, list) in changes.indexed)
+      [
+        for (final change in list)
+          if (byPlace[(i, change.start)] case final word?
+              when word.word.end == change.end) ...[
+            if (!stays(word))
+              (
+                start: change.start,
+                end: change.end,
+                text: word.readings[word.choice],
+              ),
+          ] else if (byEnd[(i, change.start)] case final word?) ...[
+            // The space after "and" and the article goes only between Arabic
+            // words, and punctuation follows the word before it.
+            if (!stays(word) &&
+                (change.text.isNotEmpty ||
+                    LatinToArabic.joinsNext(word.readings[word.choice]) &&
+                        !stays(byPlace[(i, change.end)])))
+              change,
+          ] else
+            change,
+      ],
+  ];
+}
+
+String _in(StudioLanguage language, String en, String de, String ar) =>
+    switch (language) {
+      StudioLanguage.en => en,
+      StudioLanguage.de => de,
+      StudioLanguage.ar => ar,
+    };
+
+Future<bool> _review(
+  BuildContext context, {
+  required String title,
+  required String introduction,
+  required String change,
+  required String insert,
+  required List<String> texts,
+  required List<StudioDoubtfulWord> words,
+  required TextDirection textDirection,
+  required StudioLanguage language,
+}) async {
+  final direction = Directionality.of(context);
+  return await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => Directionality(
+          textDirection: direction,
+          child: _ReviewDialog(
+            title: title,
+            introduction: introduction,
+            change: change,
+            insert: insert,
+            texts: texts,
+            words: words,
+            textDirection: textDirection,
+            language: language,
+          ),
+        ),
+      ) ??
+      false;
+}
+
+/// A word in Latin letters with its likeliest [spellings] in Arabic, in the
+/// text with the number [text].
+typedef StudioSpelledWord = ({
+  int text,
+  int start,
+  int end,
+  List<String> spellings,
+  bool unsure,
+});
 
 /// A word that the rules add marks to, in the text with the number [text].
 typedef StudioRuleWord = ({
@@ -44,36 +180,31 @@ typedef StudioRuleWord = ({
   bool unsure,
 });
 
-class _MarksReviewDialog extends StatefulWidget {
-  const _MarksReviewDialog(
-    this.title,
-    this.texts,
-    this.changes,
-    this.words,
-    this.textDirection,
-    this.language,
-  );
-  final String title;
+class _ReviewDialog extends StatefulWidget {
+  const _ReviewDialog({
+    required this.title,
+    required this.introduction,
+    required this.change,
+    required this.insert,
+    required this.texts,
+    required this.words,
+    required this.textDirection,
+    required this.language,
+  });
+
+  /// [change] is on the button that takes the first reading of all words.
+  final String title, introduction, change, insert;
   final List<String> texts;
-  final List<List<OfficeTextChange>> changes;
-  final List<StudioRuleWord> words;
+  final List<StudioDoubtfulWord> words;
   final TextDirection textDirection;
   final StudioLanguage language;
 
   @override
-  State<_MarksReviewDialog> createState() => _MarksReviewDialogState();
+  State<_ReviewDialog> createState() => _ReviewDialogState();
 }
 
-class _MarksReviewDialogState extends State<_MarksReviewDialog> {
-  late final List<StudioDoubtfulWord> _all = [
-    for (final word in widget.words)
-      StudioDoubtfulWord(
-        word.text,
-        MarkedWord(word.start, word.end, word.marked, [
-          widget.texts[word.text].substring(word.start, word.end),
-        ], word.unsure ? 0 : 1),
-      ),
-  ];
+class _ReviewDialogState extends State<_ReviewDialog> {
+  List<StudioDoubtfulWord> get _all => widget.words;
   late final List<StudioDoubtfulWord> _unsure = [
     for (final word in _all)
       if (word.word.sure == 0) word,
@@ -83,15 +214,13 @@ class _MarksReviewDialogState extends State<_MarksReviewDialog> {
 
   List<StudioDoubtfulWord> get _shown => _onlyUnsure ? _unsure : _all;
 
-  String _t(String en, String de, String ar) => switch (widget.language) {
-    StudioLanguage.en => en,
-    StudioLanguage.de => de,
-    StudioLanguage.ar => ar,
-  };
+  String _t(String en, String de, String ar) =>
+      _in(widget.language, en, de, ar);
 
-  void _choose(int choice) => setState(() {
+  /// Takes the first reading of all words that are shown, or the last.
+  void _choose({required bool first}) => setState(() {
     for (final word in _shown) {
-      word.choice = choice;
+      word.choice = first ? 0 : word.readings.length - 1;
     }
   });
 
@@ -105,11 +234,7 @@ class _MarksReviewDialogState extends State<_MarksReviewDialog> {
       width: 520,
       child: StudioMarkerReview(
         title: widget.title,
-        introduction: _t(
-          'With marks, or as it is now?',
-          'Mit Zeichen oder so, wie es jetzt ist?',
-          'بعلامات أم كما هي الآن؟',
-        ),
+        introduction: widget.introduction,
         header: Wrap(
           spacing: 8,
           runSpacing: 4,
@@ -155,12 +280,12 @@ class _MarksReviewDialogState extends State<_MarksReviewDialog> {
               ),
             TextButton(
               key: const ValueKey('studio-marks-review-all'),
-              onPressed: () => _choose(0),
-              child: Text(_t('Mark all', 'Alle mit Zeichen', 'الكل بعلامات')),
+              onPressed: () => _choose(first: true),
+              child: Text(widget.change),
             ),
             TextButton(
               key: const ValueKey('studio-marks-review-none'),
-              onPressed: () => _choose(1),
+              onPressed: () => _choose(first: false),
               child: Text(
                 _t('Leave all', 'Alle so lassen', 'إبقاء الكل كما هو'),
               ),
@@ -185,11 +310,8 @@ class _MarksReviewDialogState extends State<_MarksReviewDialog> {
       ),
       FilledButton(
         key: const ValueKey('studio-marks-review-insert'),
-        onPressed: () => Navigator.pop(
-          context,
-          studioWithReadings(widget.texts, widget.changes, _all),
-        ),
-        child: Text(_t('Insert marks', 'Zeichen einfügen', 'إدراج العلامات')),
+        onPressed: () => Navigator.pop(context, true),
+        child: Text(widget.insert),
       ),
     ],
   );

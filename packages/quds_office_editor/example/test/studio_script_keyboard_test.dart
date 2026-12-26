@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:crisp_diacritics/crisp_diacritics.dart';
+import 'package:crisp_marker/crisp_marker.dart' show MarkedWord;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,6 +11,7 @@ import 'package:quds_office_studio/studio_ribbon_preferences.dart';
 import 'package:quds_office_studio/studio_script_keyboard.dart';
 import 'package:quds_office_studio/studio_script_keyboard_host.dart';
 import 'package:quds_office_studio/studio_script_keyboard_pane.dart';
+import 'package:quds_office_studio/studio_marker_review.dart';
 import 'package:quds_office_studio/studio_marks_review_dialog.dart';
 import 'package:quds_office_studio/studio_script_marks.dart';
 import 'package:quds_office_studio/studio_settings.dart';
@@ -634,6 +636,53 @@ void main() {
     expect(unsure['του'], isTrue);
   });
 
+  test('the spellings of words in Latin letters', () {
+    const text = 'ana w enta, bismillah al-rahman 5 keef';
+    final (changes, words) = StudioScriptMarks.spelled((
+      change: const StudioLatinToArabic(),
+      rules: File('$_rules/arabic_words.xz').readAsBytesSync(),
+      texts: const [text],
+      ranges: const [(start: 0, end: text.length)],
+    ));
+    expect(
+      [for (final w in words) text.substring(w.start, w.end)],
+      ['ana', 'w', 'enta', 'bismillah', 'al-rahman', 'keef'],
+    );
+    expect(words.map((w) => w.spellings.length), everyElement(lessThan(7)));
+    expect(words[3].unsure, isFalse, reason: 'a set phrase');
+
+    String after(Map<int, int> choices) {
+      final chosen = [
+        for (final w in words)
+          StudioDoubtfulWord(
+            0,
+            MarkedWord(w.start, w.end, w.spellings.first, [
+              ...w.spellings.skip(1),
+              text.substring(w.start, w.end),
+            ], 0),
+          ),
+      ];
+      choices.forEach((word, choice) {
+        final w = chosen[word];
+        w.choice = choice < 0 ? w.readings.length - 1 : choice;
+      });
+      return applyChanges(text, [
+        for (final c in studioWithSpellings(changes, chosen).single)
+          TextChange(c.start, c.end, c.text),
+      ]);
+    }
+
+    expect(after({}), 'أنا وأنت، بسم الله الرحمن 5 كيف');
+    // "And" stands alone before a word that stays Latin, and so does the comma.
+    expect(after({2: -1}), 'أنا و enta, بسم الله الرحمن 5 كيف');
+    expect(after({1: -1}), 'أنا w أنت، بسم الله الرحمن 5 كيف');
+    expect(
+      after({5: 1}),
+      'أنا وأنت، بسم الله الرحمن 5 ${words[5].spellings[1]}',
+    );
+    expect(after({for (var i = 0; i < words.length; i++) i: -1}), text);
+  });
+
   for (final language in StudioLanguage.values) {
     testWidgets('the review of the marks on a phone: ${language.name}', (
       tester,
@@ -707,6 +756,71 @@ void main() {
       );
     });
   }
+
+  testWidgets('the review of Arabic spellings on a phone', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 640);
+    addTearDown(tester.view.reset);
+    const text = 'mar7aba keef';
+    const changes = [
+      [(start: 0, end: 7, text: 'مرحبا'), (start: 8, end: 12, text: 'كيف')],
+    ];
+    final results = <List<List<OfficeTextChange>>?>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () async => results.add(
+              await showStudioSpellingsReview(
+                context,
+                title: 'Arabic',
+                texts: const [text],
+                changes: changes,
+                words: const [
+                  (
+                    text: 0,
+                    start: 0,
+                    end: 7,
+                    spellings: ['مرحبا'],
+                    unsure: false,
+                  ),
+                  (
+                    text: 0,
+                    start: 8,
+                    end: 12,
+                    spellings: ['كيف', 'كييف', 'كف'],
+                    unsure: true,
+                  ),
+                ],
+                language: StudioLanguage.de,
+              ),
+            ),
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    );
+    Future<void> tap(Finder finder) async {
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
+
+    await tap(find.text('open'));
+    expect(tester.takeException(), isNull);
+    expect(find.text('Unsicher: 1'), findsOne);
+    await tap(find.text('كييف'));
+    await tap(find.byKey(const ValueKey('studio-marks-review-insert')));
+    expect(results.single!.single.map((c) => c.text), ['مرحبا', 'كييف']);
+    // Everything stays as it is.
+    await tap(find.text('open'));
+    await tap(find.text('Alle: 2'));
+    await tap(find.byKey(const ValueKey('studio-marks-review-none')));
+    await tap(find.byKey(const ValueKey('studio-marks-review-insert')));
+    expect(results.last!.single, isEmpty);
+    await tap(find.text('open'));
+    await tap(find.byKey(const ValueKey('studio-marks-review-cancel')));
+    expect(results.last, isNull);
+  });
 
   testWidgets('the Studio points a document and keeps the layout', (
     tester,
@@ -812,5 +926,31 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('studio-marks-review-insert')));
     await frames();
     expect(_text(word), 'בראשית בָּרָא אלהים');
+
+    // And so can the spellings of Arabic in Latin letters.
+    word
+      ..selectAll()
+      ..insertText('mar7aba keef')
+      ..selectAll();
+    await frames();
+    final convert = find.byKey(
+      const ValueKey('ribbon-menu-word-insert-convert-script'),
+    );
+    await tester.ensureVisible(convert);
+    await frames();
+    await tester.tap(convert);
+    await frames();
+    await tester.tap(
+      find.text('Latin letters to Arabic, check the words first'),
+    );
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(seconds: 4)),
+    );
+    await frames();
+    expect(_text(word), 'mar7aba keef');
+    await tester.tap(find.byKey(const ValueKey('studio-marks-review-insert')));
+    await frames();
+    expect(_text(word), 'مرحبا كيف');
   });
 }
