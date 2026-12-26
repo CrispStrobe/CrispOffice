@@ -72,7 +72,7 @@ class ReportDesignerStrings {
   /// Translation of the English label [english].
   String t(String english) => _table[english] ?? english;
 
-  static final RegExp _slot = RegExp(r'\{(\d)(:t)?\}');
+  static final RegExp _slot = RegExp(r'\{(\d)(?::([tme]))?\}');
 
   /// The messages with values in them, as patterns.
   static final List<(RegExp, String)> _messages = <(RegExp, String)>[
@@ -111,7 +111,12 @@ class ReportDesignerStrings {
       var group = 0;
       for (final RegExpMatch slot in _slot.allMatches(key)) {
         final String value = m[++group]!;
-        values[slot[1]!] = slot[2] == null ? value : option(value);
+        values[slot[1]!] = switch (slot[2]) {
+          't' => option(value),
+          'm' => message(value),
+          'e' => element(value),
+          _ => value,
+        };
       }
       return text.replaceAllMapped(_slot, (Match s) => values[s[1]!]!);
     }
@@ -132,17 +137,19 @@ class ReportDesignerStrings {
   static final RegExp _sourceTail = RegExp(r'^(.*?) in "(.*)"(?: at (\d+))?$');
 
   /// Translation of a diagnostic message ([ReportDiagnostic.summary]),
-  /// including parser messages that end with `in "source" at N`. Messages
-  /// with values in them (`Unknown function X()`) stay in English.
+  /// including parser messages that end with `in "source" at N`.
   String diagnostic(String summary) {
     final String? whole = _table[summary];
     if (whole != null) {
       return whole;
     }
     final RegExpMatch? m = _sourceTail.firstMatch(summary);
-    final String? head = m == null ? null : _table[m.group(1)!];
-    if (m == null || head == null) {
-      return summary;
+    if (m == null || _table.isEmpty) {
+      return message(summary);
+    }
+    final String head = message(m.group(1)!);
+    if (head == m.group(1)) {
+      return message(summary);
     }
     final String? at = m.group(3);
     return '$head ${t('in')} "${m.group(2)}"'
@@ -1034,18 +1041,19 @@ class ReportDesignerStrings {
         'شهادة A4 أفقية بشعار وختم ذهبي وختم وتوقيع محفوظة في التقرير.',
     'One A4 landscape certificate per row of the students table. Preview and PDF export print a page for every student.':
         'شهادة A4 أفقية لكل صف في جدول الطلاب. تطبع المعاينة وتصدير PDF صفحة لكل طالب.',
-    // Messages with values: {0} stays as it is, {0:t} is translated.
+    // Messages with values: {0} stays as it is, {0:t} is a word to translate,
+    // {0:m} another message and {0:e} the name of an element.
     'Loaded "{0}"': 'تم تحميل "{0}"',
     'Exporting {0}…': 'جارٍ تصدير {0}…',
     'Exported {0} ({1})': 'تم تصدير {0} ({1})',
     'Page {0} of {1}': 'الصفحة {0} من {1}',
-    '{0} warning: {1}': '{0} تحذير: {1}',
-    '{0} warnings: {1}': 'التحذيرات {0}: {1}',
+    '{0} warning: {1:m}': '{0} تحذير: {1:m}',
+    '{0} warnings: {1:m}': 'التحذيرات {0}: {1:m}',
     'Delete row {0}': 'حذف الصف {0}',
     'Rename column "{0}"': 'إعادة تسمية العمود "{0}"',
-    'Fonts unavailable: {0}': 'الخطوط غير متاحة: {0}',
-    'Could not load {0}: {1}': 'تعذّر تحميل {0}: {1}',
-    'Could not embed {0}: {1}': 'تعذّر تضمين {0}: {1}',
+    'Fonts unavailable: {0:m}': 'الخطوط غير متاحة: {0:m}',
+    'Could not load {0}: {1:m}': 'تعذّر تحميل {0}: {1:m}',
+    'Could not embed {0}: {1:m}': 'تعذّر تضمين {0}: {1:m}',
     'Embedded {0}': 'تم تضمين {0}',
     '{0} has no regular or bold TrueType face':
         'لا يحتوي {0} على وجه TrueType عادي أو عريض',
@@ -1069,6 +1077,102 @@ class ReportDesignerStrings {
     '"{0}" is not a valid {1:t} name: use letters, digits or _, with dots between levels (customer.name)':
         '"{0}" ليس اسمًا صالحًا ({1:t}): استخدم الحروف أو الأرقام أو _ مع نقاط بين المستويات (customer.name)',
     '"{0}" is not a valid {1:t}': '"{0}" ليس قيمة صالحة ({1:t})',
+    // Problems of a report, its files and its fonts.
+    'Unknown function {0}()': 'دالة غير معروفة {0}()',
+    '{0}() needs an argument': 'تحتاج {0}() إلى وسيط',
+    '{0}() takes one argument': 'تأخذ {0}() وسيطًا واحدًا',
+    '{0}() expects {1} argument(s), got {2}':
+        'عدد الوسائط المتوقع في {0}() هو {1} والموجود {2}',
+    'Unexpected character "{0}"': 'رمز غير متوقع "{0}"',
+    'Unexpected "{0}"': '"{0}" غير متوقع هنا',
+    'Expected "{0}" but found "end"': 'يُتوقع "{0}" في النهاية',
+    'Expected "{0}" but found "{1}"': 'يُتوقع "{0}" لكن وُجد "{1}"',
+    'Element name "{0}" is used more than once':
+        'اسم العنصر "{0}" مستخدم أكثر من مرة',
+    'No element named "{0}"': 'لا يوجد عنصر باسم "{0}"',
+    'No font registered: only WinAnsi Latin text is drawn (Helvetica)':
+        'لا خط مسجّل: لا يُرسم إلا النص اللاتيني (WinAnsi) بخط Helvetica',
+    'Malformed XML: {0}': 'XML غير سليم: {0}',
+    'Invalid boolean {0}="{1}"': 'قيمة منطقية غير صالحة: {0}="{1}"',
+    'Invalid length {0}="{1}"': 'طول غير صالح: {0}="{1}"',
+    'Invalid number {0}="{1}"': 'رقم غير صالح: {0}="{1}"',
+    'Invalid color {0}="{1}"': 'لون غير صالح: {0}="{1}"',
+    'Invalid {0}="{1}" (expected {2})':
+        'قيمة غير صالحة: {0}="{1}" (المتاح: {2})',
+    'Unknown pageSize="{0}"': 'حجم صفحة غير معروف pageSize="{0}"',
+    'Unknown variable type "{0}" (using text)':
+        'نوع متغير غير معروف "{0}" (يُعامل كنص)',
+    'Unknown data type "{0}" (using text)':
+        'نوع بيانات غير معروف "{0}" (يُعامل كنص)',
+    '"{0}" and "{1}" clash: a name cannot be both a variable and a folder':
+        '"{0}" و"{1}" متعارضان: لا يمكن أن يكون الاسم متغيرًا ومجلدًا معًا',
+    'Variable names are letters, digits and _, optionally grouped with dots (stats.sum)':
+        'تتكون أسماء المتغيرات من حروف وأرقام و_ ويمكن تجميعها بنقاط (stats.sum)',
+    'Ignored outside a data section': 'لا أثر له خارج قسم بيانات',
+    'Section has no Detail band': 'لا يحتوي القسم على شريط تفاصيل',
+    'Subreport needs a template name': 'يحتاج التقرير الفرعي إلى اسم قالب',
+    'Duplicate {0:t} band': 'شريط مكرر: {0:t}',
+    'Unknown element <{0}>': 'عنصر غير معروف <{0}>',
+    'Unknown element type "{0}"': 'نوع عنصر غير معروف "{0}"',
+    'Unknown attribute "{0}" kept as-is':
+        'أُبقيت السمة غير المعروفة "{0}" كما هي',
+    'RowTemplate has {0} cells for {1} columns':
+        'عدد خلايا قالب الصف {0} وعدد الأعمدة {1}',
+    'Unknown color "{0}" (not a palette name or #hex)':
+        'لون غير معروف "{0}" (ليس اسمًا في اللوحة ولا #hex)',
+    'Variable {0}: {1:m}': 'المتغير {0}: {1:m}',
+    'Crosstab kept {0} of {1} columns': 'يعرض الجدول المتقاطع {0} من {1} أعمدة',
+    'Missing subreport "{0}"': 'التقرير الفرعي "{0}" مفقود',
+    'Subreport "{0}" refers to itself': 'التقرير الفرعي "{0}" يشير إلى نفسه',
+    'Subreport "{0}" has errors': 'في التقرير الفرعي "{0}" أخطاء',
+    'Subreport "{0}" is taller than one page':
+        'التقرير الفرعي "{0}" أطول من صفحة',
+    'Subreport "{0}" failed: {1:m}': 'تعذّر التقرير الفرعي "{0}": {1:m}',
+    'Image {0:e}: unsupported format (PNG/JPEG only)':
+        '{0:e}: تنسيق صورة غير مدعوم (PNG وJPEG فقط)',
+    'Image {0:e}: source "{1}" not found': '{0:e}: الصورة "{1}" غير موجودة',
+    'Barcode {0:e}: {1:m}': '{0:e}: {1:m}',
+    'Chart {0:e} was scaled to the page ({1} pt)':
+        '{0:e}: صُغّر ليلائم الصفحة ({1} pt)',
+    'Cannot spell {0}': 'تتعذّر كتابة {0} بالكلمات',
+    'Unknown currency "{0}"': 'عملة غير معروفة "{0}"',
+    'Amount {0} is out of range': 'المبلغ {0} خارج النطاق',
+    'Invalid length "{0}"': 'طول غير صالح "{0}"',
+    'Unknown length unit "{0}" in "{1}"': 'وحدة طول غير معروفة "{0}" في "{1}"',
+    'Font file is truncated': 'ملف الخط غير مكتمل',
+    'Font collections (.ttc) are not supported; use a single .ttf':
+        'مجموعات الخطوط (.ttc) غير مدعومة؛ استخدم ملف .ttf واحدًا',
+    'CFF/OpenType outlines (.otf) cannot be embedded; use a TrueType .ttf':
+        'لا يمكن تضمين خطوط CFF/OpenType (.otf)؛ استخدم خط TrueType (.ttf)',
+    'Font has no TrueType outlines (glyf); use a TrueType .ttf':
+        'لا يحتوي الخط على حدود TrueType (glyf)؛ استخدم خط TrueType (.ttf)',
+    'Not a TrueType font': 'ليس خط TrueType',
+    'Damaged font table directory': 'دليل جداول الخط تالف',
+    'The font license forbids embedding (restricted fsType)':
+        'ترخيص الخط يمنع التضمين (fsType)',
+    'Font has no name table': 'لا يحتوي الخط على جدول أسماء',
+    'Font has no family name': 'لا يحتوي الخط على اسم عائلة',
+    'JSON data must be an object': 'يجب أن تكون بيانات JSON كائنًا',
+    'Empty data path': 'مسار البيانات فارغ',
+    'Unterminated quoted CSV cell': 'خلية CSV بعلامة اقتباس غير مغلقة',
+    'CSV has no header row': 'لا يحتوي CSV على صف عناوين',
+    'Not a .qrep package or UTF-8 XML': 'ليس حزمة .qrep ولا XML بترميز UTF-8',
+    'Damaged .qrep archive: {0}': 'أرشيف .qrep تالف: {0}',
+    'Missing {0}': '{0} مفقود',
+    '{0} exceeds {1} MB': '{0} يتجاوز {1} ميغابايت',
+    '{0} is not UTF-8': '{0} ليس بترميز UTF-8',
+    '{0} is not PNG or JPEG': '{0} ليس PNG ولا JPEG',
+    '{0} is not a shape layer': '{0} ليس طبقة أشكال',
+    'Not a shape layer': 'ليست طبقة أشكال',
+    'Truncated shape layer': 'طبقة الأشكال غير مكتملة',
+    'Unknown shape layer version {0}': 'إصدار غير معروف لطبقة الأشكال: {0}',
+    'Not a shapefile': 'ليس ملف Shapefile',
+    'The shapefile has no polygons': 'لا يحتوي ملف Shapefile على مضلعات',
+    'Invalid GeoJSON: {0}': 'GeoJSON غير صالح: {0}',
+    'GeoJSON must be an object': 'يجب أن يكون GeoJSON كائنًا',
+    'The GeoJSON has no polygons': 'لا يحتوي GeoJSON على مضلعات',
+    'The .dbf file is too small': 'ملف .dbf صغير جدًا',
+    'Expected a JSON object': 'يُتوقع كائن JSON',
   };
 }
 

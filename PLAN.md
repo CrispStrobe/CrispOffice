@@ -15,8 +15,7 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
 
 Taken on 26 December 2026 by `claude/zen-faraday-sl211x`:
 
-- [ ] **Problems of a report with values in them** (`Unknown function X()`, `Unknown column …`) are still in English in the list of problems; they come from the engine. `ReportDesignerStrings.message` can translate them by their pattern.
-- [ ] **Fidelity oracles on `main`**: the four causes of the failure on 25 December are fixed ([HISTORY.md](HISTORY.md)). See whether the workflow passes once they are there.
+- [ ] **Fidelity oracles on `main`**: on 26 December the workflow stopped at its first step, at an entry of `output_manifest.json` in the wrong list. That is put right, and `tool/ci/test_plan.py` reads both lists in every pull request. See whether the whole workflow passes after the merge.
 
 ## Vowel points and accents by a model (`packages/crisp_marker`)
 

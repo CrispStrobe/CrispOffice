@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
 
-final _slot = RegExp(r'\{\d(:t)?\}');
+final _slot = RegExp(r'\{\d(:[tme])?\}');
 
 void main() {
   const german = ReportDesignerStrings.german;
@@ -47,6 +47,73 @@ void main() {
     expect(german.count(1, 'row'), '1 Zeile');
     expect(german.count(3, 'image'), '3 Bilder');
     expect(german.count(0, 'warning'), '0 Warnungen');
+  });
+
+  test('problems with values in them', () {
+    for (final (english, inGerman, inArabic) in [
+      (
+        'Unknown function X() in "{{X(1)}}"',
+        'Unbekannte Funktion X() in "{{X(1)}}"',
+        'دالة غير معروفة X() في "{{X(1)}}"',
+      ),
+      (
+        'Expected ")" but found "end" in "SUM(a" at 5',
+        '„)“ fehlt am Ende in "SUM(a" bei Zeichen 5',
+        null,
+      ),
+      (
+        'Variable total: Unknown function X()',
+        'Variable total: Unbekannte Funktion X()',
+        'المتغير total: دالة غير معروفة X()',
+      ),
+      (
+        'Image Image "logo": source "logo.png" not found',
+        'Bild "logo": Das Bild „logo.png“ fehlt',
+        null,
+      ),
+      ('Duplicate Detail band', 'Dieses Band gibt es doppelt: Detail', null),
+      (
+        'Invalid size="big" (expected a, b)',
+        'Ungültig: size="big" (möglich: a, b)',
+        null,
+      ),
+      ('Invalid length width="x"', 'Ungültige Länge: width="x"', null),
+      ('Something new "x"', 'Something new "x"', 'Something new "x"'),
+    ]) {
+      expect(german.diagnostic(english), inGerman);
+      if (inArabic != null) expect(arabic.diagnostic(english), inArabic);
+      expect(ReportDesignerStrings.english.diagnostic(english), english);
+    }
+    expect(
+      german.message('1 warning: Missing subreport "terms"'),
+      '1 Warnung: Der Unterbericht „terms“ fehlt',
+    );
+    expect(
+      german.message('Could not embed Noto: Not a TrueType font'),
+      'Noto ließ sich nicht einbetten: Keine TrueType-Schrift',
+    );
+  });
+
+  test('every problem of a broken report is translated', () {
+    const xml = '''
+<QudsReport pageSize="Huge" foo="1">
+  <Settings><Margins top="wide"/></Settings>
+  <Variables><Var name="a.b" type="odd"/><Var name="a"/><Var/></Variables>
+  <Bands>
+    <Detail height="20"><Element type="Text" name="t" color="zzz">{{X(1)}}</Element></Detail>
+    <Detail height="20"><Element type="Odd"/><Strange/></Detail>
+    <Other/>
+  </Bands>
+</QudsReport>''';
+    final problems = QudsReportXmlParser().parse(xml).diagnostics;
+    expect(problems, isNotEmpty);
+    for (final strings in [german, arabic]) {
+      expect([
+        for (final problem in problems)
+          if (strings.diagnostic(problem.summary) == problem.summary)
+            problem.summary,
+      ], isEmpty);
+    }
   });
 
   test('names of elements and bands', () {

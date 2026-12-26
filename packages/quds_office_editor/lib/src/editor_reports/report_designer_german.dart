@@ -702,13 +702,13 @@ const Map<String, String> reportDesignerGerman = <String, String>{
   'Exporting {0}…': '{0} wird exportiert …',
   'Exported {0} ({1})': '{0} exportiert ({1})',
   'Page {0} of {1}': 'Seite {0} von {1}',
-  '{0} warning: {1}': '{0} Warnung: {1}',
-  '{0} warnings: {1}': '{0} Warnungen: {1}',
+  '{0} warning: {1:m}': '{0} Warnung: {1:m}',
+  '{0} warnings: {1:m}': '{0} Warnungen: {1:m}',
   'Delete row {0}': 'Zeile {0} löschen',
   'Rename column "{0}"': 'Spalte „{0}“ umbenennen',
-  'Fonts unavailable: {0}': 'Schriften nicht verfügbar: {0}',
-  'Could not load {0}: {1}': '{0} ließ sich nicht laden: {1}',
-  'Could not embed {0}: {1}': '{0} ließ sich nicht einbetten: {1}',
+  'Fonts unavailable: {0:m}': 'Schriften nicht verfügbar: {0:m}',
+  'Could not load {0}: {1:m}': '{0} ließ sich nicht laden: {1:m}',
+  'Could not embed {0}: {1:m}': '{0} ließ sich nicht einbetten: {1:m}',
   'Embedded {0}': '{0} eingebettet',
   '{0} has no regular or bold TrueType face':
       '{0} hat keinen normalen oder fetten TrueType-Schnitt',
@@ -734,4 +734,106 @@ const Map<String, String> reportDesignerGerman = <String, String>{
   '"{0}" is not a valid {1:t} name: use letters, digits or _, with dots between levels (customer.name)':
       '„{0}“ geht als Name nicht ({1:t}): Erlaubt sind Buchstaben, Ziffern und _, mit Punkten zwischen den Ebenen (customer.name)',
   '"{0}" is not a valid {1:t}': '„{0}“ ist kein gültiger Wert ({1:t})',
+  // Problems of a report, its files and its fonts.
+  'Unknown function {0}()': 'Unbekannte Funktion {0}()',
+  '{0}() needs an argument': '{0}() braucht ein Argument',
+  '{0}() takes one argument': '{0}() nimmt genau ein Argument',
+  '{0}() expects {1} argument(s), got {2}':
+      '{0}() erwartet Argumente: {1}, vorhanden: {2}',
+  'Unexpected character "{0}"': 'Unerwartetes Zeichen „{0}“',
+  'Unexpected "{0}"': '„{0}“ ist hier nicht erwartet',
+  'Expected "{0}" but found "end"': '„{0}“ fehlt am Ende',
+  'Expected "{0}" but found "{1}"': '„{0}“ erwartet, aber „{1}“ gefunden',
+  'Element name "{0}" is used more than once':
+      'Der Elementname „{0}“ kommt mehrmals vor',
+  'No element named "{0}"': 'Es gibt kein Element „{0}“',
+  'No font registered: only WinAnsi Latin text is drawn (Helvetica)':
+      'Keine Schrift eingebunden: Nur lateinischer Text (WinAnsi) wird gezeichnet (Helvetica)',
+  'Malformed XML: {0}': 'Fehlerhaftes XML: {0}',
+  'Invalid boolean {0}="{1}"': 'Kein Wahrheitswert: {0}="{1}"',
+  'Invalid length {0}="{1}"': 'Ungültige Länge: {0}="{1}"',
+  'Invalid number {0}="{1}"': 'Ungültige Zahl: {0}="{1}"',
+  'Invalid color {0}="{1}"': 'Ungültige Farbe: {0}="{1}"',
+  'Invalid {0}="{1}" (expected {2})': 'Ungültig: {0}="{1}" (möglich: {2})',
+  'Unknown pageSize="{0}"': 'Unbekannte Seitengröße pageSize="{0}"',
+  'Unknown variable type "{0}" (using text)':
+      'Unbekannter Variablentyp „{0}“ (gilt als Text)',
+  'Unknown data type "{0}" (using text)':
+      'Unbekannter Datentyp „{0}“ (gilt als Text)',
+  '"{0}" and "{1}" clash: a name cannot be both a variable and a folder':
+      '„{0}“ und „{1}“ gehen nicht zugleich: Ein Name kann nicht zugleich Variable und Ordner sein',
+  'Variable names are letters, digits and _, optionally grouped with dots (stats.sum)':
+      'Namen von Variablen bestehen aus Buchstaben, Ziffern und _, auf Wunsch mit Punkten gruppiert (stats.sum)',
+  'Ignored outside a data section':
+      'Außerhalb eines Datenabschnitts ohne Wirkung',
+  'Section has no Detail band': 'Der Abschnitt hat kein Detailband',
+  'Subreport needs a template name':
+      'Dem Unterbericht fehlt der Name der Vorlage',
+  'Duplicate {0:t} band': 'Dieses Band gibt es doppelt: {0:t}',
+  'Unknown element <{0}>': 'Unbekanntes Element <{0}>',
+  'Unknown element type "{0}"': 'Unbekannter Elementtyp „{0}“',
+  'Unknown attribute "{0}" kept as-is':
+      'Das unbekannte Attribut „{0}“ bleibt, wie es ist',
+  'RowTemplate has {0} cells for {1} columns':
+      'Zellen der Zeilenvorlage: {0}, Spalten: {1}',
+  'Unknown color "{0}" (not a palette name or #hex)':
+      'Unbekannte Farbe „{0}“ (weder Name der Palette noch #hex)',
+  'Variable {0}: {1:m}': 'Variable {0}: {1:m}',
+  'Crosstab kept {0} of {1} columns':
+      'Die Kreuztabelle zeigt {0} von {1} Spalten',
+  'Missing subreport "{0}"': 'Der Unterbericht „{0}“ fehlt',
+  'Subreport "{0}" refers to itself':
+      'Der Unterbericht „{0}“ verweist auf sich selbst',
+  'Subreport "{0}" has errors': 'Der Unterbericht „{0}“ hat Fehler',
+  'Subreport "{0}" is taller than one page':
+      'Der Unterbericht „{0}“ ist höher als eine Seite',
+  'Subreport "{0}" failed: {1:m}': 'Der Unterbericht „{0}“ ging nicht: {1:m}',
+  'Image {0:e}: unsupported format (PNG/JPEG only)':
+      '{0:e}: Dieses Bildformat geht nicht (nur PNG und JPEG)',
+  'Image {0:e}: source "{1}" not found': '{0:e}: Das Bild „{1}“ fehlt',
+  'Barcode {0:e}: {1:m}': '{0:e}: {1:m}',
+  'Chart {0:e} was scaled to the page ({1} pt)':
+      '{0:e}: auf die Seite verkleinert ({1} pt)',
+  'Cannot spell {0}': '{0} lässt sich nicht in Worten schreiben',
+  'Unknown currency "{0}"': 'Unbekannte Währung „{0}“',
+  'Amount {0} is out of range': 'Der Betrag {0} liegt außerhalb des Bereichs',
+  'Invalid length "{0}"': 'Ungültige Länge „{0}“',
+  'Unknown length unit "{0}" in "{1}"':
+      'Unbekannte Längeneinheit „{0}“ in „{1}“',
+  'Font file is truncated': 'Die Schriftdatei ist unvollständig',
+  'Font collections (.ttc) are not supported; use a single .ttf':
+      'Schriftsammlungen (.ttc) gehen nicht; nehmen Sie eine einzelne .ttf',
+  'CFF/OpenType outlines (.otf) cannot be embedded; use a TrueType .ttf':
+      'Schriften mit CFF-Umrissen (.otf) lassen sich nicht einbetten; nehmen Sie eine TrueType-Schrift (.ttf)',
+  'Font has no TrueType outlines (glyf); use a TrueType .ttf':
+      'Die Schrift hat keine TrueType-Umrisse (glyf); nehmen Sie eine TrueType-Schrift (.ttf)',
+  'Not a TrueType font': 'Keine TrueType-Schrift',
+  'Damaged font table directory':
+      'Das Verzeichnis der Schriftdatei ist beschädigt',
+  'The font license forbids embedding (restricted fsType)':
+      'Die Lizenz der Schrift verbietet das Einbetten (fsType)',
+  'Font has no name table': 'Der Schrift fehlt die Namenstabelle',
+  'Font has no family name': 'Der Schrift fehlt der Familienname',
+  'JSON data must be an object': 'Die JSON-Daten müssen ein Objekt sein',
+  'Empty data path': 'Der Datenpfad ist leer',
+  'Unterminated quoted CSV cell':
+      'In der CSV-Datei ist ein Anführungszeichen nicht geschlossen',
+  'CSV has no header row': 'Der CSV-Datei fehlt die Kopfzeile',
+  'Not a .qrep package or UTF-8 XML': 'Weder ein .qrep-Paket noch XML in UTF-8',
+  'Damaged .qrep archive: {0}': 'Das .qrep-Archiv ist beschädigt: {0}',
+  'Missing {0}': '{0} fehlt',
+  '{0} exceeds {1} MB': '{0} ist größer als {1} MB',
+  '{0} is not UTF-8': '{0} ist nicht UTF-8',
+  '{0} is not PNG or JPEG': '{0} ist weder PNG noch JPEG',
+  '{0} is not a shape layer': '{0} ist keine Kartenebene',
+  'Not a shape layer': 'Keine Kartenebene',
+  'Truncated shape layer': 'Die Kartenebene ist unvollständig',
+  'Unknown shape layer version {0}': 'Unbekannte Fassung der Kartenebene: {0}',
+  'Not a shapefile': 'Kein Shapefile',
+  'The shapefile has no polygons': 'Das Shapefile hat keine Flächen',
+  'Invalid GeoJSON: {0}': 'Ungültiges GeoJSON: {0}',
+  'GeoJSON must be an object': 'GeoJSON muss ein Objekt sein',
+  'The GeoJSON has no polygons': 'Das GeoJSON hat keine Flächen',
+  'The .dbf file is too small': 'Die .dbf-Datei ist zu klein',
+  'Expected a JSON object': 'Ein JSON-Objekt wird erwartet',
 };
