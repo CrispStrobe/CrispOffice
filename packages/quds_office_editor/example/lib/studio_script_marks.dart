@@ -264,25 +264,31 @@ final class StudioScriptMarks {
           unsure = unsure || sure != null && !sure.contains(one);
         }
         final letters = match[0]!;
-        final others = greek
-            ? studioGreekReadings(
-                letters,
-                text.substring(match.end),
-                graves: !change.options.contains(MarkOption.acuteForGrave),
-              )
-            : const <String>[];
         final bare = marked.isEmpty;
-        // A word without marks is worth a look if it can have some, but not in
-        // an edition that leaves it bare.
+        final after = text.substring(match.end);
+        final graves = !change.options.contains(MarkOption.acuteForGrave);
+        var others = greek
+            ? studioGreekReadings(letters, after, graves: graves)
+            : const <String>[];
+        // An edition with accents in part leaves some words bare on purpose.
+        var stays =
+            change.options.contains(MarkOption.bareWordsOnly) ||
+            withoutMarks(letters, _greekMarks) != letters;
+        marked.write(text.substring(at, match.end));
+        // A word that the rules do not know: it has no accent.
+        if (greek && others.isEmpty) {
+          others = studioGreekForms('$marked', after, graves: graves);
+          stays = false;
+          unsure = others.isNotEmpty;
+        }
+        // A word without new marks is worth a look if it can have some.
         if (bare &&
             (others.length < 2 ||
-                change.options.contains(MarkOption.bareWordsOnly) ||
+                stays ||
                 match.start < range.start ||
-                match.end > range.end ||
-                withoutMarks(letters, _greekMarks) != letters)) {
+                match.end > range.end)) {
           continue;
         }
-        marked.write(text.substring(at, match.end));
         words.add((
           text: index,
           start: match.start,

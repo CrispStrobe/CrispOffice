@@ -689,6 +689,49 @@ void main() {
     );
   });
 
+  test('an unknown Greek word comes with the forms it can have', () {
+    for (final (word, after, forms) in const [
+      // Three syllables back only before a short last one
+      ('λογικος', '.', ['λόγικος', 'λογίκος', 'λογῖκος', 'λογικός']),
+      ('λογικων', '.', ['λογίκων', 'λογικών', 'λογικῶν']),
+      // Before another word, before one that leans on it
+      ('λογικος', ' νοῦς', ['λόγικος', 'λογίκος', 'λογῖκος', 'λογικὸς']),
+      ('λογικος', ' τις', ['λόγικός', 'λογίκος', 'λογῖκός', 'λογικός']),
+      // A long vowel before a short one has the circumflex
+      ('δωρον', '.', ['δῶρον', 'δωρόν']),
+      ('λυθη', '.', ['λύθη', 'λυθή', 'λυθῆ', 'λυθῇ']),
+      ('πολεως', '.', ['πόλεως', 'πολέως', 'πολεώς', 'πολεῶς']),
+      ('Ραβδοι', '.', ['Ῥάβδοι', 'Ῥᾶβδοι', 'Ῥαβδοί', 'Ῥαβδοῖ']),
+      ('αιρει', '.', ['αἴρει', 'αἰρεί', 'αἰρεῖ', 'αἵρει', 'αἱρεί', 'αἱρεῖ']),
+      // The breathing that is there stays
+      ('αἱρει', '.', ['αἵρει', 'αἱρεί', 'αἱρεῖ']),
+      ('ὑλων', '.', ['ὕλων', 'ὑλών', 'ὑλῶν']),
+    ]) {
+      expect(studioGreekForms(word, after), forms, reason: '$word$after');
+    }
+    for (final word in [
+      'λόγος', 'δε', 'ΛΟΓΟΣ', 'κατ’', 'εστε', 'τινα', 'ια', '', 'logos', //
+    ]) {
+      expect(studioGreekForms(word, '.'), isEmpty, reason: word);
+    }
+
+    // The rules leave it bare, or give it only a breathing.
+    const text = 'συμπερασματι αφορισθη';
+    final (_, words) = StudioScriptMarks.reviewed((
+      change: const StudioAddMarks(
+        MarkedScript.greek,
+        options: {MarkOption.bareWordsOnly},
+      ),
+      rules: File('$_rules/greek.cdr').readAsBytesSync(),
+      texts: const [text],
+      ranges: const [(start: 0, end: text.length)],
+    ));
+    expect(words.map((w) => w.unsure), [true, true]);
+    expect(words.first.marked, 'συμπερασματι');
+    expect(words.first.others, contains('συμπεράσματι'));
+    expect(words.last.others, contains('ἀφορίσθη'));
+  });
+
   testWidgets('a reading that the rules did not choose gets into the text', (
     tester,
   ) async {
