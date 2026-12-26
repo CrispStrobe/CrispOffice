@@ -21,7 +21,7 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
 
 Taken on 26 December 2026 by `claude/zen-faraday-sl211x`:
 
-- [ ] **Remembered readings**: keep the readings that the user chose for Greek and Hebrew words that the rules do not know, offer them first, and let the user forget them, as for the Arabic spellings.
+- [ ] **More Hebrew mistakes that the review points out**: only a third of the wrong words in the test texts of crisp-diacritics count as uncertain. See whether words whose choice hangs on the word before or after, such as construct forms, can be told from the rest.
 
 ## Vowel points and accents by a model (`packages/crisp_marker`)
 

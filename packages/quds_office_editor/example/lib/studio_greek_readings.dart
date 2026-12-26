@@ -268,6 +268,43 @@ List<String> _written(
   return out;
 }
 
+/// The key under which a reading of [word] is remembered.
+String studioGreekKey(String word) => _bare(word).toLowerCase();
+
+/// [reading] as it stands alone: without capitals, with an acute for a grave
+/// and without the second accent before an enclitic.
+String studioGreekAlone(String reading) {
+  var accents = 0;
+  return compose(
+    String.fromCharCodes([
+      for (final rune in decompose(reading.toLowerCase()))
+        if (rune != 0x300 && rune != 0x301 && rune != 0x342)
+          rune
+        else if (accents++ == 0)
+          rune == 0x300 ? 0x301 : rune,
+    ]),
+  );
+}
+
+/// [alone], which [studioGreekAlone] made, in place of [word] before [after];
+/// null if other marks are there already.
+String? studioGreekInPlace(
+  String alone,
+  String word,
+  String after, {
+  bool graves = true,
+}) {
+  final match = _word.firstMatch(word);
+  if (match == null || _isHeading(_bare(match[1]!))) return null;
+  return _written(
+    match,
+    _bare(match[1]!),
+    [alone],
+    after,
+    graves: graves,
+  ).firstOrNull;
+}
+
 /// Whether [reading] has the breathing and iota subscript of [word].
 bool _fits(String word, String reading) {
   const accents = {MarkKind.greekAccents};

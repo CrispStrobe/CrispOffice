@@ -541,20 +541,50 @@ List<String> _split(String word) => [
     letter[0]!,
 ];
 
+/// The key under which a reading of [word] is remembered.
+String studioHebrewKey(String word) =>
+    withoutMarks(word, const {..._points, ..._accents});
+
+/// [reading], which the user took instead of [marked], as it stands alone: if
+/// the first letter had no dagesh in either, that is due to the word before.
+String studioHebrewAlone(String reading, String marked) {
+  final letters = _split(reading);
+  if ('בגדכפת'.contains(letters.first[0]) &&
+      !letters.first.contains(_dagesh) &&
+      !_split(marked).first.contains(_dagesh)) {
+    letters.first += _dagesh;
+  }
+  return compose(letters.join());
+}
+
+/// [alone], which [studioHebrewAlone] made, in place of [word], which the rules
+/// make [marked]; null if other points are there already.
+String? studioHebrewInPlace(String alone, String word, String marked) =>
+    _fitting(word, marked, [alone]).firstOrNull;
+
 /// The readings of [word] that have the points it has already. [marked] is the
 /// reading that the rules chose; it is not among them.
 List<String> studioHebrewReadings(String word, String marked) {
   if (withoutMarks(word, _accents) != word) return const [];
   final found = _byWord[withoutMarks(word, _points)];
   if (found == null) return const [];
+  final chosen = _split(marked).join().replaceAll(_meteg, '');
+  return [
+    for (final reading in _fitting(word, marked, found))
+      if (_split(reading).join() != chosen) reading,
+  ];
+}
+
+/// Those of [readings] that have the points of [word], with a dagesh in the
+/// first letter only if it can have one beside the word before.
+List<String> _fitting(String word, String marked, List<String> readings) {
   final own = _split(word), chosen = _split(marked);
   // As in the rules' choice, whether the word before ends in a vowel
   final soft = marked != word && !chosen.first.contains(_dagesh);
   final out = <String>[];
-  for (final reading in found) {
+  for (final reading in readings) {
     final letters = _split(reading);
     if (soft) letters[0] = letters[0].replaceFirst(_dagesh, '');
-    if (letters.join() == chosen.join().replaceAll(_meteg, '')) continue;
     var fits = true;
     for (final (i, letter) in own.indexed) {
       fits =

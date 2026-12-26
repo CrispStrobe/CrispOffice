@@ -4,6 +4,8 @@ import 'package:crisp_marker/crisp_marker.dart';
 import 'package:flutter/material.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
 
+import 'studio_greek_readings.dart';
+import 'studio_hebrew_readings.dart';
 import 'studio_marker_review.dart';
 import 'studio_reading_editor.dart';
 import 'studio_strings.dart';
@@ -19,6 +21,7 @@ Future<List<List<OfficeTextChange>>?> showStudioMarksReview(
   required List<StudioRuleWord> words,
   required MarkedScript script,
   required StudioLanguage language,
+  void Function(String letters, String reading)? onChosen,
 }) async {
   final all = [
     for (final word in words)
@@ -33,6 +36,11 @@ Future<List<List<OfficeTextChange>>?> showStudioMarksReview(
         ], word.unsure ? 0 : 1),
       ),
   ];
+  for (final (i, word) in words.indexed) {
+    if (word.learned case final reading?) {
+      all[i].choice = all[i].readings.indexOf(reading);
+    }
+  }
   String t(String en, String de, String ar) => _in(language, en, de, ar);
   final insert = await _review(
     context,
@@ -58,7 +66,45 @@ Future<List<List<OfficeTextChange>>?> showStudioMarksReview(
     language: language,
     script: script,
   );
-  return insert ? studioWithReadings(texts, changes, all) : null;
+  if (!insert) return null;
+  if (onChosen != null) {
+    studioChosenReadings(texts, words, all, script).forEach(onChosen);
+  }
+  return studioWithReadings(texts, changes, all);
+}
+
+/// The readings that the user took for words that the rules do not know, other
+/// than what the rules or an earlier choice proposed, and always alike.
+Map<String, String> studioChosenReadings(
+  List<String> texts,
+  List<StudioRuleWord> words,
+  List<StudioDoubtfulWord> choices,
+  MarkedScript script,
+) {
+  final taken = <String, Set<String>>{}, changed = <String>{};
+  for (final (i, word) in words.indexed) {
+    if (!word.unknown) continue;
+    final reading = choices[i].readings[choices[i].choice];
+    final letters = texts[word.text].substring(word.start, word.end);
+    final (key, alone) = switch (script) {
+      MarkedScript.greek => (
+        studioGreekKey(letters),
+        studioGreekAlone(reading),
+      ),
+      MarkedScript.hebrew => (
+        studioHebrewKey(letters),
+        studioHebrewAlone(reading, word.marked),
+      ),
+      MarkedScript.arabic => ('', ''),
+    };
+    if (reading == letters || alone.isEmpty) continue;
+    (taken[key] ??= {}).add(alone);
+    if (reading != (word.learned ?? word.marked)) changed.add(key);
+  }
+  return {
+    for (final MapEntry(:key, :value) in taken.entries)
+      if (changed.contains(key) && value.length == 1) key: value.single,
+  };
 }
 
 /// How the words in Latin letters are written in Arabic: shows the spellings
@@ -221,6 +267,12 @@ typedef StudioRuleWord = ({
   int end,
   String marked,
   List<String> others,
+
+  /// Whether the rules only guess at the word or leave it.
+  bool unknown,
+
+  /// The one of [others] that the user took for the word before, if any.
+  String? learned,
   bool unsure,
 });
 

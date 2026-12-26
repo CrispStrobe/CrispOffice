@@ -19,10 +19,15 @@ final class StudioAddMarks extends StudioScriptChange {
     this.script, {
     this.amount = Amount.full,
     this.options = const {},
+    this.learned = const {},
   });
   final MarkedScript script;
   final Amount amount;
   final Set<MarkOption> options;
+
+  /// Readings that the user has chosen before for words that the rules do not
+  /// know. Only a review uses them.
+  final Map<String, String> learned;
 }
 
 /// Adds points or vowel signs with a language model, which the user may have
@@ -285,6 +290,13 @@ final class StudioScriptMarks {
             change.options.contains(MarkOption.bareWordsOnly) ||
             withoutMarks(letters, _marks) != letters;
         marked.write(text.substring(at, match.end));
+        var unknown = hebrew && unsure;
+        String? learned;
+        if (unknown) {
+          if (change.learned[studioHebrewKey(letters)] case final own?) {
+            learned = studioHebrewInPlace(own, letters, '$marked');
+          }
+        }
         if (hebrew) {
           others = studioHebrewReadings(letters, '$marked');
           unsure = unsure || others.isNotEmpty;
@@ -293,8 +305,13 @@ final class StudioScriptMarks {
         if (greek && others.isEmpty) {
           others = studioGreekForms('$marked', after, graves: graves);
           stays = false;
-          unsure = others.isNotEmpty;
+          unsure = unknown = others.isNotEmpty;
+          if (change.learned[studioGreekKey(letters)] case final own?
+              when unknown) {
+            learned = studioGreekInPlace(own, '$marked', after, graves: graves);
+          }
         }
+        if (learned != null) others = {learned, ...others}.toList();
         // A word without new marks is worth a look if it can have some.
         if (bare &&
             (others.length < 2 ||
@@ -309,17 +326,20 @@ final class StudioScriptMarks {
           end: match.end,
           marked: '$marked',
           others: others,
+          unknown: unknown,
+          learned: learned,
           unsure:
-              unsure ||
-              bare ||
-              greek &&
-                  (_ambiguous.contains(
-                        withoutMarks(
-                          letters,
-                          _greekMarks,
-                        ).toLowerCase().replaceAll(_apostrophe, ''),
-                      ) ||
-                      _label.hasMatch(letters)),
+              learned == null &&
+              (unsure ||
+                  bare ||
+                  greek &&
+                      (_ambiguous.contains(
+                            withoutMarks(
+                              letters,
+                              _greekMarks,
+                            ).toLowerCase().replaceAll(_apostrophe, ''),
+                          ) ||
+                          _label.hasMatch(letters))),
         ));
       }
     }

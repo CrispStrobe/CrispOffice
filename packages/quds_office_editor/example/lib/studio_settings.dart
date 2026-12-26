@@ -231,6 +231,28 @@ final class _Spellings extends StudioSettingSpec {
   }
 }
 
+/// Words and how the user reads them, with marks, the latest last.
+final class _Readings extends StudioSettingSpec {
+  const _Readings();
+
+  @override
+  Map<String, String> get fallback => const <String, String>{};
+
+  @override
+  Object? accept(Object? value) {
+    if (value is! Map) return null;
+    return <String, String>{
+      for (final MapEntry(:key, :value) in value.entries.take(
+        StudioScriptKeyboard.maxLearned,
+      ))
+        if (key is String &&
+            value is String &&
+            StudioScriptKeyboard.isReading(key, value))
+          key: value,
+    };
+  }
+}
+
 /// Setting keys. Names are stable storage identifiers, never UI text.
 abstract final class StudioSettingKeys {
   static const language = 'ui.language';
@@ -241,6 +263,7 @@ abstract final class StudioSettingKeys {
   static const scriptKeyboard = 'ui.scriptKeyboard';
   static const reviewMarks = 'ui.reviewMarks';
   static const arabicSpellings = 'ui.arabicSpellings';
+  static const markReadings = 'ui.markReadings';
 
   static const wordRulers = 'view.wordRulers';
   static const wordWrapsToWindow = 'view.wordWrapsToWindow';
@@ -310,6 +333,7 @@ final class StudioSettings {
         ),
         StudioSettingKeys.reviewMarks: const _Flag(false),
         StudioSettingKeys.arabicSpellings: const _Spellings(),
+        StudioSettingKeys.markReadings: const _Readings(),
         StudioSettingKeys.wordRulers: const _Flag(true),
         StudioSettingKeys.wordWrapsToWindow: const _Flag(false),
         StudioSettingKeys.sheetGridlines: const _Flag(true),
@@ -408,6 +432,9 @@ final class StudioSettings {
       _values[StudioSettingKeys.personalWords]! as Map<String, List<String>>;
 
   /// Arabic spellings that the user has chosen for words in Latin letters.
+  Map<String, String> get markReadings =>
+      _values[StudioSettingKeys.markReadings]! as Map<String, String>;
+
   Map<String, String> get arabicSpellings =>
       _values[StudioSettingKeys.arabicSpellings]! as Map<String, String>;
 

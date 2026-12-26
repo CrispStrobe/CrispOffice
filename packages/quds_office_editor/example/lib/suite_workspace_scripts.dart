@@ -36,6 +36,7 @@ extension _ScriptCommands on _SuiteWorkspaceState {
       _scriptKeyboard.layoutId,
       _scriptKeyboard.usesHardwareKeys,
       _scriptKeyboard.learned,
+      _scriptKeyboard.readings,
     );
     if (now == _scriptKeyboardShown) return;
     _scriptKeyboardShown = now;
@@ -477,6 +478,24 @@ extension _ScriptCommands on _SuiteWorkspaceState {
                   'الكتابات التي اخترتها لكلمات بحروف لاتينية.',
                 ),
               ),
+            if (_scriptKeyboard.readings.isNotEmpty)
+              _cmd(
+                Icons.playlist_remove,
+                _t(
+                  'Forget my readings (${_scriptKeyboard.readings.length})',
+                  'Meine Lesarten vergessen '
+                      '(${_scriptKeyboard.readings.length})',
+                  'نسيان قراءاتي (${_scriptKeyboard.readings.length})',
+                ),
+                () => _scriptKeyboard.readings = const {},
+                tooltip: _t(
+                  'The marks that you chose for Greek and Hebrew words that '
+                      'the rules do not know.',
+                  'Die Zeichen, die Sie für griechische und hebräische Wörter '
+                      'gewählt haben, die die Regeln nicht kennen.',
+                  'العلامات التي اخترتها لكلمات يونانية وعبرية لا تعرفها القواعد.',
+                ),
+              ),
           ],
         ),
       ],
@@ -616,7 +635,12 @@ extension _ScriptCommands on _SuiteWorkspaceState {
     List<({int start, int end})> ranges,
   ) async {
     final (changes, words) = await StudioScriptMarks.review(
-      marks,
+      StudioAddMarks(
+        marks.script,
+        amount: marks.amount,
+        options: marks.options,
+        learned: _scriptKeyboard.readings,
+      ),
       texts,
       ranges,
     );
@@ -644,6 +668,7 @@ extension _ScriptCommands on _SuiteWorkspaceState {
       changes: changes,
       words: words,
       script: marks.script,
+      onChosen: _scriptKeyboard.learnReading,
       language: _language,
     );
   }
