@@ -10,6 +10,7 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
 
 Taken on 26 December 2026 by `claude/zen-faraday-sl211x`:
 
+- [ ] **Problems of a report with values in them** (`Unknown function X()`, `Unknown column …`) are still in English in the list of problems; they come from the engine. `ReportDesignerStrings.message` can translate them by their pattern.
 - [ ] **Fidelity oracles on `main`**: the four causes of the failure on 25 December are fixed ([HISTORY.md](HISTORY.md)). See whether the workflow passes once they are there.
 
 ## Vowel points and accents by a model (`packages/crisp_marker`)

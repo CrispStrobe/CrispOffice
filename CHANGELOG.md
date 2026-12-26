@@ -33,6 +33,7 @@ This repository is a Dart workspace. Each published package keeps its own change
 - Show everything about Zotero in German and Arabic.
 - Show the thesaurus, the dialog for spelling and grammar, and the state of a
   check in German and Arabic.
+- Show the menu of the text completely in German and Arabic.
 - Show the report designer and Report Studio in German, and in Arabic what was
   still English there.
 - Complete only the bare words of a Greek edition that has accents in part.

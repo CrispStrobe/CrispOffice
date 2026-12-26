@@ -387,4 +387,15 @@ const Map<String, String> officeGerman = <String, String>{
       'Hinzugefügte Wörter gehören zu Ihrem Profil in dieser App. Ob sie nach dem Schließen bleiben, hängt davon ab, ob die App das Wörterbuch speichert.',
   'No personal words for this language.':
       'Keine eigenen Wörter für diese Sprache.',
+
+  // Menu of the text.
+  'Ignore this word': 'Dieses Wort ignorieren',
+  'Add to personal words': 'Zu eigenen Wörtern hinzufügen',
+  'Open changes pane': 'Bereich „Änderungen“ öffnen',
+  'Open writing pane': 'Schreibbereich öffnen',
+  'Thesaurus…': 'Thesaurus …',
+  'Moved from': 'Von hier verschoben',
+  'Moved to': 'Hierher verschoben',
+  'Text formatting': 'Textformat',
+  'Paragraph formatting': 'Absatzformat',
 };
