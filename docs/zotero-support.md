@@ -304,3 +304,43 @@ contract.
 - No model, citation style or library data is downloaded automatically.
 - Live-provider and installed-platform acceptance is separate from local tests.
 - Opening a Zotero item requires an installed desktop protocol handler; an accepted launch does not guarantee the item exists in the active library.
+
+## Portable CrispZotLib libraries
+
+In Zotero, select items and choose **Tools → Copy references for CrispOffice
+(CSL JSON)** with the [CrispZotLib plugin](https://github.com/CrispStrobe/CrispZotLib).
+In CrispOffice, open **Insert → References** and paste the result in the CSL
+import tab. The same field accepts the text of a CrispZotLib `manifest.json`.
+Pasting imports metadata only. It cannot verify attachment bytes. The field
+accepts up to 500 records and 1 MiB of UTF-8 input.
+
+Use the offline Dart CLI for a ZIP. The first command lists collection keys.
+Replace the examples with keys from your own library.
+
+```sh
+crispoffice doc zotero-library research.zip
+crispoffice --json doc zotero-library research.zip
+crispoffice doc zotero-library research.zip --collection ABCD2345 --csl --output sources.json
+crispoffice doc zotero-library research.zip --item EFGH2345 --output selected.zip
+```
+
+Open the JSON as text to paste the references. The CLI verifies the stored
+files against the manifest SHA-256 values before producing a selection. It
+creates new output files and leaves existing files untouched. Standard document
+limits apply, with a further engine ceiling of 256 MiB per archive and 64 MiB
+per manifest. The CLI never opens Zotero, follows external links or extracts
+paths from the archive.
+
+**What travels with a selection.** Collection filters select direct members.
+Selected records retain their other memberships and ancestor collections,
+stored attachments, unresolved link reports and, in version 2, child notes
+and PDF annotations. A selected ZIP can be restored using CrispZotLib into
+a fresh managed library. Checksums detect damaged files. They do not prove
+who created an archive.
+
+**Citation identity.** New exports include Zotero-generated CSL and the
+original library URI. A local URI identifies one particular profile. Restoring
+a library under a different profile does not retarget citations. For older
+archives the Dart importer maps common fields and creator roles to offline CSL.
+Review unusual types and dates before citing. Use the original Zotero library
+to refresh a connected citation.

@@ -3286,7 +3286,7 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             const Text(
-              'In Zotero, export references as CSL JSON, then paste the file contents here. Sources stay embedded in the document. Records without a Zotero item URI remain offline references.',
+              'Paste CSL JSON from Zotero or manifest.json from a CrispZotLib ZIP. This imports citation metadata only. Records without a Zotero item URI remain offline references.',
             ),
             const SizedBox(height: 12),
             SizedBox(
