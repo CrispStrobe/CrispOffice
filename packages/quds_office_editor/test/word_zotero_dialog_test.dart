@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show File;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -298,6 +299,235 @@ Future<void> _documentAction(
 }
 
 void main() {
+  testWidgets('a duplicate ID cannot replace a missing citation', (tester) async {
+    final doc = _linkedDocument([
+      [_localItemUri],
+    ]);
+    final original = WordZotero.fields(doc).single.citation!;
+    final second = WmlParagraph();
+    doc.sections.single.blocks.add(second);
+    WordZotero.insertCitation(second, original);
+    final controller = WordEditorController(document: doc);
+    addTearDown(controller.dispose);
+    final missing = ZoteroCitation.fromJson({
+      ...original.toJson(),
+      'citationID': 'missing',
+    });
+    expect(
+      () => controller.refreshZoteroCitations({
+        original.citationId: original,
+        missing.citationId: missing,
+      }),
+      throwsUnsupportedError,
+    );
+    expect(controller.canUndo, isFalse);
+  });
+
+  // One fresh dialog per restore. Undo and redo invalidate its edit target.
+  const archives = String.fromEnvironment('CRISPZOT_GUI_ARCHIVES');
+  if (archives.isNotEmpty) {
+    final paths = archives.split('|');
+    if (paths.length < 2) throw ArgumentError('Supply at least two ZIPs.');
+    for (var hop = 1; hop < paths.length; hop++) {
+      testWidgets('real Zotero DOCX restore $hop', (tester) async {
+        PortableZoteroLibrary read(String path) =>
+            PortableZoteroLibrary.openReferences(File(path).readAsBytesSync());
+        final before = read(paths[hop - 1]);
+        final after = read(paths[hop]);
+        final refs = zoteroImportCslJson(jsonEncode(before.citations()));
+        expect(refs, isNotEmpty);
+        final doc = WmlDocument.empty(text: 'Before after');
+        for (final (i, ref) in refs.indexed) {
+          final paragraph = i == 0 ? doc.paragraphs.first : WmlParagraph();
+          if (i != 0) doc.sections.single.blocks.add(paragraph);
+          WordZotero.insertCitation(
+            paragraph,
+            ZoteroCitation.fromJson({
+              'citationID': 'sample-$i',
+              'citationItems': [
+                {...ref.toJson(), 'locator': '42', 'prefix': 'see', 'custom': 1},
+              ],
+              'properties': {
+                'qudsFormat': 'basic-author-year',
+                'plainCitation': 'Original',
+                'formattedCitation': 'Original',
+              },
+            }),
+          );
+        }
+        var picks = 0;
+        final session = ZoteroSession()
+          ..pickPortableLibrary = () async => picks++ == 0 ? before : after;
+        final controller = await _openDialog(
+          tester,
+          session: session,
+          document: doc,
+        );
+        void check(PortableZoteroLibrary library) {
+          final reopened = WordEditorController.fromBytes(controller.saveBytes());
+          try {
+            final fields = reopened.zoteroFields;
+            expect(fields, hasLength(refs.length));
+            final csl = library.manifest['csl'] as Map;
+            for (final (i, field) in fields.indexed) {
+              final citation = field.citation!;
+              final item = citation.items.single;
+              final key = refs[i].uris.single.split('/').last;
+              final expected = csl[key] as Map;
+              expect(citation.citationId, 'sample-$i');
+              expect(item.id, expected['id']);
+              expect(item.uris, [expected['id']]);
+              expect(item.itemData, expected);
+              expect(item.locator, '42');
+              expect(item.prefix, 'see');
+              expect(item.toJson()['custom'], 1);
+            }
+          } finally {
+            reopened.dispose();
+          }
+        }
+
+        Future<void> tap(Finder finder) async {
+          await tester.ensureVisible(finder);
+          await tester.pumpAndSettle();
+          await tester.tap(finder);
+          await tester.pumpAndSettle();
+        }
+
+        check(before);
+        await tap(find.text('Import CSL JSON'));
+        await tap(find.byKey(const ValueKey('zotero-reconnect-restored')));
+        await tap(find.text('Choose original ZIP'));
+        await tap(find.text('Choose restored ZIP'));
+        await tap(find.text('Reconnect'));
+        expect(picks, 2);
+        check(after);
+        controller.undo();
+        check(before);
+        controller.redo();
+        check(after);
+      });
+    }
+  }
+
+  testWidgets(
+    'restored citations require confirmation and undo as a single edit',
+    (tester) async {
+      const newUri = 'http://zotero.org/users/local/NEWOWNER/items/ABCD1234';
+      PortableZoteroLibrary archive(String uri) {
+        final writer = ZipWriter()
+          ..addFile(
+            'manifest.json',
+            utf8.encode(
+              jsonEncode({
+                'format': 'CrispZotLib/1',
+                'collections': <Object>[],
+                'records': [
+                  {
+                    'key': 'ABCD1234',
+                    'title': 'Example',
+                    'itemType': 'book',
+                    'collections': <String>[],
+                  },
+                ],
+                'attachments': <Object>[],
+                'unresolved': <Object>[],
+                'sha256': <String, String>{},
+                'csl': {
+                  'ABCD1234': {
+                    'id': uri,
+                    'uris': [uri],
+                    'title': 'Example',
+                    'type': 'book',
+                  },
+                },
+              }),
+            ),
+            store: true,
+          );
+        return PortableZoteroLibrary.openReferences(writer.close());
+      }
+
+      var calls = 0;
+      final session = ZoteroSession()
+        ..pickPortableLibrary = () async =>
+            archive((calls++).isEven ? _localItemUri : newUri);
+      final controller = await _openDialog(
+        tester,
+        session: session,
+        document: _linkedDocument([
+          [_localItemUri],
+          [_localItemUri, newUri],
+        ], separateParagraphs: true),
+      );
+      Future<void> tap(Finder finder) async {
+        await tester.ensureVisible(finder);
+        await tester.pumpAndSettle();
+        await tester.tap(finder);
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.text('Import CSL JSON'));
+      Future<void> preview() async {
+        await tap(find.byKey(const ValueKey('zotero-reconnect-restored')));
+        await tap(find.text('Choose original ZIP'));
+        await tap(find.text('Choose restored ZIP'));
+        expect(
+          find.textContaining('from profile LOCALKEY to NEWOWNER'),
+          findsOneWidget,
+        );
+      }
+
+      await preview();
+      await tap(find.text('Cancel').last);
+      expect(controller.zoteroFields.first.citation!.items.single.uris, [
+        _localItemUri,
+      ]);
+      await preview();
+      await tap(find.text('Reconnect'));
+      final first = controller.zoteroFields.first.citation!.items.single;
+      expect(first.uris, [newUri]);
+      expect(first.locator, '12');
+      expect(first.toJson()['extraItemSetting'], {'keep': true});
+      expect(controller.zoteroFields.last.citation!.items.single.uris, [
+        _localItemUri,
+        newUri,
+      ]);
+      void expectReopened(String uri, String id) {
+        final reopened = WordEditorController.fromBytes(controller.saveBytes());
+        try {
+          final fields = reopened.zoteroFields;
+          expect(fields, hasLength(2));
+          final citation = fields.first.citation!;
+          expect(citation.citationId, 'linked-0');
+          expect(citation.properties['extraCitationSetting'], 'keep');
+          final item = citation.items.single;
+          expect(item.id, id);
+          expect(item.itemData!['id'], id);
+          expect(item.uris, [uri]);
+          expect(item.locator, '12');
+          expect(item.prefix, 'see');
+          expect(item.toJson()['extraItemSetting'], {'keep': true});
+          expect(fields.last.citation!.items.single.uris, [
+            _localItemUri,
+            newUri,
+          ]);
+        } finally {
+          reopened.dispose();
+        }
+      }
+
+      expectReopened(newUri, newUri);
+      expect(controller.canUndo, isTrue);
+      controller.undo();
+      expectReopened(_localItemUri, 'source-0');
+      expect(controller.canUndo, isFalse);
+      expect(controller.canRedo, isTrue);
+      controller.redo();
+      expectReopened(newUri, newUri);
+    },
+  );
+
   testWidgets('ZIP imports one collection and cancellation preserves it', (
     tester,
   ) async {

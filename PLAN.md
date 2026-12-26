@@ -2,7 +2,9 @@
 
 - [x] Zotero archive parity — Native Dart verification and field-level comparison for portable libraries alongside item selection and CSL export.
 - [x] Zotero transfers — Linux desktop bridge to the native CrispZotLib host. Compare, verify, export and restore archives, then explicitly load the restored CSL.
-- [ ] Zotero document validation — Confirm citation refresh after restoring to a new Zotero profile, including changed local identities.
+- [x] CLI-20 citation matching — Preview and explicitly reconnect complete basic citations between verified local exports. Check URI replacement against real Zotero archives from the three CLI hosts.
+- [x] CLI-20 DOCX checks — Verified 15 real Zotero citations across Dart, Python and TypeScript restores using the command pipeline and DOCX engine. Independently checked ten Word XML payloads.
+- [~] CLI-20 desktop validation — Run the restore and reconnect widget tests in the full editor, including cancellation, undo and save/reopen of a DOCX. From `packages/quds_office_editor`, run `tool/test_zotero_gui.sh original.zip dart.zip python.zip typescript.zip` with successive exports of the same small isolated library. Omit the ZIPs for fixture-only runs.
 
 Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are archived in [HISTORY.md](HISTORY.md).
 

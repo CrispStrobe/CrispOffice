@@ -60,6 +60,40 @@ extension ZoteroStateText<T extends StatefulWidget> on State<T> {
 
 /// German and Arabic by the English text. `{}` stands for a number or a name.
 const zoteroTranslations = <String, (String, String)>{
+  'Reconnect restored citations': (
+    'Wiederhergestellte Zitate neu verknüpfen',
+    'إعادة ربط الاستشهادات المستعادة',
+  ),
+  'Choose the ZIP used for restore. Only basic citations with matching original URIs can change.': (
+    'Wählen Sie das zur Wiederherstellung verwendete ZIP. Nur einfache Zitate mit passender ursprünglicher URI können geändert werden.',
+    'اختر الأرشيف المستخدم للاستعادة. لن تتغير إلا الاستشهادات البسيطة ذات المعرّفات الأصلية المطابقة.',
+  ),
+  'Choose original ZIP': ('Ursprüngliches ZIP wählen', 'اختيار الأرشيف الأصلي'),
+  'Export the restored library to a new ZIP and choose it here.': (
+    'Exportieren Sie die wiederhergestellte Bibliothek in ein neues ZIP und wählen Sie es hier aus.',
+    'صدّر المكتبة المستعادة إلى أرشيف جديد واختره هنا.',
+  ),
+  'Choose restored ZIP': (
+    'Wiederhergestelltes ZIP wählen',
+    'اختيار الأرشيف المستعاد',
+  ),
+  'No complete basic citations matched both local libraries.': (
+    'Keine vollständigen einfachen Zitate stimmen mit beiden lokalen Bibliotheken überein.',
+    'لا توجد استشهادات بسيطة كاملة تطابق المكتبتين المحليتين.',
+  ),
+  'Choose exports from one original and one restored local library.': (
+    'Wählen Sie Exporte aus je einer ursprünglichen und einer wiederhergestellten lokalen Bibliothek.',
+    'اختر تصديرًا من مكتبة محلية أصلية وآخر من مكتبة مستعادة.',
+  ),
+  'Update {} citations from profile {} to {}? {} citations and all bibliographies will stay unchanged.': (
+    '{} Zitate von Profil {} auf {} umstellen? {} Zitate und alle Literaturverzeichnisse bleiben unverändert.',
+    'تحديث {} من الاستشهادات من الملف {} إلى {}؟ ستبقى {} من الاستشهادات وجميع قوائم المراجع دون تغيير.',
+  ),
+  'Reconnect': ('Neu verknüpfen', 'إعادة الربط'),
+  'The citations changed. Reopen the dialog and try again.': (
+    'Die Zitate wurden geändert. Öffnen Sie den Dialog erneut.',
+    'تغيرت الاستشهادات. أعد فتح الحوار وحاول مجددًا.',
+  ),
   'Manage Zotero libraries': (
     'Zotero-Bibliotheken verwalten',
     'إدارة مكتبات زوتيرو',
