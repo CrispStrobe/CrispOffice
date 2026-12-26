@@ -11,6 +11,9 @@ All notable changes to `quds_office_editor` are documented here.
 - The thesaurus, the dialog for spelling and grammar, and the state of a check
   are there in German and Arabic. Add `WordProofingSummary.messageFor` and
   `WordProofingStatus.messageFor`; `statusMessage` and `message` stay English.
+- Add `ReportDesignerStrings.german`. `forLocale` returns it for German, which
+  was English before. Names of bands, the preview and messages with values follow
+  the language as well; `ReportPreviewSurface` has a new `strings`.
 - The status bar for spelling and changes shows icons only where it has less
   than 340 pixels.
 - Add `QudsWordEditor.wrapsToWindow`: the text is wrapped to the width of the

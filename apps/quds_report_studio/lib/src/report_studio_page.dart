@@ -700,7 +700,11 @@ class ReportStudioPageState extends State<ReportStudioPage> {
           children: <Widget>[
             Row(
               children: <Widget>[
-                Expanded(child: Text(head.familyTitle)),
+                Expanded(
+                  child: Text(
+                    _s.isRtl ? head.familyTitle : _s.t(head.familyTitle),
+                  ),
+                ),
                 const SizedBox(width: 12),
                 Text(
                   head.familyTitleAr,
@@ -713,7 +717,7 @@ class ReportStudioPageState extends State<ReportStudioPage> {
               ],
             ),
             Text(
-              head.description,
+              _s.t(head.description),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(fontSize: 11, color: Color(0xFF6B7280)),
@@ -731,7 +735,9 @@ class ReportStudioPageState extends State<ReportStudioPage> {
               for (final ReportTemplateInfo head in heads)
                 if (head.category == c) family(head),
             ],
-            child: Text('${c.title}  ·  ${c.titleAr}'),
+            child: Text(
+              _s.isRtl ? c.titleAr : '${_s.t(c.title)}  ·  ${c.titleAr}',
+            ),
           ),
       if (_catalog.folder != null) ...<Widget>[
         const Divider(height: 8),
@@ -913,7 +919,7 @@ class ReportStudioPageState extends State<ReportStudioPage> {
                 MenuItemButton(
                   leadingIcon: Icon(_categoryIcon(c), size: 18),
                   onPressed: () => _saveAsTemplate(c),
-                  child: Text(_s.isRtl ? c.titleAr : c.title),
+                  child: Text(_s.t(c.title)),
                 ),
             ],
             child: Text(_s.t('Save as template')),
@@ -1002,6 +1008,7 @@ class ReportStudioPageState extends State<ReportStudioPage> {
                 in <(StudioLanguage, String)>[
                   (StudioLanguage.system, s.t('Same as the system')),
                   (StudioLanguage.english, 'English'),
+                  (StudioLanguage.german, 'Deutsch'),
                   (StudioLanguage.arabic, 'العربية'),
                 ])
               MenuItemButton(
