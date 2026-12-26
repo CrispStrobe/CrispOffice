@@ -131,7 +131,8 @@ final class _ProofCheck extends _ProofCommand {
   @override
   final name = 'check';
   @override
-  final description = 'Check a UTF-8 file or stdin (-). Maximum 64 KiB.';
+  final description =
+      'Check a UTF-8 file or stdin (-). Maximum 64 KiB and 32,768 code points.';
   @override
   String get invocation =>
       'crispoffice proof check --engine ENGINE --language TAG [--document] FILE|-';

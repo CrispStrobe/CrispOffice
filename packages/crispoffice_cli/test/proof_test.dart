@@ -99,4 +99,62 @@ void main() {
       expect(result()['license'], isNotEmpty);
     });
   }
+  final harper = Platform.environment['QUDS_HARPER_TEST_LIBRARY'];
+  if (harper != null) {
+    test('native Harper reports article correction in UTF-16', () async {
+      expect(
+        await run([
+          'check',
+          '--engine',
+          'harper',
+          '--library',
+          harper,
+          '-l',
+          'en-US',
+          '-',
+        ]),
+        0,
+        reason: errors.toString(),
+      );
+      final findings = (result()['findings'] as List<Object?>)
+          .cast<Map<String, Object?>>();
+      final article = findings.firstWhere((f) => f['rule'] == 'harper.AnA');
+      expect(article['start'], 8);
+      expect(article['end'], 10);
+      expect(article['replacements'], contains('a'));
+    });
+  }
+  final library = Platform.environment['QUDS_HUNSPELL_TEST_LIBRARY'];
+  final data = Platform.environment['QUDS_HUNSPELL_TEST_ROOT'];
+  if (library != null && data != null) {
+    test(
+      'native AyaSpell uses an existing verified Studio installation',
+      () async {
+        final file = File('${root.path}/arabic.txt')
+          ..writeAsStringSync('ذهبَ الَى');
+        expect(
+          await run([
+            'check',
+            '--engine',
+            'hunspell',
+            '--id',
+            'ayaspell-ar',
+            '--library',
+            library,
+            '--data-root',
+            data,
+            '-l',
+            'ar',
+            file.path,
+          ]),
+          0,
+          reason: errors.toString(),
+        );
+        final findings = (result()['findings'] as List<Object?>)
+            .cast<Map<String, Object?>>();
+        expect(findings.single['start'], 5);
+        expect(findings.single['text'], 'الَى');
+      },
+    );
+  }
 }

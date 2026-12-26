@@ -93,7 +93,8 @@ crispoffice --json proof check --engine hunspell --id ayaspell-ar -l ar - < draf
 crispoffice proof thesaurus --assets ../quds_office_editor/assets/thesaurus -l de Haus
 ```
 
-Checks accept UTF-8 files, stdin or extracted document text up to 64 KiB.
+Checks accept UTF-8 files, stdin or extracted document text up to 64 KiB
+and 32,768 Unicode code points per request.
 Findings use UTF-16 offsets in that text. Exit status 0 includes checks with
 findings. Provider failures return 1. The thesaurus example runs from
 `packages/crispoffice_cli` with the editor's English and German packs.

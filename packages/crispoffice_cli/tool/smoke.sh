@@ -23,6 +23,14 @@ done
 echo "startup: ${best} ms"
 ((best < 200)) || echo "::warning::startup took ${best} ms (target 200 ms)"
 
+# Inspect both local catalogues in an empty directory without native libraries.
+"$bin" --json nlp models --model-dir . >models.json
+for code in ar grc he fa la; do
+  grep -q "${code}_v3_md-q8_0.gguf" models.json || fail "missing $code model"
+done
+"$bin" --json proof dictionaries --data-root . >dictionaries.json
+grep -q 'ayaspell-ar' dictionaries.json || fail "missing Arabic dictionary"
+
 # A 20-page document from markdown.
 {
   for chapter in $(seq 1 20); do
