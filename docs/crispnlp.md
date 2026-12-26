@@ -31,6 +31,10 @@ These [benchmark scores](https://github.com/CrispStrobe/CrispEmbed/blob/crispnlp
 
 Only the explicit download contacts Hugging Face. Analysis sends at most 64 KiB of UTF-8 text through the local helper's standard input. The helper is asked to use the verified model file. Studio converts returned byte offsets to UTF-16 and checks the text again before selection. The engine allows up to 512 surface tokens per sentence. Select shorter passages if a request exceeds the limits or the 45-second timeout.
 
+## Command line
+
+The [CLI](../packages/crispoffice_cli/README.md#local-linguistic-analysis) shares the desktop model directory, verifier and analysis engine. Use `crispoffice nlp models` to inspect the catalogue, `crispoffice nlp install -l ar` to fetch Arabic, then `crispoffice --json nlp analyze -l ar --document report.docx` to analyze the extracted text. The CLI also accepts plain UTF-8 files or stdin.
+
 ## Verification
 
 From `packages/quds_office_editor/example` after Flutter package resolution, run the focused tests and check the desktop adapter with the real executable. An empty model directory downloads all five checkpoints in the second command.

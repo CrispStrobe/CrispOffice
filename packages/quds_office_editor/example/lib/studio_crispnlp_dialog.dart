@@ -1,12 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crispoffice_cli/crispnlp.dart';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import 'package:quds_office_editor/quds_office_editor.dart';
 
-import 'studio_crispnlp.dart';
-import 'studio_crispnlp_native.dart';
 import 'studio_linguistic_analysis.dart';
 import 'studio_native_paths.dart';
 import 'studio_strings.dart';
@@ -17,7 +16,7 @@ class StudioCrispNlpDialog extends StatefulWidget {
   final WordEditorController controller;
 
   /// The dialog owns the supplied host and closes it on disposal.
-  final StudioCrispNlpHost? host;
+  final CrispNlpHost? host;
 
   @override
   State<StudioCrispNlpDialog> createState() => _StudioCrispNlpDialogState();

@@ -144,7 +144,7 @@ CrispNlpResult decodeCrispNlp(String source, String json) {
   return (tokens: result, entities: names);
 }
 
-abstract interface class StudioCrispNlpHost {
+abstract interface class CrispNlpHost {
   bool get available;
   bool installed(CrispNlpModel model);
   Future<void> install(CrispNlpModel model);

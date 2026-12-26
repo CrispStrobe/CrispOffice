@@ -8,6 +8,32 @@ desktop app.
 dart compile exe bin/crispoffice.dart -o crispoffice.exe
 ```
 
+## Local linguistic analysis
+
+The desktop Word editor and `crispoffice nlp` share the same five verified
+compact GGUF files and local `crisp-ar` helper. See [setup](../../docs/crispnlp.md)
+for helper installation and the experimental accuracy limits.
+
+```sh
+export CRISPOFFICE_CRISP_AR=/absolute/path/to/crisp-ar
+crispoffice nlp models
+crispoffice nlp install --language la
+printf 'Mārcus legit.' | crispoffice --json nlp analyze --language la -
+crispoffice nlp analyze -l la passage.txt
+crispoffice --json nlp analyze -l la --document chapter.docx
+```
+
+Choose `ar`, `grc`, `he`, `fa` or `la`. Only `install` downloads a model.
+It verifies existing files instead of replacing them. Specify `--model-dir`
+on any subcommand to override `CRISPOFFICE_CRISPNLP_MODELS`, and
+`--executable` on `analyze` to override the helper. Analysis accepts a UTF-8
+file or standard input, or uses the same text extraction as `doc extract --as
+text` with `--document`. Inputs over 64 KiB are rejected. JSON includes
+the analyzed text, zero-based half-open UTF-16 token ranges, POS, grammatical
+segments, dependencies, zero-based token heads and entity descriptions.
+Offsets refer to extracted text for Office documents and PDFs. Roots point
+to themselves.
+
 ## Accounts
 
 ```bash

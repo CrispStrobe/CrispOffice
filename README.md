@@ -102,6 +102,7 @@ vowel signs on the device. See the [guide](docs/scripts.md).
 
 On desktop, **Review → Language analysis → CrispNLP** analyzes a selected
 passage or paragraph in Arabic, Ancient Greek, Hebrew, Persian or Latin.
+The same models are available in the terminal with `crispoffice nlp`.
 See [local setup and model downloads](docs/crispnlp.md).
 
 ## CLI, MCP, and macros

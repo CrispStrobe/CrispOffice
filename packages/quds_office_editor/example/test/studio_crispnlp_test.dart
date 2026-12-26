@@ -2,12 +2,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crispoffice_cli/crispnlp.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
-import 'package:quds_office_studio/studio_crispnlp.dart';
 import 'package:quds_office_studio/studio_crispnlp_dialog.dart';
-import 'package:quds_office_studio/studio_crispnlp_native.dart';
 
 const _word = 'وقال';
 String _response({int start = 0, int head = 0}) => jsonEncode({
@@ -26,7 +25,7 @@ String _response({int start = 0, int head = 0}) => jsonEncode({
   'entities': <Object>[],
 });
 
-final class _Host implements StudioCrispNlpHost {
+final class _Host implements CrispNlpHost {
   final answer = Completer<CrispNlpResult>();
   String? input;
   bool ready = false;

@@ -18,6 +18,8 @@ import 'accounts.dart';
 import 'calendar_client.dart';
 import 'cloud_accounts.dart';
 import 'credential_stores.dart';
+import 'crispnlp.dart';
+import 'crispnlp_native.dart';
 import 'holidays.dart';
 import 'ics.dart';
 import 'mail_contacts_client.dart';
@@ -32,6 +34,7 @@ part 'cli_crypto_keys.dart';
 part 'cli_doc.dart';
 part 'cli_mail.dart';
 part 'cli_mcp_productivity.dart';
+part 'cli_nlp.dart';
 part 'cli_notes.dart';
 part 'cli_tasks.dart';
 
@@ -216,6 +219,13 @@ Future<int> runCrispOffice(
           ]),
         )
         ..addCommand(_Mcp(context))
+        ..addCommand(
+          _Group('nlp', 'Inspect and run compact CrispNLP models locally.', [
+            _NlpModels(context),
+            _NlpInstall(context),
+            _NlpAnalyze(context),
+          ]),
+        )
         ..addCommand(
           _Group('doc', 'Read, edit and convert office documents and PDFs.', [
             _DocVersion(context),

@@ -6,10 +6,10 @@ import 'dart:isolate';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
-import 'studio_crispnlp.dart';
+import 'crispnlp.dart';
 
 /// The executable is supplied by the administrator. Downloads only install data.
-final class NativeCrispNlpHost implements StudioCrispNlpHost {
+final class NativeCrispNlpHost implements CrispNlpHost {
   NativeCrispNlpHost({String? executable, required this.directory})
     : executable =
           executable ??

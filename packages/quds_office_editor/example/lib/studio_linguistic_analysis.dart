@@ -2,11 +2,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:crispoffice_cli/crispnlp.dart';
 import 'package:flutter/material.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
 import 'package:quds_proofing_spacy/quds_proofing_spacy.dart';
 
-import 'studio_crispnlp.dart';
 import 'studio_spacy_config.dart';
 import 'studio_spacy_setup.dart';
 import 'studio_strings.dart';
