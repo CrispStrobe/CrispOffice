@@ -76,6 +76,30 @@ printf 'mh=nin' | crispoffice --json linguistics convert --mode beta -
   `--assets packages/crisp_diacritics/lib/assets`. See the [rules and
   options](../crisp_diacritics/README.md).
 
+## Local proofing and thesaurus
+
+Use the editor's native [Harper](../quds_proofing_harper/README.md) library
+for English or [Hunspell](../quds_proofing_hunspell/README.md) for Arabic.
+Point `--library` at a trusted build or set `QUDS_HARPER_LIBRARY` or
+`QUDS_HUNSPELL_LIBRARY`. Only `proof install` contacts the dictionary host.
+It verifies the pinned files and license notices in the Studio data directory.
+Use the same `--data-root DIR` on all Hunspell commands for a separate installation.
+
+```sh
+crispoffice proof check --engine harper -l en-US --document draft.docx
+crispoffice proof dictionaries
+crispoffice proof install --id ayaspell-ar
+crispoffice --json proof check --engine hunspell --id ayaspell-ar -l ar - < draft.txt
+crispoffice proof thesaurus --assets ../quds_office_editor/assets/thesaurus -l de Haus
+```
+
+Checks accept UTF-8 files, stdin or extracted document text up to 64 KiB.
+Findings use UTF-16 offsets in that text. Exit status 0 includes checks with
+findings. Provider failures return 1. The thesaurus example runs from
+`packages/crispoffice_cli` with the editor's English and German packs.
+Keep each pack's notices with it. Both applications verify the same manifests.
+Use `--json` for senses, source attribution and license information.
+
 ## Accounts
 
 ```bash
