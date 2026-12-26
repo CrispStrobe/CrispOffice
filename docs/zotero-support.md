@@ -375,6 +375,25 @@ Existing document citations keep their original URIs. The transfer dialog
 does not silently redirect them based on item keys. Other platforms keep
 the offline ZIP picker.
 
+### Reconnect basic citations after a restore
+
+In an editable document with citations, choose **Import CSL JSON → Reconnect
+restored citations**. Select the original ZIP used for the restore, then a
+new export of the restored library. Use trusted archives. A checksum alone
+cannot establish who created a ZIP.
+
+Review both local profile IDs and the number of affected citations. Choose
+**Reconnect** to refresh the matching basic author–year citations in one
+undoable edit. Cancelling either picker or the preview leaves the document
+unchanged.
+
+Both exports must contain native CSL. Each source in a citation must have
+one unambiguous original URI and matching bibliographic and CSL metadata in
+both archives. Different collection ordering is harmless. A changed record,
+an ambiguous alias or an unmatched item skips the whole citation. The editor
+retains locators and affixes. Bibliographies, custom fields and native Zotero
+citations remain unchanged.
+
 **Citation identity.** New exports include Zotero-generated CSL and the
 original library URI. A local URI identifies one particular profile. Restoring
 a library under a different profile does not retarget citations. For older

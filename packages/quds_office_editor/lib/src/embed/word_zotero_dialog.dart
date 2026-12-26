@@ -3505,6 +3505,99 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
         _loadReferences(zoteroImportCslJson(csl));
       });
 
+  Future<void> _reconnectRestored() => _run(() async {
+    _checkTarget();
+    final document = _controller.document;
+    bool current() =>
+        mounted && _canEdit && identical(document, _controller.document);
+    Future<bool> confirm(String body, String action) async =>
+        await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: Text(zt('Reconnect restored citations')),
+            content: Text(body),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: Text(zt('Cancel')),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: Text(zt(action)),
+              ),
+            ],
+          ),
+        ) ==
+        true;
+
+    final pick = _session.pickPortableLibrary ?? pickZoteroArchive;
+    if (!await confirm(
+          zt(
+            'Choose the ZIP used for restore. Only basic citations with matching original URIs can change.',
+          ),
+          'Choose original ZIP',
+        ) ||
+        !current())
+      return;
+    final original = await pick();
+    if (original == null || !current()) return;
+    if (!await confirm(
+          zt('Export the restored library to a new ZIP and choose it here.'),
+          'Choose restored ZIP',
+        ) ||
+        !current())
+      return;
+    final restored = await pick();
+    if (restored == null || !current()) return;
+    _checkTarget();
+    final links = original.restoredCitationLinks(restored);
+    final updates = <String, ZoteroCitation>{};
+    final prior = <String, String>{};
+    var skipped = 0;
+    for (final field in _controller.zoteroFields) {
+      final citation = field.citation;
+      if (citation == null) continue;
+      final next = field.canEdit
+          ? zoteroRestoredCitation(citation, links)
+          : null;
+      if (next == null) {
+        skipped++;
+        continue;
+      }
+      updates[citation.citationId] = next;
+      prior[citation.citationId] = citation.fieldInstruction;
+    }
+    if (updates.isEmpty)
+      throw const FormatException(
+        'No complete basic citations matched both local libraries.',
+      );
+    final source = Uri.parse(links.keys.first).pathSegments[2];
+    final target = Uri.parse(
+      links.values.first['id'] as String,
+    ).pathSegments[2];
+    if (!await confirm(
+          zt(
+            'Update {} citations from profile {} to {}? {} citations and all bibliographies will stay unchanged.',
+            [updates.length, source, target, skipped],
+          ),
+          'Reconnect',
+        ) ||
+        !current())
+      return;
+    _checkTarget();
+    for (final field in _controller.zoteroFields) {
+      final citation = field.citation;
+      if (citation != null &&
+          prior.containsKey(citation.citationId) &&
+          prior[citation.citationId] != citation.fieldInstruction) {
+        throw const FormatException(
+          'The citations changed. Reopen the dialog and try again.',
+        );
+      }
+    }
+    _write(() => _controller.refreshZoteroCitations(updates));
+  });
+
   Widget _importTab() {
     final visible = filterZoteroImportedReferences(
       _imported,
@@ -3566,6 +3659,15 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
                   icon: const Icon(Icons.folder_open),
                   label: Text(zt('Open CrispZotLib ZIP')),
                 ),
+                if (_canEdit &&
+                    !_isTransferDocument &&
+                    _documentItems.isNotEmpty)
+                  OutlinedButton.icon(
+                    key: const ValueKey('zotero-reconnect-restored'),
+                    onPressed: _busy ? null : _reconnectRestored,
+                    icon: const Icon(Icons.link),
+                    label: Text(zt('Reconnect restored citations')),
+                  ),
                 if (zoteroHost case final host?)
                   OutlinedButton.icon(
                     key: const ValueKey('zotero-manage-library'),

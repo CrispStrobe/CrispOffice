@@ -87,6 +87,80 @@ Uint8List _zip(
 }
 
 void main() {
+  test('restore ignores membership order but rejects ambiguous profiles', () {
+    PortableZoteroLibrary make(
+      String first,
+      String second, {
+      bool reverse = false,
+    }) {
+      final doc = _manifest();
+      final rows = (doc['records'] as List<Object?>)
+          .cast<Map<String, dynamic>>();
+      rows.first['collections'] = reverse
+          ? ['CCCCCCCC', 'DDDDDDDD']
+          : ['DDDDDDDD', 'CCCCCCCC'];
+      final csl = <String, dynamic>{};
+      doc['csl'] = csl;
+      for (final row in rows) {
+        final key = row['key'] as String;
+        final profile = key == 'AAAAAAAA' ? first : second;
+        final uri = 'http://zotero.org/users/local/$profile/items/$key';
+        csl[key] = {
+          'id': uri,
+          'uris': [uri],
+          'type': 'book',
+          'title': row['title'],
+        };
+      }
+      return PortableZoteroLibrary.openReferences(_zip(doc));
+    }
+
+    final original = make('ORIGINAL', 'ORIGINAL');
+    expect(
+      original.restoredCitationLinks(
+        make('RESTORED', 'RESTORED', reverse: true),
+      ),
+      hasLength(2),
+    );
+    expect(
+      () => original.restoredCitationLinks(make('RESTORED', 'DIFFERNT')),
+      throwsFormatException,
+    );
+  });
+
+  test(
+    'restore links need two verified copies, matching record and native CSL',
+    () {
+      final before = PortableZoteroLibrary.openReferences(_zip(_manifest()));
+      final doc = _manifest();
+      final ref =
+          (doc['csl'] as Map<String, dynamic>)['BBBBBBBB']
+              as Map<String, dynamic>;
+      final uri = _uri.replaceFirst('abcDEFGH', 'Restored');
+      ref
+        ..['id'] = uri
+        ..['uris'] = [uri];
+      Map<String, Map<String, dynamic>> links() => before.restoredCitationLinks(
+        PortableZoteroLibrary.openReferences(_zip(doc)),
+      );
+      expect(links()[_uri]!['id'], uri);
+      expect(before.restoredCitationLinks(before), isEmpty);
+      expect(
+        () => before.restoredCitationLinks(
+          PortableZoteroLibrary.fromManifest(doc),
+        ),
+        throwsStateError,
+      );
+      ref['title'] = 'Unrelated';
+      expect(links(), isEmpty);
+      ref['title'] = 'Native title';
+      ((doc['records'] as List<Object?>).first
+              as Map<String, dynamic>)['title'] =
+          'Unrelated';
+      expect(links(), isEmpty);
+    },
+  );
+
   test('duplicate JSON fields cannot shadow a valid manifest', () {
     final json = jsonEncode(
       _manifest(),

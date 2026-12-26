@@ -14,7 +14,8 @@ List<_Row> _rows(_Row doc, String table) =>
 /// An offline CrispZotLib collection. No network, SQLite or path extraction.
 /// Opening a ZIP checks every stored file. Pasted manifests are metadata only.
 final class PortableZoteroLibrary {
-  PortableZoteroLibrary._(this._doc, this._files);
+  PortableZoteroLibrary._(this._doc, this._files, [this._checked = false]);
+  final bool _checked;
   final _Row _doc;
   final Map<String, Uint8List>? _files;
   static const _manifestLimit = 64 * 1024 * 1024;
@@ -274,7 +275,7 @@ final class PortableZoteroLibrary {
       }
       if (retainFiles) files[hash.key] = data;
     }
-    return PortableZoteroLibrary._(doc, retainFiles ? files : null);
+    return PortableZoteroLibrary._(doc, retainFiles ? files : null, true);
   }
 
   /// Only a complete, validated archive can attest to its file contents.
@@ -290,6 +291,58 @@ final class PortableZoteroLibrary {
       'archiveVerified': true,
       'libraryFilesChecked': false,
     };
+  }
+
+  /// Match two verified exports of the same records, even if the picker
+  /// discarded attachment bytes. Never infer a new owner from an item key.
+  Map<String, Map<String, dynamic>> restoredCitationLinks(
+    PortableZoteroLibrary restored,
+  ) {
+    if (!_checked || !restored._checked) {
+      throw StateError('Open both ZIP archives first.');
+    }
+    final before = _doc['csl'] as _Row;
+    final after = restored._doc['csl'] as _Row;
+    _Row normalized(_Row row) => {
+      ...row,
+      'collections': List<String>.from(row['collections'] as List)..sort(),
+    };
+    final records = {
+      for (final row in _rows(restored._doc, 'records')) row['key']: row,
+    };
+    final result = <String, Map<String, dynamic>>{};
+    final sourceProfiles = <String>{}, targetProfiles = <String>{};
+    _Row metadata(_Row ref) => {...ref}
+      ..remove('id')
+      ..remove('uris');
+    for (final row in _rows(_doc, 'records')) {
+      final key = row['key'];
+      final old = before[key] as _Row?, next = after[key] as _Row?;
+      final record = records[key];
+      if (old == null ||
+          next == null ||
+          record == null ||
+          !_same(normalized(row), normalized(record))) {
+        continue;
+      }
+      final from = old['id'] as String, to = next['id'] as String;
+      final a = Uri.parse(from).pathSegments, b = Uri.parse(to).pathSegments;
+      if (a.length != 5 ||
+          b.length != 5 ||
+          a[2] == b[2] ||
+          !_same(metadata(old), metadata(next))) {
+        continue;
+      }
+      sourceProfiles.add(a[2]);
+      targetProfiles.add(b[2]);
+      result[from] = jsonDecode(jsonEncode(next)) as _Row;
+    }
+    if (sourceProfiles.length > 1 || targetProfiles.length > 1) {
+      throw const FormatException(
+        'Choose exports from one original and one restored local library.',
+      );
+    }
+    return result;
   }
 
   static bool _same(Object? a, Object? b) {

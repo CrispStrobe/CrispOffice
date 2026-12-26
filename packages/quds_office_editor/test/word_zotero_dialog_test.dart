@@ -298,6 +298,96 @@ Future<void> _documentAction(
 }
 
 void main() {
+  testWidgets(
+    'restored citations require confirmation and undo as a single edit',
+    (tester) async {
+      const newUri = 'http://zotero.org/users/local/NEWOWNER/items/ABCD1234';
+      PortableZoteroLibrary archive(String uri) {
+        final writer = ZipWriter()
+          ..addFile(
+            'manifest.json',
+            utf8.encode(
+              jsonEncode({
+                'format': 'CrispZotLib/1',
+                'collections': <Object>[],
+                'records': [
+                  {
+                    'key': 'ABCD1234',
+                    'title': 'Example',
+                    'itemType': 'book',
+                    'collections': <String>[],
+                  },
+                ],
+                'attachments': <Object>[],
+                'unresolved': <Object>[],
+                'sha256': <String, String>{},
+                'csl': {
+                  'ABCD1234': {
+                    'id': uri,
+                    'uris': [uri],
+                    'title': 'Example',
+                    'type': 'book',
+                  },
+                },
+              }),
+            ),
+            store: true,
+          );
+        return PortableZoteroLibrary.openReferences(writer.close());
+      }
+
+      var calls = 0;
+      final session = ZoteroSession()
+        ..pickPortableLibrary = () async =>
+            archive((calls++).isEven ? _localItemUri : newUri);
+      final controller = await _openDialog(
+        tester,
+        session: session,
+        document: _linkedDocument([
+          [_localItemUri],
+          [_localItemUri, newUri],
+        ], separateParagraphs: true),
+      );
+      Future<void> tap(Finder finder) async {
+        await tester.ensureVisible(finder);
+        await tester.pumpAndSettle();
+        await tester.tap(finder);
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.text('Import CSL JSON'));
+      Future<void> preview() async {
+        await tap(find.byKey(const ValueKey('zotero-reconnect-restored')));
+        await tap(find.text('Choose original ZIP'));
+        await tap(find.text('Choose restored ZIP'));
+        expect(
+          find.textContaining('from profile LOCALKEY to NEWOWNER'),
+          findsOneWidget,
+        );
+      }
+
+      await preview();
+      await tap(find.text('Cancel').last);
+      expect(controller.zoteroFields.first.citation!.items.single.uris, [
+        _localItemUri,
+      ]);
+      await preview();
+      await tap(find.text('Reconnect'));
+      final first = controller.zoteroFields.first.citation!.items.single;
+      expect(first.uris, [newUri]);
+      expect(first.locator, '12');
+      expect(first.toJson()['extraItemSetting'], {'keep': true});
+      expect(controller.zoteroFields.last.citation!.items.single.uris, [
+        _localItemUri,
+        newUri,
+      ]);
+      controller.undo();
+      expect(controller.zoteroFields.first.citation!.items.single.uris, [
+        _localItemUri,
+      ]);
+    },
+  );
+
   testWidgets('ZIP imports one collection and cancellation preserves it', (
     tester,
   ) async {
