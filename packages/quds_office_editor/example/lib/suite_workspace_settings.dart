@@ -68,6 +68,7 @@ extension _StudioSettingsPersistence on _SuiteWorkspaceState {
       StudioSettingKeys.personalWords: _personalWords(),
       StudioSettingKeys.shortcuts: _shortcutOverrides,
       StudioSettingKeys.scriptKeyboard: _scriptKeyboard.layoutId,
+      StudioSettingKeys.reviewMarks: _reviewMarks,
     });
   }
 
@@ -102,6 +103,7 @@ extension _StudioSettingsPersistence on _SuiteWorkspaceState {
       _lengthUnit,
     );
     _scriptKeyboard.layoutId = stored.choice(StudioSettingKeys.scriptKeyboard);
+    _reviewMarks = stored.flag(StudioSettingKeys.reviewMarks);
     _wordRulers = stored.flag(StudioSettingKeys.wordRulers);
     _wordWraps = stored.flag(StudioSettingKeys.wordWrapsToWindow);
     _sheetGridlines = stored.flag(StudioSettingKeys.sheetGridlines);

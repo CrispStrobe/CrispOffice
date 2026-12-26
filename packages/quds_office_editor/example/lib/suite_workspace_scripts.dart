@@ -162,6 +162,7 @@ extension _ScriptCommands on _SuiteWorkspaceState {
       'Regeln wählen die Zeichen nach den Wörtern ringsum. Bitte prüfen.',
       'تختار القواعد العلامات بحسب الكلمات المجاورة. يُرجى مراجعتها.',
     );
+    final addMarks = _t('Add marks', 'Zeichen ergänzen', 'إضافة العلامات');
     return StudioRibbonGroup(
       id: 'scripts',
       title: _t('Scripts', 'Schriften', 'الكتابات'),
@@ -170,7 +171,7 @@ extension _ScriptCommands on _SuiteWorkspaceState {
         _insertMenu(
           'add-marks',
           Icons.auto_fix_high,
-          _t('Add marks', 'Zeichen ergänzen', 'إضافة العلامات'),
+          addMarks,
           <StudioCmd>[
             change(
               Icons.add,
@@ -331,6 +332,30 @@ extension _ScriptCommands on _SuiteWorkspaceState {
               ),
             ),
           ],
+          menuHeader: (_) => Semantics(
+            checked: _reviewMarks,
+            child: MenuItemButton(
+              key: const ValueKey('studio-review-marks'),
+              autofocus: true,
+              // The marks are chosen next.
+              closeOnActivate: false,
+              leadingIcon: Icon(
+                _reviewMarks ? Icons.check_box : Icons.check_box_outline_blank,
+                size: 19,
+              ),
+              onPressed: () {
+                _reviewMarks = !_reviewMarks;
+                _rebuild();
+              },
+              child: Text(
+                _t(
+                  'Check the words first',
+                  'Wörter vorher prüfen',
+                  'مراجعة الكلمات أولًا',
+                ),
+              ),
+            ),
+          ),
         ),
         _insertMenu(
           'remove-marks',
@@ -464,6 +489,11 @@ extension _ScriptCommands on _SuiteWorkspaceState {
           ranges: scope.ranges,
           language: _language,
         ),
+        final StudioAddMarks marks when _reviewMarks => await _reviewedMarks(
+          marks,
+          scope.texts,
+          scope.ranges,
+        ),
         _ => await StudioScriptMarks.changes(change, scope.texts, scope.ranges),
       };
       if (!mounted) return;
@@ -505,6 +535,47 @@ extension _ScriptCommands on _SuiteWorkspaceState {
         'التغييرات: $count. يُرجى مراجعتها.',
       ),
     });
+  }
+
+  /// The marks that the user wants of those that the rules add.
+  Future<List<List<OfficeTextChange>>?> _reviewedMarks(
+    StudioAddMarks marks,
+    List<String> texts,
+    List<({int start, int end})> ranges,
+  ) async {
+    final (changes, words) = await StudioScriptMarks.review(
+      marks,
+      texts,
+      ranges,
+    );
+    if (!mounted || words.isEmpty) return changes;
+    return showStudioMarksReview(
+      _themedContext,
+      title: switch (marks.script) {
+        MarkedScript.hebrew => _t(
+          'Hebrew points',
+          'Hebräische Punkte',
+          'تنقيط العبرية',
+        ),
+        MarkedScript.greek => _t(
+          'Greek accents',
+          'Griechische Akzente',
+          'نبرات اليونانية',
+        ),
+        MarkedScript.arabic => _t(
+          'Arabic vowel signs',
+          'Arabische Vokalzeichen',
+          'تشكيل العربية',
+        ),
+      },
+      texts: texts,
+      changes: changes,
+      words: words,
+      textDirection: marks.script == MarkedScript.greek
+          ? TextDirection.ltr
+          : TextDirection.rtl,
+      language: _language,
+    );
   }
 
   Future<void> _useKitabFont(String family) async {

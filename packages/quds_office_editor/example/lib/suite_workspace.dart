@@ -44,6 +44,7 @@ import 'studio_script_keyboard_host.dart';
 import 'studio_script_keyboard_pane.dart';
 import 'studio_marker_dialog.dart';
 import 'studio_marker_models.dart';
+import 'studio_marks_review_dialog.dart';
 import 'studio_script_marks.dart';
 import 'studio_settings.dart';
 import 'studio_shortcuts.dart';
@@ -271,6 +272,9 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   _scriptKeyboardHosted;
   bool _showScriptKeyboard = false;
   bool _changingScript = false;
+
+  /// Whether each word is shown before the rules add marks to it.
+  bool _reviewMarks = false;
   WmlDocument? _kitabCheckedFor;
   late final _StudioSettingsBinding _settings = _StudioSettingsBinding(
     widget.settingsStore ?? StudioSettingsStore(),

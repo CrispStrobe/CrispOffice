@@ -88,6 +88,7 @@ class StudioMarkerReview extends StatefulWidget {
     required this.direction,
     required this.texts,
     required this.words,
+    this.header,
   });
 
   /// These stand above the words and scroll with them.
@@ -100,6 +101,9 @@ class StudioMarkerReview extends StatefulWidget {
   final TextDirection direction;
   final List<String> texts;
   final List<StudioDoubtfulWord> words;
+
+  /// Stands below the introduction.
+  final Widget? header;
 
   @override
   State<StudioMarkerReview> createState() => _StudioMarkerReviewState();
@@ -151,6 +155,10 @@ class _StudioMarkerReviewState extends State<StudioMarkerReview> {
                 ),
                 const SizedBox(height: 16),
                 Text(widget.introduction),
+                if (widget.header case final header?) ...[
+                  const SizedBox(height: 12),
+                  header,
+                ],
               ],
             ),
           );
