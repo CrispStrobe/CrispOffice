@@ -12445,8 +12445,12 @@ class WordEditorController extends OfficeController {
     final fields = zoteroFields
         .where((field) => citations.containsKey(field.citation?.citationId))
         .toList();
+    // A duplicated ID can otherwise hide a missing citation after preview.
+    final seen = <String>{};
     if (fields.length != citations.length ||
-        fields.any((field) => !field.canEdit)) {
+        fields.any(
+          (field) => !field.canEdit || !seen.add(field.citation!.citationId),
+        )) {
       throw UnsupportedError(
         'Some citations changed or cannot be refreshed safely.',
       );
