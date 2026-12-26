@@ -505,6 +505,21 @@ void main() {
       ),
       'הדּברים האלּה שׁמע ישׂראל',
     );
+    const mishnah = 'רבי יהודה אומר';
+    expect(
+      after(
+        mishnah,
+        run(
+          const StudioAddMarks(
+            MarkedScript.hebrew,
+            options: {MarkOption.mishnah},
+          ),
+          mishnah,
+          file: 'hebrew.cdr',
+        ),
+      ),
+      'רְבִּי יְהוּדָה אוֹמֵר',
+    );
     // Only the second word
     final part = run(
       const StudioAddMarks(MarkedScript.hebrew),

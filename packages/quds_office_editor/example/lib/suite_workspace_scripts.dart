@@ -198,6 +198,19 @@ extension _ScriptCommands on _SuiteWorkspaceState {
             change(
               Icons.add,
               _t(
+                'Hebrew points, Mishnah as in the Kaufmann manuscript',
+                'Hebräische Punkte, Mischna wie in der Handschrift Kaufmann',
+                'تنقيط العبرية: المشنا كما في مخطوطة كاوفمان',
+              ),
+              const StudioAddMarks(
+                MarkedScript.hebrew,
+                options: {MarkOption.mishnah},
+              ),
+              tooltip: check,
+            ),
+            change(
+              Icons.add,
+              _t(
                 'Hebrew dagesh and shin dots, no vowels',
                 'Hebräisch: Dagesch und Schin-Punkte, keine Vokale',
                 'العبرية: الداجش ونقاط الشين دون حركات',
