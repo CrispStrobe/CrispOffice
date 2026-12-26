@@ -87,6 +87,8 @@ flutter:
   assets:
     - assets/branding/
     - assets/ocr/
+    # Hebrew words with several readings, from tool/hebrew_readings.dart.
+    - assets/readings/
     - assets/licenses/hunspell/
     - assets/licenses/arabic_morph/
     - assets/licenses/open_font_pack/

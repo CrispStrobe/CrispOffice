@@ -558,6 +558,11 @@ extension _ScriptCommands on _SuiteWorkspaceState {
           scope.texts,
           scope.ranges,
         ),
+        final StudioAddMarks marks => await StudioScriptMarks.changes(
+          _withReadings(marks),
+          scope.texts,
+          scope.ranges,
+        ),
         _ => await StudioScriptMarks.changes(change, scope.texts, scope.ranges),
       };
       if (!mounted) return;
@@ -628,6 +633,14 @@ extension _ScriptCommands on _SuiteWorkspaceState {
     );
   }
 
+  /// [marks] with the readings that the user has chosen before.
+  StudioAddMarks _withReadings(StudioAddMarks marks) => StudioAddMarks(
+    marks.script,
+    amount: marks.amount,
+    options: marks.options,
+    learned: _scriptKeyboard.readings,
+  );
+
   /// The marks that the user wants of those that the rules add.
   Future<List<List<OfficeTextChange>>?> _reviewedMarks(
     StudioAddMarks marks,
@@ -635,12 +648,7 @@ extension _ScriptCommands on _SuiteWorkspaceState {
     List<({int start, int end})> ranges,
   ) async {
     final (changes, words) = await StudioScriptMarks.review(
-      StudioAddMarks(
-        marks.script,
-        amount: marks.amount,
-        options: marks.options,
-        learned: _scriptKeyboard.readings,
-      ),
+      _withReadings(marks),
       texts,
       ranges,
     );

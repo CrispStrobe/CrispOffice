@@ -21,7 +21,7 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
 
 Taken on 26 December 2026 by `claude/zen-faraday-sl211x`:
 
-- [ ] **More Hebrew mistakes that the review points out**: only a third of the wrong words in the test texts of crisp-diacritics count as uncertain. See whether words whose choice hangs on the word before or after, such as construct forms, can be told from the rest.
+- [ ] **Names in Hebrew texts**: most mistakes that are left in the literary test texts are names and rare words, such as `זֵאוּס` and `אוֹדִיסֵס`. See whether pointing one place of a word can point its other places in the document, and whether names from open lists of the rules' sources help.
 
 ## Vowel points and accents by a model (`packages/crisp_marker`)
 
