@@ -1292,6 +1292,16 @@ final class _DocZoteroLibrary extends _DocCommand {
   _DocZoteroLibrary(super.context) {
     addLimits();
     argParser
+      ..addFlag(
+        'verify',
+        negatable: false,
+        help: 'Report archive checks and counts as JSON.',
+      )
+      ..addOption(
+        'compare',
+        help:
+            'Compare against a second ZIP and report changed keys and fields.',
+      )
       ..addOption(
         'collection',
         help: 'Include direct members of this collection key.',
@@ -1315,7 +1325,7 @@ final class _DocZoteroLibrary extends _DocCommand {
       'Verify and filter a portable CrispZotLib archive offline.';
   @override
   String get invocation =>
-      'crispoffice doc zotero-library FILE.zip [--collection KEY] [--item KEY] [--csl] [--output FILE]';
+      'crispoffice doc zotero-library FILE.zip [--verify | --compare OTHER.zip] [--collection KEY] [--item KEY] [--csl] [--output FILE]';
   @override
   Future<DocOutcome> execute() => docZoteroLibrary(
     input,
@@ -1323,12 +1333,18 @@ final class _DocZoteroLibrary extends _DocCommand {
     keys: argResults!.multiOption('item'),
     output: option('output'),
     csl: argResults!.flag('csl'),
+    verify: argResults!.flag('verify'),
+    compare: option('compare'),
     limits: limits,
   );
 
   @override
   void describe(DocOutcome outcome) {
     final data = outcome.result;
+    if (data.containsKey('archiveVerified') || data.containsKey('changes')) {
+      context.out.writeln(jsonEncode(data));
+      return;
+    }
     if (data.containsKey('itemsCsl')) {
       context.out.write(jsonEncode(data['itemsCsl']));
       return;

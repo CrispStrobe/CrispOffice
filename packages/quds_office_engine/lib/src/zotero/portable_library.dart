@@ -88,6 +88,12 @@ final class PortableZoteroLibrary {
       final memberships = r['collections'];
       if (memberships is! List ||
           memberships.any((k) => !parents.containsKey(k)) ||
+          const [
+            'path',
+            'filename',
+            'linkMode',
+            'parentItem',
+          ].any(r.containsKey) ||
           r['itemType'] is! String ||
           const ['attachment', 'annotation', 'note'].contains(r['itemType'])) {
         throw const FormatException('Invalid record or collection.');
@@ -105,6 +111,12 @@ final class PortableZoteroLibrary {
         }
         if (table == 'unresolved') continue;
         if (r['itemType'] != table.substring(0, table.length - 1) ||
+            (table != 'attachments' &&
+                const [
+                  'filename',
+                  'linkMode',
+                  'collections',
+                ].any(r.containsKey)) ||
             r.containsKey('path') ||
             r.containsKey('sourcePath')) {
           throw FormatException('Invalid entry in $table.');
@@ -237,9 +249,17 @@ final class PortableZoteroLibrary {
         throw const FormatException('Invalid stored ZIP entry.');
       }
     }
+    // Count decoded fields before duplicate names can collapse into one map entry.
+    var fields = 0;
     final raw = jsonDecode(
       utf8.decode(zip.read('manifest.json', maxBytes: _manifestLimit)),
+      reviver: (key, value) {
+        if (key is String) fields++;
+        if (value is _Row) fields -= value.length;
+        return value;
+      },
     );
+    if (fields != 0) throw const FormatException('Duplicate manifest field.');
     if (raw is! _Row) throw const FormatException('Missing library manifest.');
     final doc = PortableZoteroLibrary.fromManifest(raw)._doc;
     final hashes = doc['sha256'] as _Row;
@@ -255,6 +275,83 @@ final class PortableZoteroLibrary {
       if (retainFiles) files[hash.key] = data;
     }
     return PortableZoteroLibrary._(doc, retainFiles ? files : null);
+  }
+
+  /// Only a complete, validated archive can attest to its file contents.
+  Map<String, Object?> verificationReport() {
+    if (_files == null) throw StateError('Open the complete archive first.');
+    return {
+      for (final table in _tables)
+        if (table != 'unresolved') table: _rows(_doc, table).length,
+      'files': _files.length,
+      'unresolved': manifest['unresolved'],
+      'format': _doc['format'],
+      'citations': (_doc['csl'] as _Row).length,
+      'archiveVerified': true,
+      'libraryFilesChecked': false,
+    };
+  }
+
+  static bool _same(Object? a, Object? b) {
+    if (a is List && b is List) {
+      return a.length == b.length &&
+          a.asMap().entries.every((e) => _same(e.value, b[e.key]));
+    }
+    if (a is _Row && b is _Row) {
+      return a.length == b.length &&
+          a.entries.every(
+            (e) => b.containsKey(e.key) && _same(e.value, b[e.key]),
+          );
+    }
+    return a == b;
+  }
+
+  /// Report keys and differing field names without exposing bibliographic text.
+  Map<String, Object?> compare(PortableZoteroLibrary after) {
+    if (_files == null || after._files == null) {
+      throw StateError('Open both complete archives first.');
+    }
+    final changes = <String, Object>{};
+    for (final table in [..._tables, 'sha256', 'csl']) {
+      _Row index(_Row doc) => doc[table] is _Row
+          ? doc[table] as _Row
+          : {for (final row in _rows(doc, table)) row['key'] as String: row};
+      final left = index(_doc), right = index(after._doc);
+      final a = left.keys.toSet(), b = right.keys.toSet();
+      final added = b.difference(a).toList()..sort();
+      final removed = a.difference(b).toList()..sort();
+      final changed = <String, List<String>>{};
+      for (final key in a.intersection(b).toList()..sort()) {
+        if (_same(left[key], right[key])) continue;
+        if (table == 'sha256') {
+          changed[key] = ['content'];
+          continue;
+        }
+        final old = left[key] as _Row, next = right[key] as _Row;
+        final fields = {...old.keys, ...next.keys}.where((field) {
+          if (table == 'records' && field == 'collections') {
+            return !_same(
+              List<String>.from(old[field] as List)..sort(),
+              List<String>.from(next[field] as List)..sort(),
+            );
+          }
+          return old.containsKey(field) != next.containsKey(field) ||
+              !_same(old[field], next[field]);
+        }).toList()..sort();
+        if (fields.isNotEmpty) changed[key] = fields;
+      }
+      if (added.isNotEmpty || removed.isNotEmpty || changed.isNotEmpty) {
+        changes[table] = {
+          'added': added,
+          'removed': removed,
+          'changed': changed,
+        };
+      }
+    }
+    return {
+      'formats': [_doc['format'], after._doc['format']],
+      'changes': changes,
+    };
   }
 
   /// A copy of the metadata, including note HTML and PDF annotation positions.

@@ -328,12 +328,21 @@ Replace the examples with keys from your own library.
 
 ```sh
 crispoffice doc zotero-library research.zip
+crispoffice doc zotero-library research.zip --verify
+crispoffice doc zotero-library research.zip --compare revised.zip
 crispoffice --json doc zotero-library research.zip
 crispoffice doc zotero-library research.zip --collection ABCD2345 --csl --output sources.json
 crispoffice doc zotero-library research.zip --item EFGH2345 --output selected.zip
 ```
 
-Open the JSON as text to paste the references. The CLI verifies the stored
+Use `--verify` to print the same archive counts and checksum status as
+CrispZotLib's Python, Node and Dart launchers. Use `--compare` to verify both
+archives and report added, removed and changed keys with field names. Collection
+membership order is ignored. Both modes are read-only and run entirely in Dart.
+They inspect archives only. To compare stored files on disk use CrispZotLib's
+`--library DIR verify FILE.zip`.
+
+Open the CSL JSON as text to paste the references. The CLI verifies the stored
 files against the manifest SHA-256 values before producing a selection. It
 creates new output files and leaves existing files untouched. Standard document
 limits apply, with a further engine ceiling of 256 MiB per archive and 64 MiB
