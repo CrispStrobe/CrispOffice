@@ -32,7 +32,11 @@ extension _ScriptCommands on _SuiteWorkspaceState {
   )..addListener(_scriptKeyboardChanged);
 
   void _scriptKeyboardChanged() {
-    final now = (_scriptKeyboard.layoutId, _scriptKeyboard.usesHardwareKeys);
+    final now = (
+      _scriptKeyboard.layoutId,
+      _scriptKeyboard.usesHardwareKeys,
+      _scriptKeyboard.learned,
+    );
     if (now == _scriptKeyboardShown) return;
     _scriptKeyboardShown = now;
     _rebuild();
@@ -456,6 +460,23 @@ extension _ScriptCommands on _SuiteWorkspaceState {
               const StudioBetaCodeToGreek(),
               tooltip: 'mh=nin → μῆνιν',
             ),
+            if (_scriptKeyboard.learned.isNotEmpty)
+              _cmd(
+                Icons.playlist_remove,
+                _t(
+                  'Forget my Arabic spellings (${_scriptKeyboard.learned.length})',
+                  'Meine arabischen Schreibungen vergessen '
+                      '(${_scriptKeyboard.learned.length})',
+                  'نسيان كتاباتي العربية (${_scriptKeyboard.learned.length})',
+                ),
+                () => _scriptKeyboard.learned = const {},
+                tooltip: _t(
+                  'The spellings that you chose for words in Latin letters.',
+                  'Die Schreibungen, die Sie für Wörter in lateinischen '
+                      'Buchstaben gewählt haben.',
+                  'الكتابات التي اخترتها لكلمات بحروف لاتينية.',
+                ),
+              ),
           ],
         ),
       ],
@@ -504,6 +525,12 @@ extension _ScriptCommands on _SuiteWorkspaceState {
           language: _language,
         ),
         StudioLatinToArabic(review: true) => await _reviewedSpellings(
+          StudioLatinToArabic(learned: _scriptKeyboard.learned),
+          scope.texts,
+          scope.ranges,
+        ),
+        StudioLatinToArabic() => await StudioScriptMarks.changes(
+          StudioLatinToArabic(learned: _scriptKeyboard.learned),
           scope.texts,
           scope.ranges,
         ),
@@ -557,10 +584,15 @@ extension _ScriptCommands on _SuiteWorkspaceState {
 
   /// Arabic for Latin letters, in the spellings that the user chooses.
   Future<List<List<OfficeTextChange>>?> _reviewedSpellings(
+    StudioLatinToArabic change,
     List<String> texts,
     List<({int start, int end})> ranges,
   ) async {
-    final (changes, words) = await StudioScriptMarks.spellings(texts, ranges);
+    final (changes, words) = await StudioScriptMarks.spellings(
+      change,
+      texts,
+      ranges,
+    );
     if (!mounted || words.isEmpty) return changes;
     return showStudioSpellingsReview(
       _themedContext,
@@ -573,6 +605,7 @@ extension _ScriptCommands on _SuiteWorkspaceState {
       changes: changes,
       words: words,
       language: _language,
+      onChosen: _scriptKeyboard.learn,
     );
   }
 

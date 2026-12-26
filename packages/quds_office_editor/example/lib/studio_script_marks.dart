@@ -43,10 +43,39 @@ final class StudioBetaCodeToGreek extends StudioScriptChange {
 
 /// Reads Latin letters as Arabic.
 final class StudioLatinToArabic extends StudioScriptChange {
-  const StudioLatinToArabic({this.review = false});
+  const StudioLatinToArabic({this.review = false, this.learned = const {}});
 
   /// Whether the user chooses between the spellings.
   final bool review;
+
+  /// Spellings that the user has chosen before.
+  final Map<String, String> learned;
+
+  /// What changes in a part of [text], with the words of [reader].
+  List<TextChange> changes(
+    LatinToArabic reader,
+    String text,
+    int start,
+    int end,
+  ) {
+    final out = <TextChange>[];
+    TextChange? own; // The word before, if it is in [learned]
+    for (final change in reader.changes(text, start: start, end: end)) {
+      // The space goes only after "and" and the article.
+      if (change.text.isEmpty &&
+          own?.end == change.start &&
+          !LatinToArabic.joinsNext(own!.text)) {
+        own = null;
+        continue;
+      }
+      final spelling = learned[text.substring(change.start, change.end)];
+      own = spelling == null
+          ? null
+          : TextChange(change.start, change.end, spelling);
+      out.add(own ?? change);
+    }
+    return out;
+  }
 }
 
 typedef StudioScriptJob = ({
@@ -107,13 +136,16 @@ final class StudioScriptMarks {
   /// The changes that Latin letters to Arabic makes, and its words with their
   /// other spellings.
   static Future<(List<List<OfficeTextChange>>, List<StudioSpelledWord>)>
-  spellings(List<String> texts, List<({int start, int end})> ranges) async =>
-      compute(spelled, (
-        change: const StudioLatinToArabic(),
-        rules: await _load('arabic_words.xz'),
-        texts: texts,
-        ranges: ranges,
-      ));
+  spellings(
+    StudioLatinToArabic change,
+    List<String> texts,
+    List<({int start, int end})> ranges,
+  ) async => compute(spelled, (
+    change: change,
+    rules: await _load('arabic_words.xz'),
+    texts: texts,
+    ranges: ranges,
+  ));
 
   /// Below this distance to the second spelling the first one is in doubt. In
   /// the word list of the tests that is a third of the words, with four out of
@@ -125,14 +157,16 @@ final class StudioScriptMarks {
     StudioScriptJob job,
   ) {
     final reader = LatinToArabic.read(job.rules!);
+    final convert = job.change as StudioLatinToArabic;
     final changes = <List<OfficeTextChange>>[];
     final words = <StudioSpelledWord>[];
     for (final (index, text) in job.texts.indexed) {
       final range = job.ranges[index], list = <OfficeTextChange>[];
-      for (final change in reader.changes(
+      for (final change in convert.changes(
+        reader,
         text,
-        start: range.start,
-        end: range.end,
+        range.start,
+        range.end,
       )) {
         list.add((start: change.start, end: change.end, text: change.text));
         final latin = text.substring(change.start, change.end);
@@ -148,6 +182,7 @@ final class StudioScriptMarks {
           spellings: {change.text, for (final s in found) s.text}.toList(),
           unsure:
               found.isNotEmpty &&
+              !convert.learned.containsKey(latin) &&
               found.first.source != ArabicSource.phrase &&
               (found.first.source == ArabicSource.spelled ||
                   found.length > 1 &&
@@ -259,10 +294,10 @@ final class StudioScriptMarks {
             start: start,
             end: end,
           ),
-          StudioLatinToArabic() => () {
+          final StudioLatinToArabic convert => () {
             final words = LatinToArabic.read(job.rules!);
             return (String text, int start, int end) =>
-                words.changes(text, start: start, end: end);
+                convert.changes(words, text, start, end);
           }(),
         };
     return [

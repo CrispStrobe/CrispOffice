@@ -134,6 +134,31 @@ class StudioScriptKeyboard extends ChangeNotifier {
 
   KeyboardLayout get layout => _composer.layout;
 
+  /// The spellings that the user has chosen for words in Latin letters. They
+  /// come before those of the word list. The latest is the last.
+  Map<String, String> get learned => _learned;
+  Map<String, String> _learned = const {};
+  set learned(Map<String, String> spellings) {
+    if (mapEquals(spellings, _learned)) return;
+    _learned = Map.unmodifiable(spellings);
+    notifyListeners();
+  }
+
+  static const maxLearned = 500;
+
+  /// Remembers [spelling] for [latin].
+  void learn(String latin, String spelling) {
+    if (_learned[latin] == spelling || !LatinToArabic.isReadable(latin)) return;
+    final all = {..._learned}..remove(latin);
+    all[latin] = spelling;
+    learned = {
+      for (final e in all.entries.skip(
+        all.length > maxLearned ? all.length - maxLearned : 0,
+      ))
+        e.key: e.value,
+    };
+  }
+
   /// Whether Arabic is typed in Latin letters, not with [layout].
   bool get usesLatinLetters => _latin;
   bool _latin;
@@ -268,8 +293,13 @@ class StudioScriptKeyboard extends ChangeNotifier {
   }
 
   StudioArabicWord? _wordFor(String latin) {
-    final spellings = [for (final s in _arabic!.suggest(latin)) s.text];
-    return spellings.isEmpty ? null : StudioArabicWord(latin, spellings);
+    final spellings = {
+      ?_learned[latin],
+      for (final s in _arabic!.suggest(latin)) s.text,
+    };
+    return spellings.isEmpty
+        ? null
+        : StudioArabicWord(latin, spellings.toList());
   }
 
   /// The space or sign behind [written] at the end of [before], or null when
@@ -296,6 +326,11 @@ class StudioScriptKeyboard extends ChangeNotifier {
     final now = word.written ?? word.latin;
     final tail = _tailAfter(now, before);
     if (tail == null) return;
+    if (spelling != word.latin &&
+        (spelling != word.spellings.first ||
+            _learned.containsKey(word.latin))) {
+      learn(word.latin, spelling);
+    }
     _replace(target, word, now, spelling, tail);
   }
 

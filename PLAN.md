@@ -16,7 +16,7 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
 
 Taken on 26 December 2026 by `claude/zen-faraday-sl211x`:
 
-- [ ] **Fidelity oracles on `main`**: on 26 December the workflow stopped at its first step, at an entry of `output_manifest.json` in the wrong list. That is put right, and `tool/ci/test_plan.py` reads both lists in every pull request. See whether the whole workflow passes after the merge.
+- [ ] **Greek words in doubt**: the review of accents marks as uncertain only what the rules themselves leave open. Measure on editions of CrispFolio which words they get wrong most, such as `τις` and single capitals, and show those first too.
 
 ## Vowel points and accents by a model (`packages/crisp_marker`)
 

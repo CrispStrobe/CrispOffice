@@ -266,7 +266,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   final _workspaceDirectionChord = OfficeDirectionKeyChord();
 
   late final StudioScriptKeyboard _scriptKeyboard = _createScriptKeyboard();
-  (String, bool)? _scriptKeyboardShown;
+  (String, bool, Map<String, String>)? _scriptKeyboardShown;
   StudioScriptKeyboardHostState? _scriptKeyboardHost;
   (bool, bool, StudioLanguage, Color, ThemeData, ShortcutActivator?)?
   _scriptKeyboardHosted;

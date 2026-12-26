@@ -48,7 +48,9 @@ Future<List<List<OfficeTextChange>>?> showStudioMarksReview(
 
 /// How the words in Latin letters are written in Arabic: shows the spellings
 /// of each of [words] and the word as it is, and returns [changes] with those
-/// that the user takes; null if the user cancels.
+/// that the user takes; null if the user cancels. [onChosen] is told the Latin
+/// letters and the Arabic of each word that got another spelling than the first
+/// one, unless the user spells it in several ways.
 Future<List<List<OfficeTextChange>>?> showStudioSpellingsReview(
   BuildContext context, {
   required String title,
@@ -56,6 +58,7 @@ Future<List<List<OfficeTextChange>>?> showStudioSpellingsReview(
   required List<List<OfficeTextChange>> changes,
   required List<StudioSpelledWord> words,
   required StudioLanguage language,
+  void Function(String latin, String arabic)? onChosen,
 }) async {
   final all = [
     for (final word in words)
@@ -83,7 +86,30 @@ Future<List<List<OfficeTextChange>>?> showStudioSpellingsReview(
     textDirection: TextDirection.ltr,
     language: language,
   );
-  return insert ? studioWithSpellings(changes, all) : null;
+  if (!insert) return null;
+  if (onChosen != null) {
+    studioChosenSpellings(texts, all).forEach(onChosen);
+  }
+  return studioWithSpellings(changes, all);
+}
+
+/// The words that the user spells otherwise than proposed, and always alike.
+Map<String, String> studioChosenSpellings(
+  List<String> texts,
+  List<StudioDoubtfulWord> words,
+) {
+  final chosen = <String, Set<int>>{}, out = <String, String>{};
+  for (final w in words) {
+    final latin = texts[w.text].substring(w.word.start, w.word.end);
+    (chosen[latin] ??= {}).add(w.choice);
+    out[latin] = w.readings[w.choice];
+  }
+  return out..removeWhere(
+    (latin, arabic) =>
+        arabic == latin ||
+        chosen[latin]!.length > 1 ||
+        chosen[latin]!.single == 0,
+  );
 }
 
 /// [changes] with the spellings that the user has chosen. The last reading of
