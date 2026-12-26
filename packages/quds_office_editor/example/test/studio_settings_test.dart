@@ -51,6 +51,7 @@ StudioSettings _changed() => StudioSettings.defaults().copyWith({
   StudioSettingKeys.pauseMilliseconds: 2700,
   StudioSettingKeys.backgroundCheck: false,
   StudioSettingKeys.hideTypingErrors: false,
+  StudioSettingKeys.arabicSpellings: {'malik': 'مالك'},
   StudioSettingKeys.personalWords: {
     'de-DE': ['Quds', 'CrispOffice'],
     'ar': ['قدس'],
@@ -174,6 +175,7 @@ void main() {
         ),
         SuiteLook.dark,
       );
+      expect(loaded.arabicSpellings, {'malik': 'مالك'});
       expect(loaded.personalWords, {
         'ar': ['قدس'],
         'de-DE': ['CrispOffice', 'Quds'],

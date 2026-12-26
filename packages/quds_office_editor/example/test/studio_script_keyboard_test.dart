@@ -258,6 +258,19 @@ void main() {
     await tester.pump();
     expect(field.text, 'مرحبا مالك ');
 
+    // It is remembered, and so is a change of mind.
+    expect(keyboard.learned, {'malik': 'مالك'});
+    await _write(tester, field, 'malik ');
+    expect(field.text, 'مرحبا مالك مالك ');
+    await tester.tap(find.widgetWithText(ChoiceChip, 'ملك'));
+    await tester.pump();
+    expect(keyboard.learned, {'malik': 'ملك'});
+    await tester.tap(find.widgetWithText(ChoiceChip, 'مالك'));
+    await tester.pump();
+    expect(keyboard.learned, {'malik': 'مالك'});
+    field.text = 'مرحبا مالك ';
+    await tester.pump();
+
     // Escape takes the Latin letters back, and the next space leaves them.
     await _write(tester, field, 'salam ');
     expect(field.text, isNot(contains('salam')));
@@ -625,7 +638,7 @@ void main() {
       );
     }
 
-    const greek = ['ανθρωπος τις Α του λογου'];
+    const greek = ['ανθρωπος αυτη Α του λογου, ἀρ’ ἐστιν'];
     final (_, readings) = run(const StudioAddMarks(MarkedScript.greek), greek);
     final unsure = {
       for (final w in readings)
@@ -633,7 +646,10 @@ void main() {
     };
     expect(unsure['ανθρωπος'], isFalse);
     expect(unsure['λογου'], isFalse);
-    expect(unsure['του'], isTrue);
+    expect(unsure['του'], isFalse, reason: 'nearly always right');
+    expect(unsure['αυτη'], isTrue, reason: 'αὕτη or αὐτή');
+    // With its breathing already there
+    expect(unsure['ἀρ’'], isTrue);
   });
 
   test('the spellings of words in Latin letters', () {
@@ -681,6 +697,59 @@ void main() {
       'أنا وأنت، بسم الله الرحمن 5 ${words[5].spellings[1]}',
     );
     expect(after({for (var i = 0; i < words.length; i++) i: -1}), text);
+
+    // What the user has chosen before comes first and is not in doubt.
+    final own = words[5].spellings[1];
+    final (again, now) = StudioScriptMarks.spelled((
+      change: StudioLatinToArabic(learned: {'keef': own, 'w': 'مع'}),
+      rules: File('$_rules/arabic_words.xz').readAsBytesSync(),
+      texts: const [text],
+      ranges: const [(start: 0, end: text.length)],
+    ));
+    expect(now[5].spellings.first, own);
+    expect(now[5].spellings, contains(words[5].spellings.first));
+    expect(now[5].unsure, isFalse);
+    expect(
+      applyChanges(text, [
+        for (final c in again.single) TextChange(c.start, c.end, c.text),
+      ]),
+      'أنا مع أنت، بسم الله الرحمن 5 $own',
+    );
+  });
+
+  test('only spellings that the user chose, and always alike, are kept', () {
+    const texts = ['malik malik keef salam', 'keef'];
+    StudioDoubtfulWord word(int text, int start, int end, int choice) =>
+        StudioDoubtfulWord(
+          text,
+          MarkedWord(start, end, 'أ', [
+            'ب',
+            texts[text].substring(start, end),
+          ], 0),
+        )..choice = choice;
+    expect(
+      studioChosenSpellings(texts, [
+        word(0, 0, 5, 1),
+        word(0, 6, 11, 1),
+        word(0, 12, 16, 1),
+        word(0, 17, 22, 2),
+        word(1, 0, 4, 0),
+      ]),
+      {'malik': 'ب'},
+    );
+  });
+
+  testWidgets('the keyboard remembers so many spellings, the latest', (
+    tester,
+  ) async {
+    final (keyboard, _, _) = await _mount(tester);
+    for (var i = 0; i <= StudioScriptKeyboard.maxLearned; i++) {
+      keyboard.learn('a$i', 'ا');
+    }
+    expect(keyboard.learned, hasLength(StudioScriptKeyboard.maxLearned));
+    expect(keyboard.learned, isNot(contains('a0')));
+    keyboard.learn('two words', 'ا');
+    expect(keyboard.learned, isNot(contains('two words')));
   });
 
   for (final language in StudioLanguage.values) {
@@ -949,8 +1018,18 @@ void main() {
     );
     await frames();
     expect(_text(word), 'mar7aba keef');
+    await tester.tap(find.byKey(const ValueKey('studio-reading-1-2')));
+    await frames();
     await tester.tap(find.byKey(const ValueKey('studio-marks-review-insert')));
     await frames();
-    expect(_text(word), 'مرحبا كيف');
+    expect(_text(word), isNot(anyOf('mar7aba keef', 'مرحبا كيف')));
+
+    // The choice is stored, until the user wants it forgotten.
+    expect(backend.contents, contains('"ui.arabicSpellings": {\n'));
+    await tester.tap(convert);
+    await frames();
+    await tester.tap(find.text('Forget my Arabic spellings (1)'));
+    await frames();
+    expect(backend.contents, contains('"ui.arabicSpellings": {}'));
   });
 }

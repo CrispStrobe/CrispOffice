@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:crisp_diacritics/crisp_diacritics.dart' show LatinToArabic;
 import 'package:flutter/foundation.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
 
@@ -205,6 +206,31 @@ final class _ShortcutMap extends StudioSettingSpec {
   }
 }
 
+/// Words in Latin letters and how the user writes them in Arabic, the latest
+/// last.
+final class _Spellings extends StudioSettingSpec {
+  const _Spellings();
+
+  @override
+  Map<String, String> get fallback => const <String, String>{};
+
+  @override
+  Object? accept(Object? value) {
+    if (value is! Map) return null;
+    return <String, String>{
+      for (final MapEntry(:key, :value) in value.entries.take(
+        StudioScriptKeyboard.maxLearned,
+      ))
+        if (key is String &&
+            value is String &&
+            LatinToArabic.isReadable(key) &&
+            value.isNotEmpty &&
+            value.length <= 64)
+          key: value,
+    };
+  }
+}
+
 /// Setting keys. Names are stable storage identifiers, never UI text.
 abstract final class StudioSettingKeys {
   static const language = 'ui.language';
@@ -214,6 +240,7 @@ abstract final class StudioSettingKeys {
 
   static const scriptKeyboard = 'ui.scriptKeyboard';
   static const reviewMarks = 'ui.reviewMarks';
+  static const arabicSpellings = 'ui.arabicSpellings';
 
   static const wordRulers = 'view.wordRulers';
   static const wordWrapsToWindow = 'view.wordWrapsToWindow';
@@ -282,6 +309,7 @@ final class StudioSettings {
           StudioScriptKeyboard.defaultLayoutId,
         ),
         StudioSettingKeys.reviewMarks: const _Flag(false),
+        StudioSettingKeys.arabicSpellings: const _Spellings(),
         StudioSettingKeys.wordRulers: const _Flag(true),
         StudioSettingKeys.wordWrapsToWindow: const _Flag(false),
         StudioSettingKeys.sheetGridlines: const _Flag(true),
@@ -378,6 +406,10 @@ final class StudioSettings {
 
   Map<String, List<String>> get personalWords =>
       _values[StudioSettingKeys.personalWords]! as Map<String, List<String>>;
+
+  /// Arabic spellings that the user has chosen for words in Latin letters.
+  Map<String, String> get arabicSpellings =>
+      _values[StudioSettingKeys.arabicSpellings]! as Map<String, String>;
 
   Map<String, String> get shortcuts =>
       _values[StudioSettingKeys.shortcuts]! as Map<String, String>;

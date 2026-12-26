@@ -21,7 +21,7 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
 
 Taken on 26 December 2026 by `claude/zen-faraday-sl211x`:
 
-- [ ] **Fidelity oracles on `main`**: on 26 December the workflow stopped at its first step, at an entry of `output_manifest.json` in the wrong list. That is put right, and `tool/ci/test_plan.py` reads both lists in every pull request. See whether the whole workflow passes after the merge.
+- [ ] **Greek words that stay bare**: the review of accents lists only words that get marks. In ten works from the sources of CrispFolio 1,940 of 10,328 mistakes are words that the rules leave without the right mark. See which of them are worth showing.
 
 ## Vowel points and accents by a model (`packages/crisp_marker`)
 
