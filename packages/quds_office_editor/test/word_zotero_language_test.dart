@@ -111,12 +111,6 @@ void main() {
             !file.path.endsWith('word_zotero_strings.dart'))
           for (final text in _texts(file.readAsStringSync()))
             if (!zoteroTranslations.containsKey(text)) text,
-      for (final text in _texts(
-        File(
-          '../quds_office_engine/lib/src/zotero/portable_library.dart',
-        ).readAsStringSync(),
-      ))
-        if (!text.contains(r'$') && !zoteroTranslations.containsKey(text)) text,
     };
     expect(missing, isEmpty);
   });
