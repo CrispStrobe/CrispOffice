@@ -433,6 +433,20 @@ extension _ScriptCommands on _SuiteWorkspaceState {
               tooltip: 'mar7aba → مرحبا',
             ),
             change(
+              Icons.checklist,
+              _t(
+                'Latin letters to Arabic, check the words first',
+                'Lateinische Buchstaben zu Arabisch, Wörter vorher prüfen',
+                'حروف لاتينية إلى العربية مع مراجعة الكلمات أولًا',
+              ),
+              const StudioLatinToArabic(review: true),
+              tooltip: _t(
+                'Shows the other spellings of each word.',
+                'Zeigt die anderen Schreibungen jedes Wortes.',
+                'يعرض الكتابات الأخرى لكل كلمة.',
+              ),
+            ),
+            change(
               Icons.translate,
               _t(
                 'Beta Code to Greek',
@@ -489,6 +503,10 @@ extension _ScriptCommands on _SuiteWorkspaceState {
           ranges: scope.ranges,
           language: _language,
         ),
+        StudioLatinToArabic(review: true) => await _reviewedSpellings(
+          scope.texts,
+          scope.ranges,
+        ),
         final StudioAddMarks marks when _reviewMarks => await _reviewedMarks(
           marks,
           scope.texts,
@@ -535,6 +553,27 @@ extension _ScriptCommands on _SuiteWorkspaceState {
         'التغييرات: $count. يُرجى مراجعتها.',
       ),
     });
+  }
+
+  /// Arabic for Latin letters, in the spellings that the user chooses.
+  Future<List<List<OfficeTextChange>>?> _reviewedSpellings(
+    List<String> texts,
+    List<({int start, int end})> ranges,
+  ) async {
+    final (changes, words) = await StudioScriptMarks.spellings(texts, ranges);
+    if (!mounted || words.isEmpty) return changes;
+    return showStudioSpellingsReview(
+      _themedContext,
+      title: _t(
+        'Latin letters to Arabic',
+        'Lateinische Buchstaben zu Arabisch',
+        'حروف لاتينية إلى العربية',
+      ),
+      texts: texts,
+      changes: changes,
+      words: words,
+      language: _language,
+    );
   }
 
   /// The marks that the user wants of those that the rules add.

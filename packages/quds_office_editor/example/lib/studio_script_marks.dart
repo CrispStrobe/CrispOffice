@@ -4,7 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
 
-import 'studio_marks_review_dialog.dart' show StudioRuleWord;
+import 'studio_marks_review_dialog.dart' show StudioRuleWord, StudioSpelledWord;
 
 /// A change of the marks or letters of a text.
 sealed class StudioScriptChange {
@@ -43,7 +43,10 @@ final class StudioBetaCodeToGreek extends StudioScriptChange {
 
 /// Reads Latin letters as Arabic.
 final class StudioLatinToArabic extends StudioScriptChange {
-  const StudioLatinToArabic();
+  const StudioLatinToArabic({this.review = false});
+
+  /// Whether the user chooses between the spellings.
+  final bool review;
 }
 
 typedef StudioScriptJob = ({
@@ -100,6 +103,63 @@ final class StudioScriptMarks {
     texts: texts,
     ranges: ranges,
   ));
+
+  /// The changes that Latin letters to Arabic makes, and its words with their
+  /// other spellings.
+  static Future<(List<List<OfficeTextChange>>, List<StudioSpelledWord>)>
+  spellings(List<String> texts, List<({int start, int end})> ranges) async =>
+      compute(spelled, (
+        change: const StudioLatinToArabic(),
+        rules: await _load('arabic_words.xz'),
+        texts: texts,
+        ranges: ranges,
+      ));
+
+  /// Below this distance to the second spelling the first one is in doubt. In
+  /// the word list of the tests that is a third of the words, with four out of
+  /// five that are read wrong.
+  static const _doubtful = 1.25;
+
+  @visibleForTesting
+  static (List<List<OfficeTextChange>>, List<StudioSpelledWord>) spelled(
+    StudioScriptJob job,
+  ) {
+    final reader = LatinToArabic.read(job.rules!);
+    final changes = <List<OfficeTextChange>>[];
+    final words = <StudioSpelledWord>[];
+    for (final (index, text) in job.texts.indexed) {
+      final range = job.ranges[index], list = <OfficeTextChange>[];
+      for (final change in reader.changes(
+        text,
+        start: range.start,
+        end: range.end,
+      )) {
+        list.add((start: change.start, end: change.end, text: change.text));
+        final latin = text.substring(change.start, change.end);
+        if (!latin.contains(_latin)) continue;
+        // Phrases of several words have one spelling.
+        final found = latin.contains(' ')
+            ? const <ArabicSuggestion>[]
+            : reader.suggest(latin, limit: 5);
+        words.add((
+          text: index,
+          start: change.start,
+          end: change.end,
+          spellings: {change.text, for (final s in found) s.text}.toList(),
+          unsure:
+              found.isNotEmpty &&
+              found.first.source != ArabicSource.phrase &&
+              (found.first.source == ArabicSource.spelled ||
+                  found.length > 1 &&
+                      found[1].cost - found.first.cost < _doubtful),
+        ));
+      }
+      changes.add(list);
+    }
+    return (changes, words);
+  }
+
+  static final _latin = RegExp('[A-Za-z]');
 
   static final _word = RegExp(r"[\p{L}\p{M}'’ʼ᾽׳״]+", unicode: true);
 
