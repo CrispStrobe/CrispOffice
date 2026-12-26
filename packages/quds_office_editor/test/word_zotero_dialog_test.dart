@@ -298,6 +298,20 @@ Future<void> _documentAction(
   }
 }
 
+/// Taps where a progress bar may run behind a question: it never settles.
+Future<void> _tapWhileBusy(WidgetTester tester, Finder finder) async {
+  Future<void> frames() async {
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+  }
+
+  await tester.ensureVisible(finder);
+  await frames();
+  await tester.tap(finder);
+  await frames();
+}
+
 void main() {
   testWidgets('a duplicate ID cannot replace a missing citation', (tester) async {
     final doc = _linkedDocument([
@@ -387,12 +401,7 @@ void main() {
           }
         }
 
-        Future<void> tap(Finder finder) async {
-          await tester.ensureVisible(finder);
-          await tester.pumpAndSettle();
-          await tester.tap(finder);
-          await tester.pumpAndSettle();
-        }
+        Future<void> tap(Finder finder) => _tapWhileBusy(tester, finder);
 
         check(before);
         await tap(find.text('Import CSL JSON'));
@@ -460,12 +469,7 @@ void main() {
           [_localItemUri, newUri],
         ], separateParagraphs: true),
       );
-      Future<void> tap(Finder finder) async {
-        await tester.ensureVisible(finder);
-        await tester.pumpAndSettle();
-        await tester.tap(finder);
-        await tester.pumpAndSettle();
-      }
+      Future<void> tap(Finder finder) => _tapWhileBusy(tester, finder);
 
       await tap(find.text('Import CSL JSON'));
       Future<void> preview() async {
