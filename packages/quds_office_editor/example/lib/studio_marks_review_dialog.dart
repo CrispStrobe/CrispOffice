@@ -6,8 +6,8 @@ import 'package:quds_office_editor/quds_office_editor.dart';
 import 'studio_marker_review.dart';
 import 'studio_strings.dart';
 
-/// Which of the words get marks by the rules: shows each of [words] with and
-/// without them, and returns [changes] without those that the user does not
+/// Which of the words get marks by the rules: shows each of [words] with them,
+/// in its other readings and as it is, and returns [changes] without those that the user does not
 /// want; null if the user cancels.
 Future<List<List<OfficeTextChange>>?> showStudioMarksReview(
   BuildContext context, {
@@ -23,7 +23,11 @@ Future<List<List<OfficeTextChange>>?> showStudioMarksReview(
       StudioDoubtfulWord(
         word.text,
         MarkedWord(word.start, word.end, word.marked, [
-          texts[word.text].substring(word.start, word.end),
+          for (final reading in {
+            ...word.others,
+            texts[word.text].substring(word.start, word.end),
+          })
+            if (reading != word.marked) reading,
         ], word.unsure ? 0 : 1),
       ),
   ];
@@ -31,11 +35,17 @@ Future<List<List<OfficeTextChange>>?> showStudioMarksReview(
   final insert = await _review(
     context,
     title: title,
-    introduction: t(
-      'With marks, or as it is now?',
-      'Mit Zeichen oder so, wie es jetzt ist?',
-      'بعلامات أم كما هي الآن؟',
-    ),
+    introduction: words.any((word) => word.others.isNotEmpty)
+        ? t(
+            'Which reading is meant?',
+            'Welche Lesart ist gemeint?',
+            'أي قراءة هي المقصودة؟',
+          )
+        : t(
+            'With marks, or as it is now?',
+            'Mit Zeichen oder so, wie es jetzt ist?',
+            'بعلامات أم كما هي الآن؟',
+          ),
     change: t('Mark all', 'Alle mit Zeichen', 'الكل بعلامات'),
     insert: t('Insert marks', 'Zeichen einfügen', 'إدراج العلامات'),
     texts: texts,
@@ -203,6 +213,7 @@ typedef StudioRuleWord = ({
   int start,
   int end,
   String marked,
+  List<String> others,
   bool unsure,
 });
 
@@ -243,10 +254,14 @@ class _ReviewDialogState extends State<_ReviewDialog> {
   String _t(String en, String de, String ar) =>
       _in(widget.language, en, de, ar);
 
-  /// Takes the first reading of all words that are shown, or the last.
+  /// Takes the first reading of all words that are shown, or leaves them.
   void _choose({required bool first}) => setState(() {
     for (final word in _shown) {
-      word.choice = first ? 0 : word.readings.length - 1;
+      word.choice = first
+          ? 0
+          : word.readings.indexOf(
+              widget.texts[word.text].substring(word.word.start, word.word.end),
+            );
     }
   });
 

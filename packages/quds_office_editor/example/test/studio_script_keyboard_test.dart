@@ -11,6 +11,7 @@ import 'package:quds_office_studio/studio_ribbon_preferences.dart';
 import 'package:quds_office_studio/studio_script_keyboard.dart';
 import 'package:quds_office_studio/studio_script_keyboard_host.dart';
 import 'package:quds_office_studio/studio_script_keyboard_pane.dart';
+import 'package:quds_office_studio/studio_greek_readings.dart';
 import 'package:quds_office_studio/studio_marker_review.dart';
 import 'package:quds_office_studio/studio_marks_review_dialog.dart';
 import 'package:quds_office_studio/studio_script_marks.dart';
@@ -648,8 +649,112 @@ void main() {
     expect(unsure['λογου'], isFalse);
     expect(unsure['του'], isFalse, reason: 'nearly always right');
     expect(unsure['αυτη'], isTrue, reason: 'αὕτη or αὐτή');
-    // With its breathing already there
+    // With its breathing already there, which leaves only some readings
     expect(unsure['ἀρ’'], isTrue);
+  });
+
+  test('Greek words come with their other readings', () {
+    expect(studioGreekReadings('αυτη', '.'), ['αὕτη', 'αὐτῇ', 'αὐτή', 'αὑτῇ']);
+    // A grave before a word, but not before one that leans on it
+    expect(studioGreekReadings('αυτη', ' δὲ'), contains('αὐτὴ'));
+    expect(studioGreekReadings('αυτη', ' δὲ', graves: false), contains('αὐτή'));
+    expect(studioGreekReadings('αυτη', ' τις'), contains('αὐτή'));
+    expect(studioGreekReadings('τις', ' λέγει'), ['τις', 'τίς']);
+    expect(studioGreekReadings('τινα', ' λόγον'), ['τινα', 'τινὰ', 'τίνα']);
+    expect(studioGreekReadings('αρ’', ' οὐκ'), ['ἆρ’', 'ἄρ’']);
+    expect(studioGreekReadings('Αυτη', '.'), contains('Αὕτη'));
+    expect(studioGreekReadings('αὐτη', '.'), ['αὐτή']);
+    for (final word in ['ΑΥΤΗ', 'λογος', '', '12']) {
+      expect(studioGreekReadings(word, '.'), isEmpty, reason: word);
+    }
+
+    List<StudioRuleWord> words(String text, Set<MarkOption> options) =>
+        StudioScriptMarks.reviewed((
+          change: StudioAddMarks(MarkedScript.greek, options: options),
+          rules: File('$_rules/greek.cdr').readAsBytesSync(),
+          texts: [text],
+          ranges: [(start: 0, end: text.length)],
+        )).$2;
+    // A word that the rules leave bare is in the list, too.
+    const text = 'ανθρωπος τις ην';
+    final bare = words(text, const {})[1];
+    expect((bare.marked, bare.unsure), ('τις', true));
+    expect(bare.others, ['τις', 'τίς']);
+    // Not in an edition where it is bare on purpose
+    expect(
+      words('ἄνθρωπός τις ην', const {
+        MarkOption.bareWordsOnly,
+      }).map((w) => w.start),
+      [13],
+    );
+  });
+
+  testWidgets('a reading that the rules did not choose gets into the text', (
+    tester,
+  ) async {
+    const text = 'τις λεγει';
+    final results = <List<List<OfficeTextChange>>?>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () async => results.add(
+              await showStudioMarksReview(
+                context,
+                title: 'Greek',
+                texts: const [text],
+                changes: const [
+                  [(start: 5, end: 6, text: 'έ')],
+                ],
+                words: const [
+                  (
+                    text: 0,
+                    start: 0,
+                    end: 3,
+                    marked: 'τις',
+                    others: ['τις', 'τίς'],
+                    unsure: true,
+                  ),
+                  (
+                    text: 0,
+                    start: 4,
+                    end: 9,
+                    marked: 'λέγει',
+                    others: [],
+                    unsure: false,
+                  ),
+                ],
+                textDirection: TextDirection.ltr,
+                language: StudioLanguage.de,
+              ),
+            ),
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    );
+    Future<void> tap(Finder finder) async {
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
+
+    String after() => applyChanges(text, [
+      for (final c in results.last!.single) TextChange(c.start, c.end, c.text),
+    ]);
+    final insert = find.byKey(const ValueKey('studio-marks-review-insert'));
+    await tap(find.text('open'));
+    expect(find.text('Welche Lesart ist gemeint?'), findsOne);
+    expect(find.byType(ChoiceChip), findsNWidgets(2));
+    await tap(find.text('τίς'));
+    await tap(insert);
+    expect(after(), 'τίς λέγει');
+    // As it was, also for the word that was bare anyway
+    await tap(find.text('open'));
+    await tap(find.text('τίς'));
+    await tap(find.text('Alle: 2'));
+    await tap(find.byKey(const ValueKey('studio-marks-review-none')));
+    await tap(insert);
+    expect(after(), text);
   });
 
   test('the spellings of words in Latin letters', () {
@@ -787,6 +892,7 @@ void main() {
                         start: w.start,
                         end: w.end,
                         marked: w.marked,
+                        others: const [],
                         // As if it were a guess
                         unsure: w.start == 11,
                       ),
