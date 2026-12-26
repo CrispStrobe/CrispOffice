@@ -15,8 +15,21 @@ Future<DocOutcome> docZoteroLibrary(
   List<String> keys = const [],
   String? output,
   bool csl = false,
+  bool verify = false,
+  String? compare,
   DocLimits? limits,
 }) async {
+  if ((verify || compare != null) &&
+      ((verify && compare != null) ||
+          csl ||
+          output != null ||
+          collection != null ||
+          keys.isNotEmpty)) {
+    throw const DocException(
+      DocErrorCode.usage,
+      'Use --verify or --compare alone.',
+    );
+  }
   final bounds = limits ?? DocLimits.defaults();
   if (output != null) {
     try {
@@ -33,6 +46,13 @@ Future<DocOutcome> docZoteroLibrary(
     final library = PortableZoteroLibrary.open(
       readInputFile(input, maxBytes: bounds.maxBytes),
     );
+    if (verify) return DocOutcome(library.verificationReport());
+    if (compare != null) {
+      final other = PortableZoteroLibrary.open(
+        readInputFile(compare, maxBytes: bounds.maxBytes),
+      );
+      return DocOutcome(library.compare(other));
+    }
     final selected = collection == null && keys.isEmpty
         ? library
         : library.select(

@@ -87,6 +87,43 @@ Uint8List _zip(
 }
 
 void main() {
+  test('duplicate JSON fields cannot shadow a valid manifest', () {
+    final json = jsonEncode(
+      _manifest(),
+    ).replaceFirst('{', '{"format":"invalid",');
+    final writer = ZipWriter()
+      ..addFile('manifest.json', utf8.encode(json), store: true)
+      ..addFile('files/FFFFFFFF', _file, store: true);
+    final bytes = writer.close();
+    expect(() => PortableZoteroLibrary.open(bytes), throwsFormatException);
+  });
+
+  test('verified archives report changes by key and field', () {
+    final original = PortableZoteroLibrary.open(_zip(_manifest()));
+    final report = original.verificationReport();
+    expect(report['files'], 1);
+    expect(report['archiveVerified'], isTrue);
+    expect(report['libraryFilesChecked'], isFalse);
+    expect(original.compare(original)['changes'], isEmpty);
+    final doc = _manifest();
+    ((doc['records'] as List<Object?>).first as Map<String, dynamic>)['title'] =
+        'New';
+    final other = PortableZoteroLibrary.open(_zip(doc));
+    expect(original.compare(other)['changes'], {
+      'records': {
+        'added': <String>[],
+        'removed': <String>[],
+        'changed': {
+          'BBBBBBBB': ['title'],
+        },
+      },
+    });
+    expect(
+      PortableZoteroLibrary.fromManifest(doc).verificationReport,
+      throwsStateError,
+    );
+  });
+
   test(
     'picker checks stream length and verifies files before returning references',
     () async {
