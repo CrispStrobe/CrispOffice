@@ -22,6 +22,7 @@ import 'crispnlp.dart';
 import 'crispnlp_native.dart';
 import 'holidays.dart';
 import 'ics.dart';
+import 'linguistic_tools.dart' as linguistics;
 import 'mail_contacts_client.dart';
 import 'secret_store.dart';
 import 'tasks_notes_client.dart';
@@ -32,6 +33,7 @@ part 'cli_contacts.dart';
 part 'cli_credentials.dart';
 part 'cli_crypto_keys.dart';
 part 'cli_doc.dart';
+part 'cli_linguistics.dart';
 part 'cli_mail.dart';
 part 'cli_mcp_productivity.dart';
 part 'cli_nlp.dart';
@@ -219,6 +221,7 @@ Future<int> runCrispOffice(
           ]),
         )
         ..addCommand(_Mcp(context))
+        ..addCommand(_linguisticCommands(context))
         ..addCommand(
           _Group('nlp', 'Inspect and run compact CrispNLP models locally.', [
             _NlpModels(context),

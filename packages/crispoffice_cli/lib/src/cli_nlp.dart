@@ -11,23 +11,7 @@ Directory _nlpDirectory(String? override) {
     }
     return Directory(configured).absolute;
   }
-  final home = env['HOME'];
-  final data = env['XDG_DATA_HOME'];
-  final root = Platform.isWindows
-      ? env['APPDATA'] ?? env['LOCALAPPDATA']
-      : Platform.isMacOS
-      ? home == null
-            ? null
-            : p.join(home, 'Library', 'Application Support')
-      : data != null && data.isNotEmpty
-      ? data
-      : home == null
-      ? null
-      : p.join(home, '.local', 'share');
-  if (root == null || !p.isAbsolute(root)) {
-    throw const CliException('Specify --model-dir for the local models.');
-  }
-  return Directory(p.join(root, 'quds_office_studio', 'crispnlp'));
+  return Directory(p.join(_studioRoot().path, 'crispnlp'));
 }
 
 abstract class _NlpCommand extends _Command {
@@ -180,22 +164,7 @@ final class _NlpAnalyze extends _NlpCommand {
       throw const CliException(
         'Set CRISPOFFICE_CRISP_AR or pass --executable with the path to crisp-ar.',
       );
-    final String text;
-    if (document) {
-      final outcome = await docExtract(
-        file,
-        options: const ExtractOptions(format: 'text', maxChars: 65537),
-      );
-      if (outcome.result['truncated'] == true)
-        throw const CliException('Extracted text exceeds the 64 KiB limit.');
-      text = outcome.result['text'] as String;
-    } else {
-      text = file == '-'
-          ? await context.readStdin()
-          : readTextFile(file, maxBytes: 65536);
-    }
-    if (text.trim().isEmpty || utf8.encode(text).length > 65536)
-      throw const CliException('Provide non-empty text of at most 64 KiB.');
+    final text = await _readLinguisticInput(context, file, document);
     final result = await host.analyze(selected, text);
     if (asJson) {
       context.json({
