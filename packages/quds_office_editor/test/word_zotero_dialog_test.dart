@@ -5,7 +5,10 @@ import 'dart:io' show File;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:quds_office_editor/quds_office_editor.dart';
+import 'package:quds_office_editor/src/embed/office_controller.dart';
+import 'package:quds_office_editor/src/embed/word_zotero_dialog.dart';
+import 'package:quds_office_editor/src/embed/word_zotero_format.dart';
+import 'package:quds_office_engine/quds_office_engine.dart';
 
 const _offlineSource = <String, dynamic>{
   'id': 'offline-paper',

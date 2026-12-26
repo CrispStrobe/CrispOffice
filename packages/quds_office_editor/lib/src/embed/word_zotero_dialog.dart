@@ -3490,11 +3490,9 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
   Future<void> _manageLibrary(Future<String> Function(List<String>) run) =>
       _run(() async {
         final document = _controller.document;
-        final csl = await showDialog<String>(
-          context: context,
+        final csl = await _showReview<String>(
+          (context) => ZoteroTransferDialog(run: run, browse: browseZoteroPath),
           barrierDismissible: false,
-          builder: (context) =>
-              ZoteroTransferDialog(run: run, browse: browseZoteroPath),
         );
         if (!mounted ||
             csl == null ||
@@ -3511,9 +3509,9 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
     bool current() =>
         mounted && _canEdit && identical(document, _controller.document);
     Future<bool> confirm(String body, String action) async =>
-        await showDialog<bool>(
-          context: context,
-          builder: (context) => AlertDialog(
+        await _showReview<bool>(
+          (context) => AlertDialog(
+            scrollable: true,
             title: Text(zt('Reconnect restored citations')),
             content: Text(body),
             actions: [

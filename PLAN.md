@@ -4,7 +4,10 @@
 - [x] Zotero transfers — Linux desktop bridge to the native CrispZotLib host. Compare, verify, export and restore archives, then explicitly load the restored CSL.
 - [x] CLI-20 citation matching — Preview and explicitly reconnect complete basic citations between verified local exports. Check URI replacement against real Zotero archives from the three CLI hosts.
 - [x] CLI-20 DOCX checks — Verified 15 real Zotero citations across Dart, Python and TypeScript restores using the command pipeline and DOCX engine. Independently checked ten Word XML payloads.
-- [~] CLI-20 desktop validation — Run the restore and reconnect widget tests in the full editor, including cancellation, undo and save/reopen of a DOCX. From `packages/quds_office_editor`, run `tool/test_zotero_gui.sh original.zip dart.zip python.zip typescript.zip` with successive exports of the same small isolated library. Omit the ZIPs for fixture-only runs.
+- [x] CLI-20 desktop validation — All 88 Flutter transfer, format and dialog tests passed on Linux with Zotero 11 exports. Each of three restores checked 15 citations through reconnect, undo, redo and DOCX save/reopen. The full editor ran in Flutter’s headless test engine with archive selection injected.
+- [ ] CLI-21 — Cover a restored library with nested collections and attachments in the editor, including a collection selected from a library over the 500-reference import limit.
+
+To rerun CLI-20 from `packages/quds_office_editor`, resolve workspace dependencies and set `FLUTTER_ROOT` to a precached Linux x64 SDK. Run `CRISPZOT_LOW_MEMORY=1 tool/test_zotero_gui.sh original.zip dart.zip python.zip typescript.zip` with successive exports of the same small isolated library. This runs the compiler and Flutter test engine sequentially with a 1450 MiB compiler old-generation heap cap. Omit the ZIPs for fixture-only runs or unset the variable for the standard Flutter runner.
 
 Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are archived in [HISTORY.md](HISTORY.md).
 
