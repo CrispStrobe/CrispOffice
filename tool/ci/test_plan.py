@@ -1,4 +1,6 @@
 import re
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 
@@ -6,6 +8,8 @@ from plan import LIGHT, plan, read_packages
 from tested import tested
 
 PACKAGES = read_packages(Path(__file__).resolve().parents[2])
+
+FIDELITY = Path(__file__).resolve().parents[2] / 'packages/quds_office_engine/tool/fidelity'
 
 
 def jobs(*files, **options):
@@ -87,6 +91,24 @@ class TestedTest(unittest.TestCase):
         self.assertFalse(self.ask(app='another'))
         self.assertFalse(self.ask(pull={**self.PULL, 'merged_at': None}))
         self.assertFalse(self.ask(pull={**self.PULL, 'merge_commit_sha': 'other'}))
+
+
+class FidelityTest(unittest.TestCase):
+    def test_the_lists_of_the_fidelity_workflow_can_be_read(self):
+        # That workflow runs after the merge only; its first step reads them.
+        sys.path.insert(0, str(FIDELITY))
+        try:
+            from inventory import load_manifest
+        finally:
+            sys.path.pop(0)
+        for name, package in (
+            ('output_manifest.json', 'quds_office_engine'),
+            ('editor_output_manifest.json', 'quds_office_editor'),
+        ):
+            self.assertTrue(load_manifest(FIDELITY / name, package=package).paths)
+        subprocess.run(
+            [sys.executable, str(FIDELITY / 'feature_matrix.py'), 'list'],
+            check=True, stdout=subprocess.DEVNULL)
 
 
 if __name__ == '__main__':
