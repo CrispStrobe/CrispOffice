@@ -144,3 +144,9 @@ Archive of completed tasks moved out of [PLAN.md](PLAN.md) so the active plan re
   - Translated into German and Arabic: the list of shortcuts, the text analysis and its setup, dictionaries, font packs and live access (`studio_language_tools_strings.dart`).
   - About 80 texts were in Arabic and English only: search and replace, errors when a file does not open, conversion of a PDF, replies to comments, and the names of styles, equations, transitions and animations. A test finds new ones.
   - Names, sizes and paths keep their order in an Arabic sentence.
+- **[x] Nothing is tested twice in the queue** (26 December 2026)
+  - Merging usually gives `main` the files that the pull request was tested with. `tool/ci/tested.py` finds that out, and the four jobs of `ci.yml` end at once: about 45 minutes of runners less for each merge.
+  - `Office fidelity oracles` takes 17 minutes instead of 47 after a push. The other 30 were the engine's tests again, with line coverage, which `full-ci.yml` measures every week. Credentials on Mac and Windows are checked in pull requests and weekly.
+- **[x] First start in the language of the device**, if it is German or Arabic. A choice stays.
+- **[x] Reasons in plain words** (`studio_error_text.dart`): no connection, no storage, a damaged download and ten other causes are named in all three languages, instead of the text of an exception with `Bad state:` before it.
+- **[x] The Mishnah as in the Kaufmann manuscript**: a command of its own under `Add marks`, with `crisp_diacritics` as it is upstream at `89b31db`.

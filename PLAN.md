@@ -8,11 +8,11 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
 
 ## Next
 
-Taken on 25 December 2026 by `claude/zen-faraday-sl211x`:
+Taken on 26 December 2026 by `claude/zen-faraday-sl211x`:
 
+- [ ] **Zotero in English only**: citation, bibliography, search, notes and tags in `word_zotero_*.dart`, about 250 texts. A test finds what has no German or Arabic, and the dialogs are looked at on a phone.
+- [ ] **Thesaurus, spelling dialog and report designer**: what is left in English there after that, about 200 texts, most of them names of properties in the report designer.
 - [ ] **Fidelity oracles on `main`**: the four causes of the failure on 25 December are fixed ([HISTORY.md](HISTORY.md)). See whether the workflow passes once they are there.
-- [ ] **Reasons in English only**: what a download, the native analysis or a mail server reports as the cause of a failure (`StateError`, `SpacyUnavailableException`, the hosts of the downloads) is shown as it is, in English and with `Bad state:` before it.
-- [ ] **Language at the first start**: Studio begins in English on a German or Arabic system, too, until somebody finds the menu. Begin in the system's language and keep a choice once made.
 
 ## Vowel points and accents by a model (`packages/crisp_marker`)
 
