@@ -3498,8 +3498,9 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
             csl == null ||
             _controller.isDisposed ||
             !(widget.isCurrent?.call() ?? true) ||
-            !identical(document, _controller.document))
+            !identical(document, _controller.document)) {
           return;
+        }
         _loadReferences(zoteroImportCslJson(csl));
       });
 
@@ -3535,16 +3536,18 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
           ),
           'Choose original ZIP',
         ) ||
-        !current())
+        !current()) {
       return;
+    }
     final original = await pick();
     if (original == null || !current()) return;
     if (!await confirm(
           zt('Export the restored library to a new ZIP and choose it here.'),
           'Choose restored ZIP',
         ) ||
-        !current())
+        !current()) {
       return;
+    }
     final restored = await pick();
     if (restored == null || !current()) return;
     _checkTarget();
@@ -3565,10 +3568,11 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
       updates[citation.citationId] = next;
       prior[citation.citationId] = citation.fieldInstruction;
     }
-    if (updates.isEmpty)
+    if (updates.isEmpty) {
       throw const FormatException(
         'No complete basic citations matched both local libraries.',
       );
+    }
     final source = Uri.parse(links.keys.first).pathSegments[2];
     final target = Uri.parse(
       links.values.first['id'] as String,
@@ -3580,8 +3584,9 @@ class _WordZoteroDialogState extends State<_WordZoteroDialog> {
           ),
           'Reconnect',
         ) ||
-        !current())
+        !current()) {
       return;
+    }
     _checkTarget();
     for (final field in _controller.zoteroFields) {
       final citation = field.citation;

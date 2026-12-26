@@ -677,6 +677,12 @@ extension _ScriptCommands on _SuiteWorkspaceState {
       words: words,
       script: marks.script,
       onChosen: _scriptKeyboard.learnReading,
+      arabicHost:
+          marks.script == MarkedScript.arabic &&
+              marks.amount == Amount.full &&
+              studioArabicMorphHost.morphology.isAvailable
+          ? studioArabicMorphHost
+          : null,
       language: _language,
     );
   }

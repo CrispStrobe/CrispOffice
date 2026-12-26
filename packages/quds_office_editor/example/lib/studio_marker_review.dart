@@ -110,6 +110,8 @@ class StudioMarkerReview extends StatefulWidget {
     this.header,
     this.write,
     this.writeTooltip,
+    this.lookup,
+    this.lookupTooltip,
   });
 
   /// These stand above the words and scroll with them.
@@ -131,6 +133,10 @@ class StudioMarkerReview extends StatefulWidget {
   final Future<String?> Function(StudioDoubtfulWord word)? write;
   final String? writeTooltip;
 
+  /// Optional dictionary picker for one occurrence.
+  final Future<String?> Function(StudioDoubtfulWord word)? lookup;
+  final String? lookupTooltip;
+
   @override
   State<StudioMarkerReview> createState() => _StudioMarkerReviewState();
 }
@@ -146,8 +152,11 @@ class _StudioMarkerReviewState extends State<StudioMarkerReview> {
   /// The word that was changed last.
   StudioDoubtfulWord? _last;
 
-  Future<void> _write(StudioDoubtfulWord entry) async {
-    final reading = await widget.write!(entry);
+  Future<void> _write(
+    StudioDoubtfulWord entry,
+    Future<String?> Function(StudioDoubtfulWord) pick,
+  ) async {
+    final reading = await pick(entry);
     if (reading == null || !mounted) return;
     setState(() {
       studioAddReading(widget.texts, widget.words, entry, reading);
@@ -245,12 +254,19 @@ class _StudioMarkerReviewState extends State<StudioMarkerReview> {
                           _last = entry;
                         }),
                       ),
+                    if (widget.lookup != null)
+                      IconButton(
+                        key: ValueKey('studio-reading-$i-lookup'),
+                        tooltip: widget.lookupTooltip,
+                        icon: const Icon(Icons.menu_book_outlined, size: 20),
+                        onPressed: () => _write(entry, widget.lookup!),
+                      ),
                     if (widget.write != null)
                       IconButton(
                         key: ValueKey('studio-reading-$i-own'),
                         tooltip: widget.writeTooltip,
                         icon: const Icon(Icons.edit_outlined, size: 20),
-                        onPressed: () => _write(entry),
+                        onPressed: () => _write(entry, widget.write!),
                       ),
                   ],
                 ),
