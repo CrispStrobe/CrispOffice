@@ -1,0 +1,41 @@
+# Local language analysis with CrispNLP
+
+In the desktop Word editor, place the cursor in a body or table paragraph, or select a passage within one paragraph. Open **Review → Language analysis → CrispNLP**, choose the language, and select **Download** if needed. Studio retrieves the selected compact GGUF from [cstr/CrispNLP-GGUF](https://huggingface.co/cstr/CrispNLP-GGUF/tree/87678f0c067aca28ae0e8730777e9a775290ea35). Check the model card for the MIT licence, corpus credits and limitations.
+
+Choose **Analyze text**. Studio shows predicted parts of speech, grammatical splits where available, dependencies, heads and any detected names. Select the location icon beside a token to return to its original spelling in the document. An edit invalidates earlier results. This is a read-only analysis tool and never applies grammar corrections.
+
+## Desktop setup
+
+Use a trusted build of [CrispEmbed with v3 support](https://github.com/CrispStrobe/CrispEmbed/tree/crispnlp-v3-compact). Build the standalone tool in that checkout.
+
+```sh
+git submodule update --init ggml
+cmake -S tools/arabic_nlp -B build-nlp -DCMAKE_BUILD_TYPE=Release
+cmake --build build-nlp --config Release --target crisp-ar
+export CRISPOFFICE_CRISP_AR="$PWD/build-nlp/crisp-ar"
+```
+
+Start Studio from the same environment. On Windows set the variable to the full path of `crisp-ar.exe`, usually under `build-nlp\Release`. Packagers can install the executable beside the Studio executable instead. A signed or sandboxed application needs an appropriately packaged helper. Studio never downloads executable code. Web and mobile builds omit this command.
+
+For offline setup, set `CRISPOFFICE_CRISPNLP_MODELS` to an absolute directory and put the desired files below directly in it. The default is the `crispnlp` subdirectory of Studio's private data root. Delete the relevant file to remove a model or replace a damaged copy. Studio checks the byte count and SHA-256 against its pinned catalogue on download and before every analysis. A different checkpoint with the same filename will fail verification.
+
+| Language | Compact model | Published POS accuracy |
+| --- | --- | ---: |
+| Arabic | `ar_v3_md-q8_0.gguf` | 85.58% |
+| Ancient Greek | `grc_v3_md-q8_0.gguf` | 85.25% |
+| Hebrew | `he_v3_md-q8_0.gguf` | 90.62% |
+| Persian | `fa_v3_md-q8_0.gguf` | 92.46% |
+| Latin | `la_v3_md-q8_0.gguf` | 95.72% |
+
+These [benchmark scores](https://github.com/CrispStrobe/CrispEmbed/blob/crispnlp-v3-compact/docs/validation/nlp/v3/README.md) use supplied token boundaries. Studio sends raw text. Accuracy varies with the period, genre and spelling. Review predictions manually, particularly for historical material, dependencies and names.
+
+Only the explicit download contacts Hugging Face. Analysis sends at most 64 KiB of UTF-8 text through the local helper's standard input. The helper is asked to use the verified model file. Studio converts returned byte offsets to UTF-16 and checks the text again before selection. The engine allows up to 512 surface tokens per sentence. Select shorter passages if a request exceeds the limits or the 45-second timeout.
+
+## Verification
+
+From `packages/quds_office_editor/example` after Flutter package resolution, run the focused tests and check the desktop adapter with the real executable. An empty model directory downloads all five checkpoints in the second command.
+
+```sh
+flutter test test/studio_crispnlp_test.dart test/studio_linguistic_analysis_test.dart
+dart run tool/check_crispnlp.dart "$CRISPOFFICE_CRISP_AR" /path/to/compact-models
+```

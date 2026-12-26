@@ -16,6 +16,37 @@ const studioLanguageToolsTexts = <String, (String, String)>{
   'English': ('Englisch', 'الإنجليزية'),
   'French': ('Französisch', 'الفرنسية'),
 
+  // Desktop CrispNLP
+  'Arabic': ('Arabisch', 'العربية'),
+  'Ancient Greek': ('Altgriechisch', 'اليونانية القديمة'),
+  'Hebrew': ('Hebräisch', 'العبرية'),
+  'Persian': ('Persisch', 'الفارسية'),
+  'Latin': ('Latein', 'اللاتينية'),
+  'Analyze the selection or current paragraph locally. Check experimental predictions before using them.': (
+    'Auswahl oder aktuellen Absatz lokal analysieren. Prüfen Sie die experimentellen Ergebnisse vor der Verwendung.',
+    'حلّل التحديد أو الفقرة الحالية محليًا. راجع النتائج التجريبية قبل استخدامها.',
+  ),
+  'Set CRISPOFFICE_CRISP_AR to the absolute path of crisp-ar and restart Studio.': (
+    'Setzen Sie CRISPOFFICE_CRISP_AR auf den absoluten Pfad zu crisp-ar und starten Sie Studio neu.',
+    'اضبط CRISPOFFICE_CRISP_AR على المسار المطلق لملف crisp-ar وأعد تشغيل Studio.',
+  ),
+  'Download {} from cstr/CrispNLP-GGUF on Hugging Face. Only the model is transferred.': (
+    '{} von cstr/CrispNLP-GGUF auf Hugging Face herunterladen. Nur das Modell wird übertragen.',
+    'نزّل {} من cstr/CrispNLP-GGUF على Hugging Face. يُنقل النموذج وحده.',
+  ),
+  'Model download failed. Check your connection and storage.': (
+    'Der Modelldownload ist fehlgeschlagen. Prüfen Sie die Verbindung und den Speicherplatz.',
+    'تعذر تنزيل النموذج. تحقّق من الاتصال ومساحة التخزين.',
+  ),
+  'Select a shorter passage.': (
+    'Wählen Sie eine kürzere Textstelle aus.',
+    'حدّد مقطعًا أقصر.',
+  ),
+  'Check that the model and crisp-ar executable match this release.': (
+    'Prüfen Sie, ob das Modell und die ausführbare Datei crisp-ar zu dieser Version passen.',
+    'تأكد من توافق النموذج وملف crisp-ar التنفيذي مع هذا الإصدار.',
+  ),
+
   // Why something failed (studio_error_text.dart)
   'The download was cancelled.': (
     'Der Download wurde abgebrochen.',

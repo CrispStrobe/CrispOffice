@@ -4,6 +4,10 @@ All notable changes to `quds_office_editor` are documented here.
 
 ## Unreleased
 
+- Desktop Studio adds read-only [CrispNLP analysis](../../docs/crispnlp.md)
+  in the Word Review ribbon, including five verified model downloads, local
+  inference and navigation from a prediction to the selected source text.
+
 - Everything about Zotero is there in German and Arabic: citations, the
   bibliography, search, notes, tags, and what Zotero answers. The language is
   that of `Localizations`; English is shown for the others. Citations begin in

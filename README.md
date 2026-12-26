@@ -100,6 +100,10 @@ Biblical Hebrew, Ancient Greek, Syriac and Coptic, takes Arabic typed in Latin
 letters (`mar7aba`), and adds or removes Hebrew points, Greek accents and Arabic
 vowel signs on the device. See the [guide](docs/scripts.md).
 
+On desktop, **Review → Language analysis → CrispNLP** analyzes a selected
+passage or paragraph in Arabic, Ancient Greek, Hebrew, Persian or Latin.
+See [local setup and model downloads](docs/crispnlp.md).
+
 ## CLI, MCP, and macros
 
 The [CrispOffice CLI](packages/crispoffice_cli/README.md) runs without the desktop
