@@ -4,6 +4,12 @@ All notable changes to `quds_office_engine` are documented here.
 
 ## Unreleased
 
+- Word: a watermark stays one. Each time a document was saved and opened again,
+  its header got one more watermark and one more empty line, and removing the
+  watermark had no effect. Documents that already have several are repaired when
+  they are opened. A new watermark reaches the headers of all sections and of
+  the first page, and one made by Word keeps its font, color and place when its
+  text changes (`WmlDocument.headerWatermark`).
 - Add `WordWindowView`, which gives a document pages as wide as a window without
   changing it, and `WordLayoutEngine.fitsNarrowPages`, which keeps indents, tab
   stops, long words, pictures and text boxes inside them.
