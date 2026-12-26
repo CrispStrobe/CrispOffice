@@ -233,7 +233,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   OfficeInteractionMode _mode = OfficeInteractionMode.editing;
   _RibbonTab _tab = _RibbonTab.home;
   final _editorTabs = <SuiteApp, _RibbonTab>{};
-  StudioLanguage _language = StudioLanguage.en;
+  StudioLanguage _language = StudioLanguage.ofDevice();
   bool get _arabic => _language == StudioLanguage.ar;
   set _arabic(bool value) =>
       _language = value ? StudioLanguage.ar : StudioLanguage.en;

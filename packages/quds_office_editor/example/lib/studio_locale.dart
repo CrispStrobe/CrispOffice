@@ -20,8 +20,8 @@ class StudioLocale extends StatefulWidget {
 }
 
 class _StudioLocaleState extends State<StudioLocale> {
-  StudioLanguage _language = StudioLanguage.en;
-  StudioLanguage _next = StudioLanguage.en;
+  late StudioLanguage _language = StudioLanguage.ofDevice();
+  late StudioLanguage _next = _language;
 
   void _show(StudioLanguage language) {
     if (language == _next) return;

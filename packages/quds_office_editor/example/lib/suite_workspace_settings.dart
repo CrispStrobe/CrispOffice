@@ -84,11 +84,17 @@ extension _StudioSettingsPersistence on _SuiteWorkspaceState {
     }
     if (!mounted) return;
     final previousLanguage = _language;
-    _language = stored.choiceOf(
-      StudioSettingKeys.language,
-      StudioLanguage.values,
-      _language,
-    );
+    // Without stored settings, the language of the device stays.
+    _language = switch (binding.store.source) {
+      StudioSettingsSource.none ||
+      StudioSettingsSource.unavailable ||
+      StudioSettingsSource.corrupt => _language,
+      _ => stored.choiceOf(
+        StudioSettingKeys.language,
+        StudioLanguage.values,
+        _language,
+      ),
+    };
     _look = stored.choiceOf(StudioSettingKeys.look, SuiteLook.values, _look);
     _lengthUnit = stored.choiceOf(
       StudioSettingKeys.lengthUnit,
