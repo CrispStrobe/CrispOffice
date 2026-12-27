@@ -16,6 +16,40 @@ const studioLanguageToolsTexts = <String, (String, String)>{
   'English': ('Englisch', 'الإنجليزية'),
   'French': ('Französisch', 'الفرنسية'),
 
+  // Arabic verse
+  'Arabic metre': ('Arabisches Versmaß', 'العَروض'),
+  'Scan verse': ('Vers prüfen', 'قطّع البيت'),
+  'Scan the selection or current paragraph. Put one vowelled verse per line and separate its halves with # or three spaces.': (
+    'Auswahl oder aktuellen Absatz prüfen. Je Zeile einen vokalisierten Vers eingeben und die Halbverse mit # oder drei Leerzeichen trennen.',
+    'افحص التحديد أو الفقرة الحالية. ضع بيتًا مشكولًا في كل سطر وافصل الشطرين بعلامة # أو ثلاث مسافات.',
+  ),
+  'Install crisp-arud on PATH or set CRISP_ARUD_EXECUTABLE and restart Studio.': (
+    'crisp-arud in PATH installieren oder CRISP_ARUD_EXECUTABLE setzen und Studio neu starten.',
+    'ثبّت crisp-arud في PATH أو اضبط CRISP_ARUD_EXECUTABLE ثم أعد تشغيل Studio.',
+  ),
+  'Exact metre match': ('Versmaß stimmt überein', 'الوزن مطابق'),
+  'Check the first half.': ('Ersten Halbvers prüfen.', 'راجع الصدر.'),
+  'Check the second half.': ('Zweiten Halbvers prüfen.', 'راجع العجز.'),
+  'Check both halves.': ('Beide Halbverse prüfen.', 'راجع الشطرين.'),
+  'The halves fit different metres.': (
+    'Die Halbverse haben verschiedene Versmaße.',
+    'الشطران على بحرين مختلفين.',
+  ),
+  'Add vowel marks to both halves.': (
+    'Beide Halbverse vokalisieren.',
+    'شكّل الشطرين.',
+  ),
+  'Separate the halves with # or three spaces.': (
+    'Halbverse mit # oder drei Leerzeichen trennen.',
+    'افصل الشطرين بعلامة # أو ثلاث مسافات.',
+  ),
+  'Invalid UTF-8 input.': ('Ungültige UTF-8-Eingabe.', 'إدخال UTF-8 غير صالح.'),
+  'Ending {}': ('Versende {}', 'النهاية {}'),
+  'Review {} ({}) at half {}, position {}.': (
+    '{} ({}) in Halbvers {} an Position {} prüfen.',
+    'راجع {} ({}) في الشطر {} عند الموضع {}.',
+  ),
+
   // Desktop CrispNLP
   'Arabic': ('Arabisch', 'العربية'),
   'Ancient Greek': ('Altgriechisch', 'اليونانية القديمة'),

@@ -105,6 +105,10 @@ passage or paragraph in Arabic, Ancient Greek, Hebrew, Persian or Latin.
 The editor and `crispoffice nlp` select continued Arabic, expanded Greek and distilled Hebrew, Persian and Latin by default.
 See [local setup and model downloads](docs/crispnlp.md).
 
+**Review → Language analysis → Arabic metre** scans a vowelled verse in the
+desktop editor. The optional [crisp-arud helper and CLI](packages/crispoffice_cli/README.md#arabic-metre)
+show matching metres and flag halves to review without changing the text.
+
 For other languages and tasks, the [linguistics and proof commands](packages/crispoffice_cli/README.md#other-local-language-tools)
 cover German, English and French spaCy analysis, Arabic morphology, language detection,
 script conversion, English and Arabic proofing and German and English thesauri.

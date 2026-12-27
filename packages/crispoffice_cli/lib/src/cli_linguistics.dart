@@ -63,6 +63,11 @@ _Group _linguisticCommands(_Context context) => _Group(
     ),
     _LinguisticCommand(
       context,
+      'arud',
+      'Scan vowelled Arabic verse locally. Separate halves with # or three spaces.',
+    ),
+    _LinguisticCommand(
+      context,
       'detect',
       'Detect proofing languages per script run with CLD3.',
     ),
@@ -107,6 +112,12 @@ final class _LinguisticCommand extends _Command {
           'rank',
           negatable: false,
           help: 'Require the installed context model and rank readings.',
+        );
+      case 'arud':
+        argParser.addOption(
+          'executable',
+          help:
+              'Trusted crisp-arud path. Defaults to CRISP_ARUD_EXECUTABLE or crisp-arud on PATH.',
         );
       case 'detect':
         argParser.addOption(
@@ -189,6 +200,9 @@ final class _LinguisticCommand extends _Command {
     }
     try {
       final text = await _readLinguisticInput(context, file, document);
+      if (name == 'arud') {
+        return await _scanVerse(text);
+      }
       if (name == 'convert') {
         final mode = required('mode');
         final value = await linguistics.convert(
@@ -233,6 +247,45 @@ final class _LinguisticCommand extends _Command {
       rethrow;
     } on Exception catch (error) {
       throw CliException('Linguistic analysis failed: $error');
+    }
+  }
+
+  Future<void> _scanVerse(String text) async {
+    final scanner = ArudScanner(executable: option('executable'));
+    try {
+      final verses = await scanner.scan(text);
+      if (asJson) {
+        context.json({
+          'verses': [for (final verse in verses) verse.toJson()],
+        });
+        return;
+      }
+      for (final verse in verses) {
+        context.out.writeln('${verse.line}. ${verse.text}');
+        context.out.writeln(verse.description);
+        final data = verse.report;
+        if (data.containsKey('first')) {
+          context.out.writeln(
+            "${data['first']} / ${data['second']}   Ending ${data['ending']}",
+          );
+        }
+        for (final m in verse.matches) {
+          context.out.writeln(
+            "${m['name']} (${m['form']})   ${m['first']} / ${m['second']}",
+          );
+        }
+        for (final r in verse.review) {
+          context.out.writeln(
+            "Review ${r['name']} (${r['form']}), half ${r['half']}, position ${r['position']}   ${r['pattern']}",
+          );
+        }
+      }
+    } on ProcessException {
+      throw const CliException(
+        'Cannot start crisp-arud. Set CRISP_ARUD_EXECUTABLE or pass --executable.',
+      );
+    } finally {
+      scanner.close();
     }
   }
 }

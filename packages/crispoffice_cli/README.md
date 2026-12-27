@@ -78,6 +78,47 @@ printf 'mh=nin' | crispoffice --json linguistics convert --mode beta -
   `--assets packages/crisp_diacritics/lib/assets`. See the [rules and
   options](../crisp_diacritics/README.md).
 
+### Arabic metre
+
+The optional C++ `crisp-arud` helper scans Arabic verse locally. It needs no
+model or network connection. In a trusted checkout of
+[crisp-diacritics](https://github.com/CrispStrobe/crisp-diacritics) containing
+`arud/scan.cpp`, use Python 3 and a C++17 compiler to build the helper.
+
+```sh
+bash arud/build.sh
+export CRISP_ARUD_EXECUTABLE="$PWD/build/arud/crisp-arud"
+```
+
+Launch Studio from this environment or install `crisp-arud` on PATH. The CLI
+also accepts `--executable PATH` to override either setting. On desktop choose
+**Review → Language analysis → Arabic metre → Scan verse**. With the cursor
+in a body or table paragraph, Studio scans the paragraph. Select a smaller
+passage within one paragraph to limit the scan. Editing the passage invalidates
+the results. Web and mobile omit this command.
+
+Write one vowelled verse per line. Separate the two halves with a single
+`#` or three spaces. The following example repeats a metrical foot three
+times per half. For documents, prefer `#` since extraction can change spacing.
+
+```sh
+half='مُسْتَفْعِلُنْ مُسْتَفْعِلُنْ مُسْتَفْعِلُنْ'
+printf '%s # %s\n' "$half" "$half" | crispoffice --json linguistics arud -
+crispoffice linguistics arud --document poem.docx
+crispoffice linguistics arud poem.txt
+```
+
+JSON contains a `verses` array with one-based line numbers, original text
+and the helper's report. Only `exact` reports a shared metrical form.
+`first`, `second`, `both` and `incompatible` identify halves to review.
+`needs_vowels` and `separator` indicate missing input. The first and second
+bit strings encode moving (1) and still (0) positions. Matching patterns
+group these by foot. The ending shows up to three final letters. A review
+position is one-based within the half's bit string, independent of character
+offsets. These suggestions never change a draft. Incomplete vocalization
+can change the result. A successful scan returns exit code 0 even for lines
+needing review. Input is limited to 64 KiB and scans time out after 30 seconds.
+
 ## Local proofing and thesaurus
 
 Use the editor's native [Harper](../quds_proofing_harper/README.md) library
