@@ -59,6 +59,8 @@ import 'studio_recent_files.dart';
 import 'studio_find_pane.dart';
 import 'studio_iso_image.dart';
 import 'studio_iso_image_dialog.dart';
+import 'studio_arud_dialog.dart';
+import 'studio_crispnlp_dialog.dart';
 import 'studio_linguistic_analysis.dart';
 import 'studio_link_dialog.dart';
 import 'studio_link_safety.dart';
@@ -8142,6 +8144,14 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
             ),
             _showLinguisticAnalysis,
           ),
+          if (StudioWindow.isDesktop)
+            _cmd(Icons.text_snippet_outlined, 'CrispNLP', _showCrispNlp),
+          if (StudioWindow.isDesktop)
+            _cmd(
+              Icons.graphic_eq,
+              _t('Arabic metre', 'Arabisches Versmaß', 'العَروض'),
+              _showArud,
+            ),
           _cmd(
             Icons.download_for_offline_outlined,
             _t(
@@ -11866,6 +11876,22 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         ),
       );
     }
+  }
+
+  Future<void> _showArud() async {
+    await showDialog<void>(
+      context: _themedContext,
+      builder: (_) => StudioArudDialog(controller: _word),
+    );
+    if (mounted) _wordFocus.requestFocus();
+  }
+
+  Future<void> _showCrispNlp() async {
+    await showDialog<void>(
+      context: _themedContext,
+      builder: (_) => StudioCrispNlpDialog(controller: _word),
+    );
+    if (mounted) _wordFocus.requestFocus();
   }
 
   Future<void> _showLinguisticAnalysis() async {

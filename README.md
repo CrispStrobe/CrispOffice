@@ -100,6 +100,20 @@ Biblical Hebrew, Ancient Greek, Syriac and Coptic, takes Arabic typed in Latin
 letters (`mar7aba`), and adds or removes Hebrew points, Greek accents and Arabic
 vowel signs on the device. See the [guide](docs/scripts.md).
 
+On desktop, **Review → Language analysis → CrispNLP** analyzes a selected
+passage or paragraph in Arabic, Ancient Greek, Hebrew, Persian or Latin.
+The editor and `crispoffice nlp` select continued Arabic, expanded Greek and distilled Hebrew, Persian and Latin by default.
+See [local setup and model downloads](docs/crispnlp.md).
+
+**Review → Language analysis → Arabic metre** scans a vowelled verse in the
+desktop editor. The optional [crisp-arud helper and CLI](packages/crispoffice_cli/README.md#arabic-metre)
+show matching metres and flag halves to review without changing the text.
+
+For other languages and tasks, the [linguistics and proof commands](packages/crispoffice_cli/README.md#other-local-language-tools)
+cover German, English and French spaCy analysis, Arabic morphology, language detection,
+script conversion, English and Arabic proofing and German and English thesauri.
+Each provider uses its own resources. Installing a CrispNLP model enables only its language analysis.
+
 ## CLI, MCP, and macros
 
 The [CrispOffice CLI](packages/crispoffice_cli/README.md) runs without the desktop

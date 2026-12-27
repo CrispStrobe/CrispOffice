@@ -1,0 +1,95 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crispoffice_cli/crispnlp.dart';
+import 'package:crispoffice_cli/crispoffice_cli.dart';
+import 'package:quds_office_engine/quds_office_engine.dart';
+import 'package:test/test.dart';
+
+void main() {
+  late Directory dir;
+  late StringBuffer output;
+  late StringBuffer errors;
+  setUp(() {
+    dir = Directory.systemTemp.createTempSync('nlp-test-');
+    output = StringBuffer();
+    errors = StringBuffer();
+  });
+  tearDown(() => dir.deleteSync(recursive: true));
+  Future<int> run(List<String> args) => runCrispOffice(
+    ['--json', 'nlp', ...args, '--model-dir', dir.path],
+    output: output,
+    errors: errors,
+    readStdin: () async => 'Mārcus legit.',
+  );
+  test('the CLI and desktop use the same compact models', () async {
+    expect(await run(['models']), 0);
+    final list = jsonDecode(output.toString()) as Map<String, Object?>;
+    final models = (list['models'] as List<Object?>)
+        .cast<Map<String, Object?>>();
+    expect(
+      models.map((m) => m['language']),
+      unorderedEquals(['ar', 'he', 'fa', 'grc', 'la']),
+    );
+    for (final model in CrispNlpModel.values) {
+      final entry = models.singleWhere((m) => m['language'] == model.code);
+      expect(entry['present'], isFalse);
+      expect(entry['sha256'], model.sha256);
+    }
+    expect(dir.listSync(), isEmpty);
+  });
+  test('usage failures leave files untouched', () async {
+    expect(await run(['install']), 64);
+    expect(await run(['install', '-l', 'fr']), 64);
+    expect(await run(['analyze', '-l', 'la', '--document', '-']), 64);
+    expect(dir.listSync(), isEmpty);
+  });
+  test('analysis never initiates a download', () async {
+    expect(await run(['analyze', '-l', 'la', '-']), 1);
+    expect(output.toString(), isEmpty);
+    expect(errors.toString(), contains('nlp install'));
+    expect(dir.listSync(), isEmpty);
+  });
+  test('install verifies existing files and refuses bad GGUF data', () async {
+    final path = File('${dir.path}/${CrispNlpModel.latin.filename}')
+      ..writeAsStringSync('bad');
+    expect(await run(['install', '-l', 'la']), 1);
+    expect(errors.toString(), contains('verification failed'));
+    expect(path.readAsStringSync(), 'bad');
+  });
+
+  // Exercise the real document extractor, stdin, argument parser and I/O
+  // whenever a hosted worker provides the helper and pinned compact models.
+  final executable = Platform.environment['CRISPOFFICE_CRISP_AR'];
+  final models = Platform.environment['CRISPOFFICE_CRISPNLP_MODELS'];
+  if (executable != null && models != null) {
+    test('live Latin analysis from stdin and DOCX', () async {
+      final doc = File('${dir.path}/test.docx')
+        ..writeAsBytesSync(
+          (DocxDocumentBuilder()..paragraph('Mārcus legit.')).build(),
+        );
+      for (final args in [
+        ['-'],
+        ['--document', doc.path],
+      ]) {
+        final out = StringBuffer();
+        expect(
+          await runCrispOffice(
+            ['--json', 'nlp', 'analyze', '-l', 'la', ...args],
+            output: out,
+            errors: errors,
+            readStdin: () async => 'Mārcus legit.',
+          ),
+          0,
+          reason: errors.toString(),
+        );
+        final result = jsonDecode(out.toString()) as Map<String, Object?>;
+        final tokens = (result['tokens'] as List<Object?>)
+            .cast<Map<String, Object?>>();
+        expect(tokens.first['text'], 'Mārcus');
+        expect(tokens.first['end'], 6);
+        expect(result['offsetUnit'], 'utf16');
+      }
+    });
+  }
+}

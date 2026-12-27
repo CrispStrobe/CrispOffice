@@ -1,0 +1,119 @@
+# Local language analysis with CrispNLP
+
+In the desktop Word editor, place the cursor in a body or table paragraph, or select a passage within one paragraph. Open **Review → Language analysis → CrispNLP**, choose the language, and select **Download** if needed. Studio retrieves the selected compact GGUF from [cstr/CrispNLP-GGUF](https://huggingface.co/cstr/CrispNLP-GGUF). Check the model card for the MIT licence, corpus credits and limitations.
+
+Choose **Analyze text**. Studio shows predicted parts of speech, grammatical splits where available, dependencies, heads and any detected names. Select the location icon beside a token to return to its original spelling in the document. An edit invalidates earlier results. This is a read-only analysis tool and never applies grammar corrections.
+
+## Desktop setup
+
+Use a trusted build of [CrispEmbed with v3 support](https://github.com/CrispStrobe/CrispEmbed/tree/feature/crisp-arabic). Build the standalone tool in that checkout.
+
+```sh
+git submodule update --init ggml
+cmake -S tools/arabic_nlp -B build-nlp -DCMAKE_BUILD_TYPE=Release
+cmake --build build-nlp --config Release --target crisp-ar
+export CRISPOFFICE_CRISP_AR="$PWD/build-nlp/crisp-ar"
+```
+
+Start Studio from the same environment. On Windows set the variable to the full path of `crisp-ar.exe`, usually under `build-nlp\Release`. Packagers can install the executable beside the Studio executable instead. A signed or sandboxed application needs an appropriately packaged helper. Studio never downloads executable code. Web and mobile builds omit this command.
+
+For offline setup, set `CRISPOFFICE_CRISPNLP_MODELS` to an absolute directory and put the files in [Default models](#default-models) directly in it. The default is the `crispnlp` subdirectory of Studio's private data root. Delete the relevant file to remove a model or replace a damaged copy. Studio checks the byte count and SHA-256 against its pinned catalogue on download and before every analysis. A different checkpoint with the same filename will fail verification.
+
+Only the explicit download contacts Hugging Face. Analysis sends at most 64 KiB of UTF-8 text through the local helper's standard input. The helper is asked to use the verified model file. Studio converts returned byte offsets to UTF-16 and checks the text again before selection. The engine allows up to 512 surface tokens per sentence. Select shorter passages if a request exceeds the limits or the 45-second timeout.
+
+## Command line
+
+### Choosing a tool
+
+| What you need | Command | Result |
+| --- | --- | --- |
+| Grammatical analysis of a passage | `nlp analyze` | Experimental POS, dependencies and word splits in five languages |
+| German, English or French analysis | `linguistics analyze` | spaCy tokens, lemmas, syntax and available entities |
+| Alternative Arabic readings | `linguistics morphology --rank` | CAMeL readings ordered using the context model |
+| Language or script | `linguistics detect` or `linguistics convert` | Language ranges or converted text |
+| Proofreading or synonyms | `proof check` or `proof thesaurus` | Suggestions for review |
+
+Use [the CLI guide](../packages/crispoffice_cli/README.md) for each engine's installation and flags. POS accuracy does not measure the quality of spelling corrections, names or dependency trees.
+
+### Using the same models as Word
+
+The [CLI](../packages/crispoffice_cli/README.md#local-linguistic-analysis) shares the desktop model directory, verifier and analysis engine. Use `crispoffice nlp models` to inspect the catalogue, `crispoffice nlp install -l ar` to fetch Arabic, then `crispoffice --json nlp analyze -l ar --document report.docx` to analyze the extracted text. The CLI also accepts plain UTF-8 files or stdin.
+
+## Default models
+
+The CLI and desktop select the same five Q8 models by default. Existing installations may need a one-time download of the selected files. The new [Arabic file](https://huggingface.co/cstr/CrispNLP-GGUF/tree/534282385c96b41eda3925255e86c92f7f6634fc/followup) is a separate download from the previous distilled Arabic model. In a terminal with the standalone `crisp-ar` helper configured, install the five active models and analyze a short sentence.
+
+```sh
+for lang in ar he fa la grc; do
+    crispoffice nlp install -l "$lang"
+done
+printf 'وقال الفيلسوف إن العقل جوهر.' | crispoffice --json nlp analyze -l ar -
+```
+
+| Language | Default file | Supplied-token POS | Raw span and POS F1 |
+| --- | --- | ---: | ---: |
+| Arabic | `ar_v3_continued-q8_0.gguf` | 94.79% | 94.75% |
+| Ancient Greek | `grc_v3_expanded-q8_0.gguf` | 87.50% | 87.44% |
+| Hebrew | `he_v3_distilled-q8_0.gguf` | 91.81% | 90.82% |
+| Persian | `fa_v3_distilled-q8_0.gguf` | 93.10% | 93.04% |
+| Latin | `la_v3_distilled-q8_0.gguf` | 96.07% | 95.50% |
+
+[Continued training](https://github.com/CrispStrobe/CrispEmbed/releases/tag/crispnlp-v3-continued) improved Arabic POS by 0.82 points on PADT. The Persian follow-up was inconclusive. Greek keeps the expanded model because the new candidate regressed. The improvement over the previous Hebrew variant is uncertain. Only Latin clears 95% here. Review unfamiliar genres separately. See the [paired measurements](https://github.com/CrispStrobe/CrispEmbed/blob/crispnlp-v3-distilled/docs/validation/nlp/distilled/README.md) for the earlier comparison. Run CrispEmbed's `check_apps.py` with the selected files to compare desktop CLI output against native inference.
+
+Model selection is shared by the desktop and CLI. Restart after changing the setting. Older downloads remain available and no analysis starts a download.
+
+| `CRISPNLP_REFINED` | Selection |
+| --- | --- |
+| Unset | Continued Arabic, expanded Greek and distilled Hebrew, Persian and Latin |
+| `2` | Distilled Arabic, Hebrew, Persian and Latin with expanded Greek |
+| `1` | Expanded Greek, component Hebrew and the original Arabic, Persian and Latin |
+| `0` | Original compact models for all five languages |
+
+Set `CRISPEMBED_ARABIC_NLP=0` to disable the local document pipeline entirely.
+
+## Earlier Greek and Hebrew variants
+
+Set `CRISPNLP_REFINED=1` before starting the desktop app or CLI. Then use the usual model download action. The [separate files](https://huggingface.co/cstr/CrispNLP-GGUF/tree/b077e72a6a20e0814ed8a4982213e0e1cd4d6127/refinement) preserve the original downloads. Set `CRISPNLP_REFINED=0` to return to the original models. Arabic, Persian and Latin are unchanged.
+
+Expanded Greek Q8 scored 87.50% POS on Perseus, up from 85.25%. Hebrew with component supervision scored 91.27% on Knesset, up from 90.62%. The Hebrew improvement remains uncertain. Both are below 95%. See [the paired comparison](https://github.com/CrispStrobe/CrispEmbed/blob/feature/crisp-arabic/docs/validation/nlp/refinement/README.md).
+
+```sh
+export CRISPNLP_REFINED=1
+crispoffice nlp install -l grc
+crispoffice nlp install -l he
+printf 'Ὁ παῖς γράφει.' | crispoffice --json nlp analyze -l grc -
+printf 'הכנסת דנה בהצעה.' | crispoffice --json nlp analyze -l he -
+```
+
+On hosted Linux the compiled commands matched standalone C++ on all 37 sample tokens across five languages with each setting. To repeat the [comparison](https://github.com/CrispStrobe/CrispEmbed/blob/feature/crisp-arabic/tools/nlp/check_apps.py), put the five original Q8 files and both experimental Q8 files in the same model directory. Run the following from the CrispEmbed feature checkout, then repeat with `--original`.
+
+```sh
+python tools/nlp/check_apps.py /path/to/crisp-ar /path/to/models /path/to/folio /path/to/crispoffice --refined
+```
+
+## Verification
+
+From `packages/quds_office_editor/example` after Flutter package resolution, run the focused tests and check the desktop adapter with the real executable. An empty model directory downloads all five checkpoints in the second command.
+
+```sh
+flutter test test/studio_crispnlp_test.dart test/studio_linguistic_analysis_test.dart
+dart run tool/check_crispnlp.dart "$CRISPOFFICE_CRISP_AR" /path/to/compact-models
+```
+
+From `packages/crispoffice_cli`, set the two desktop environment variables to absolute paths before running the live test. With both variables present the suite also reads a real DOCX and compares its first token and UTF-16 boundaries with the stdin example.
+
+```sh
+dart test test/nlp_test.dart test/linguistics_test.dart test/proof_test.dart
+```
+
+For the five-language comparison use [CrispEmbed's desktop replay](https://github.com/CrispStrobe/CrispEmbed/blob/feature/crisp-arabic/tools/nlp/check_apps.py) in a checkout of CrispEmbed. It creates a temporary Folio library and uses existing Q8 files. The hosted Linux run matched all 37 sample tokens across the two commands and the standalone C++ implementation. That check measures agreement between interfaces. The held-out POS results above measure tag quality.
+
+```sh
+python tools/nlp/check_apps.py "$CRISPOFFICE_CRISP_AR" "$CRISPOFFICE_CRISPNLP_MODELS" /path/to/folio /path/to/crispoffice
+```
+
+### Related tools on Linux CPU
+
+The hosted run exercised the [other CLI providers](../packages/crispoffice_cli/README.md#other-local-language-tools) with their separate data files. German, English and French spaCy returned successful analyses. Camel Morph returned readings with and without contextual ranking. CLD3 identified the English sample. The conversion checks stripped Hebrew points and converted Greek Beta Code. The English and German thesauri returned senses. AyaSpell used its verified Arabic dictionary. Harper's debug library exceeded the 15-second timeout during a concurrent Flutter run and passed in 10 seconds on the idle worker with the same timeout. Prefer an optimized native build for deployment.
+
+To include live proofing cases, set `QUDS_HARPER_TEST_LIBRARY` and `QUDS_HUNSPELL_TEST_LIBRARY` to the respective library paths. Point `QUDS_HUNSPELL_TEST_ROOT` at a data directory with `ayaspell-ar` installed. Run `dart test test/proof_test.dart` from the CLI package. The editor checks are `flutter test test/word_thesaurus*test.dart` from `packages/quds_office_editor`.

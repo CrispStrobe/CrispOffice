@@ -11,15 +11,24 @@ import 'package:path/path.dart' as p;
 import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_mail_mime/quds_mail_mime.dart';
 import 'package:quds_mail_transport/quds_mail_transport.dart';
+import 'package:quds_office_engine/bundled_thesaurus_manifest.dart';
+import 'package:quds_office_engine/quds_office_engine.dart' as office;
+import 'package:quds_proofing_harper/quds_proofing_harper.dart';
+import 'package:quds_proofing_hunspell/installer_io.dart';
+import 'package:quds_proofing_hunspell/quds_proofing_hunspell.dart' as hunspell;
 import 'package:quds_tasks_caldav/quds_tasks_caldav.dart';
 import 'package:quds_tasks_core/quds_tasks_core.dart';
 
+import '../arud.dart';
 import 'accounts.dart';
 import 'calendar_client.dart';
 import 'cloud_accounts.dart';
 import 'credential_stores.dart';
+import 'crispnlp.dart';
+import 'crispnlp_native.dart';
 import 'holidays.dart';
 import 'ics.dart';
+import 'linguistic_tools.dart' as linguistics;
 import 'mail_contacts_client.dart';
 import 'secret_store.dart';
 import 'tasks_notes_client.dart';
@@ -30,9 +39,12 @@ part 'cli_contacts.dart';
 part 'cli_credentials.dart';
 part 'cli_crypto_keys.dart';
 part 'cli_doc.dart';
+part 'cli_linguistics.dart';
 part 'cli_mail.dart';
 part 'cli_mcp_productivity.dart';
+part 'cli_nlp.dart';
 part 'cli_notes.dart';
+part 'cli_proof.dart';
 part 'cli_tasks.dart';
 
 /// Runs one command. Returns 0 on success, 1 on failure, 64 on wrong usage.
@@ -216,6 +228,15 @@ Future<int> runCrispOffice(
           ]),
         )
         ..addCommand(_Mcp(context))
+        ..addCommand(_linguisticCommands(context))
+        ..addCommand(_proofCommands(context))
+        ..addCommand(
+          _Group('nlp', 'Inspect and run compact CrispNLP models locally.', [
+            _NlpModels(context),
+            _NlpInstall(context),
+            _NlpAnalyze(context),
+          ]),
+        )
         ..addCommand(
           _Group('doc', 'Read, edit and convert office documents and PDFs.', [
             _DocVersion(context),
