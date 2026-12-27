@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show File;
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -302,7 +303,9 @@ Future<void> _documentAction(
 }
 
 void main() {
-  testWidgets('a duplicate ID cannot replace a missing citation', (tester) async {
+  testWidgets('a duplicate ID cannot replace a missing citation', (
+    tester,
+  ) async {
     final doc = _linkedDocument([
       [_localItemUri],
     ]);
@@ -348,7 +351,12 @@ void main() {
             ZoteroCitation.fromJson({
               'citationID': 'sample-$i',
               'citationItems': [
-                {...ref.toJson(), 'locator': '42', 'prefix': 'see', 'custom': 1},
+                {
+                  ...ref.toJson(),
+                  'locator': '42',
+                  'prefix': 'see',
+                  'custom': 1,
+                },
               ],
               'properties': {
                 'qudsFormat': 'basic-author-year',
@@ -367,7 +375,9 @@ void main() {
           document: doc,
         );
         void check(PortableZoteroLibrary library) {
-          final reopened = WordEditorController.fromBytes(controller.saveBytes());
+          final reopened = WordEditorController.fromBytes(
+            controller.saveBytes(),
+          );
           try {
             final fields = reopened.zoteroFields;
             expect(fields, hasLength(refs.length));
@@ -590,6 +600,90 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.widget<CheckboxListTile>(selected).value, isTrue);
   });
+
+  testWidgets(
+    'ZIP imports a nested collection with a PDF from 501 references',
+    (tester) async {
+      final document = PdfDocument(title: 'Research')
+        ..addPage(PdfPage(width: 350, height: 260, content: Uint8List(0)));
+      final pdf = document.save();
+      final writer = ZipWriter()
+        ..addFile('files/FFFFFFFF', pdf, store: true)
+        ..addFile(
+          'manifest.json',
+          utf8.encode(
+            jsonEncode({
+              'format': 'CrispZotLib/1',
+              'collections': [
+                {'key': 'DDDDDDDD', 'name': 'Library', 'parent': null},
+                {'key': 'CCCCCCCC', 'name': 'Research', 'parent': 'DDDDDDDD'},
+              ],
+              'records': [
+                {
+                  'key': 'AAAAAAAA',
+                  'title': 'Selected study',
+                  'itemType': 'book',
+                  'collections': ['CCCCCCCC'],
+                },
+                for (var index = 0; index < 500; index++)
+                  {
+                    'key': 'R${index.toString().padLeft(7, '0')}',
+                    'title': 'Other study',
+                    'itemType': 'book',
+                    'collections': <String>[],
+                  },
+              ],
+              'attachments': [
+                {
+                  'key': 'FFFFFFFF',
+                  'parentItem': 'AAAAAAAA',
+                  'itemType': 'attachment',
+                  'linkMode': 'imported_file',
+                  'contentType': 'application/pdf',
+                  'filename': 'Research.pdf',
+                },
+              ],
+              'unresolved': <Object>[],
+              'sha256': {'FFFFFFFF': sha256.convert(pdf).toString()},
+            }),
+          ),
+          store: true,
+        );
+      final archive = writer.close();
+      final restored = PortableZoteroLibrary.open(archive);
+      expect(PdfFile.open(restored.attachment('FFFFFFFF')!).pageCount, 1);
+      final library = PortableZoteroLibrary.openReferences(archive);
+      expect(library.attachment('FFFFFFFF'), isNull);
+      final session = ZoteroSession()
+        ..pickPortableLibrary = () async => library;
+      await _openDialog(tester, session: session);
+      Future<void> tap(Finder target) async {
+        await tester.ensureVisible(target);
+        await tester.pump();
+        await tester.tap(target);
+        await tester.pump(const Duration(milliseconds: 400));
+      }
+
+      await tap(find.text('Import CSL JSON'));
+      await tester.pumpAndSettle();
+      final open = find.byKey(const ValueKey('zotero-open-zip'));
+      await tap(open);
+      await tester.pump(const Duration(milliseconds: 400));
+      for (final id in ['', 'DDDDDDDD']) {
+        expect(
+          tester
+              .widget<ListTile>(find.byKey(ValueKey('zotero-zip-$id')))
+              .enabled,
+          isFalse,
+        );
+      }
+      await tap(find.byKey(const ValueKey('zotero-zip-CCCCCCCC')));
+      await tester.pumpAndSettle();
+      final selected = find.widgetWithText(CheckboxListTile, 'Selected study');
+      expect(selected, findsOneWidget);
+      expect(find.text('Other study'), findsNothing);
+    },
+  );
 
   testWidgets(
     'citation editing searches connected Zotero without leaving the editor',

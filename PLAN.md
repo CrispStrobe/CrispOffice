@@ -5,7 +5,7 @@
 - [x] CLI-20 citation matching — Preview and explicitly reconnect complete basic citations between verified local exports. Check URI replacement against real Zotero archives from the three CLI hosts.
 - [x] CLI-20 DOCX checks — Verified 15 real Zotero citations across Dart, Python and TypeScript restores using the command pipeline and DOCX engine. Independently checked ten Word XML payloads.
 - [x] CLI-20 desktop validation — All 88 Flutter transfer, format and dialog tests passed on Linux with Zotero 11 exports. Each of three restores checked 15 citations through reconnect, undo, redo and DOCX save/reopen. The full editor ran in Flutter’s headless test engine with archive selection injected.
-- [ ] CLI-21 — Cover a restored library with nested collections and attachments in the editor, including a collection selected from a library over the 500-reference import limit.
+- [~] CLI-21 — The editor now imports a nested collection with a PDF from a 501-reference ZIP fixture. Confirm with a real restored Zotero export on Linux.
 
 To rerun CLI-20 from `packages/quds_office_editor`, resolve workspace dependencies and set `FLUTTER_ROOT` to a precached Linux x64 SDK. Run `CRISPZOT_LOW_MEMORY=1 tool/test_zotero_gui.sh original.zip dart.zip python.zip typescript.zip` with successive exports of the same small isolated library. This runs the compiler and Flutter test engine sequentially with a 1450 MiB compiler old-generation heap cap. Omit the ZIPs for fixture-only runs or unset the variable for the standard Flutter runner.
 
