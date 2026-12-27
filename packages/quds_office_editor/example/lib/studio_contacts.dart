@@ -372,8 +372,7 @@ class _StudioContactsPageState extends State<StudioContactsPage> {
       );
     }
     if (id.provider == 'jmap') {
-      final auth =
-          (record['auth'] as String? ?? '').toLowerCase() == 'basic'
+      final auth = (record['auth'] as String? ?? '').toLowerCase() == 'basic'
           ? MailJmapAuthentication.basic
           : MailJmapAuthentication.bearer;
       final jmapConfig = MailJmapConfiguration(
@@ -766,52 +765,43 @@ class _StudioContactsPageState extends State<StudioContactsPage> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           widget.chromeBuilder(context),
-          StudioRibbonSurface(
-            child: StudioRibbonStyle(
-              compact: widget.compactRibbon,
-              showCommandLabels: widget.showCommandLabels,
-              showGroupLabels: widget.showGroupLabels,
-              child: SizedBox(
-                height: StudioRibbonStrip.preferredHeight(
-                  context,
-                  compact: widget.compactRibbon,
-                  showCommandLabels: widget.showCommandLabels,
-                  showGroupLabels: widget.showGroupLabels,
-                ),
-                child: StudioRibbonStrip(
-                  showDividers: false,
-                  groups: [
-                    StudioRibbonGroup(
-                      id: 'contacts-contacts',
-                      title: strings.contactsTitle,
-                      children: [
-                        command(
-                          Icons.person_add_alt_outlined,
-                          strings.contactsNew,
-                          canCreate ? _edit : null,
-                        ),
-                      ],
-                    ),
-                    StudioRibbonGroup(
-                      id: 'contacts-connection',
-                      title: strings.contactsAccounts,
-                      children: [
-                        command(
-                          Icons.sync,
-                          strings.contactsRefresh,
-                          _busy ? null : _connect,
-                        ),
-                        command(
-                          Icons.settings_outlined,
-                          strings.contactsConnections,
-                          widget.openConnections,
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
+          StudioRibbon(
+            compact: widget.compactRibbon,
+            showCommandLabels: widget.showCommandLabels,
+            showGroupLabels: widget.showGroupLabels,
+            previousTooltip: _strings.productivity('Previous commands'),
+            nextTooltip: _strings.productivity('More commands'),
+            allTooltip: _strings.productivity('All commands'),
+            showDividers: false,
+            groups: [
+              StudioRibbonGroup(
+                id: 'contacts-contacts',
+                title: strings.contactsTitle,
+                children: [
+                  command(
+                    Icons.person_add_alt_outlined,
+                    strings.contactsNew,
+                    canCreate ? _edit : null,
+                  ),
+                ],
               ),
-            ),
+              StudioRibbonGroup(
+                id: 'contacts-connection',
+                title: strings.contactsAccounts,
+                children: [
+                  command(
+                    Icons.sync,
+                    strings.contactsRefresh,
+                    _busy ? null : _connect,
+                  ),
+                  command(
+                    Icons.settings_outlined,
+                    strings.contactsConnections,
+                    widget.openConnections,
+                  ),
+                ],
+              ),
+            ],
           ),
           if (_busy || _searching)
             StudioSyncProgress(
@@ -851,19 +841,25 @@ class _StudioContactsPageState extends State<StudioContactsPage> {
                     ),
                   ),
                   if (_accounts.length > 1)
-                    DropdownButton<TaskAccountId>(
-                      key: const ValueKey('studio-contacts-account'),
-                      value: _selected,
-                      onChanged: (id) {
-                        if (id != null) _select(id);
-                      },
-                      items: [
-                        for (final account in _accounts)
-                          DropdownMenuItem(
-                            value: account.id,
-                            child: Text(account.label),
-                          ),
-                      ],
+                    IntrinsicWidth(
+                      child: DropdownButton<TaskAccountId>(
+                        isExpanded: true,
+                        key: const ValueKey('studio-contacts-account'),
+                        value: _selected,
+                        onChanged: (id) {
+                          if (id != null) _select(id);
+                        },
+                        items: [
+                          for (final account in _accounts)
+                            DropdownMenuItem(
+                              value: account.id,
+                              child: Text(
+                                account.label,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
                 ],
               ),

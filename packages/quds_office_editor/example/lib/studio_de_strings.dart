@@ -226,7 +226,6 @@ const Map<String, String> studioGerman = <String, String>{
   'Link open allowed': 'Link öffnen erlaubt',
   'Link prev': 'Link zurück',
   'Local account': 'Lokales Konto',
-  'Local file': 'Lokale Datei',
   'Lock': 'Sperren',
   'Logical': 'Logisch',
   'Lookup': 'Nachschlagen',

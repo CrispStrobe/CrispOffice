@@ -1,10 +1,10 @@
 {
-    "id": "/CrispOffice/",
+    "id": "./",
     "name": "CrispOffice",
     "short_name": "CrispOffice",
     "description": "Edit DOCX, XLSX and PPTX, and read PDFs in your browser. CrispOffice runs locally in the page without an account.",
-    "start_url": "/CrispOffice/",
-    "scope": "/CrispOffice/",
+    "start_url": "./",
+    "scope": "./",
     "display": "standalone",
     "display_override": ["window-controls-overlay", "standalone", "browser"],
     "orientation": "any",

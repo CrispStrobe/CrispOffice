@@ -18,7 +18,8 @@ connections remain desktop-only.
 **Nightly downloads:** [GitHub Releases](https://github.com/CrispStrobe/CrispOffice/releases)
 contains automated development prereleases for new `main` revisions. The nightly
 workflow checks daily at 02:17 UTC and skips already-published revisions. Each
-successful nightly includes macOS, Windows x64, Linux x64, Android arm64 and Web
+successful nightly includes macOS, Windows x64, Linux x64, Android arm64, an
+unsigned iOS/iPadOS device bundle and Web
 packages with `SHA256SUMS`. The five newest published nightlies are retained;
 older nightly releases and their matching tags are removed, while beta and other
 releases are untouched. Temporary nightly build artifacts expire after three days.
@@ -91,6 +92,13 @@ writing suggestions can carry inspectable AI-origin information in DOCX and ODT.
 See the [assistant guide](docs/roadmaps/document-assistant.md),
 [model system prompt and tool definitions](packages/quds_office_editor/example/lib/studio_document_assistant_prompt.dart),
 and [AI Act assessment](docs/roadmaps/document-assistant-ai-act.md).
+
+## Arabic, Hebrew, Greek and related scripts
+
+Studio has keyboards for Arabic, Persian, Urdu, Ottoman Turkish, Hebrew,
+Biblical Hebrew, Ancient Greek, Syriac and Coptic, takes Arabic typed in Latin
+letters (`mar7aba`), and adds or removes Hebrew points, Greek accents and Arabic
+vowel signs on the device. See the [guide](docs/scripts.md).
 
 ## CLI, MCP, and macros
 

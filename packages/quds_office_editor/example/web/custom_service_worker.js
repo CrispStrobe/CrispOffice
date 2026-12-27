@@ -4,21 +4,16 @@
 //
 // Flutter no longer generates a caching service worker itself (the generated
 // `flutter_service_worker.js` only unregisters older workers), so this file
-// replaces it after the build. The loader passes its build version as `?v=`,
+// replaces it after the build. The page passes its build version as `?v=`,
 // which versions the cache without a second build-time substitution.
-const CORE_CACHE = 'crispoffice-core';
 const version = new URL(self.location.href).searchParams.get('v') || 'dev';
 const CACHE = `crispoffice-${version}`;
+const SCOPE = new URL(self.registration.scope);
 const CORE = [
   './',
   'index.html',
   'manifest.json',
   'version.json',
-  'flutter.js',
-  'flutter_bootstrap.js',
-  'main.dart.mjs',
-  'main.dart.wasm',
-  'main.dart.js',
   'favicon.png',
   'icons/Icon-192.png',
   'icons/Icon-512.png',
@@ -53,6 +48,33 @@ self.addEventListener('activate', (event) => {
       await self.clients.claim();
     })(),
   );
+});
+
+// Warm the app and renderer that actually ran after the first frame. The
+// alternate compiler target stays available for browsers that need it.
+self.addEventListener('message', (event) => {
+  if (event.data?.type !== 'cache-startup-resources' || !Array.isArray(event.data.urls)) return;
+  const paths = new Set();
+  for (const value of event.data.urls) {
+    if (typeof value !== 'string') continue;
+    let url;
+    try { url = new URL(value); } catch { continue; }
+    if (url.origin !== SCOPE.origin || !url.pathname.startsWith(SCOPE.pathname)) continue;
+    const path = url.pathname.slice(SCOPE.pathname.length);
+    if (path.startsWith('assets/') || path.startsWith('canvaskit/') ||
+        /^main\.dart\.(?:wasm|mjs|js)$/.test(path)) {
+      paths.add(url.origin + url.pathname);
+    }
+  }
+  event.waitUntil((async () => {
+    const cache = await caches.open(CACHE);
+    await Promise.allSettled([...paths].map(async (url) => {
+      const request = new Request(url, { cache: 'force-cache' });
+      if (await cache.match(request)) return;
+      const response = await fetch(request);
+      if (cacheable(request, response)) await cache.put(request, response);
+    }));
+  })());
 });
 
 function cacheable(request, response) {
@@ -110,7 +132,7 @@ async function cacheFirst(request) {
   const cache = await caches.open(CACHE);
   const cached = await cache.match(request, { ignoreSearch: true });
   if (cached) return cached;
-  const response = await fetch(request);
+  const response = await fetch(request, { cache: 'reload' });
   if (cacheable(request, response)) {
     cache.put(request, response.clone());
   }

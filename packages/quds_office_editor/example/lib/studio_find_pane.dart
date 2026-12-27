@@ -4,12 +4,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
 
+import 'studio_strings.dart';
+
 /// Word-style Navigation / Find & Replace pane driven only by [OfficeController].
 class StudioFindPane extends StatefulWidget {
   const StudioFindPane({
     super.key,
     required this.controller,
-    required this.arabic,
+    required this.strings,
     required this.accent,
     required this.replaceMode,
     required this.onReplaceMode,
@@ -17,7 +19,7 @@ class StudioFindPane extends StatefulWidget {
   });
 
   final OfficeController controller;
-  final bool arabic;
+  final StudioStrings strings;
   final Color accent;
   final bool replaceMode;
   final ValueChanged<bool> onReplaceMode;
@@ -28,6 +30,11 @@ class StudioFindPane extends StatefulWidget {
 }
 
 class _StudioFindPaneState extends State<StudioFindPane> {
+  bool get _arabic => widget.strings.language == StudioLanguage.ar;
+
+  String _t(String en, String de, String ar) =>
+      widget.strings.choose(en, de, ar);
+
   late final TextEditingController _query;
   late final TextEditingController _replace;
   final FocusNode _queryFocus = FocusNode();
@@ -165,21 +172,27 @@ class _StudioFindPaneState extends State<StudioFindPane> {
   String get _status {
     final OfficeFindSession session = _c.findSession;
     if (_hasPendingNavigationError) {
-      return widget.arabic
-          ? 'صحّح الخلية الحالية قبل المتابعة.'
-          : 'Correct the current cell before continuing.';
+      return _t(
+        'Correct the current cell before continuing.',
+        'Korrigieren Sie zuerst die aktuelle Zelle.',
+        'صحّح الخلية الحالية قبل المتابعة.',
+      );
     }
     if (_query.text.isEmpty) {
-      return widget.arabic
-          ? 'اكتب للبحث في المستند'
-          : 'Type to search the document';
+      return _t(
+        'Type to search the document',
+        'Suchbegriff eingeben',
+        'اكتب للبحث في المستند',
+      );
     }
     if (session.hits.isEmpty) {
-      return widget.arabic ? 'لا نتائج' : 'No matches';
+      return _t('No matches', 'Keine Treffer', 'لا نتائج');
     }
-    return widget.arabic
-        ? '${session.index + 1} من ${session.hits.length}'
-        : '${session.index + 1} of ${session.hits.length}';
+    return _t(
+      '${session.index + 1} of ${session.hits.length}',
+      '${session.index + 1} von ${session.hits.length}',
+      '${session.index + 1} من ${session.hits.length}',
+    );
   }
 
   @override
@@ -228,14 +241,16 @@ class _StudioFindPaneState extends State<StudioFindPane> {
                         controller: _query,
                         focusNode: _queryFocus,
                         icon: Icons.search,
-                        hint: widget.arabic
-                            ? 'بحث في المستند'
-                            : 'Search document',
+                        hint: _t(
+                          'Search document',
+                          'Dokument durchsuchen',
+                          'بحث في المستند',
+                        ),
                         onChanged: (_) => _scheduleFind(),
                         suffix: _query.text.isEmpty
                             ? null
                             : IconButton(
-                                tooltip: widget.arabic ? 'مسح' : 'Clear',
+                                tooltip: _t('Clear', 'Löschen', 'مسح'),
                                 visualDensity: VisualDensity.compact,
                                 onPressed: () {
                                   _query.clear();
@@ -249,21 +264,25 @@ class _StudioFindPaneState extends State<StudioFindPane> {
                         _field(
                           controller: _replace,
                           icon: Icons.find_replace,
-                          hint: widget.arabic ? 'استبدال بـ' : 'Replace with',
+                          hint: _t(
+                            'Replace with',
+                            'Ersetzen durch',
+                            'استبدال بـ',
+                          ),
                         ),
                       ],
                       const SizedBox(height: 8),
                       _commandRow(),
                       Align(
-                        alignment: widget.arabic
+                        alignment: _arabic
                             ? Alignment.centerRight
                             : Alignment.centerLeft,
                         child: TextButton(
                           onPressed: () => setState(() => _more = !_more),
                           child: Text(
                             _more
-                                ? (widget.arabic ? 'أقل <<' : '<< Less')
-                                : (widget.arabic ? 'المزيد >>' : 'More >>'),
+                                ? (_t('<< Less', '<< Weniger', 'أقل <<'))
+                                : (_t('More >>', 'Mehr >>', 'المزيد >>')),
                           ),
                         ),
                       ),
@@ -271,7 +290,7 @@ class _StudioFindPaneState extends State<StudioFindPane> {
                       Padding(
                         padding: const EdgeInsets.only(top: 4, bottom: 4),
                         child: Align(
-                          alignment: widget.arabic
+                          alignment: _arabic
                               ? Alignment.centerRight
                               : Alignment.centerLeft,
                           child: Semantics(
@@ -312,13 +331,17 @@ class _StudioFindPaneState extends State<StudioFindPane> {
           Expanded(
             child: Text(
               widget.replaceMode
-                  ? (widget.arabic ? 'بحث واستبدال' : 'Find and Replace')
-                  : (widget.arabic ? 'التنقل' : 'Navigation'),
+                  ? (_t(
+                      'Find and Replace',
+                      'Suchen und Ersetzen',
+                      'بحث واستبدال',
+                    ))
+                  : (_t('Navigation', 'Navigation', 'التنقل')),
               style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
             ),
           ),
           IconButton(
-            tooltip: widget.arabic ? 'استبدال' : 'Replace',
+            tooltip: _t('Replace', 'Ersetzen', 'استبدال'),
             visualDensity: VisualDensity.compact,
             onPressed: () => widget.onReplaceMode(!widget.replaceMode),
             icon: Icon(
@@ -328,7 +351,7 @@ class _StudioFindPaneState extends State<StudioFindPane> {
             ),
           ),
           IconButton(
-            tooltip: widget.arabic ? 'إغلاق' : 'Close',
+            tooltip: _t('Close', 'Schließen', 'إغلاق'),
             visualDensity: VisualDensity.compact,
             onPressed: widget.onClose,
             icon: const Icon(Icons.close, size: 18),
@@ -374,18 +397,18 @@ class _StudioFindPaneState extends State<StudioFindPane> {
       children: <Widget>[
         _cmd(
           Icons.keyboard_arrow_up,
-          widget.arabic ? 'السابق' : 'Previous',
+          _t('Previous', 'Zurück', 'السابق'),
           hasHits ? () => _stepFind(forward: false) : null,
         ),
         _cmd(
           Icons.keyboard_arrow_down,
-          widget.arabic ? 'التالي' : 'Next',
+          _t('Next', 'Weiter', 'التالي'),
           hasQuery ? _stepFind : null,
         ),
         if (widget.replaceMode) ...<Widget>[
           _cmd(
             Icons.find_replace,
-            widget.arabic ? 'استبدال' : 'Replace',
+            _t('Replace', 'Ersetzen', 'استبدال'),
             hasHits && _c.config.allowsMutation
                 ? () {
                     _navigate(_c.replaceCurrent);
@@ -395,7 +418,7 @@ class _StudioFindPaneState extends State<StudioFindPane> {
           ),
           _cmd(
             Icons.done_all,
-            widget.arabic ? 'استبدال الكل' : 'Replace all',
+            _t('Replace all', 'Alle ersetzen', 'استبدال الكل'),
             hasQuery && _c.config.allowsMutation
                 ? () {
                     _navigate(() => _c.replaceAll(_options()));
@@ -432,7 +455,11 @@ class _StudioFindPaneState extends State<StudioFindPane> {
       child: Column(
         children: <Widget>[
           _check(
-            widget.arabic ? 'مطابقة حالة الأحرف' : 'Match case',
+            _t(
+              'Match case',
+              'Groß-/Kleinschreibung beachten',
+              'مطابقة حالة الأحرف',
+            ),
             _matchCase,
             (bool v) {
               setState(() => _matchCase = v);
@@ -440,7 +467,11 @@ class _StudioFindPaneState extends State<StudioFindPane> {
             },
           ),
           _check(
-            widget.arabic ? 'الكلمة كاملة فقط' : 'Find whole words only',
+            _t(
+              'Find whole words only',
+              'Nur ganze Wörter suchen',
+              'الكلمة كاملة فقط',
+            ),
             _wholeWord,
             (bool v) {
               setState(() => _wholeWord = v);
@@ -448,7 +479,11 @@ class _StudioFindPaneState extends State<StudioFindPane> {
             },
           ),
           _check(
-            widget.arabic ? 'أحرف البدل (* ?)' : 'Use wildcards (* ?)',
+            _t(
+              'Use wildcards (* ?)',
+              'Platzhalter verwenden (* ?)',
+              'أحرف البدل (* ?)',
+            ),
             _wildcards,
             (bool v) {
               setState(() => _wildcards = v);
@@ -479,9 +514,11 @@ class _StudioFindPaneState extends State<StudioFindPane> {
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Text(
-            widget.arabic
-                ? 'ستظهر النتائج هنا مع تمييزها في المستند.'
-                : 'Results appear here and are highlighted in the document.',
+            _t(
+              'Results appear here and are highlighted in the document.',
+              'Treffer erscheinen hier und werden im Dokument hervorgehoben.',
+              'ستظهر النتائج هنا مع تمييزها في المستند.',
+            ),
             textAlign: TextAlign.center,
             style: TextStyle(color: muted, fontSize: 12),
           ),
@@ -538,13 +575,17 @@ class _StudioFindPaneState extends State<StudioFindPane> {
       return '${hit.sheetName ?? ''}!${hit.a1}';
     }
     if (hit.slideIndex != null) {
-      return widget.arabic
-          ? 'شريحة ${(hit.slideIndex ?? 0) + 1}'
-          : 'Slide ${(hit.slideIndex ?? 0) + 1}';
+      return _t(
+        'Slide ${(hit.slideIndex ?? 0) + 1}',
+        'Folie ${(hit.slideIndex ?? 0) + 1}',
+        'شريحة ${(hit.slideIndex ?? 0) + 1}',
+      );
     }
-    return widget.arabic
-        ? 'فقرة ${(hit.paragraphIndex ?? 0) + 1} · ${index + 1}'
-        : 'Paragraph ${(hit.paragraphIndex ?? 0) + 1} · ${index + 1}';
+    return _t(
+      'Paragraph ${(hit.paragraphIndex ?? 0) + 1} · ${index + 1}',
+      'Absatz ${(hit.paragraphIndex ?? 0) + 1} · ${index + 1}',
+      'فقرة ${(hit.paragraphIndex ?? 0) + 1} · ${index + 1}',
+    );
   }
 
   TextSpan _snippet(OfficeFindHit hit) {

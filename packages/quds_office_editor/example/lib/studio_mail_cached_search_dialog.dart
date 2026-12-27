@@ -1078,11 +1078,15 @@ class _StudioMailCachedSearchDialogState
     ],
   );
 
+  bool get _narrow => MediaQuery.sizeOf(context).width < 600;
+
   Widget _controls() => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      Text(widget.strings.mailCachedSearchAbout),
-      const SizedBox(height: 16),
+      if (!_narrow) ...[
+        Text(widget.strings.mailCachedSearchAbout),
+        const SizedBox(height: 16),
+      ],
       if (_savedStore != null) _savedControls(),
       DropdownButtonFormField<String>(
         key: const ValueKey('studio-mail-cached-search-scope'),
@@ -1241,6 +1245,10 @@ class _StudioMailCachedSearchDialogState
         tilePadding: EdgeInsets.zero,
         title: Text(widget.strings.mailCachedSearchHelp),
         children: [
+          if (_narrow) ...[
+            Text(widget.strings.mailCachedSearchAbout),
+            const SizedBox(height: 8),
+          ],
           Text(widget.strings.mailCachedSearchGrammar),
           const SizedBox(height: 8),
           for (final example in const [

@@ -1,16 +1,46 @@
+import 'package:flutter/widgets.dart';
+
 import 'studio_de_strings.dart';
+import 'studio_language_tools_strings.dart';
+import 'studio_mail_setup_strings.dart';
+import 'studio_productivity_strings.dart';
 
 /// User-facing Studio chrome in English, German and Arabic.
-enum StudioLanguage { en, de, ar }
+enum StudioLanguage {
+  en,
+  de,
+  ar;
+
+  /// The first of the user's [locales] that Studio speaks, English if none.
+  /// Studio starts in it until a language is chosen.
+  static StudioLanguage ofDevice([List<Locale>? locales]) {
+    final names = values.asNameMap();
+    for (final locale
+        in locales ?? WidgetsBinding.instance.platformDispatcher.locales) {
+      if (names[locale.languageCode] case final language?) return language;
+    }
+    return en;
+  }
+}
 
 final class StudioStrings {
   const StudioStrings(this.language);
+
+  /// In the language that [context] is shown in.
+  factory StudioStrings.of(BuildContext context) => StudioStrings(
+    StudioLanguage.values.asNameMap()[Localizations.localeOf(
+          context,
+        ).languageCode] ??
+        StudioLanguage.en,
+  );
 
   final StudioLanguage language;
 
   static String de(String english) => studioGerman[english] ?? english;
 
-  String _t(String en, String de, String ar) => switch (language) {
+  String _t(String en, String de, String ar) => choose(en, de, ar);
+
+  String choose(String en, String de, String ar) => switch (language) {
     StudioLanguage.en => en,
     StudioLanguage.de => de,
     StudioLanguage.ar => ar,
@@ -102,8 +132,32 @@ final class StudioStrings {
       'Automatisierungsdaten exportieren',
       'تصدير لقطة الأتمتة',
     ),
-    _ => text,
+    _ => switch ((
+      language,
+      studioProductivityTexts[text] ??
+          studioMailSetupTexts[text] ??
+          studioLanguageToolsTexts[text],
+    )) {
+      (StudioLanguage.de, (final de, _)) => de,
+      (StudioLanguage.ar, (_, final ar)) => ar,
+      _ => text,
+    },
   };
+
+  /// [productivity] with [values] in the places marked `{}`. In Arabic each
+  /// name or size is isolated, so that `7.4 MB` keeps its order.
+  String filled(String text, List<Object> values) {
+    final parts = productivity(text).split('{}');
+    return [
+      for (final (index, part) in parts.indexed) ...[
+        part,
+        if (index < values.length)
+          language == StudioLanguage.ar && values[index] is! num
+              ? '\u2068${values[index]}\u2069'
+              : '${values[index]}',
+      ],
+    ].join();
+  }
 
   String get appTitle => 'CrispOffice';
   String get documents => _t('Documents', 'Dokumente', 'المستندات');
@@ -267,6 +321,9 @@ final class StudioStrings {
   String get subject => _t('Subject', 'Betreff', 'الموضوع');
   String get messageBody => _t('Message', 'Nachricht', 'الرسالة');
   String get send => _t('Send', 'Senden', 'إرسال');
+  String get mailCryptoSign => _t('Sign', 'Signieren', 'التوقيع');
+  String get mailCryptoEncrypt => _t('Encrypt', 'Verschlüsseln', 'التشفير');
+  String get mailCryptoOff => _t('off', 'aus', 'معطّل');
   String get sending => _t('Sending…', 'Wird gesendet …', 'جارٍ الإرسال…');
   String get messageSent =>
       _t('Message sent', 'Nachricht gesendet', 'تم إرسال الرسالة');
