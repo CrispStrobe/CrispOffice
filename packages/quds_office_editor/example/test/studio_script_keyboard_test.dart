@@ -13,8 +13,10 @@ import 'package:quds_office_studio/studio_ribbon_preferences.dart';
 import 'package:quds_office_studio/studio_script_keyboard.dart';
 import 'package:quds_office_studio/studio_script_keyboard_host.dart';
 import 'package:quds_office_studio/studio_script_keyboard_pane.dart';
+import 'package:quds_office_studio/studio_arabic_check.dart';
 import 'package:quds_office_studio/studio_greek_check.dart';
 import 'package:quds_office_studio/studio_greek_readings.dart';
+import 'package:quds_office_studio/studio_hebrew_check.dart';
 import 'package:quds_office_studio/studio_hebrew_readings.dart';
 import 'package:quds_office_studio/studio_reading_editor.dart';
 import 'package:quds_office_studio/studio_marker_review.dart';
@@ -851,6 +853,160 @@ void main() {
     expect(found('Hebräisch und English'), isEmpty);
   });
 
+  test('Hebrew points that cannot be right are found', () {
+    for (final (word, before, fault) in const [
+      ('שָׁלוֹם', '', null),
+      ('שָלוֹם', '', StudioHebrewFault.shin),
+      ('דָּבָ\u05B7ר', '', StudioHebrewFault.twoVowels),
+      ('אָחִּים', '', StudioHebrewFault.guttural),
+      ('מֶלךְ', '', StudioHebrewFault.noVowel),
+      ('אִלְיון', '', StudioHebrewFault.noVowel),
+      ('יָמִיםְ', '', StudioHebrewFault.finalLetter),
+      ('מֲלָכִים', '', StudioHebrewFault.chataf),
+      ('עְבוֹדָה', '', StudioHebrewFault.shva),
+      ('לְמְלָכִים', '', StudioHebrewFault.twoShvas),
+      ('שֶׁלִי', '', StudioHebrewFault.article),
+      ('הַיוֹם', '', StudioHebrewFault.article),
+      ('דָבָר', 'אֵין ', StudioHebrewFault.noDagesh),
+      ('דָבָר', 'אָמַר, ', StudioHebrewFault.noDagesh),
+      // Right, though not at first sight
+      ('דָבָר', 'עָשָׂה ', null),
+      ('דָבָר', 'לְךָ ', null),
+      ('שֶׁמֶשׁ', '', null),
+      ('שֶׁיְּלָדִים', '', null),
+      ('הַבְטָחָה', '', null),
+      ('הַמְדַבֵּר', '', null),
+      ('הָאִישׁ', '', null),
+      ('יְרוּשָׁלִַם', '', null),
+      ('יִשָּׂשכָר', '', null),
+      ('שָׁלשׁ', '', null),
+      ('צִפֳּרִים', '', null),
+      ('בָּרֲכוּ', '', null),
+      ('חַטֹּאות', '', null),
+      ('רֹאשׁ', '', null),
+      ('גָּבוֹהַּ', '', null),
+      ('בָּנָיו', '', null),
+      ('חַיָּיב', '', null),
+      ('רְאוּבֵן', '', null),
+      ('עֲשָׂהאֵל', '', null),
+      ('לֵכְןָ', '', null),
+      ('יְהוָה', '', null),
+      ('סְטְרוֹנְג', '', null),
+      ('בָּרֵ֣אשִׁ֖ית', '', null),
+    ]) {
+      expect(studioHebrewFault(word, before), fault, reason: '$before$word');
+    }
+
+    List<String> found(String text) => [
+      for (final one in studioHebrewFaults(text))
+        text.substring(one.start, one.end),
+    ];
+    expect(
+      found(
+        'אָמַר אל הָאִישׁ הַטּוֹב כִּי הוּא חָכָם מְאֹד מִכָּל אָדָם וְאִישׁ',
+      ),
+      ['אל'],
+    );
+    expect(found('הוא אמר שָלוֹם לכל האנשים'), isEmpty);
+    expect(found('אָמַר רַמְבַּ״ם בְּפֶרֶק י״ב'), isEmpty);
+  });
+
+  test('Arabic vowel signs that cannot be right are found', () {
+    for (final (word, before, fault) in const [
+      ('كَُتِبَ', '', StudioArabicFault.twoVowels),
+      ('مُدَّْ', '', StudioArabicFault.twoVowels),
+      ('كْتَابٌ', '', StudioArabicFault.start),
+      ('كِتٌابِي', '', StudioArabicFault.tanwin),
+      ('الْكِتَابٌ', '', StudioArabicFault.articleTanwin),
+      ('أِسْلَام', '', StudioArabicFault.hamza),
+      ('إَكْل', '', StudioArabicFault.hamza),
+      ('الْشَمْسُ', '', StudioArabicFault.sunLetter),
+      ('الشَمْسُ', '', StudioArabicFault.sunLetter),
+      ('الْقَّمَرُ', '', StudioArabicFault.moonLetter),
+      ('مَدِينِةٌ', '', StudioArabicFault.taMarbuta),
+      ('مَكْتْبَة', '', StudioArabicFault.twoSukuns),
+      ('حِسُاب', '', StudioArabicFault.alif),
+      ('لِأَنَهُ', '', StudioArabicFault.fixed),
+      ('وَالَّذَي', '', StudioArabicFault.fixed),
+      ('الْبَيْتُ', 'فِي ', StudioArabicFault.genitive),
+      ('الْبَيْتَ', 'مِنَ ', StudioArabicFault.genitive),
+      ('بِالْقَلَمُ', '', StudioArabicFault.genitive),
+      ('الْوَلَدُ', 'إِنَّ ', StudioArabicFault.accusative),
+      ('يَكْتُبُ', 'لَمْ ', StudioArabicFault.mood),
+      ('يَكْتُبُ', 'لَنْ ', StudioArabicFault.mood),
+      // Right, though not at first sight, or without all signs
+      ('كتاب', '', null),
+      ('كِتابًا', '', null),
+      ('كِتَاباً', '', null),
+      ('الشمس', '', null),
+      ('الشَّمْسُ', '', null),
+      ('الْقَمَرُ', '', null),
+      ('الَّذِي', '', null),
+      ('الْتِفَاتٌ', '', null),
+      ('الِاجْتِمَاعُ', '', null),
+      ('لِاجْتِمَاعٍ', '', null),
+      ('بَالِغَةً', '', null),
+      ('عَمْرٍو', '', null),
+      ('بْنُ', '', null),
+      ('مِائَةٌ', '', null),
+      ('صَلَاةٌ', '', null),
+      ('خَطَأٍ', '', null),
+      ('عَبْدِالْعَزِيزِ', '', null),
+      ('تْوِيتَرْ', '', null),
+      ('الْبَيْتِ', 'فِي ', null),
+      ('الْمُسْلِمِينَ', 'مِنَ ', null),
+      ('الْبَيْتُ', 'مَنِ ', null),
+      ('الْخَمْسَةَ', 'عَلَى ', null),
+      ('يَكْتُبْهُ', 'لَمْ ', null),
+      ('يَرْجُ', 'لَمْ ', null),
+      ('يَكْتُبُ', 'لِمَ ', null),
+      ('شَيْـًٔا', '', null),
+      ('ٱلْعَٰلَمِينَ', '', null),
+      ('مِّن', '', null),
+    ]) {
+      expect(studioArabicFault(word, before), fault, reason: '$before$word');
+    }
+
+    List<StudioFaultyWord> check(String text) => StudioScriptMarks.checked((
+      change: const StudioCheckMarks(MarkedScript.arabic),
+      rules: File('$_rules/arabic.cdr').readAsBytesSync(),
+      texts: [text],
+      ranges: [(start: 0, end: text.length)],
+    ));
+    for (final (text, right) in const [
+      ('فِي الْبَيْتُ', 'الْبَيْتِ'),
+      ('إِنَّ الْوَلَدُ', 'الْوَلَدَ'),
+      ('لَمْ يَكْتُبُ', 'يَكْتُبْ'),
+      ('لَنْ يَكْتُبُ', 'يَكْتُبَ'),
+      ('فَلِأَنَهُ كَبِيرٌ', 'فَلِأَنَّهُ'),
+      ('الْشَمْسُ', 'الشَّمْسُ'),
+      ('الْكِتَابٌ', 'الْكِتَابُ'),
+      ('أِسْلَامٌ', 'إِسْلَامٌ'),
+    ]) {
+      expect(compose(check(text).single.repairs.first), compose(right));
+    }
+    expect(check('ذهب الولد إلى المدرسة'), isEmpty);
+    // Persian
+    expect(check('کْتابِ گُلِستان پْرِس'), isEmpty);
+  });
+
+  test('corrections keep the points that can be right', () {
+    List<StudioFaultyWord> check(String text) => StudioScriptMarks.checked((
+      change: const StudioCheckMarks(MarkedScript.hebrew),
+      rules: File('$_rules/hebrew.cdr').readAsBytesSync(),
+      texts: [text],
+      ranges: [(start: 0, end: text.length)],
+    ));
+    String first(String text) => check(text).single.repairs.first;
+    expect(first('הָאִיש הַטּוֹב'), compose('הָאִישׁ'));
+    expect(first('הַיוֹם הַטּוֹב'), compose('הַיּוֹם'));
+    expect(first('יֵשׁ דָבָר'), compose('דָּבָר'));
+    expect(first('הַמֶּלךְ'), compose('הַמֶּלֶךְ'));
+    expect(first('אָחִּים טוֹבִים'), compose('אָחִים'));
+    // The signs of cantillation stay.
+    expect(first('הָאִ֖יש'), compose('הָאִ֖ישׁ'));
+  });
+
   testWidgets('impossible Greek marks are corrected', (tester) async {
     tester.view
       ..physicalSize = const Size(900, 2400)
@@ -859,7 +1015,7 @@ void main() {
     const text = 'Τόν λο\u0342γον καὶ τὴν ψῦχην ὁ ἄνθρωπος οὐ γιγνώσκει.';
     List<StudioFaultyWord> check(int start, int end) =>
         StudioScriptMarks.checked((
-          change: const StudioCheckGreek(),
+          change: const StudioCheckMarks(MarkedScript.greek),
           rules: File('$_rules/greek.cdr').readAsBytesSync(),
           texts: const [text],
           ranges: [(start: start, end: end)],
@@ -879,11 +1035,12 @@ void main() {
       MaterialApp(
         home: Builder(
           builder: (context) => TextButton(
-            onPressed: () async => result = await showStudioGreekCheck(
+            onPressed: () async => result = await showStudioMarksCheck(
               context,
               title: 'Greek',
               texts: const [text],
               words: words,
+              script: MarkedScript.greek,
               language: StudioLanguage.en,
             ),
             child: const Text('open'),
@@ -1846,7 +2003,10 @@ void main() {
     expect(_text(word), 'συμπεράσματι');
 
     // Accents that cannot be right are found and corrected.
-    Future<void> check(String text) async {
+    Future<void> check(
+      String text, {
+      String command = 'Check Greek accents',
+    }) async {
       word
         ..selectAll()
         ..insertText(text)
@@ -1854,7 +2014,7 @@ void main() {
       await frames();
       await tester.tap(add);
       await frames();
-      await tester.tap(find.text('Check Greek accents'));
+      await tester.tap(find.text(command));
       await tester.pump();
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(seconds: 4)),
@@ -1878,6 +2038,21 @@ void main() {
       findsOneWidget,
     );
     expect(_text(word), 'τὸν ἄνθρωπον');
+
+    await check('הַיוֹם הַטּוֹב', command: 'Check Hebrew points');
+    expect(
+      find.text('The letter after הַ or שֶׁ has a dagesh.'),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const ValueKey('studio-marks-review-insert')));
+    await frames();
+    expect(_text(word), 'הַיּוֹם הַטּוֹב');
+
+    await check('فِي الْبَيْتُ', command: 'Check Arabic vowel signs');
+    expect(find.text('A noun has kasra after a preposition.'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('studio-marks-review-insert')));
+    await frames();
+    expect(_text(word), 'فِي الْبَيْتِ');
 
     // And without a review
     word
