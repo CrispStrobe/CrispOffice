@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:crisp_language/crispnlp.dart' show CrispNlpModel;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
 import 'package:quds_office_studio/studio_catalog_strings.dart';
@@ -30,6 +31,9 @@ const _setupFiles = [
 
 /// Text analysis, dictionaries, font packs and live access.
 const _languageToolFiles = [
+  'studio_arud_dialog.dart',
+  'studio_command_search.dart',
+  'studio_crispnlp_dialog.dart',
   'studio_font_pack_setup.dart',
   'studio_hunspell_setup.dart',
   'studio_linguistic_analysis.dart',
@@ -38,9 +42,10 @@ const _languageToolFiles = [
   'studio_spacy_setup.dart',
 ];
 
-/// Names of services.
+/// Product and service names.
 const _untranslated = {
   'CalDAV',
+  'CrispNLP v3',
   'Microsoft To Do',
   'Google Tasks',
   'Exchange EWS',
@@ -106,11 +111,12 @@ void main() {
   test('every text of shortcuts, analysis and downloads is translated', () {
     // Any text in these files that is one from the list, or is looked up.
     final call = RegExp(
-      r"\b(?:_text|_filled|productivity|filled|_cancel|FormatException)\(\s*(?:[\w.= ]+\s*\?\s*'([^'$\n]+)'\s*:\s*)?'([^'$\n]+)'",
+      r"\b(?:t|_text|_filled|productivity|filled|_cancel|FormatException)\(\s*(?:[\w.= ]+\s*\?\s*'([^'$\n]+)'\s*:\s*)?'([^'$\n]+)'",
     );
     final found =
         {
           for (final action in StudioShortcutCatalog.actions) action.label,
+          for (final model in CrispNlpModel.values) model.label,
           for (final file in _languageToolFiles)
             for (final match in call.allMatches(_source(file))) ...[
               ?match[1],
@@ -138,6 +144,7 @@ void main() {
             !file.path.endsWith('_strings.dart'))
           file.readAsStringSync(),
       for (final path in [
+        '../../crisp_language/lib/arud.dart',
         '../lib/src/embed/office_font_pack_catalog.dart',
         '../../quds_proofing_spacy/lib/src/bundle.dart',
         '../../quds_proofing_spacy/lib/src/grammar_families.dart',
@@ -146,7 +153,9 @@ void main() {
     ];
     expect(
       studioLanguageToolsTexts.keys.where(
-        (text) => !sources.any((source) => source.contains("'$text'")),
+        (text) =>
+            !found.contains(text) &&
+            !sources.any((source) => source.contains("'$text'")),
       ),
       isEmpty,
       reason: 'nobody uses these',
