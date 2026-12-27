@@ -723,6 +723,7 @@ class _StudioMailCachedMailDialogState
   }
 
   Widget _messages() => MailMessageList(
+    normalizeSearch: mailSearchText,
     key: _listKey,
     scopeId:
         '$_cleanupEpoch:${_selectedMailbox?.value}:${_source.name}:${_view?.offset ?? 0}',

@@ -1761,4 +1761,35 @@ void main() {
       expect(_row('three'), findsOneWidget);
     },
   );
+
+  testWidgets('the host decides what makes texts comparable', (tester) async {
+    await tester.pumpWidget(
+      _app(
+        MailMessageList(
+          items: const [
+            MailMessageListItem(
+              id: 'one',
+              subject: 'Résumé',
+              sender: 'a@b.test',
+            ),
+            MailMessageListItem(
+              id: 'two',
+              subject: 'Report',
+              sender: 'a@b.test',
+            ),
+          ],
+          strings: _strings,
+          onOpen: (_) {},
+          normalizeSearch: (text) => text.toLowerCase().replaceAll('é', 'e'),
+        ),
+      ),
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('mail-list-search')),
+      'resume',
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Résumé'), findsOneWidget);
+    expect(find.text('Report'), findsNothing);
+  });
 }

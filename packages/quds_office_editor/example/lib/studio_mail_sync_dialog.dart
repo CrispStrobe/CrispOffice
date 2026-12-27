@@ -774,6 +774,7 @@ class _StudioMailSyncDialogState extends State<StudioMailSyncDialog> {
       .join(', ');
 
   Widget _messages() => MailMessageList(
+    normalizeSearch: mailSearchText,
     key: _listKey,
     scopeId: '${_mailbox?.id.value}:$_offset',
     strings: widget.strings.mailMessageListStrings,

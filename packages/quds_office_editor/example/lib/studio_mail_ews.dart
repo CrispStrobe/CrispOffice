@@ -8234,6 +8234,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
           ),
         Expanded(
           child: MailMessageList(
+            normalizeSearch: mailSearchText,
             key: _messageListKey,
             fetchStatus: _fetchActivity,
             searchFolderLabel: widget.strings.mailServerSearch,

@@ -214,6 +214,7 @@ class _StudioMailCacheFirstViewState extends State<StudioMailCacheFirstView> {
         final compact = constraints.maxWidth < 720;
         final strings = widget.strings;
         final list = MailMessageList(
+          normalizeSearch: mailSearchText,
           scopeId: widget.mailbox.value,
           items: [
             for (final header in _headers)

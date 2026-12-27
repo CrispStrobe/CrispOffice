@@ -107,7 +107,7 @@ extension MailStoreLocalOperations on SqliteMailRepository {
     MailEnvelope envelope,
     String? plain,
   ) async {
-    final text = _indexText(envelope, plain);
+    final text = withoutOptionalMarks(_indexText(envelope, plain));
     await _db.customStatement(
       'DELETE FROM mail_fts WHERE account=? AND message=?',
       [account.value, message.value],
@@ -129,7 +129,7 @@ extension MailStoreLocalOperations on SqliteMailRepository {
     final terms = RegExp(
       r'[\p{L}\p{N}_]+',
       unicode: true,
-    ).allMatches(query).map((m) => m.group(0)!).toList();
+    ).allMatches(withoutOptionalMarks(query)).map((m) => m.group(0)!).toList();
     if (terms.length > limits.maxQueryTerms) {
       SqliteMailRepository._fail(MailProblemCode.invalidInput);
     }
@@ -138,6 +138,59 @@ extension MailStoreLocalOperations on SqliteMailRepository {
     return terms.map((term) => '"$term"').join(' AND ');
   }
 
+  /// Brings what older versions have indexed for [account] to letters without
+  /// marks, once, when a [query] first asks for such letters. Only the index
+  /// changes. A search must not fail because of this: without it, words with
+  /// marks are missing from the result as before.
+  Future<void> _indexLetters(MailAccountId account, String query) async {
+    if (!hasOptionalMarks(query)) return;
+    // The table lists the accounts that are done. Older versions ignore it.
+    Future<bool> has(String sql, String value) async =>
+        (await _rows(sql, [value])).isNotEmpty;
+    if (await has(
+          'SELECT 1 FROM sqlite_master WHERE name=?',
+          'mail_fts_letters',
+        ) &&
+        await has(
+          'SELECT 1 FROM mail_fts_letters WHERE account=?',
+          account.value,
+        )) {
+      return;
+    }
+    await _write(() async {
+      await _db.customStatement(
+        'CREATE TABLE IF NOT EXISTS mail_fts_letters ('
+        'account TEXT PRIMARY KEY NOT NULL REFERENCES accounts(id) '
+        'ON DELETE CASCADE)',
+      );
+      var last = -1;
+      while (true) {
+        final rows = await _rows(
+          'SELECT rowid,content FROM mail_fts '
+          'WHERE rowid>? AND account=? AND content GLOB ? '
+          'ORDER BY rowid LIMIT 20',
+          [last, account.value, marksGlob],
+        );
+        for (final row in rows) {
+          last = row.read<int>('rowid');
+          final content = row.read<String>('content');
+          final letters = withoutOptionalMarks(content);
+          if (letters == content) continue;
+          await _db.customStatement(
+            'UPDATE mail_fts SET content=? WHERE rowid=?',
+            [letters, last],
+          );
+        }
+        if (rows.length < 20) break;
+      }
+      await _db.customStatement('INSERT INTO mail_fts_letters VALUES(?)', [
+        account.value,
+      ]);
+    });
+  }
+
+  /// The previews show Hebrew, Greek, Arabic and Syriac words without marks, as
+  /// they are indexed.
   Future<MailResult<List<MailSearchHit>>> search(
     MailAccountId account,
     String query, {
@@ -152,6 +205,7 @@ extension MailStoreLocalOperations on SqliteMailRepository {
     }
     final match = _mailFtsLiteralMatch(query);
     if (match == null) return const <MailSearchHit>[];
+    await _indexLetters(account, query);
     final rows = await _rows(
       'SELECT m.*,snippet(mail_fts,2,\'\',\'\',\'…\',16) AS preview,bm25(mail_fts) AS rank '
       'FROM mail_fts JOIN messages m ON m.account=mail_fts.account AND m.id=mail_fts.message '
