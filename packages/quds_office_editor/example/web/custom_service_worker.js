@@ -25,12 +25,16 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     (async () => {
       const cache = await caches.open(CACHE);
-      // A single missing optional asset must not abort the whole install.
-      await Promise.all(
-        CORE.map((url) =>
-          cache.add(new Request(url, { cache: 'reload' })).catch(() => {}),
-        ),
-      );
+      // The bootstrap script is inline. Keep the previous worker active if
+      // its replacement cannot even serve the shell offline.
+      async function preload(path) {
+        const request = new Request(new URL(path, SCOPE), { cache: 'reload' });
+        const response = await fetch(request);
+        if (!cacheable(request, response)) throw new Error('Uncacheable application file');
+        await cache.put(request, response);
+      }
+      await preload('index.html');
+      await Promise.allSettled(CORE.filter((path) => path !== 'index.html').map(preload));
       await self.skipWaiting();
     })(),
   );
@@ -81,7 +85,7 @@ function cacheable(request, response) {
   if (request.headers.has('authorization') || request.cache === 'no-store') {
     return false;
   }
-  if (!response || response.status !== 200 || response.type === 'opaque') {
+  if (!response || response.redirected || response.status !== 200 || response.type === 'opaque') {
     return false;
   }
   if (/\b(?:no-store|private)\b/i.test(response.headers.get('cache-control') || '')) {
@@ -111,15 +115,20 @@ async function isolated(response) {
 }
 
 async function networkFirst(request) {
-  const cache = await caches.open(CACHE);
+  const cache = await caches.open(CACHE).catch(() => null);
   const navigation = request.mode === 'navigate';
   try {
     const response = await fetch(request);
-    if (cacheable(request, response)) {
-      cache.put(request, response.clone());
+    if (cache && cacheable(request, response)) {
+      // Navigation URLs may include private parameters. Only persist the shell.
+      const key = navigation ? new URL('index.html', SCOPE).href : request;
+      if (!navigation || !new URL(request.url).search) {
+        await cache.put(key, response.clone()).catch(() => {});
+      }
     }
     return navigation ? isolated(response) : response;
   } catch (error) {
+    if (!cache) throw error;
     const cached = navigation
         ? await cache.match('index.html')
         : await cache.match(request, { ignoreSearch: true });
@@ -129,12 +138,12 @@ async function networkFirst(request) {
 }
 
 async function cacheFirst(request) {
-  const cache = await caches.open(CACHE);
-  const cached = await cache.match(request, { ignoreSearch: true });
+  const cache = await caches.open(CACHE).catch(() => null);
+  const cached = await cache?.match(request, { ignoreSearch: true }).catch(() => null);
   if (cached) return cached;
   const response = await fetch(request, { cache: 'reload' });
-  if (cacheable(request, response)) {
-    cache.put(request, response.clone());
+  if (cache && cacheable(request, response)) {
+    await cache.put(request, response.clone()).catch(() => {});
   }
   return response;
 }
@@ -146,15 +155,18 @@ self.addEventListener('fetch', (event) => {
   // persist its Authorization header, even when the response is only models.
   if (request.headers.has('authorization') || request.cache === 'no-store') return;
   const url = new URL(request.url);
-  if (url.origin !== self.location.origin) return;
-
+  if (url.origin !== SCOPE.origin || !url.pathname.startsWith(SCOPE.pathname)) return;
+  const path = url.pathname.slice(SCOPE.pathname.length);
   if (request.mode === 'navigate') {
-    event.respondWith(networkFirst(request));
+    if (path === '' || path === 'index.html') event.respondWith(networkFirst(request));
     return;
   }
-  if (/\.(?:wasm|mjs|js|json|png|svg|otf|ttf|woff2?)$/.test(url.pathname)) {
-    event.respondWith(cacheFirst(request));
-    return;
-  }
-  event.respondWith(networkFirst(request));
+  // Restrict Cache Storage to application files. A .json suffix alone does
+  // not distinguish a resource from a mailbox or account API response.
+  if (!CORE.includes(path) && !path.startsWith('assets/') &&
+      !path.startsWith('canvaskit/') && !/^main\.dart\.(?:wasm|mjs|js)$/.test(path)) return;
+  // A query string may be a signed URL. Never replay a different variant or
+  // store its credentials. The startup warmer refetches only bare asset paths.
+  if (url.search) return;
+  event.respondWith(cacheFirst(request));
 });
