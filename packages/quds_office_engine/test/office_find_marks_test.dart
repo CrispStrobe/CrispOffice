@@ -90,6 +90,13 @@ void main() {
     );
   });
 
+  test('a list can be searched the same way', () {
+    expect(OfficeFind.contains('مُحَمَّد عَلي', 'محمد'), isTrue);
+    expect(OfficeFind.contains('Max MÜLLER', 'müller'), isTrue);
+    expect(OfficeFind.contains('Max Müller', 'muller'), isFalse);
+    expect(OfficeFind.contains('', 'محمد'), isFalse);
+  });
+
   test('replacing takes the marks along', () {
     final document = WmlDocument.empty(text: 'אמר שָׁלוֹם לו');
     expect(

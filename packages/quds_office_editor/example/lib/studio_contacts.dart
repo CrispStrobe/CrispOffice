@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_mail_transport/quds_mail_transport.dart';
+import 'package:quds_office_engine/quds_office_engine.dart' show OfficeFind;
 import 'package:quds_tasks_core/quds_tasks_core.dart';
 
 import 'credentials/secure_storage_macos_keychain.dart';
@@ -682,12 +683,13 @@ class _StudioContactsPageState extends State<StudioContactsPage> {
             );
     }
     final query = _search.text.trim();
-    final words = query.toLowerCase().split(RegExp(r'\s+'));
+    final words = query.split(RegExp(r'\s+'));
     final shown = [
       for (final contact in _contacts ?? const <EwsContact>[])
         if (query.isEmpty ||
             words.every(
-              contact.fields.values.join('\n').toLowerCase().contains,
+              (word) =>
+                  OfficeFind.contains(contact.fields.values.join('\n'), word),
             ))
           contact,
     ];

@@ -13,6 +13,7 @@ import 'package:quds_office_engine/quds_productivity_automation.dart'
         parseProductivityUtc;
 import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_mail_transport/quds_mail_transport.dart';
+import 'package:quds_office_engine/quds_office_engine.dart' show OfficeFind;
 import 'package:quds_tasks_caldav/quds_tasks_caldav_native.dart';
 import 'package:quds_tasks_core/quds_tasks_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -2302,15 +2303,15 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
               .where((event) => !_isPast(event, today))
               .toList(growable: false)
         : loaded;
-    final query = _search.text.trim().toLowerCase();
+    final query = _search.text.trim();
     final events = query.isEmpty
         ? allEvents
         : allEvents
               .where(
                 (event) =>
-                    event.title.toLowerCase().contains(query) ||
-                    event.location?.toLowerCase().contains(query) == true ||
-                    event.description?.toLowerCase().contains(query) == true,
+                    OfficeFind.contains(event.title, query) ||
+                    OfficeFind.contains(event.location ?? '', query) ||
+                    OfficeFind.contains(event.description ?? '', query),
               )
               .toList(growable: false);
     final visible = _visibleSources.toList(growable: false);

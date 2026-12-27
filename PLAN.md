@@ -19,6 +19,10 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
 
 - [ ] **Portable Zotero libraries** — Qualify the new ZIP picker in installed desktop and web editors, including cancellation, file-provider streaming and collection selection. Check linked user and group items against the original Zotero profile. See [Zotero support](docs/zotero-support.md#portable-crispzotlib-libraries).
 
+## Search
+
+- [ ] **Mail with vowel signs**: the index of the mail search (`mail_fts`, `archive_fts`) cuts words at Hebrew points and Arabic vowel signs, so `محمد` does not find `مُحَمَّد`, and `λογος` does not find `λόγος`. Index the letters as `office_mark_folding.dart` has them, and index stored mail again.
+
 ## Vowel points and accents by a model (`packages/crisp_marker`)
 
 - [ ] **Try the marks on real devices**: Studio in a browser on a phone, and the time that a document of ten pages takes.

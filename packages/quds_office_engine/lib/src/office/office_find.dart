@@ -297,6 +297,11 @@ class OfficeWordReplacePlan {
 
 /// Model-level find and replace. Hosts drive caret / selection from hits.
 abstract final class OfficeFind {
+  /// Whether [text] has [query] somewhere, in any case and however its Hebrew,
+  /// Greek, Arabic or Syriac words are marked: for the search in a list.
+  static bool contains(String text, String query) =>
+      _FindMatcher(OfficeFindOptions(query: query)).contains(text);
+
   /// inWord API.
   static List<OfficeFindHit> inWord(
     WmlDocument document,

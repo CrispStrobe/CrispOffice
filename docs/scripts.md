@@ -100,6 +100,9 @@ Persian ی and ک as ي and ك. This also holds for replacing, in documents, she
 and slides. **Match points and accents exactly**, under **More**, turns it off.
 Accents on Latin letters always count: `schon` does not find `schön`.
 
+The search in Notes, Tasks, Contacts and Calendar works the same way. The one in
+Mail does not yet.
+
 ## Fonts that show more than the text says
 
 [Tashkeel Kitab](https://github.com/ieasybooks/tashkeel-kitab) shows vowel signs,
