@@ -4,6 +4,7 @@ import 'package:crisp_marker/crisp_marker.dart';
 import 'package:flutter/material.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
 
+import 'studio_arabic_morph_host.dart';
 import 'studio_greek_readings.dart';
 import 'studio_hebrew_readings.dart';
 import 'studio_marker_review.dart';
@@ -24,6 +25,7 @@ Future<List<List<OfficeTextChange>>?> showStudioMarksReview(
   required MarkedScript script,
   required StudioLanguage language,
   bool graves = true,
+  StudioArabicMorphHost? arabicHost,
   void Function(String letters, String reading)? onChosen,
 }) async {
   final all = [
@@ -81,6 +83,7 @@ Future<List<List<OfficeTextChange>>?> showStudioMarksReview(
     script: script,
     graves: graves,
     likely: likely,
+    arabicHost: arabicHost,
   );
   if (!insert) return null;
   if (onChosen != null) {
@@ -280,6 +283,7 @@ Future<bool> _review(
   required List<StudioDoubtfulWord> words,
   required TextDirection textDirection,
   required StudioLanguage language,
+  StudioArabicMorphHost? arabicHost,
   MarkedScript? script,
   bool graves = true,
   Set<StudioDoubtfulWord> likely = const {},
@@ -299,6 +303,7 @@ Future<bool> _review(
             words: words,
             textDirection: textDirection,
             language: language,
+            arabicHost: arabicHost,
             script: script,
             graves: graves,
             likely: likely,
@@ -347,6 +352,7 @@ class _ReviewDialog extends StatefulWidget {
     required this.words,
     required this.textDirection,
     required this.language,
+    this.arabicHost,
     this.script,
     this.graves = true,
     this.likely = const {},
@@ -358,6 +364,8 @@ class _ReviewDialog extends StatefulWidget {
   final List<StudioDoubtfulWord> words;
   final TextDirection textDirection;
   final StudioLanguage language;
+
+  final StudioArabicMorphHost? arabicHost;
 
   /// The marks that the user can set themselves, if any.
   final MarkedScript? script;
@@ -397,6 +405,104 @@ class _ReviewDialogState extends State<_ReviewDialog> {
 
   String _t(String en, String de, String ar) =>
       _in(widget.language, en, de, ar);
+
+  Future<String?> _lookup(StudioDoubtfulWord entry) async {
+    final host = widget.arabicHost!;
+    final key = host.configurationKey;
+    final readings = arabicVowelReadings(
+      host.morphology,
+      widget.texts[entry.text],
+      entry.word.start,
+      entry.word.end,
+      contextual: host.grammarReading == ArabicGrammarReading.contextual,
+    );
+    final source = host.status.bundle;
+    const style = TextStyle(fontFamily: 'Noto Naskh Arabic', fontSize: 24);
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(source.displayName),
+        content: SizedBox(
+          width: 440,
+          height: 320,
+          child: FutureBuilder<List<ArabicVowelReading>>(
+            future: readings,
+            builder: (context, snapshot) {
+              if (snapshot.connectionState != ConnectionState.done) {
+                return const Center(child: CircularProgressIndicator());
+              }
+              final items = snapshot.data;
+              if (items == null || key != host.configurationKey) {
+                return Text(
+                  _t(
+                    'Dictionary unavailable.',
+                    'Wörterbuch nicht verfügbar.',
+                    'المعجم غير متاح.',
+                  ),
+                );
+              }
+              if (items.isEmpty) {
+                return Text(
+                  _t(
+                    'No reading matches the letters and existing marks.',
+                    'Keine Lesart passt zu den Buchstaben und vorhandenen Zeichen.',
+                    'لا توجد قراءة توافق الحروف والحركات الحالية.',
+                  ),
+                );
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (items.first.rank != null)
+                    Text(
+                      _t(
+                        'Ordered by sentence context',
+                        'Nach Satzkontext geordnet',
+                        'مرتبة حسب سياق الجملة',
+                      ),
+                    ),
+                  Expanded(
+                    child: ListView.builder(
+                      itemCount: items.length,
+                      itemBuilder: (context, i) {
+                        final item = items[i];
+                        return ListTile(
+                          title: Text(
+                            item.text,
+                            style: style,
+                            textDirection: TextDirection.rtl,
+                          ),
+                          subtitle: Text(
+                            [
+                              if (item.lemma.isNotEmpty)
+                                "${_t('Lemma', 'Lemma', 'المدخل')}  ${item.lemma}",
+                              if (item.root.isNotEmpty)
+                                "${_t('Root', 'Wurzel', 'الجذر')}  ${item.root}",
+                            ].join('   ·   '),
+                            style: const TextStyle(
+                              fontFamilyFallback: ['Noto Naskh Arabic'],
+                            ),
+                          ),
+                          onTap: () => Navigator.pop(context, item.text),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(_t('Cancel', 'Abbrechen', 'إلغاء')),
+          ),
+        ],
+      ),
+    );
+    return key == host.configurationKey ? choice : null;
+  }
 
   /// Takes the first reading of all words that are shown, or leaves them.
   void _choose({required bool first}) => setState(() {
@@ -466,6 +572,12 @@ class _ReviewDialogState extends State<_ReviewDialog> {
           'The same for this word everywhere (+$words)',
           'Bei diesem Wort überall so (+$words)',
           'الأمر نفسه لهذه الكلمة في كل موضع (+$words)',
+        ),
+        lookup: widget.arabicHost == null ? null : _lookup,
+        lookupTooltip: _t(
+          'Arabic dictionary readings',
+          'Arabische Lesarten im Wörterbuch',
+          'قراءات المعجم العربي',
         ),
         write: switch (widget.script) {
           null => null,

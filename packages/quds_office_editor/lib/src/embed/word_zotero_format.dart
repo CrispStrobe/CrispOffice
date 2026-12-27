@@ -335,13 +335,15 @@ ZoteroCitation? zoteroRestoredCitation(
       item.toJson()['uri'],
       data?['uri'],
     ]) {
-      if (id is String && ZoteroSourceAddress.parse(id) != null && id != uri)
+      if (id is String && ZoteroSourceAddress.parse(id) != null && id != uri) {
         return null;
+      }
     }
     final aliases = data?['uris'];
     if (aliases != null &&
-        (aliases is! List || aliases.length != 1 || aliases.single != uri))
+        (aliases is! List || aliases.length != 1 || aliases.single != uri)) {
       return null;
+    }
     items.add(
       ZoteroCitationItem.fromJson({
         ...item.toJson(),

@@ -6,8 +6,9 @@ Future<String> Function(List<String>)? get zoteroHost {
   if (!Platform.isLinux ||
       binary == null ||
       !binary.startsWith('/') ||
-      !File(binary).existsSync())
+      !File(binary).existsSync()) {
     return null;
+  }
   return (arguments) async {
     final result = await Process.run(binary, arguments);
     if (result.exitCode != 0) {
