@@ -60,6 +60,56 @@ final class _WordPicker extends FilePicker {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  testWidgets('automatic recovery saves a real edit without marking it clean', (
+    tester,
+  ) async {
+    final directory = Directory.systemTemp.createTempSync('studio-auto-');
+    final store = StudioDocumentRecovery(directory);
+    final preferences = StudioRibbonPreferences(persist: false);
+    await tester.binding.setSurfaceSize(const Size(1440, 1000));
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      preferences.dispose();
+      await tester.binding.setSurfaceSize(null);
+      directory.deleteSync(recursive: true);
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SuiteWorkspace(
+          initialWord: (name: 'Draft.docx', document: WmlDocument.empty()),
+          settingsStore: StudioSettingsStore(
+            backend: MemoryStudioSettingsBackend(),
+          ),
+          ribbonPreferences: preferences,
+          recentFiles: StudioRecentFiles(MemoryStudioSettingsBackend()),
+          documentRecovery: store,
+        ),
+      ),
+    );
+    await tester.pump();
+    final word = tester
+        .widget<QudsWordEditor>(find.byType(QudsWordEditor))
+        .controller;
+    word.proofing.enabled = false;
+    word.insertText('Unpublished draft');
+    await tester.pump(const Duration(minutes: 2));
+    final deadline = Stopwatch()..start();
+    while (deadline.elapsed < const Duration(seconds: 15)) {
+      await tester.pump(const Duration(milliseconds: 25));
+      final copies = await tester.runAsync(store.list);
+      if (copies == null || copies.isEmpty) continue;
+      final bytes = await tester.runAsync(() => store.read(copies.single));
+      expect(
+        WordDeserializer().readBytes(bytes!).paragraphs.single.text,
+        'Unpublished draft',
+      );
+      expect(word.isDirty, isTrue);
+      return;
+    }
+    fail('Automatic checkpoint was never published');
+  });
+
   testWidgets('Windows canvas routes images and DOCX drops by file type', (
     tester,
   ) async {

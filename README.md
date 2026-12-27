@@ -149,10 +149,28 @@ Captured from CrispOffice using sample documents.
   </tr>
 </table>
 
+## Save and recover work
+
+Studio checks unsaved documents, spreadsheets, presentations and PDFs every two
+minutes on native platforms. In a browser, choose **File → Enable automatic
+recovery for this session**. Use **File → Recovery Copies** to reopen a copy as
+an unsaved document or to delete it. **Create Recovery Copy** keeps a separate
+manual copy even after saving the original.
+
+These copies contain document data in local application storage or the
+browser's site data. They are unencrypted. Clearing site data removes web
+copies. The timer waits for text composition, note, cell and slide text edits
+to finish. Encrypted PDFs and PDFs with pending redactions are excluded.
+Keep saving the original, especially before closing a tab or clearing storage.
+
 ## Desktop shortcuts
+
+Choose **Find a command** in **File** or the compact **More** menu to search
+by name or shortcut. Press Enter to run the first match.
 
 | Action | macOS | Windows and Linux |
 | --- | --- | --- |
+| Find a command | Cmd+/ | Ctrl+/ |
 | Paste with source formatting | Cmd+V | Ctrl+V |
 | Paste as plain text | Cmd+Shift+V | Ctrl+Shift+V |
 | Insert a line break inside a cell | Option+Enter | Alt+Enter |

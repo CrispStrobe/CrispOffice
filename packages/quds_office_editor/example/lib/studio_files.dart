@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
 
+import 'studio_atomic_save.dart';
 import 'studio_pdf_faces.dart';
 
 enum StudioSaveStage { picking, writing }
@@ -768,7 +769,7 @@ abstract final class StudioFiles {
       }
     }
     if (shouldContinue?.call() == false) return false;
-    await target.writeAsBytes(bytes, flush: true);
+    await saveStudioBytes(target.path, bytes);
     return true;
   }
 
@@ -889,5 +890,5 @@ void _encodeAndWriteOffice(_OfficeDiskSaveJob job) {
       'Cannot save an unknown Office package.',
     ),
   };
-  File(job.path).writeAsBytesSync(bytes, flush: true);
+  saveStudioBytesSync(job.path, bytes);
 }
