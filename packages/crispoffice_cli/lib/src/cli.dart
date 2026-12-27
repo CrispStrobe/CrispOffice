@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:args/args.dart';
 import 'package:args/command_runner.dart';
+import 'package:crisp_marker/crisp_marker.dart' as markers;
 import 'package:crispoffice_doc/crispoffice_device_policy.dart';
 import 'package:crispoffice_doc/crispoffice_doc.dart';
 import 'package:crypto/crypto.dart';

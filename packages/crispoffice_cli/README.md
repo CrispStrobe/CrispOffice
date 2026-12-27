@@ -78,6 +78,31 @@ printf 'mh=nin' | crispoffice --json linguistics convert --mode beta -
   `--assets packages/crisp_diacritics/lib/assets`. See the [rules and
   options](../crisp_diacritics/README.md).
 
+### Local marking models
+
+`linguistics mark` uses the same pinned models as **Insert → Scripts → Add
+marks** in Studio. Ichkil (`marks-ichkil`) is the default for Arabic.
+`marks-tashkeel` explicitly selects the experimental
+[CrispTashkeel model](https://huggingface.co/cstr/CrispTashkeel-GGUF)
+by CrispStrobe, trained on al-Mawardi (ClArTTS) and al-Kulayni (Thaqalayn),
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Its scores are
+uncalibrated. Review every word. The CLI writes a warning to stderr or
+returns it in JSON. Existing marks stay in place.
+
+```sh
+crispoffice linguistics mark passage-ar.txt
+crispoffice --json linguistics mark --marker marks-tashkeel --document draft.docx
+crispoffice linguistics mark --marker marks-tashkeel --model arabic-q8_0.gguf - < passage-ar.txt
+```
+
+Choose the command in Studio to download the relevant file once, or use
+`--model` to supply a local copy. With no file supplied the CLI reads
+`marks/<marker-id>` in Studio's private data directory. Each run verifies
+size and SHA-256. A missing file error gives the pinned download URL.
+There is no automatic download or fallback. Run `linguistics mark --help`
+for the complete list, including Hebrew and Ancient Greek. The existing
+`linguistics convert` rule-based commands remain available.
+
 ### Arabic metre
 
 The optional C++ `crisp-arud` helper scans Arabic verse locally. It needs no
