@@ -118,6 +118,16 @@ places in the Arabic alphabet, and the ʿ and ʾ of transliterations do not coun
 Languages that put letters with marks at the end of the alphabet, such as
 Swedish, have no order of their own.
 
+## Small and capital letters
+
+**Home > Change case** writes the selected text, or the word at the caret, in
+capitals, in small letters, or with a capital at the beginning of each word or
+sentence. `Shift+F3` goes through the first three. Greek capitals lose their
+accents and breathings, as in print: `λόγος` becomes `ΛΟΓΟΣ`, and `ΛΟΓΟΣ` becomes
+`λογος` with the ς at its end. Changing the case again right away brings the
+accents back. `ß` becomes `ẞ`, so that it can become `ß` again. While changes are
+tracked, the case of letters cannot be changed.
+
 ## Fonts that show more than the text says
 
 [Tashkeel Kitab](https://github.com/ieasybooks/tashkeel-kitab) shows vowel signs,

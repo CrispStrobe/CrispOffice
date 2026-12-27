@@ -36,6 +36,7 @@ export 'src/fonts/sfnt_parser.dart';
 export 'src/io/byte_source.dart';
 export 'src/odf/odf_zotero.dart';
 export 'src/office/office_ai_origin.dart';
+export 'src/office/office_case.dart';
 export 'src/office/office_collation.dart' show compareOfficeText;
 export 'src/office/office_document_properties.dart';
 export 'src/office/office_find.dart';

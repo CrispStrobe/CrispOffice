@@ -4,6 +4,9 @@ All notable changes to `quds_office_engine` are documented here.
 
 ## Unreleased
 
+- `officeTextCase` writes a text in small letters, capitals, or with a capital at
+  the beginning of words or sentences, without changing its length. Greek
+  capitals have no accents, and a sigma at the end of a word is ς.
 - `compareOfficeText` puts words in the order of a dictionary: letters, then
   their marks, then case. Tables, sheets, formulas, lookups and reports use it.
 - `SmlAnalysis.sort` puts numbers before texts and blank cells last, and equal

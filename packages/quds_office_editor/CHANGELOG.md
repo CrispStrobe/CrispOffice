@@ -4,6 +4,10 @@ All notable changes to `quds_office_editor` are documented here.
 
 ## Unreleased
 
+- `WordEditorController.setTextCase` writes the selection or the word at the
+  caret in small or capital letters. `cycleTextCase` handles final sigma, ß, and
+  words that begin after a bracket, quotation mark or hyphen, and brings Greek
+  accents back that capitals do not show.
 - `PdfFind` finds Hebrew, Greek and Syriac words however they are marked, ignores
   the case of all letters, not only A to Z, and takes Latin ligatures and the
   long s for their letters. The filters for tracked changes ignore marks, too.
