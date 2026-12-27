@@ -1,0 +1,111 @@
+import 'package:quds_office_engine/quds_office_engine.dart';
+import 'package:test/test.dart';
+
+List<String> _found(String text, OfficeFindOptions options) {
+  final document = WmlDocument.empty(text: text);
+  return [
+    for (final hit in OfficeFind.inWord(document, options))
+      text.substring(hit.start, hit.end),
+  ];
+}
+
+void main() {
+  test('letters without marks find those with marks', () {
+    for (final (query, text, found) in [
+      ('שלום', 'שלום, שָׁלוֹם וְשָׁלֽוֹם', ['שלום', 'שָׁלוֹם', 'שָׁלֽוֹם']),
+      // One character for a letter and its point
+      ('שלום', '\uFB2Aלום', ['\uFB2Aלום']),
+      ('λογος', 'λόγος, ΛΌΓΟΣ, λο\u0301γος', ['λόγος', 'ΛΌΓΟΣ', 'λο\u0301γος']),
+      ('ανθρωπω', 'ἐν ἀνθρώπῳ', ['ἀνθρώπῳ']),
+      ('كتاب', 'كِتَابٌ وكتـاب', ['كِتَابٌ', 'كتـاب']),
+      ('الاسلام', 'الإِسْلَامُ', ['الإِسْلَامُ']),
+      ('كتابی', 'کتابي', ['کتابي']),
+      ('ܫܠܡܐ', 'ܫܠܳܡܳܐ', ['ܫܠܳܡܳܐ']),
+    ]) {
+      expect(_found(text, OfficeFindOptions(query: query)), found);
+    }
+  });
+
+  test('marks of the query must be there', () {
+    expect(
+      _found('שָׁלוֹם שלום שִׁלּוּם', const OfficeFindOptions(query: 'שָלום')),
+      ['שָׁלוֹם'],
+    );
+    expect(_found('ἤ, ἢ, ἡ', const OfficeFindOptions(query: 'ἤ')), ['ἤ', 'ἢ']);
+    expect(_found('كَتَبَ كُتِبَ', const OfficeFindOptions(query: 'كُتب')), [
+      'كُتِبَ',
+    ]);
+    // The first place has the letters, but not the marks.
+    expect(_found('ααά', const OfficeFindOptions(query: 'αά')), ['αά']);
+  });
+
+  test('marks can be matched exactly', () {
+    const exact = OfficeFindOptions(query: 'שלום', matchMarks: true);
+    expect(_found('שָׁלוֹם שלום', exact), ['שלום']);
+    expect(exact.copyWith(query: 'x').matchMarks, isTrue);
+    expect(exact.hasOptionalMarks, isTrue);
+    expect(const OfficeFindOptions(query: 'schön').hasOptionalMarks, isFalse);
+  });
+
+  test('accents on Latin letters count', () {
+    expect(_found('schön schon', const OfficeFindOptions(query: 'schon')), [
+      'schon',
+    ]);
+    expect(
+      _found(
+        'café λόγος cafe λόγος',
+        const OfficeFindOptions(query: 'cafe λογος'),
+      ),
+      ['cafe λόγος'],
+    );
+  });
+
+  test('whole words and wildcards know the letters of all scripts', () {
+    const whole = OfficeFindOptions(query: 'של', wholeWord: true);
+    expect(_found('שֶׁל שֶׁלִּי, שֶׁל', whole), ['שֶׁל', 'שֶׁל']);
+    expect(
+      _found('für r, är', const OfficeFindOptions(query: 'r', wholeWord: true)),
+      ['r'],
+    );
+    expect(
+      _found(
+        'كتاب، كتابي',
+        const OfficeFindOptions(query: 'كتاب', wholeWord: true),
+      ),
+      ['كتاب'],
+    );
+    expect(
+      _found(
+        'ὁ ἄνθρωπος καὶ ἀνθρώπου',
+        const OfficeFindOptions(query: 'ανθρ*', wildcards: true),
+      ),
+      ['ἄνθρωπος', 'ἀνθρώπου'],
+    );
+    expect(
+      _found(
+        'שָׁלוֹם שִׁלּוּם',
+        const OfficeFindOptions(query: 'שָׁ*', wildcards: true),
+      ),
+      ['שָׁלוֹם'],
+    );
+  });
+
+  test('replacing takes the marks along', () {
+    final document = WmlDocument.empty(text: 'אמר שָׁלוֹם לו');
+    expect(
+      OfficeFind.replaceWord(
+        document,
+        const OfficeFindOptions(query: 'שלום', replaceWith: 'כן'),
+      ),
+      1,
+    );
+    expect(document.paragraphs.first.text, 'אמר כן לו');
+
+    final workbook = SmlWorkbook();
+    workbook.firstSheet.cellA1('A1').value = 'λόγος καὶ λόγου';
+    const query = OfficeFindOptions(query: 'λογ', replaceWith: 'νομ');
+    expect(OfficeFind.inWorkbook(workbook, query), hasLength(1));
+    OfficeFind.replaceWorkbook(workbook, query);
+    expect(workbook.firstSheet.cellA1('A1').asString, 'νομος καὶ νομου');
+  });
+}

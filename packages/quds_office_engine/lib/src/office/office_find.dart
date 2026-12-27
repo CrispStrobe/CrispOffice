@@ -6,6 +6,9 @@ import '../word/model/wml_document.dart';
 import '../word/model/wml_run_edit.dart';
 import '../word/model/word_content_controls.dart';
 import '../word/model/word_revision.dart';
+import 'office_mark_folding.dart';
+
+bool _hasOptionalMarks(String text) => hasOptionalMarks(text);
 
 /// Options shared by find / replace across Word, sheets, and slides.
 class OfficeFindOptions {
@@ -14,6 +17,7 @@ class OfficeFindOptions {
     required this.query,
     this.replaceWith = '',
     this.matchCase = false,
+    this.matchMarks = false,
     this.wholeWord = false,
     this.wildcards = false,
     this.matchPrefix = false,
@@ -28,6 +32,15 @@ class OfficeFindOptions {
 
   /// matchCase API.
   final bool matchCase;
+
+  /// Whether vowel points, accents and vowel signs of Hebrew, Greek, Arabic and
+  /// Syriac must be the same. Otherwise a letter is also found with more marks
+  /// than [query] has: `שלום` finds `שָׁלוֹם`, `שָׁלוֹם` does not find `שלום`.
+  /// Accents on Latin letters always count.
+  final bool matchMarks;
+
+  /// Whether [matchMarks] makes a difference for [query].
+  bool get hasOptionalMarks => _hasOptionalMarks(query);
 
   /// wholeWord API.
   final bool wholeWord;
@@ -46,6 +59,7 @@ class OfficeFindOptions {
     String? query,
     String? replaceWith,
     bool? matchCase,
+    bool? matchMarks,
     bool? wholeWord,
     bool? wildcards,
     bool? matchPrefix,
@@ -55,6 +69,7 @@ class OfficeFindOptions {
       query: query ?? this.query,
       replaceWith: replaceWith ?? this.replaceWith,
       matchCase: matchCase ?? this.matchCase,
+      matchMarks: matchMarks ?? this.matchMarks,
       wholeWord: wholeWord ?? this.wholeWord,
       wildcards: wildcards ?? this.wildcards,
       matchPrefix: matchPrefix ?? this.matchPrefix,
@@ -584,7 +599,50 @@ final class _FindMatcher {
     caseSensitive: false,
   );
 
+  /// The letters of the query, if their marks may differ.
+  late final _folded = _foldQuery();
+
+  FoldedText? _foldQuery() {
+    if (options.matchMarks || !options.hasOptionalMarks) return null;
+    final folded = FoldedText(options.query, ignoreCase: !options.matchCase);
+    // A pattern cannot tell which letters its marks belong to.
+    final exact =
+        folded.hasMarks &&
+        (options.wildcards || options.matchPrefix || options.matchSuffix);
+    return exact ? null : folded;
+  }
+
+  Iterable<(int, int)> _foldedSpans(String text, FoldedText query) sync* {
+    if (!hasOptionalMarks(text)) return;
+    final folded = FoldedText(text, ignoreCase: !options.matchCase);
+    if (_pattern case final pattern?) {
+      for (final match in pattern.allMatches(folded.letters)) {
+        if (match.end == match.start) continue;
+        yield (folded.placeOf(match.start), folded.placeOf(match.end));
+      }
+      return;
+    }
+    var from = 0;
+    while (true) {
+      final at = folded.letters.indexOf(query.letters, from);
+      if (at < 0) return;
+      final end = at + query.letters.length;
+      final span = (folded.placeOf(at), folded.placeOf(end));
+      if (folded.hasMarksOf(query, at) &&
+          (!options.wholeWord || _isWholeWord(text, span.$1, span.$2))) {
+        yield span;
+        from = end;
+      } else {
+        from = at + 1;
+      }
+    }
+  }
+
   Iterable<(int, int)> spans(String text) sync* {
+    if (_folded case final query?) {
+      yield* _foldedSpans(text, query);
+      return;
+    }
     final pattern = _pattern;
     if (pattern != null) {
       for (final match in pattern.allMatches(text)) {
@@ -605,16 +663,17 @@ final class _FindMatcher {
   }
 
   RegExp _compilePattern() {
+    final query = _folded?.letters ?? options.query;
     final body = options.wildcards
-        ? _wildcardPattern(options.query)
-        : RegExp.escape(options.query);
+        ? _wildcardPattern(query)
+        : RegExp.escape(query);
     final String pattern;
     if (options.wholeWord) {
-      pattern = '(?<![\\p{L}\\p{N}_])$body(?![\\p{L}\\p{N}_])';
+      pattern = '(?<![\\p{L}\\p{M}\\p{N}_])$body(?![\\p{L}\\p{M}\\p{N}_])';
     } else if (options.matchPrefix) {
-      pattern = '(?<![\\p{L}\\p{N}_])$body';
+      pattern = '(?<![\\p{L}\\p{M}\\p{N}_])$body';
     } else if (options.matchSuffix) {
-      pattern = '$body(?![\\p{L}\\p{N}_])';
+      pattern = '$body(?![\\p{L}\\p{M}\\p{N}_])';
     } else {
       pattern = body;
     }
@@ -638,6 +697,7 @@ final class _FindMatcher {
   }
 
   bool contains(String text) {
+    if (_folded != null) return spans(text).isNotEmpty;
     final pattern = _pattern;
     if (pattern != null) return pattern.hasMatch(text);
     if (options.wholeWord) return spans(text).isNotEmpty;
@@ -646,7 +706,8 @@ final class _FindMatcher {
   }
 
   String replaceAll(String text) {
-    if (!options.matchCase &&
+    if (_folded == null &&
+        !options.matchCase &&
         !options.wholeWord &&
         !options.wildcards &&
         !options.matchPrefix &&
@@ -665,17 +726,11 @@ final class _FindMatcher {
     return buffer.toString();
   }
 
-  static bool _isWholeWord(String text, int start, int end) {
-    final bool left = start == 0 || !_isWordChar(text.codeUnitAt(start - 1));
-    final bool right = end >= text.length || !_isWordChar(text.codeUnitAt(end));
-    return left && right;
-  }
+  static final _wordBefore = RegExp(r'[\p{L}\p{M}\p{N}_]$', unicode: true);
+  static final _wordAfter = RegExp(r'[\p{L}\p{M}\p{N}_]', unicode: true);
 
-  static bool _isWordChar(int cu) {
-    return (cu >= 48 && cu <= 57) ||
-        (cu >= 65 && cu <= 90) ||
-        (cu >= 97 && cu <= 122) ||
-        cu == 95 ||
-        (cu >= 0x0600 && cu <= 0x06FF);
-  }
+  static bool _isWholeWord(String text, int start, int end) =>
+      // The last letter before may take two places.
+      !_wordBefore.hasMatch(text.substring(start < 2 ? 0 : start - 2, start)) &&
+      _wordAfter.matchAsPrefix(text, end) == null;
 }

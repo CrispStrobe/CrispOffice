@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
 
+import 'studio_marker_review.dart' show studioDirectionOf;
 import 'studio_strings.dart';
 
 /// Word-style Navigation / Find & Replace pane driven only by [OfficeController].
@@ -40,6 +41,7 @@ class _StudioFindPaneState extends State<StudioFindPane> {
   final FocusNode _queryFocus = FocusNode();
   Timer? _debounce;
   var _matchCase = false;
+  var _matchMarks = false;
   var _wholeWord = false;
   var _wildcards = false;
   var _more = false;
@@ -54,6 +56,7 @@ class _StudioFindPaneState extends State<StudioFindPane> {
       text: _c.findSession.options?.replaceWith ?? '',
     );
     _matchCase = _c.findSession.options?.matchCase ?? false;
+    _matchMarks = _c.findSession.options?.matchMarks ?? false;
     _wholeWord = _c.findSession.options?.wholeWord ?? false;
     _wildcards = _c.findSession.options?.wildcards ?? false;
     _c.addListener(_onController);
@@ -106,6 +109,7 @@ class _StudioFindPaneState extends State<StudioFindPane> {
       query: _query.text,
       replaceWith: _replace.text,
       matchCase: _matchCase,
+      matchMarks: _matchMarks,
       wholeWord: _wholeWord,
       wildcards: _wildcards,
     );
@@ -158,6 +162,7 @@ class _StudioFindPaneState extends State<StudioFindPane> {
     if (current == null ||
         current.query != _query.text ||
         current.matchCase != _matchCase ||
+        current.matchMarks != _matchMarks ||
         current.wholeWord != _wholeWord ||
         current.wildcards != _wildcards ||
         _c.findSession.hits.isEmpty) {
@@ -466,6 +471,19 @@ class _StudioFindPaneState extends State<StudioFindPane> {
               _runFind();
             },
           ),
+          if (_matchMarks || _options().hasOptionalMarks)
+            _check(
+              _t(
+                'Match points and accents exactly',
+                'Punkte und Akzente genau beachten',
+                'مطابقة التشكيل والنبرات تمامًا',
+              ),
+              _matchMarks,
+              (bool v) {
+                setState(() => _matchMarks = v);
+                _runFind();
+              },
+            ),
           _check(
             _t(
               'Find whole words only',
@@ -558,6 +576,7 @@ class _StudioFindPaneState extends State<StudioFindPane> {
                   const SizedBox(height: 2),
                   Text.rich(
                     _snippet(hit),
+                    textDirection: studioDirectionOf(hit.preview),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -588,6 +607,13 @@ class _StudioFindPaneState extends State<StudioFindPane> {
     );
   }
 
+  /// The last words of [text] before [start], as the list has two lines only.
+  String _before(String text, int start) {
+    if (start <= 40) return text.substring(0, start);
+    final space = text.indexOf(' ', start - 40);
+    return '… ${text.substring(space < 0 || space >= start ? start : space + 1, start)}';
+  }
+
   TextSpan _snippet(OfficeFindHit hit) {
     final String text = hit.preview;
     final int start = hit.start.clamp(0, text.length);
@@ -595,7 +621,7 @@ class _StudioFindPaneState extends State<StudioFindPane> {
     return TextSpan(
       style: const TextStyle(fontSize: 13, height: 1.35),
       children: <TextSpan>[
-        TextSpan(text: text.substring(0, start)),
+        TextSpan(text: _before(text, start)),
         TextSpan(
           text: text.substring(start, end),
           style: TextStyle(

@@ -91,6 +91,15 @@ Rules see the words around, not the meaning. Check the result; the
 [benchmarks](https://github.com/CrispStrobe/crisp-diacritics) tell how often
 Hebrew and Greek are right.
 
+## Find words however they are marked
+
+Find (Ctrl+F) takes letters without marks for all their forms: `שלום` finds
+`שָׁלוֹם`, `λογος` finds `λόγος` and `ΛΌΓΟΣ`, `كتاب` finds `كِتَابٌ` and `كتـاب`. Marks that you
+type must be there: `שָׁ` does not find `שִׁ`. A grave counts as an acute, and the
+Persian ی and ک as ي and ك. This also holds for replacing, in documents, sheets
+and slides. **Match points and accents exactly**, under **More**, turns it off.
+Accents on Latin letters always count: `schon` does not find `schön`.
+
 ## Fonts that show more than the text says
 
 [Tashkeel Kitab](https://github.com/ieasybooks/tashkeel-kitab) shows vowel signs,
