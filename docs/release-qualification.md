@@ -37,6 +37,29 @@ handlers and 40 ms for frames. Missing metrics fail qualification. Use
 comparable machine loads when investigating regressions. Debug timings
 include instrumentation and differ from end-user release builds.
 
+## Local baseline on 27 December 2026
+
+A macOS arm64 run with Flutter 3.47.8 produced identical page images for one
+DOCX page, two XLSX pages and two PPTX pages across saves. The large document
+produced 67 pages in 11,567 ms with a process peak of 948 MiB.
+
+All three debug runs typed 300 characters across the same multilingual
+21-page workload. The last run had no other repository tests in progress.
+The machine was still heavily loaded. Values are in milliseconds.
+
+| Run | Handler p50 | Handler p95 | Frame p50 | Frame p95 | Layout p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| First | 8.09 | 18.83 | 11.23 | 42.74 | 13.85 |
+| Concurrent checks | 15.21 | 141.88 | 24.27 | 193.09 | 117.20 |
+| Standalone | 8.38 | 127.60 | 12.08 | 204.33 | 96.77 |
+
+Every run exceeded the Linux frame budget. Each rebuilt the workspace and
+ribbon nine times and invoked proofing providers 32 or 33 times. The wall
+times vary too much to attribute the slow frames to a specific change.
+Use a dedicated Linux run to assess release readiness. The [earlier hosted
+measurements](performance/typing-proofing-20261120.md) provide context for
+the initial limits.
+
 ## Provider and citation coverage
 
 CI uses local fixtures for IMAP, EWS, Graph, Google and JMAP. The Studio

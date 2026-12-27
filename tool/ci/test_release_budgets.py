@@ -19,9 +19,11 @@ class ReleaseTest(unittest.TestCase):
             for key, value in [('peakRssMiB', 1600), ('pages', 1), ('elapsedMs', 65000)]:
                 with self.assertRaises(ValueError):
                     check({**doc, key: value}, keys)
-            for cost in [400, float('nan'), -1, None]:
-                with self.assertRaises(ValueError):
-                    check(doc, {**keys, 'handlerMs': {'p95': cost}})
+            for name, limit in [('handlerMs', 300), ('frameMs', 40)]:
+                check(doc, {**keys, name: {'p95': limit}})
+                for cost in [limit + 0.01, float('nan'), -1, None]:
+                    with self.assertRaises(ValueError):
+                        check(doc, {**keys, name: {'p95': cost}})
 
     def test_log_cannot_silently_omit_measurement(self):
         report = '00:01 TYPING_BENCHMARK {"keystrokes":300}\n'
