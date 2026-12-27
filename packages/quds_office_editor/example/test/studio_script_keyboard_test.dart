@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:archive/archive.dart' show XZDecoder;
 import 'package:crisp_diacritics/crisp_diacritics.dart';
 import 'package:crisp_marker/crisp_marker.dart' show MarkedWord;
 import 'package:flutter/material.dart';
@@ -692,6 +693,40 @@ void main() {
     );
   });
 
+  test('rarer Greek words come with the readings of the list', () {
+    final file = File(
+      StudioScriptMarks.readingsOf(MarkedScript.greek)!,
+    ).readAsBytesSync();
+    final list = studioGreekList(file);
+    expect(studioGreekReadings('καλλιστω', '.', list: list), [
+      'καλλίστῳ',
+      'καλλιστώ',
+      'καλλίστω',
+    ]);
+    expect(studioGreekReadings('Διαγωγη', ' δὲ', list: list), [
+      'Διαγωγὴ',
+      'Διαγωγῇ',
+    ]);
+    // The marks that are there stay
+    expect(studioGreekReadings('αἱρειν', '.', list: list), [
+      'αἵρειν',
+      'αἱρεῖν',
+    ]);
+    // Those of the short list come first
+    expect(studioGreekReadings('αυτη', '.', list: list), hasLength(4));
+
+    const text = 'διαγωγη λογος διαγωγῃ';
+    final (_, words) = StudioScriptMarks.reviewed((
+      change: StudioAddMarks(MarkedScript.greek, readings: file),
+      rules: File('$_rules/greek.cdr').readAsBytesSync(),
+      texts: const [text],
+      ranges: const [(start: 0, end: text.length)],
+    ));
+    expect(words.map((w) => w.unsure), [true, false, false]);
+    expect(words.map((w) => w.unknown), everyElement(isFalse));
+    expect(words.first.others, ['διαγωγὴ', 'διαγωγῇ']);
+  });
+
   test('an unknown Greek word comes with the forms it can have', () {
     for (final (word, after, forms) in const [
       // Three syllables back only before a short last one
@@ -735,8 +770,163 @@ void main() {
     expect(words.last.others, contains('ἀφορίσθη'));
   });
 
+  testWidgets('one choice serves all places of an unknown word', (
+    tester,
+  ) async {
+    tester.view
+      ..physicalSize = const Size(900, 2400)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    const text =
+        'συμπερασματι. συμπερασματι δε συμπερασματι τι συμπερασματι. αυτη';
+    final (changes, words) = StudioScriptMarks.reviewed((
+      change: const StudioAddMarks(MarkedScript.greek),
+      rules: File('$_rules/greek.cdr').readAsBytesSync(),
+      texts: const [text],
+      ranges: const [(start: 0, end: text.length)],
+    ));
+    List<List<OfficeTextChange>>? result;
+    final chosen = <String, String>{};
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () async => result = await showStudioMarksReview(
+              context,
+              title: 'Greek',
+              texts: const [text],
+              changes: changes,
+              words: words,
+              script: MarkedScript.greek,
+              language: StudioLanguage.en,
+              onChosen: (letters, reading) => chosen[letters] = reading,
+            ),
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    );
+    Future<void> tap(Object finder) async {
+      final target = finder is Finder
+          ? finder
+          : find.byKey(ValueKey('$finder'));
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    Finder reading(String form) => find.widgetWithText(ChoiceChip, form);
+
+    await tap(find.text('open'));
+    // One row for the four places, and one for the other word
+    expect(find.text('Also in other places: 3'), findsOne);
+    expect(reading('συμπεράσματι'), findsOne);
+    await tap(reading('συμπεράσματι'));
+    await tap('studio-reading-0-places');
+    expect(reading('συμπεράσματι'), findsNWidgets(3));
+    expect(
+      tester.widget<ChoiceChip>(reading('συμπεράσματί')).selected,
+      isTrue,
+      reason: 'before an enclitic',
+    );
+    // The last place is to stay as it is, whatever the first one gets.
+    await tap(reading('συμπερασματι').last);
+    await tap(reading('συμπερασματί').first);
+    await tap('studio-reading-0-places');
+    expect(reading('συμπερασματί'), findsOne);
+    await tap('studio-marks-review-insert');
+    expect(
+      applyChanges(text, [
+        for (final c in result!.single) TextChange(c.start, c.end, c.text),
+      ]),
+      startsWith(
+        'συμπερασματί. συμπερασματὶ δὲ συμπερασματί τι συμπερασματι. ',
+      ),
+    );
+    expect(chosen, {'συμπερασματι': 'συμπερασματί'});
+  });
+
+  testWidgets('the review shows first what is probably wrong', (tester) async {
+    tester.view
+      ..physicalSize = const Size(360, 640)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    const text = 'ברא ברא ברא ברא';
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showStudioMarksReview(
+              context,
+              title: 'Hebrew',
+              texts: const [text],
+              changes: const [[]],
+              words: [
+                for (var i = 0; i < 4; i++)
+                  (
+                    text: 0,
+                    start: 4 * i,
+                    end: 4 * i + 3,
+                    marked: 'בָּרָא',
+                    others: const ['בָּרֵא'],
+                    unknown: false,
+                    learned: null,
+                    unsure: i < 3,
+                    // Only among the uncertain ones
+                    likely: i > 1,
+                  ),
+              ],
+              script: MarkedScript.hebrew,
+              language: StudioLanguage.de,
+            ),
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(find.text('Wohl falsch: 1'), findsOne);
+    final rows = find.byWidgetPredicate(
+      (w) => switch (w.key) {
+        ValueKey<String>(:final value) => value.endsWith('-own'),
+        _ => false,
+      },
+      skipOffstage: false,
+    );
+    expect(rows, findsOne);
+    await tester.tap(find.byKey(const ValueKey('studio-marks-review-filter')));
+    await tester.pumpAndSettle();
+    expect(find.text('Alle: 4').hitTestable(), findsOne);
+    await tester.tap(find.text('Unsicher: 3').last);
+    await tester.pumpAndSettle();
+    expect(rows, findsAtLeast(2));
+    expect(tester.takeException(), isNull);
+  });
+
+  test('the reading of a word fits its other places', () {
+    const text = 'בבלאם בבלאם';
+    StudioDoubtfulWord at(int start, String marked) =>
+        StudioDoubtfulWord(0, MarkedWord(start, start + 5, marked, [], 0));
+    // The first letter keeps the dagesh that the word before calls for.
+    final word = at(0, 'בְּבַלְאָם'), other = at(6, 'בְבַלְאָם');
+    studioAddReading(
+      const [text],
+      const [],
+      word,
+      'בְּבִלְעָם'.replaceAll('ע', 'א'),
+    );
+    expect(
+      studioSameReading(const [text], word, other, MarkedScript.hebrew),
+      compose('בְבִלְאָם'),
+    );
+  });
+
   test('Hebrew words come with other readings', () {
-    final readings = File(StudioScriptMarks.hebrewReadings).readAsBytesSync();
+    final readings = File(
+      StudioScriptMarks.readingsOf(MarkedScript.hebrew)!,
+    ).readAsBytesSync();
     final list = StudioHebrewReadings.read(readings);
     for (final (word, marked, others) in const [
       ('רוצה', 'רוֹצֶה', ['רוֹצָה']),
@@ -755,6 +945,18 @@ void main() {
         reason: '$word $marked',
       );
     }
+
+    // Often wrong, sometimes wrong, and hardly ever
+    final signs = StudioHebrewReadings(
+      '! בָּרָא בָּרֵא\n? שָׁם שָׂם\nרוֹצֶה רוֹצָה\n',
+    );
+    expect(
+      [
+        for (final word in ['ברא', 'שם', 'רוצה'])
+          (signs.isLikelyWrong(word), signs.isDoubtful(word)),
+      ],
+      [(true, true), (false, true), (false, false)],
+    );
 
     List<StudioRuleWord> review(
       String text, {
@@ -782,14 +984,15 @@ void main() {
       expect(other.expand((w) => w.others), isEmpty);
     }
     // Offered, but not in doubt; and left bare on purpose
-    final seldom = StudioHebrewReadings.read(utf8.encode('בָּרָא בָּרֵא\n'));
+    final seldom = StudioHebrewReadings('בָּרָא בָּרֵא\n');
     expect(seldom.of('ברא', 'בָּרָא'), hasLength(1));
     expect(seldom.isDoubtful('ברא'), isFalse);
     expect(list.isDoubtful('בבית'), isTrue);
     expect(review('יהוה', options: {MarkOption.divineNameBare}), isEmpty);
     // Each line has several readings of one word.
-    for (final line in utf8.decode(readings).trim().split('\n')) {
-      final words = line.replaceFirst('? ', '').split(' ');
+    for (final line
+        in utf8.decode(XZDecoder().decodeBytes(readings)).trim().split('\n')) {
+      final words = line.replaceFirst(RegExp('^[?!] '), '').split(' ');
       expect(words.toSet().length, greaterThan(1), reason: line);
       expect(words.map(studioHebrewKey).toSet(), hasLength(1), reason: line);
     }
@@ -863,6 +1066,7 @@ void main() {
                     unknown: false,
                     learned: null,
                     unsure: true,
+                    likely: false,
                   ),
               ],
               script: MarkedScript.greek,
@@ -1039,6 +1243,7 @@ void main() {
                     unknown: false,
                     learned: null,
                     unsure: true,
+                    likely: false,
                   ),
                   (
                     text: 0,
@@ -1049,6 +1254,7 @@ void main() {
                     unknown: false,
                     learned: null,
                     unsure: false,
+                    likely: false,
                   ),
                 ],
                 script: MarkedScript.greek,
@@ -1078,7 +1284,8 @@ void main() {
     // As it was, also for the word that was bare anyway
     await tap(find.text('open'));
     await tap(find.text('τίς'));
-    await tap(find.text('Alle: 2'));
+    await tap(find.byKey(const ValueKey('studio-marks-review-filter')));
+    await tap(find.text('Alle: 2').last);
     await tap(find.byKey(const ValueKey('studio-marks-review-none')));
     await tap(insert);
     expect(after(), text);
@@ -1222,6 +1429,7 @@ void main() {
                         others: const [], unknown: false, learned: null,
                         // As if it were a guess
                         unsure: w.start == 11,
+                        likely: false,
                       ),
                   ],
                   script: MarkedScript.hebrew,
@@ -1315,7 +1523,8 @@ void main() {
     expect(results.single!.single.map((c) => c.text), ['مرحبا', 'كييف']);
     // Everything stays as it is.
     await tap(find.text('open'));
-    await tap(find.text('Alle: 2'));
+    await tap(find.byKey(const ValueKey('studio-marks-review-filter')));
+    await tap(find.text('Alle: 2').last);
     await tap(find.byKey(const ValueKey('studio-marks-review-none')));
     await tap(find.byKey(const ValueKey('studio-marks-review-insert')));
     expect(results.last!.single, isEmpty);

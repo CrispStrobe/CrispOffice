@@ -13,7 +13,9 @@ import 'studio_strings.dart';
 
 /// Which of the words get marks by the rules: shows each of [words] with them,
 /// in its other readings and as it is, and returns [changes] without those that the user does not
-/// want; null if the user cancels.
+/// want; null if the user cancels. The places of a word that the rules do not
+/// know get one reading, unless the user looks at them one by one. [graves] is
+/// whether Greek words end in a grave before others.
 Future<List<List<OfficeTextChange>>?> showStudioMarksReview(
   BuildContext context, {
   required String title,
@@ -22,6 +24,7 @@ Future<List<List<OfficeTextChange>>?> showStudioMarksReview(
   required List<StudioRuleWord> words,
   required MarkedScript script,
   required StudioLanguage language,
+  bool graves = true,
   StudioArabicMorphHost? arabicHost,
   void Function(String letters, String reading)? onChosen,
 }) async {
@@ -42,6 +45,17 @@ Future<List<List<OfficeTextChange>>?> showStudioMarksReview(
     if (word.learned case final reading?) {
       all[i].choice = all[i].readings.indexOf(reading);
     }
+  }
+  final likely = {
+    for (final (i, word) in words.indexed)
+      if (word.unsure && word.likely) all[i],
+  };
+  final first = <String, StudioDoubtfulWord>{};
+  for (final (i, word) in words.indexed) {
+    if (!word.unknown) continue;
+    final key = _key(script, texts[word.text].substring(word.start, word.end));
+    final entry = first[key] ??= all[i];
+    if (entry != all[i]) entry.repeats = [...entry.repeats, all[i]];
   }
   String t(String en, String de, String ar) => _in(language, en, de, ar);
   final insert = await _review(
@@ -67,6 +81,8 @@ Future<List<List<OfficeTextChange>>?> showStudioMarksReview(
         : TextDirection.rtl,
     language: language,
     script: script,
+    graves: graves,
+    likely: likely,
     arabicHost: arabicHost,
   );
   if (!insert) return null;
@@ -89,17 +105,8 @@ Map<String, String> studioChosenReadings(
     if (!word.unknown) continue;
     final reading = choices[i].readings[choices[i].choice];
     final letters = texts[word.text].substring(word.start, word.end);
-    final (key, alone) = switch (script) {
-      MarkedScript.greek => (
-        studioGreekKey(letters),
-        studioGreekAlone(reading),
-      ),
-      MarkedScript.hebrew => (
-        studioHebrewKey(letters),
-        studioHebrewAlone(reading, word.marked),
-      ),
-      MarkedScript.arabic => ('', ''),
-    };
+    final key = _key(script, letters);
+    final alone = _alone(script, reading, word.marked);
     if (reading == letters || alone.isEmpty) continue;
     (taken[key] ??= {}).add(alone);
     if (reading != (word.learned ?? word.marked)) changed.add(key);
@@ -107,6 +114,53 @@ Map<String, String> studioChosenReadings(
   return {
     for (final MapEntry(:key, :value) in taken.entries)
       if (changed.contains(key) && value.length == 1) key: value.single,
+  };
+}
+
+/// The key of a word that the rules do not know.
+String _key(MarkedScript script, String letters) => switch (script) {
+  MarkedScript.greek => studioGreekKey(letters),
+  MarkedScript.hebrew => studioHebrewKey(letters),
+  MarkedScript.arabic => letters,
+};
+
+/// [reading], which the user took instead of [marked], as it stands alone.
+String _alone(MarkedScript script, String reading, String marked) =>
+    switch (script) {
+      MarkedScript.greek => studioGreekAlone(reading),
+      MarkedScript.hebrew => studioHebrewAlone(reading, marked),
+      MarkedScript.arabic => '',
+    };
+
+/// The reading that the user takes for [word], as it stands in the place of
+/// [other], which has the same letters; null if it does not fit there.
+String? studioSameReading(
+  List<String> texts,
+  StudioDoubtfulWord word,
+  StudioDoubtfulWord other,
+  MarkedScript script, {
+  bool graves = true,
+}) {
+  String letters(StudioDoubtfulWord w) =>
+      texts[w.text].substring(w.word.start, w.word.end);
+  final reading = word.readings[word.choice], place = letters(other);
+  if (reading == letters(word)) return place;
+  final alone = _alone(script, reading, word.word.text);
+  // Greek before an enclitic can have two accents.
+  for (final one in other.readings) {
+    if (one != place && _alone(script, one, other.word.text) == alone) {
+      return one;
+    }
+  }
+  return switch (script) {
+    MarkedScript.greek => studioGreekInPlace(
+      alone,
+      place,
+      texts[other.text].substring(other.word.end),
+      graves: graves,
+    ),
+    MarkedScript.hebrew => studioHebrewInPlace(alone, place, other.word.text),
+    MarkedScript.arabic => null,
   };
 }
 
@@ -231,6 +285,8 @@ Future<bool> _review(
   required StudioLanguage language,
   StudioArabicMorphHost? arabicHost,
   MarkedScript? script,
+  bool graves = true,
+  Set<StudioDoubtfulWord> likely = const {},
 }) async {
   final direction = Directionality.of(context);
   return await showDialog<bool>(
@@ -249,6 +305,8 @@ Future<bool> _review(
             language: language,
             arabicHost: arabicHost,
             script: script,
+            graves: graves,
+            likely: likely,
           ),
         ),
       ) ??
@@ -279,6 +337,9 @@ typedef StudioRuleWord = ({
   /// The one of [others] that the user took for the word before, if any.
   String? learned,
   bool unsure,
+
+  /// Whether the word is [unsure] and rather wrong than right.
+  bool likely,
 });
 
 class _ReviewDialog extends StatefulWidget {
@@ -293,6 +354,8 @@ class _ReviewDialog extends StatefulWidget {
     required this.language,
     this.arabicHost,
     this.script,
+    this.graves = true,
+    this.likely = const {},
   });
 
   /// [change] is on the button that takes the first reading of all words.
@@ -306,6 +369,10 @@ class _ReviewDialog extends StatefulWidget {
 
   /// The marks that the user can set themselves, if any.
   final MarkedScript? script;
+  final bool graves;
+
+  /// Those of [words] that are rather wrong than right.
+  final Set<StudioDoubtfulWord> likely;
 
   @override
   State<_ReviewDialog> createState() => _ReviewDialogState();
@@ -317,10 +384,24 @@ class _ReviewDialogState extends State<_ReviewDialog> {
     for (final word in _all)
       if (word.word.sure == 0) word,
   ];
-  late final bool _split = _unsure.isNotEmpty && _unsure.length < _all.length;
-  late bool _onlyUnsure = _split;
 
-  List<StudioDoubtfulWord> get _shown => _onlyUnsure ? _unsure : _all;
+  /// What the user can look at, the shortest list first.
+  late final List<(String, List<StudioDoubtfulWord>)> _lists = [
+    if (widget.likely.isNotEmpty && widget.likely.length < _unsure.length)
+      (
+        _t('Probably wrong', 'Wohl falsch', 'خطأ على الأرجح'),
+        [
+          for (final word in _unsure)
+            if (widget.likely.contains(word)) word,
+        ],
+      ),
+    if (_unsure.isNotEmpty && _unsure.length < _all.length)
+      (_t('Uncertain', 'Unsicher', 'غير مؤكدة'), _unsure),
+    (_t('All', 'Alle', 'الكل'), _all),
+  ];
+  int _list = 0;
+
+  List<StudioDoubtfulWord> get _shown => _lists[_list].$2;
 
   String _t(String en, String de, String ar) =>
       _in(widget.language, en, de, ar);
@@ -450,35 +531,20 @@ class _ReviewDialogState extends State<_ReviewDialog> {
           runSpacing: 4,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            if (_split)
-              SegmentedButton<bool>(
+            if (_lists.length > 1)
+              DropdownButton<int>(
                 key: const ValueKey('studio-marks-review-filter'),
-                showSelectedIcon: false,
-                segments: [
-                  ButtonSegment(
-                    value: true,
-                    label: Text(
-                      _t(
-                        'Uncertain: ${_unsure.length}',
-                        'Unsicher: ${_unsure.length}',
-                        'غير مؤكدة: ${_unsure.length}',
-                      ),
+                value: _list,
+                isDense: true,
+                underline: const SizedBox.shrink(),
+                items: [
+                  for (final (i, (name, words)) in _lists.indexed)
+                    DropdownMenuItem(
+                      value: i,
+                      child: Text('$name: ${words.length}'),
                     ),
-                  ),
-                  ButtonSegment(
-                    value: false,
-                    label: Text(
-                      _t(
-                        'All: ${_all.length}',
-                        'Alle: ${_all.length}',
-                        'الكل: ${_all.length}',
-                      ),
-                    ),
-                  ),
                 ],
-                selected: {_onlyUnsure},
-                onSelectionChanged: (now) =>
-                    setState(() => _onlyUnsure = now.single),
+                onChanged: (list) => setState(() => _list = list!),
               )
             else
               Text(
@@ -523,6 +589,23 @@ class _ReviewDialogState extends State<_ReviewDialog> {
           ),
         },
         writeTooltip: _t('Another reading', 'Andere Lesart', 'قراءة أخرى'),
+        same: switch (widget.script) {
+          null => null,
+          final script => (word, other) => studioSameReading(
+            widget.texts,
+            word,
+            other,
+            script,
+            graves: widget.graves,
+          ),
+        },
+        places: widget.script == null
+            ? null
+            : (places) => _t(
+                'Also in other places: $places',
+                'Auch an anderen Stellen: $places',
+                'في مواضع أخرى أيضًا: $places',
+              ),
         direction: widget.textDirection,
         texts: widget.texts,
         words: _shown,
