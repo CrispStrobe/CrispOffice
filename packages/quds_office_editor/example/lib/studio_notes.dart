@@ -3,7 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_mail_transport/quds_mail_transport.dart';
-import 'package:quds_office_engine/quds_office_engine.dart' show OfficeFind;
+import 'package:quds_office_engine/quds_office_engine.dart'
+    show OfficeFind, compareOfficeText;
 import 'package:quds_tasks_core/quds_tasks_core.dart';
 
 import 'credentials/secure_storage_macos_keychain.dart';
@@ -368,7 +369,7 @@ class _StudioNotesPageState extends State<StudioNotesPage> {
             if (am != null && bm != null) return bm.compareTo(am);
             if (bm != null) return 1;
             if (am != null) return -1;
-            return a.subject.toLowerCase().compareTo(b.subject.toLowerCase());
+            return compareOfficeText(a.subject, b.subject);
           });
         setState(() {
           _notes = sorted;

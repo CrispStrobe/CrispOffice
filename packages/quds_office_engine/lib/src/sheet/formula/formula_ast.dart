@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import '../../office/office_collation.dart';
 import '../model/sml_analysis.dart';
 import '../model/sml_workbook.dart';
 import 'formula_eval.dart';
@@ -656,8 +657,14 @@ class BinaryNode extends FormulaNode {
     if (op == '&') {
       return '${_str(a)}${_str(b)}';
     }
-    if (arrayComparison &&
-        const {'=', '<>', '<', '<=', '>', '>='}.contains(op)) {
+    // A text is compared as a text, except that one with digits still counts as
+    // its number beside a number.
+    if (const {'=', '<>', '<', '<=', '>', '>='}.contains(op) &&
+        (arrayComparison ||
+            a is! List &&
+                b is! List &&
+                (a is String && (b is! num || _num(a) == null) ||
+                    b is String && (a is! num || _num(b) == null)))) {
       final cmp = _compareArrayOperands(a, b);
       return switch (op) {
         '=' => cmp == 0,
@@ -727,8 +734,10 @@ class BinaryNode extends FormulaNode {
     return switch ((first, second)) {
       (final num first, final num second) =>
         first == second ? 0 : first.compareTo(second),
-      (final String first, final String second) =>
-        first.toLowerCase().compareTo(second.toLowerCase()),
+      (final String first, final String second) => compareOfficeText(
+        first,
+        second,
+      ),
       (final bool first, final bool second) =>
         first == second ? 0 : (first ? 1 : -1),
       _ => order(first).compareTo(order(second)),

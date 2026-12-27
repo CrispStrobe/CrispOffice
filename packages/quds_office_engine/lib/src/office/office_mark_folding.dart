@@ -202,6 +202,9 @@ bool _isMark(int rune) =>
     rune >= 0xFE20 && rune <= 0xFE2F ||
     rune == 0xFB1E;
 
+/// Whether [unit] is a mark, or a sign that only stretches or joins letters.
+bool isOptionalMark(int unit) => _isMark(unit) || _isFiller(unit);
+
 /// Signs that stretch or join letters and do not count.
 bool _isFiller(int rune) =>
     rune == _tatweel || rune == 0x34F || rune >= 0x200C && rune <= 0x200F;

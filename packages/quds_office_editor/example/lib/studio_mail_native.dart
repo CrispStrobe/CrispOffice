@@ -7,6 +7,8 @@ import 'dart:typed_data';
 import 'package:enough_mail/enough_mail.dart' as mail;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show PlatformException;
+import 'package:quds_office_engine/quds_office_engine.dart'
+    show compareOfficeText;
 import 'package:quds_office_engine/quds_productivity_automation.dart'
     show
         ProductivityAction,
@@ -9752,6 +9754,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     final atHeaderLimit = _verifiedHeaderCount >= _maxHeaders;
     return MailMessageList(
       normalizeSearch: mailSearchText,
+      compareText: compareOfficeText,
       key: _messageListKey,
       scopeId: '$_sessionGeneration:$uidValidity:${_mailbox?.path}',
       rememberFolderScroll: true,

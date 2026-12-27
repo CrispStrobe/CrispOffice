@@ -109,6 +109,15 @@ Mail and its archive leave the marks aside altogether, in the query, too, and so
 do mail rules. Mail that was stored before is included: the first search for
 such a word brings the index up to date, which can take a moment.
 
+## Sort words
+
+Tables, sheets, notes, contacts, mail folders and lists of mail are sorted as in
+a dictionary: `Österreich` stands after `Ostern`, `ἀρχή` before `βίος`, and a word
+with vowel signs beside the same word without. The Persian letters have their
+places in the Arabic alphabet, and the ʿ and ʾ of transliterations do not count.
+Languages that put letters with marks at the end of the alphabet, such as
+Swedish, have no order of their own.
+
 ## Fonts that show more than the text says
 
 [Tashkeel Kitab](https://github.com/ieasybooks/tashkeel-kitab) shows vowel signs,

@@ -1762,6 +1762,33 @@ void main() {
     },
   );
 
+  testWidgets('the host decides the order of senders and subjects', (
+    tester,
+  ) async {
+    const items = [
+      MailMessageListItem(id: 'z', subject: 'Z', sender: 'Zoe'),
+      MailMessageListItem(id: 'o', subject: 'Ö', sender: 'Özlem'),
+    ];
+    await tester.pumpWidget(
+      _app(
+        MailMessageList(
+          items: items,
+          strings: _strings,
+          onOpen: (_) {},
+          compareText: (a, b) =>
+              a.replaceAll('Ö', 'O').compareTo(b.replaceAll('Ö', 'O')),
+        ),
+      ),
+    );
+    for (final sort in [
+      MailMessageListSort.senderAscending,
+      MailMessageListSort.subjectAscending,
+    ]) {
+      await _sortBy(tester, sort);
+      expect(_rowOrder(tester, ['z', 'o']), ['o', 'z']);
+    }
+  });
+
   testWidgets('the host decides what makes texts comparable', (tester) async {
     await tester.pumpWidget(
       _app(
