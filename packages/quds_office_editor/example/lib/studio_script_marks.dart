@@ -260,6 +260,30 @@ final class StudioScriptMarks {
             'τοτε υλη φης φησι φησιν ων'
         .split(' '),
   };
+
+  /// Greek words that the rules got wrong in three of ten places or more, and
+  /// three times at least, in nine works that they were not made from, all by
+  /// Aristotle and his commentators. Five more places with the average of words
+  /// like it were added to those of each word.
+  static final _oftenWrong = {
+    ...'αιδια αιδιοις αιδιος αιδιων αιρει αιτια αιτιων ακολουθια '
+            'ακριβεστερα αλω αμεσα αναγκαια ανατολη ανδρεια αξια απαγωγη '
+            'απατη απορια απουσια ασθενεστερα αστρονομια ατρειδη αυλον '
+            'αυλου αυλους αυτη αφελης γεωμετρια γραμματικη γωνια διαφορα '
+            'διαφορων διπλασια εισι ειτ εκαστη εκατερα εναργεια ενδεια '
+            'ενεργεια επαγωγη εχομενη ηδε ηπερ ηρεμουν θερινη θερμη '
+            'θερμην θεωρια ιδια καλω κατασκευη κατηγορει κατηγορηται '
+            'κεφαλη κοινη κολλα κρατη κυριωτερα μαχη μνημη μονη μουσικη '
+            'οια οιδε οιλεως ολη ομοια ομωνυμια ορα ορος ορους ορων οτε '
+            'ουδετερα παγη παραγωγη παρμενιδη παρουσια περιπατω πη πληγη '
+            'ποι ποια ποιας ποιοι ποιον ποιω ποσον που πραγματεια '
+            'πρεσβυτερα προσθηκη προτερα σιμος συμπλοκη συνεχει σφαιρα '
+            'σωζειν σωζεται ταυτοτητος ταχυτητι τελειοι τινα τινας τινες '
+            'τινι τινος τινων τισι τισιν τοσαυτη τριτη τυφων υει υπερωα '
+            'υς φαμεν φασιν φασις φημι φης φθορα φωνη ψυξιν ψυχρας '
+            'ωρισμενη'
+        .split(' '),
+  };
   static const _greekMarks = {
     MarkKind.greekAccents,
     MarkKind.greekBreathings,
@@ -317,7 +341,7 @@ final class StudioScriptMarks {
           next++;
         }
         final marked = StringBuffer();
-        var at = match.start, unsure = false;
+        var at = match.start, unsure = false, likely = false;
         for (; next < added.length && added[next].end <= match.end; next++) {
           final one = added[next];
           marked
@@ -338,15 +362,18 @@ final class StudioScriptMarks {
                 list: greekList,
               )
             : const <String>[];
-        if (greek && greekList.containsKey(studioGreekKey(letters))) {
-          unsure = others.length > 1;
+        if (greek && others.length > 1) {
+          final key = studioGreekKey(letters).replaceAll(_apostrophe, '');
+          likely = _oftenWrong.contains(key);
+          unsure = likely || greekList.containsKey(key);
         }
         // An edition with accents in part leaves some words bare on purpose.
         var stays =
             change.options.contains(MarkOption.bareWordsOnly) ||
             withoutMarks(letters, _marks) != letters;
         marked.write(text.substring(at, match.end));
-        var unknown = hebrew && unsure, likely = unknown;
+        var unknown = hebrew && unsure;
+        likely = likely || unknown;
         String? learned;
         if (unknown) {
           if (change.learned[studioHebrewKey(letters)] case final own?) {

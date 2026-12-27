@@ -725,6 +725,19 @@ void main() {
     expect(words.map((w) => w.unsure), [true, false, false]);
     expect(words.map((w) => w.unknown), everyElement(isFalse));
     expect(words.first.others, ['διαγωγὴ', 'διαγωγῇ']);
+
+    // Often wrong, sometimes wrong, nearly always right, and not known
+    const four = 'ορων φησι λογος συμπερασματι.';
+    final (_, found) = StudioScriptMarks.reviewed((
+      change: StudioAddMarks(MarkedScript.greek, readings: file),
+      rules: File('$_rules/greek.cdr').readAsBytesSync(),
+      texts: const [four],
+      ranges: const [(start: 0, end: four.length)],
+    ));
+    expect(
+      [for (final w in found) (w.unsure, w.likely)],
+      [(true, true), (true, false), (false, false), (true, true)],
+    );
   });
 
   test('an unknown Greek word comes with the forms it can have', () {
