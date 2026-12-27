@@ -1,5 +1,5 @@
 import 'package:crisp_diacritics/crisp_diacritics.dart'
-    show LatinToArabic, MarkedScript;
+    show LatinToArabic, MarkedScript, scriptOf;
 import 'package:crisp_marker/crisp_marker.dart';
 import 'package:flutter/material.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
@@ -79,11 +79,9 @@ Future<List<List<OfficeTextChange>>?> showStudioMarksReview(
     insert: t('Insert marks', 'Zeichen einfügen', 'إدراج العلامات'),
     texts: texts,
     words: all,
-    textDirection: script == MarkedScript.greek
-        ? TextDirection.ltr
-        : TextDirection.rtl,
+    textDirection: _directionOf(script),
     language: language,
-    script: script,
+    script: (_) => script,
     graves: graves,
     likely: likely,
     arabicHost: arabicHost,
@@ -95,9 +93,8 @@ Future<List<List<OfficeTextChange>>?> showStudioMarksReview(
   return studioWithReadings(texts, changes, all);
 }
 
-/// A word whose marks cannot be right, with what could be
-/// meant. [fault] is a [StudioGreekFault],
-/// [StudioHebrewFault] or [StudioArabicFault].
+/// A word whose marks cannot be right, with what could be meant. [fault] is a
+/// [StudioGreekFault], [StudioHebrewFault] or [StudioArabicFault].
 typedef StudioFaultyWord = ({
   int text,
   int start,
@@ -106,17 +103,18 @@ typedef StudioFaultyWord = ({
   List<String> repairs,
 });
 
-/// Shows the [words] of [script] whose marks cannot be right, each with the reason,
-/// what could be meant and as it is. Returns the changes that the user wants;
+/// Shows the [words], of any script, whose marks cannot be right, each with the
+/// reason, what could be meant and as it is. Returns the changes that the user wants;
 /// null if the user cancels.
 Future<List<List<OfficeTextChange>>?> showStudioMarksCheck(
   BuildContext context, {
   required String title,
   required List<String> texts,
   required List<StudioFaultyWord> words,
-  required MarkedScript script,
   required StudioLanguage language,
 }) async {
+  MarkedScript script(StudioDoubtfulWord word) =>
+      scriptOf(texts[word.text].codeUnitAt(word.word.start))!;
   final all = [
     for (final word in words)
       StudioDoubtfulWord(
@@ -136,6 +134,9 @@ Future<List<List<OfficeTextChange>>?> showStudioMarksCheck(
         ),
       )..note = _reason(word.fault, language),
   ];
+  for (final word in all) {
+    word.direction = _directionOf(script(word));
+  }
   String t(String en, String de, String ar) => _in(language, en, de, ar);
   final insert = await _review(
     context,
@@ -149,9 +150,7 @@ Future<List<List<OfficeTextChange>>?> showStudioMarksCheck(
     insert: t('Apply', 'Übernehmen', 'تطبيق'),
     texts: texts,
     words: all,
-    textDirection: script == MarkedScript.greek
-        ? TextDirection.ltr
-        : TextDirection.rtl,
+    textDirection: Directionality.of(context),
     language: language,
     script: script,
   );
@@ -167,6 +166,9 @@ Future<List<List<OfficeTextChange>>?> showStudioMarksCheck(
   }
   return changes;
 }
+
+TextDirection _directionOf(MarkedScript script) =>
+    script == MarkedScript.greek ? TextDirection.ltr : TextDirection.rtl;
 
 String _reason(Enum fault, StudioLanguage language) {
   String t(String en, String de, String ar) => _in(language, en, de, ar);
@@ -534,7 +536,7 @@ Future<bool> _review(
   required TextDirection textDirection,
   required StudioLanguage language,
   StudioArabicMorphHost? arabicHost,
-  MarkedScript? script,
+  MarkedScript Function(StudioDoubtfulWord word)? script,
   bool graves = true,
   Set<StudioDoubtfulWord> likely = const {},
 }) async {
@@ -617,8 +619,8 @@ class _ReviewDialog extends StatefulWidget {
 
   final StudioArabicMorphHost? arabicHost;
 
-  /// The marks that the user can set themselves, if any.
-  final MarkedScript? script;
+  /// The script of a word, if the user can set its marks themselves.
+  final MarkedScript Function(StudioDoubtfulWord word)? script;
   final bool graves;
 
   /// Those of [words] that are rather wrong than right.
@@ -834,20 +836,23 @@ class _ReviewDialogState extends State<_ReviewDialog> {
           final script => (word) => showStudioReadingEditor(
             context,
             word: word.readings[word.choice],
-            script: script,
+            script: script(word),
             language: widget.language,
           ),
         },
         writeTooltip: _t('Another reading', 'Andere Lesart', 'قراءة أخرى'),
         same: switch (widget.script) {
           null => null,
-          final script => (word, other) => studioSameReading(
-            widget.texts,
-            word,
-            other,
-            script,
-            graves: widget.graves,
-          ),
+          final script =>
+            (word, other) => script(word) != script(other)
+                ? null
+                : studioSameReading(
+                    widget.texts,
+                    word,
+                    other,
+                    script(word),
+                    graves: widget.graves,
+                  ),
         },
         places: widget.script == null
             ? null

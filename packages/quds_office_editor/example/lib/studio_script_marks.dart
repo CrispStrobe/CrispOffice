@@ -46,10 +46,10 @@ final class StudioAddMarksByModel extends StudioScriptChange {
   final MarkerModel model;
 }
 
-/// Looks for words of a script whose marks cannot be right.
+/// Looks for words whose marks cannot be right, in [script] or in all scripts.
 final class StudioCheckMarks extends StudioScriptChange {
-  const StudioCheckMarks(this.script, {this.readings});
-  final MarkedScript script;
+  const StudioCheckMarks({this.script, this.readings});
+  final MarkedScript? script;
 
   /// The list for [StudioHebrewReadings] or [studioGreekList].
   final Uint8List? readings;
@@ -194,28 +194,37 @@ final class StudioScriptMarks {
     ));
   }
 
-  /// The words of [script] whose marks cannot be right, with what could be
+  /// The words of all scripts whose marks cannot be right, with what could be
   /// meant.
   static Future<List<StudioFaultyWord>> check(
-    MarkedScript script,
     List<String> texts,
     List<({int start, int end})> ranges,
-  ) async => compute(checked, (
-    change: StudioCheckMarks(
-      script,
-      readings: switch (readingsOf(script)) {
-        final file? => await _load(file, folder: ''),
-        null => null,
-      },
-    ),
-    rules: await _load('${script.name}.cdr'),
-    texts: texts,
-    ranges: ranges,
-  ));
+  ) async {
+    Future<List<StudioFaultyWord>> one(MarkedScript script) async =>
+        compute(checked, (
+          change: StudioCheckMarks(
+            script: script,
+            readings: switch (readingsOf(script)) {
+              final file? => await _load(file, folder: ''),
+              null => null,
+            },
+          ),
+          rules: await _load('${script.name}.cdr'),
+          texts: texts,
+          ranges: ranges,
+        ));
+    final found = await Future.wait([
+      for (final script in MarkedScript.values)
+        if (texts.any((text) => hasLetters(text, script))) one(script),
+    ]);
+    return [for (final words in found) ...words]
+      ..sort((a, b) => a.text == b.text ? a.start - b.start : a.text - b.text);
+  }
 
   @visibleForTesting
   static List<StudioFaultyWord> checked(StudioScriptJob job) {
-    final StudioCheckMarks(:script, :readings) = job.change as StudioCheckMarks;
+    final StudioCheckMarks(script: script!, :readings) =
+        job.change as StudioCheckMarks;
     final greek = script == MarkedScript.greek;
     final rules = Diacritizer.read(job.rules!);
     final greekList = greek && readings != null

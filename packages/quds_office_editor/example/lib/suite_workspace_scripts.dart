@@ -179,6 +179,20 @@ extension _ScriptCommands on _SuiteWorkspaceState {
           addMarks,
           <StudioCmd>[
             change(
+              Icons.spellcheck,
+              _findWrongMarks,
+              const StudioCheckMarks(),
+              tooltip: _t(
+                'Finds Hebrew points, Greek accents and Arabic vowel signs '
+                    'that cannot be right, says why and offers corrections.',
+                'Findet hebräische Punkte, griechische Akzente und arabische '
+                    'Vokalzeichen, die nicht stimmen können, sagt warum und '
+                    'schlägt Berichtigungen vor.',
+                'يجد من التنقيط العبري والنبرات اليونانية والتشكيل العربي ما '
+                    'لا يمكن أن يصح، ويبين السبب ويقترح تصحيحه.',
+              ),
+            ),
+            change(
               Icons.add,
               _t(
                 'Hebrew points, known words only',
@@ -226,24 +240,6 @@ extension _ScriptCommands on _SuiteWorkspaceState {
                 options: {MarkOption.dageshAndShinOnly},
               ),
               tooltip: check,
-            ),
-            change(
-              Icons.spellcheck,
-              _t(
-                'Check Hebrew points',
-                'Hebräische Punkte prüfen',
-                'فحص تنقيط العبرية',
-              ),
-              const StudioCheckMarks(MarkedScript.hebrew),
-              tooltip: _t(
-                'Finds points that cannot be right, such as a dagesh in ח or a '
-                    'letter without a vowel, and offers corrections.',
-                'Findet Punkte, die nicht stimmen können, etwa ein Dagesch in '
-                    'ח oder einen Buchstaben ohne Vokal, und schlägt '
-                    'Berichtigungen vor.',
-                'يجد التنقيط الذي لا يمكن أن يصح، كداجش في ח أو حرف بلا حركة، '
-                    'ويقترح تصحيحه.',
-              ),
             ),
             change(
               Icons.add,
@@ -294,24 +290,6 @@ extension _ScriptCommands on _SuiteWorkspaceState {
               ),
             ),
             change(
-              Icons.spellcheck,
-              _t(
-                'Check Greek accents',
-                'Griechische Akzente prüfen',
-                'فحص نبرات اليونانية',
-              ),
-              const StudioCheckMarks(MarkedScript.greek),
-              tooltip: _t(
-                'Finds accents and breathings that cannot be right, such as a '
-                    'circumflex on ε, and offers corrections.',
-                'Findet Akzente und Hauchzeichen, die nicht stimmen können, '
-                    'etwa einen Zirkumflex auf ε, und schlägt Berichtigungen '
-                    'vor.',
-                'يجد النبرات وعلامات النفس التي لا يمكن أن تصح، كنبرة منعطفة '
-                    'على ε، ويقترح تصحيحها.',
-              ),
-            ),
-            change(
               Icons.add,
               _t(
                 'Arabic vowel signs',
@@ -330,26 +308,6 @@ extension _ScriptCommands on _SuiteWorkspaceState {
               ),
               const StudioAddMarks(MarkedScript.arabic, amount: Amount.reduced),
               tooltip: check,
-            ),
-            change(
-              Icons.spellcheck,
-              _t(
-                'Check Arabic vowel signs',
-                'Arabische Vokalzeichen prüfen',
-                'فحص تشكيل العربية',
-              ),
-              const StudioCheckMarks(MarkedScript.arabic),
-              tooltip: _t(
-                'Finds signs that cannot be right, such as tanwin after the '
-                    'article or damma after a preposition, and offers '
-                    'corrections. Missing signs are no mistake.',
-                'Findet Zeichen, die nicht stimmen können, etwa Tanwin nach '
-                    'dem Artikel oder Damma nach einer Präposition, und '
-                    'schlägt Berichtigungen vor. Fehlende Zeichen sind kein '
-                    'Fehler.',
-                'يجد التشكيل الذي لا يمكن أن يصح، كالتنوين مع أل أو الضمة بعد '
-                    'حرف الجر، ويقترح تصحيحه. ولا يُعدّ نقص العلامات خطأً.',
-              ),
             ),
             for (final model in _markerModels.models)
               change(
@@ -619,11 +577,7 @@ extension _ScriptCommands on _SuiteWorkspaceState {
           scope.texts,
           scope.ranges,
         ),
-        StudioCheckMarks(:final script) => await _checkedMarks(
-          script,
-          scope.texts,
-          scope.ranges,
-        ),
+        StudioCheckMarks() => await _checkedMarks(scope.texts, scope.ranges),
         _ => await StudioScriptMarks.changes(change, scope.texts, scope.ranges),
       };
       if (!mounted) return;
@@ -667,57 +621,32 @@ extension _ScriptCommands on _SuiteWorkspaceState {
     });
   }
 
+  String get _findWrongMarks =>
+      _t('Find wrong marks', 'Falsche Zeichen finden', 'البحث عن علامات خاطئة');
+
   /// The corrections that the user wants of marks that cannot be right.
   Future<List<List<OfficeTextChange>>?> _checkedMarks(
-    MarkedScript script,
     List<String> texts,
     List<({int start, int end})> ranges,
   ) async {
-    final words = await StudioScriptMarks.check(script, texts, ranges);
+    final words = await StudioScriptMarks.check(texts, ranges);
     if (!mounted) return null;
     if (words.isEmpty) {
-      _toast(switch (script) {
-        MarkedScript.greek => _t(
-          'No Greek accent or breathing here is impossible.',
-          'Kein griechischer Akzent und kein Hauchzeichen ist hier '
+      _toast(
+        _t(
+          'No Hebrew, Greek or Arabic marks here are impossible.',
+          'Keine hebräischen, griechischen oder arabischen Zeichen sind hier '
               'unmöglich.',
-          'لا توجد هنا نبرة يونانية أو علامة نفَس مستحيلة.',
+          'لا توجد هنا علامات عبرية أو يونانية أو عربية مستحيلة.',
         ),
-        MarkedScript.hebrew => _t(
-          'No Hebrew points here are impossible.',
-          'Keine hebräischen Punkte sind hier unmöglich.',
-          'لا يوجد هنا تنقيط عبري مستحيل.',
-        ),
-        MarkedScript.arabic => _t(
-          'No Arabic vowel signs here are impossible.',
-          'Keine arabischen Vokalzeichen sind hier unmöglich.',
-          'لا يوجد هنا تشكيل عربي مستحيل.',
-        ),
-      });
+      );
       return null;
     }
     return showStudioMarksCheck(
       _themedContext,
-      title: switch (script) {
-        MarkedScript.greek => _t(
-          'Check Greek accents',
-          'Griechische Akzente prüfen',
-          'فحص نبرات اليونانية',
-        ),
-        MarkedScript.hebrew => _t(
-          'Check Hebrew points',
-          'Hebräische Punkte prüfen',
-          'فحص تنقيط العبرية',
-        ),
-        MarkedScript.arabic => _t(
-          'Check Arabic vowel signs',
-          'Arabische Vokalzeichen prüfen',
-          'فحص تشكيل العربية',
-        ),
-      },
+      title: _findWrongMarks,
       texts: texts,
       words: words,
-      script: script,
       language: _language,
     );
   }
