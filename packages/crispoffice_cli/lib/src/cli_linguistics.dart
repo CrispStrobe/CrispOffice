@@ -73,6 +73,11 @@ _Group _linguisticCommands(_Context context) => _Group(
     ),
     _LinguisticCommand(
       context,
+      'mark',
+      'Add vowel signs or accents using an installed local GGUF.',
+    ),
+    _LinguisticCommand(
+      context,
       'convert',
       'Apply or remove marks, convert Greek Beta Code or Arabizi.',
     ),
@@ -124,6 +129,23 @@ final class _LinguisticCommand extends _Command {
           'model',
           help: 'Path to the pinned cld3-f16.gguf asset.',
         );
+      case 'mark':
+        argParser
+          ..addOption(
+            'marker',
+            allowed: [for (final model in markers.markerModels) model.id],
+            defaultsTo: markers.arabicMarkerModel.id,
+            help:
+                'Ichkil is preferred for Arabic. CrispTashkeel is experimental.',
+            allowedHelp: {
+              for (final model in markers.markerModels) model.id: model.title,
+            },
+          )
+          ..addOption(
+            'model',
+            help:
+                'Path to the selected pinned GGUF. Defaults to the installed Studio copy.',
+          );
       case 'convert':
         argParser
           ..addOption(
@@ -200,6 +222,9 @@ final class _LinguisticCommand extends _Command {
     }
     try {
       final text = await _readLinguisticInput(context, file, document);
+      if (name == 'mark') {
+        return await _mark(text);
+      }
       if (name == 'arud') {
         return await _scanVerse(text);
       }
@@ -247,6 +272,44 @@ final class _LinguisticCommand extends _Command {
       rethrow;
     } on Exception catch (error) {
       throw CliException('Linguistic analysis failed: $error');
+    }
+  }
+
+  Future<void> _mark(String text) async {
+    final id = required('marker');
+    final model = markers.markerModels.singleWhere((m) => m.id == id);
+    final file = File(
+      option('model') ?? p.join(_studioRoot().path, 'marks', id),
+    );
+    if (!await file.exists()) {
+      throw CliException(
+        'Install $id in Studio or specify --model with the GGUF from ${model.source}.',
+      );
+    }
+    if (await file.length() != model.bytes) {
+      throw CliException('The file does not match the published $id model.');
+    }
+    final bytes = await file.readAsBytes();
+    if (sha256.convert(bytes).toString() != model.sha256) {
+      throw CliException('SHA-256 verification failed for $id.');
+    }
+    final engine = markers.Marker.read(bytes);
+    final marked = markers.applyChanges(text, engine.changes(text));
+    const warning =
+        'Experimental model with uncalibrated scores. Review every word.';
+    if (asJson) {
+      context.json({
+        'marker': id,
+        'language': model.language,
+        'experimental': model.experimental,
+        if (model.experimental) 'warning': warning,
+        'text': marked,
+      });
+    } else {
+      if (model.experimental) {
+        context.errors.writeln(warning);
+      }
+      context.out.write(marked);
     }
   }
 

@@ -25,7 +25,8 @@ import 'package:quds_office_studio/suite_workspace.dart';
 const _fixtures = '../../crisp_marker/test/fixtures';
 final _file = File('$_fixtures/marker-gru.gguf').readAsBytesSync();
 final _model = _tiny('ar');
-MarkerModel _tiny(String language) => MarkerModel(
+MarkerModel _tiny(String language, {bool experimental = false}) => MarkerModel(
+  experimental: experimental,
   id: 'marks-tiny',
   title: 'Tiny model',
   language: language,
@@ -81,6 +82,35 @@ String _after(String text, List<OfficeTextChange> changes) => applyChanges(
 
 void main() {
   for (final workers in [0, 2]) {
+    test(
+      'experimental review includes every word with $workers isolates',
+      () async {
+        final model = _tiny('ar', experimental: true);
+        final store = _Memory();
+        await store.write(model.id, _file);
+        final models = StudioMarkerModels(
+          store: store,
+          models: [model],
+          workers: workers,
+        );
+        addTearDown(models.dispose);
+        final expected = <String>[];
+        final text = _expected.marked;
+        Marker.read(
+          _file,
+        ).steps([text], onWord: (_, w) => expected.add(w.text)).last;
+        final seen = <String>[];
+        final changes = await models.changes(
+          model,
+          [text],
+          [(start: 0, end: text.length)],
+          onDoubt: (_, w) => seen.add(w.text),
+        );
+        expect(expected, isNotEmpty);
+        expect(seen, expected);
+        expect(_after(text, changes.single), text);
+      },
+    );
     test('marks all texts in their order, with $workers isolates', () async {
       final models = _models(_Memory(), workers: workers);
       addTearDown(models.dispose);
@@ -222,6 +252,21 @@ void main() {
     expect(() => store.read('../x'), throwsArgumentError);
   });
 
+  test('the Arabic pilot has separate labels, credits and review guidance', () {
+    for (final language in StudioLanguage.values) {
+      final strings = StudioMarkerStrings(language);
+      expect(strings.title(tashkeelMarkerModel), contains('CrispTashkeel'));
+      expect(strings.title(arabicMarkerModel), contains('Ichkil'));
+      expect(
+        strings.about(tashkeelMarkerModel),
+        isNot(strings.about(arabicMarkerModel)),
+      );
+      expect(strings.experimentalReview, isNot(strings.review(3)));
+    }
+    expect(studioMarkerDetails(tashkeelMarkerModel), contains('CC BY 4.0'));
+    expect(studioMarkerDetails(tashkeelMarkerModel), contains('Thaqalayn'));
+  });
+
   test('every language has its own text', () {
     for (final model in markerModels) {
       for (final text in [
@@ -316,6 +361,54 @@ void main() {
       expect(_after(text, result!.single), isNot(_expected.marked));
     });
   }
+
+  testWidgets(
+    'the pilot allows keeping the original and leaves partial words untouched',
+    (tester) async {
+      final models = _models(_Memory());
+      addTearDown(models.dispose);
+      await tester.runAsync(() => models.install(_model, (_, _) {}));
+      late BuildContext context;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (c) {
+              context = c;
+              return const Scaffold();
+            },
+          ),
+        ),
+      );
+      const text = 'ab ca';
+      List<List<OfficeTextChange>>? result;
+      unawaited(
+        showStudioMarkerDialog(
+          context,
+          models: models,
+          model: _tiny('ar', experimental: true),
+          texts: [text],
+          ranges: [(start: 1, end: text.length)],
+          language: StudioLanguage.en,
+        ).then((r) => result = r),
+      );
+      final insert = find.byKey(const ValueKey('studio-marker-insert'));
+      for (var i = 0; i < 20 && insert.evaluate().isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      await tester.pumpAndSettle();
+      expect(find.textContaining('uncalibrated'), findsOneWidget);
+      final original = find.widgetWithText(ChoiceChip, 'ca');
+      await tester.ensureVisible(original);
+      await tester.tap(original);
+      await tester.pumpAndSettle();
+      await tester.tap(insert);
+      await tester.pumpAndSettle();
+      expect(_after(text, result!.single), text);
+    },
+  );
 
   testWidgets('one reading can be taken for all doubtful places', (
     tester,

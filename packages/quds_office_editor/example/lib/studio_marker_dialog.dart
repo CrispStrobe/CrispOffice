@@ -20,10 +20,15 @@ final class StudioMarkerStrings {
   };
 
   String title(MarkerModel model) => switch (model.language) {
+    'ar' when model.experimental => _t(
+      'Arabic vowel signs with CrispTashkeel (experimental)',
+      'Arabische Vokalzeichen mit CrispTashkeel (experimentell)',
+      'تشكيل العربية باستخدام CrispTashkeel (تجريبي)',
+    ),
     'ar' => _t(
-      'Arabic vowel signs by a language model',
-      'Arabische Vokalzeichen durch ein Sprachmodell',
-      'تشكيل العربية بنموذج لغوي',
+      'Arabic vowel signs by a language model (Ichkil)',
+      'Arabische Vokalzeichen durch ein Sprachmodell (Ichkil)',
+      'تشكيل العربية بنموذج لغوي (Ichkil)',
     ),
     'grc' => _t(
       'Ancient Greek accents by a language model',
@@ -38,6 +43,11 @@ final class StudioMarkerStrings {
   };
 
   String about(MarkerModel model) => switch (model.language) {
+    'ar' when model.experimental => _t(
+      'Experimental model with uncalibrated scores. Review every word. Ichkil is recommended for general use.',
+      'Experimentelles Modell mit unkalibrierten Werten. Jedes Wort prüfen. Für den allgemeinen Gebrauch empfehlen wir Ichkil.',
+      'نموذج تجريبي بدرجات ثقة غير معايرة. راجع كل كلمة. نوصي باستخدام Ichkil للاستخدام العام.',
+    ),
     'ar' => _t(
       'In news texts the model gets about 9 of 10 words right, the rules '
           'about 3 of 4.',
@@ -84,6 +94,11 @@ final class StudioMarkerStrings {
     'Marks are being added …',
     'Zeichen werden ergänzt …',
     'جارٍ إضافة العلامات…',
+  );
+  String get experimentalReview => _t(
+    'Review every word before inserting marks. Confidence scores are uncalibrated. The first reading is the model’s suggestion.',
+    'Vor dem Einfügen jedes Wort prüfen. Die Konfidenzwerte sind nicht kalibriert. Die erste Lesart ist der Vorschlag des Modells.',
+    'راجع كل كلمة قبل إدراج الحركات. درجات الثقة غير معايرة. القراءة الأولى هي اقتراح النموذج.',
   );
   String review(int words) => _t(
     'Words to check: $words. Here the model is not sure. The first reading is '
@@ -229,12 +244,34 @@ class _MarkerDialogState extends State<_MarkerDialog> {
         onDoubt: (i, word) => _doubts.add(StudioDoubtfulWord(i, word)),
         cancelled: () => _cancelled,
       );
+      // A selection can begin or end inside a word. The pilot offers
+      // complete words only and never inserts unreviewed partial changes.
+      if (widget.model.experimental) {
+        _changes = [for (final _ in widget.texts) <OfficeTextChange>[]];
+      }
       if (_doubts.isNotEmpty) {
         // Isolates end in any order.
         _doubts.sort(
           (a, b) =>
               a.text != b.text ? a.text - b.text : a.word.start - b.word.start,
         );
+        if (widget.model.experimental) {
+          for (final entry in _doubts) {
+            final source = widget.texts[entry.text];
+            final word = entry.word;
+            final original = source.substring(word.start, word.end);
+            if (!entry.readings.contains(original)) {
+              entry.readings.add(original);
+            }
+            for (final change in word.changesTo(word.text, source)) {
+              _changes[entry.text].add((
+                start: change.start,
+                end: change.end,
+                text: change.text,
+              ));
+            }
+          }
+        }
         if (mounted) setState(() => _step = _Step.review);
         return;
       }
@@ -285,7 +322,9 @@ class _MarkerDialogState extends State<_MarkerDialog> {
             : _step == _Step.review
             ? StudioMarkerReview(
                 title: strings.title(widget.model),
-                introduction: strings.review(_doubts.length),
+                introduction: widget.model.experimental
+                    ? strings.experimentalReview
+                    : strings.review(_doubts.length),
                 everywhere: strings.everywhere,
                 direction: widget.model.language == 'grc'
                     ? TextDirection.ltr

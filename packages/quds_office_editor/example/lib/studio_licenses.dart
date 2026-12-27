@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:crisp_marker/crisp_marker.dart' show tashkeelMarkerModel;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
@@ -63,6 +64,11 @@ void registerStudioLicenses() {
     );
   });
   LicenseRegistry.addLicense(() async* {
+    yield LicenseEntryWithLineBreaks(
+      const ['CrispTashkeel Arabic model (CC BY 4.0, downloaded data)'],
+      '${tashkeelMarkerModel.credit}\n${tashkeelMarkerModel.source}\n'
+      'https://creativecommons.org/licenses/by/4.0/',
+    );
     for (final (title, file) in const [
       ('Ichkil 0.3.0 Arabic model (MIT, downloaded data)', 'ichkil'),
       ('Nakdimon 2.0.0 Hebrew model (MIT, downloaded data)', 'nakdimon'),

@@ -58,7 +58,7 @@ must be off, since every sign would become a change of its own.
   wrong most often.
 
 - **By a language model**: Arabic vowel signs, points for modern Hebrew, and Greek
-  accents. The first two models are right more often than the rules: in news 89 of 100 Arabic words
+  accents. Ichkil and Nakdimon are right more often than the rules: in news 89 of 100 Arabic words
   instead of 75, in modern texts 91 of 100 Hebrew words instead of 77 to 84. The
   first use asks to download 7 MB for Arabic, 15 MB for Hebrew or 12 MB for Greek; after that no
   connection is needed. A page takes a few seconds, and a long text can be
@@ -68,6 +68,16 @@ must be off, since every sign would become a change of its own.
   sure, each with up to three readings to choose from. In the test texts that was one
   word in six to eleven, and [59 to 77 % of all wrong words](../packages/crisp_marker/README.md#doubtful-words)
   were among them. The rest still needs reading.
+
+- **Arabic vowel signs with CrispTashkeel (experimental)** appears separately
+  under **Insert → Scripts → Add marks**. Prefer Ichkil for general Arabic.
+  CrispTashkeel has its own optional download (about 3 MB). The scores are
+  uncalibrated. The accuracy and review estimates above apply to other models.
+  Studio shows every complete word the model reads. Select a reading or the
+  original spelling, then choose **Insert marks**. Partial words at the edges
+  of a selection stay unchanged. Existing marks are preserved. See the
+  [CLI instructions](../packages/crispoffice_cli/README.md#local-marking-models)
+  to process text files with the same model.
 
 Rules see the words around, not the meaning. Check the result; the
 [benchmarks](https://github.com/CrispStrobe/crisp-diacritics) tell how often
