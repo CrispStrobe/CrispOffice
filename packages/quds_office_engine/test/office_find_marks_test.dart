@@ -1,4 +1,5 @@
 import 'package:quds_office_engine/quds_office_engine.dart';
+import 'package:quds_office_engine/src/office/office_mark_folding.dart';
 import 'package:test/test.dart';
 
 List<String> _found(String text, OfficeFindOptions options) {
@@ -114,5 +115,27 @@ void main() {
     expect(OfficeFind.inWorkbook(workbook, query), hasLength(1));
     OfficeFind.replaceWorkbook(workbook, query);
     expect(workbook.firstSheet.cellA1('A1').asString, 'νομος καὶ νομου');
+  });
+
+  test('marks are taken off in the same way with and without places', () {
+    for (final (text, letters) in [
+      ('schön, über', 'schön, über'),
+      ('Über מֹשֶׁה 𝔊 und Λόγος: كَتَبَ', 'Über משה 𝔊 und Λογος: كتب'),
+      ('a\u0301 και\u0301', 'a\u0301 και'),
+      ('محـــمد', 'محمد'),
+    ]) {
+      expect(withoutOptionalMarks(text), letters);
+    }
+    // Every character after nothing, a Latin and a Hebrew letter
+    for (var unit = 0; unit < 0x10000; unit++) {
+      if (unit >= 0xD800 && unit < 0xE000) continue;
+      final sign = String.fromCharCode(unit);
+      final text = '$sign a$sign ש$sign\u05B8ς';
+      expect(
+        withoutOptionalMarks(text),
+        FoldedText(text, ignoreCase: false).letters,
+        reason: unit.toRadixString(16),
+      );
+    }
   });
 }

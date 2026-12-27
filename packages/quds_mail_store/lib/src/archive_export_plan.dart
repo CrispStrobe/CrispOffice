@@ -13,7 +13,6 @@ extension _ArchiveExportPlanning on SqliteMailArchive {
     }
     // A bulk export is all matching messages, independent of the visible page.
     final (where, values) = _where(request.page(offset: 0, limit: 1));
-    await _indexLetters(request.query);
     final selected = 'FROM archive_items a WHERE $where';
     final sizes = (await _rows(
       'SELECT count(*) AS n, coalesce(sum(raw_size),0) AS bytes, '

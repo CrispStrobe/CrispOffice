@@ -1694,10 +1694,17 @@ void main() {
 
   test('a search works if the older index cannot be changed', () async {
     await saveView([_header(1, subject: 'محمد'), _header(2)]);
-    failCommit = true;
-    final page = _value(
+    Future<int> hits() async => _value(
       await store.searchCachedHeaders(_account, 'محمد', indexedWords: true),
+    ).hits.length;
+    List<Object?> done() => database.select(
+      "SELECT 1 FROM sqlite_master WHERE name='mail_fts_letters'",
     );
-    expect(page.hits, hasLength(1));
+    failCommit = true;
+    expect(await hits(), 1);
+    expect(done(), isEmpty);
+    failCommit = false;
+    expect(await hits(), 1);
+    expect(done(), hasLength(1));
   });
 }

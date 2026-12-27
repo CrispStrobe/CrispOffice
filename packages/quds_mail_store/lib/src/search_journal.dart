@@ -139,9 +139,10 @@ extension MailStoreLocalOperations on SqliteMailRepository {
   }
 
   /// Brings what older versions have indexed for [account] to letters without
-  /// marks, once, when a [query] first asks for such letters. Only the index
-  /// changes. A search must not fail because of this: without it, words with
-  /// marks are missing from the result as before.
+  /// marks, once, when a [query] first asks for such letters. It takes short
+  /// steps so that other work does not wait for all of them, and another search
+  /// goes over what is left if one fails. That must not fail the search:
+  /// without this, words with marks are missing from its result as before.
   Future<void> _indexLetters(MailAccountId account, String query) async {
     if (!hasOptionalMarks(query)) return;
     // The table lists the accounts that are done. Older versions ignore it.
@@ -157,35 +158,51 @@ extension MailStoreLocalOperations on SqliteMailRepository {
         )) {
       return;
     }
-    await _write(() async {
-      await _db.customStatement(
-        'CREATE TABLE IF NOT EXISTS mail_fts_letters ('
-        'account TEXT PRIMARY KEY NOT NULL REFERENCES accounts(id) '
-        'ON DELETE CASCADE)',
-      );
-      var last = -1;
-      while (true) {
+    // No notification: neither the messages nor the pages of a search change.
+    Future<bool> step(Future<void> Function() body) async =>
+        await _run(
+              () => _db.transaction(() async {
+                await body();
+                await _db.fault(MailStoreCheckpoint.beforeCommit);
+              }),
+            )
+            is MailSuccess<void>;
+    final end =
+        (await _rows(
+          'SELECT max(rowid) AS n FROM mail_fts',
+        )).single.readNullable<int>('n') ??
+        0;
+    const size = 200;
+    for (var start = 0; start < end; start += size) {
+      final done = await step(() async {
         final rows = await _rows(
           'SELECT rowid,content FROM mail_fts '
-          'WHERE rowid>? AND account=? AND content GLOB ? '
-          'ORDER BY rowid LIMIT 20',
-          [last, account.value, marksGlob],
+          'WHERE rowid>? AND rowid<=? AND account=? AND content GLOB ?',
+          [start, start + size, account.value, marksGlob],
         );
         for (final row in rows) {
-          last = row.read<int>('rowid');
           final content = row.read<String>('content');
           final letters = withoutOptionalMarks(content);
           if (letters == content) continue;
           await _db.customStatement(
             'UPDATE mail_fts SET content=? WHERE rowid=?',
-            [letters, last],
+            [letters, row.read<int>('rowid')],
           );
         }
-        if (rows.length < 20) break;
-      }
-      await _db.customStatement('INSERT INTO mail_fts_letters VALUES(?)', [
-        account.value,
-      ]);
+      });
+      if (!done) return;
+      await Future<void>.delayed(Duration.zero);
+    }
+    await step(() async {
+      await _db.customStatement(
+        'CREATE TABLE IF NOT EXISTS mail_fts_letters ('
+        'account TEXT PRIMARY KEY NOT NULL REFERENCES accounts(id) '
+        'ON DELETE CASCADE)',
+      );
+      await _db.customStatement(
+        'INSERT OR IGNORE INTO mail_fts_letters VALUES(?)',
+        [account.value],
+      );
     });
   }
 

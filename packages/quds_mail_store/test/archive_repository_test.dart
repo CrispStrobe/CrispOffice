@@ -251,6 +251,11 @@ void main() {
     await archive.close();
     await open();
     expect(value(await archive.verifyIntegrity()).issues, isEmpty);
+    // A search works if the older index cannot be changed.
+    fault = (_) =>
+        throw const MailStoreStorageException(MailProblemCode.storageFailure);
+    expect(await find('subject:עקיבא'), isEmpty);
+    fault = null;
     await check();
   });
 

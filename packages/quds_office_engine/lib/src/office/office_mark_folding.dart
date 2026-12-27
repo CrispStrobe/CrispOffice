@@ -4,6 +4,8 @@
 /// Marks on Latin letters are left alone: *schon* and *schön* are two words.
 library;
 
+import 'dart:typed_data';
+
 /// Letters with their marks, each with its parts: the letter, then the marks.
 /// All that Unicode has for these scripts, and alif wasla as an alif.
 final Map<int, List<int>> _parts = {
@@ -142,8 +144,27 @@ final _scripts = RegExp(
 bool hasOptionalMarks(String text) => _scripts.hasMatch(text);
 
 /// [text] with the letters of these scripts alone; the rest stays as it is.
-String withoutOptionalMarks(String text) =>
-    hasOptionalMarks(text) ? FoldedText(text, ignoreCase: false).letters : text;
+/// The same as [FoldedText.letters], without the places, for long texts.
+String withoutOptionalMarks(String text) {
+  final first = text.indexOf(_scripts);
+  if (first < 0) return text;
+  final letters = Uint16List(text.length);
+  var length = 0;
+  var open = false;
+  for (var i = 0; i < text.length; i++) {
+    // Surrogates are neither letters of these scripts nor marks.
+    final unit = text.codeUnitAt(i);
+    if (i < first || unit < 0x300) {
+      letters[length++] = unit;
+      open = false;
+      continue;
+    }
+    if (open && (_isFiller(unit) || _isMark(unit))) continue;
+    open = _isLetter(unit);
+    letters[length++] = _sameLetter(_parts[unit]?.first ?? unit);
+  }
+  return String.fromCharCodes(letters, 0, length);
+}
 
 bool _isLetter(int rune) =>
     rune >= 0x370 && rune <= 0x3FF ||
