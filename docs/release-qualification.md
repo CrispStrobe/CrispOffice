@@ -65,7 +65,26 @@ the initial limits.
 CI uses local fixtures for IMAP, EWS, Graph, Google and JMAP. The Studio
 suite exercises offline inboxes and calendar integration. The Zotero editor
 test imports a nested collection and a PDF attachment from a 501-reference
-fixture. [PLAN.md](../PLAN.md) describes the separate Linux restore exercise.
+fixture. [PLAN.md](../PLAN.md) describes the multi-host restore exercise.
+
+### Restore a disposable library through Zotero
+
+Install Zotero 11, set `ZOTERO_BIN` to its executable and build the plugin
+in a separate [CrispZotLib checkout](https://github.com/CrispStrobe/CrispZotLib).
+From the CrispOffice repository root, run
+
+```bash
+python3 packages/quds_office_editor/tool/test_zotero_restore.py ../CrispZotLib/scripts/zotero-cli.py
+```
+
+This opt-in check uses synthetic items and a repository PDF. The launcher
+uses disposable profiles and temporary library directories. The script expands
+a single exported book into 501 records, adds a nested collection to the
+manifest, asks Zotero to restore it,
+then exports the restored library and checks all 501 CSL records and the
+PDF bytes. A Flutter test injects the fresh ZIP into the citation dialog
+and selects the child collection. It leaves the desktop library alone.
+The installed app's native file picker needs a separate manual check.
 
 Live probes are opt-in. Use an authorized account in a private environment.
 The smoke tests can also read a local environment file outside the checkout.

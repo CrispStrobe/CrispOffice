@@ -302,6 +302,55 @@ Future<void> _documentAction(
   }
 }
 
+Uint8List _nestedArchive() {
+  final document = PdfDocument(title: 'Research')
+    ..addPage(PdfPage(width: 350, height: 260, content: Uint8List(0)));
+  final pdf = document.save();
+  final writer = ZipWriter()
+    ..addFile('files/FFFFFFFF', pdf, store: true)
+    ..addFile(
+      'manifest.json',
+      utf8.encode(
+        jsonEncode({
+          'format': 'CrispZotLib/1',
+          'collections': [
+            {'key': 'DDDDDDDD', 'name': 'Library', 'parent': null},
+            {'key': 'CCCCCCCC', 'name': 'Research', 'parent': 'DDDDDDDD'},
+          ],
+          'records': [
+            {
+              'key': 'AAAAAAAA',
+              'title': 'Selected study',
+              'itemType': 'book',
+              'collections': ['CCCCCCCC'],
+            },
+            for (var index = 0; index < 500; index++)
+              {
+                'key': 'R${index.toString().padLeft(7, '0')}',
+                'title': 'Other study',
+                'itemType': 'book',
+                'collections': <String>[],
+              },
+          ],
+          'attachments': [
+            {
+              'key': 'FFFFFFFF',
+              'parentItem': 'AAAAAAAA',
+              'itemType': 'attachment',
+              'linkMode': 'imported_file',
+              'contentType': 'application/pdf',
+              'filename': 'Research.pdf',
+            },
+          ],
+          'unresolved': <Object>[],
+          'sha256': {'FFFFFFFF': sha256.convert(pdf).toString()},
+        }),
+      ),
+      store: true,
+    );
+  return writer.close();
+}
+
 void main() {
   testWidgets('a duplicate ID cannot replace a missing citation', (
     tester,
@@ -593,7 +642,7 @@ void main() {
     await tester.pumpAndSettle();
     final selected = find.widgetWithText(CheckboxListTile, 'Selected study');
     expect(selected, findsOneWidget);
-    expect(find.text('Other study'), findsNothing);
+    expect(find.textContaining('Other study'), findsNothing);
     await tap(selected);
     session.pickPortableLibrary = () async => null;
     await tap(open);
@@ -604,56 +653,24 @@ void main() {
   testWidgets(
     'ZIP imports a nested collection with a PDF from 501 references',
     (tester) async {
-      final document = PdfDocument(title: 'Research')
-        ..addPage(PdfPage(width: 350, height: 260, content: Uint8List(0)));
-      final pdf = document.save();
-      final writer = ZipWriter()
-        ..addFile('files/FFFFFFFF', pdf, store: true)
-        ..addFile(
-          'manifest.json',
-          utf8.encode(
-            jsonEncode({
-              'format': 'CrispZotLib/1',
-              'collections': [
-                {'key': 'DDDDDDDD', 'name': 'Library', 'parent': null},
-                {'key': 'CCCCCCCC', 'name': 'Research', 'parent': 'DDDDDDDD'},
-              ],
-              'records': [
-                {
-                  'key': 'AAAAAAAA',
-                  'title': 'Selected study',
-                  'itemType': 'book',
-                  'collections': ['CCCCCCCC'],
-                },
-                for (var index = 0; index < 500; index++)
-                  {
-                    'key': 'R${index.toString().padLeft(7, '0')}',
-                    'title': 'Other study',
-                    'itemType': 'book',
-                    'collections': <String>[],
-                  },
-              ],
-              'attachments': [
-                {
-                  'key': 'FFFFFFFF',
-                  'parentItem': 'AAAAAAAA',
-                  'itemType': 'attachment',
-                  'linkMode': 'imported_file',
-                  'contentType': 'application/pdf',
-                  'filename': 'Research.pdf',
-                },
-              ],
-              'unresolved': <Object>[],
-              'sha256': {'FFFFFFFF': sha256.convert(pdf).toString()},
-            }),
-          ),
-          store: true,
-        );
-      final archive = writer.close();
+      const path = String.fromEnvironment('CRISPZOT_NESTED_ARCHIVE');
+      final archive = path.isEmpty
+          ? _nestedArchive()
+          : File(path).readAsBytesSync();
       final restored = PortableZoteroLibrary.open(archive);
-      expect(PdfFile.open(restored.attachment('FFFFFFFF')!).pageCount, 1);
+      final attachments = restored.manifest['attachments'] as List<Object?>;
+      final attachment = attachments.single as Map<String, Object?>;
+      final key = attachment['key']! as String;
+      expect(
+        PdfFile.open(restored.attachment(key)!).pageCount,
+        path.isEmpty ? 1 : 4,
+      );
       final library = PortableZoteroLibrary.openReferences(archive);
-      expect(library.attachment('FFFFFFFF'), isNull);
+      expect(library.attachment(key), isNull);
+      expect(
+        library.collectionChoices.singleWhere((c) => c.key == 'CCCCCCCC').count,
+        1,
+      );
       final session = ZoteroSession()
         ..pickPortableLibrary = () async => library;
       await _openDialog(tester, session: session);
@@ -681,7 +698,7 @@ void main() {
       await tester.pumpAndSettle();
       final selected = find.widgetWithText(CheckboxListTile, 'Selected study');
       expect(selected, findsOneWidget);
-      expect(find.text('Other study'), findsNothing);
+      expect(find.textContaining('Other study'), findsNothing);
     },
   );
 
