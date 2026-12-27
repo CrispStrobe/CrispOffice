@@ -11,7 +11,6 @@ import 'package:flutter/widgets.dart';
 import 'package:quds_office_engine/quds_office_engine.dart';
 import 'package:super_drag_and_drop/super_drag_and_drop.dart';
 
-import '../l10n/office_language.dart';
 import '../editor_sheet/render_sheet_grid.dart';
 import '../editor_slide/render_slide_stage.dart';
 import '../editor_word/paint_run_text.dart';
@@ -754,7 +753,19 @@ class _QudsWordEditorState extends State<QudsWordEditor>
                   !_c.proofing.isCurrent(_contextProofingIssue!)))) {
         _dismissContextMenu();
       }
-      setState(() {});
+      // The canvas listens directly. Keep the focus node, shortcuts and
+      // actions in place during typing. Host builders may inspect any part
+      // of the controller, so continue to refresh those on every change.
+      if (!identical(_builtConfig, widget.config ?? _c.config) ||
+          _builtReviewPane ||
+          _c.reviewPaneVisible ||
+          _builtConfig?.showNotesPane == true ||
+          widget.toolbarBuilder != null ||
+          widget.findBarBuilder != null ||
+          widget.navigationBuilder != null ||
+          widget.statusBarBuilder != null) {
+        setState(() {});
+      }
       widget.onSelectionChanged?.call();
     }
   }
@@ -1660,106 +1671,201 @@ class _QudsWordEditorState extends State<QudsWordEditor>
     return KeyEventResult.ignored;
   }
 
-  Map<ShortcutActivator, Intent> get _shortcuts {
-    return <ShortcutActivator, Intent>{
-      const SingleActivator(LogicalKeyboardKey.keyZ, control: true):
-          const OfficeUndoIntent(),
-      const SingleActivator(LogicalKeyboardKey.keyZ, meta: true):
-          const OfficeUndoIntent(),
-      const SingleActivator(LogicalKeyboardKey.keyY, control: true):
-          const OfficeRedoIntent(),
-      const SingleActivator(LogicalKeyboardKey.keyY, meta: true):
-          const OfficeRedoIntent(),
-      const SingleActivator(
-        LogicalKeyboardKey.keyZ,
-        control: true,
-        shift: true,
-      ): const OfficeRedoIntent(),
-      const SingleActivator(LogicalKeyboardKey.keyA, control: true):
-          const OfficeSelectAllIntent(),
-      const SingleActivator(LogicalKeyboardKey.keyA, meta: true):
-          const OfficeSelectAllIntent(),
-      const SingleActivator(LogicalKeyboardKey.keyC, control: true):
-          const OfficeCopyIntent(),
-      const SingleActivator(LogicalKeyboardKey.keyC, meta: true):
-          const OfficeCopyIntent(),
-      const SingleActivator(LogicalKeyboardKey.keyX, control: true):
-          const OfficeCutIntent(),
-      const SingleActivator(LogicalKeyboardKey.keyX, meta: true):
-          const OfficeCutIntent(),
-      const SingleActivator(LogicalKeyboardKey.keyV, control: true):
-          const OfficePasteIntent(),
-      const SingleActivator(LogicalKeyboardKey.keyV, meta: true):
-          const OfficePasteIntent(),
-      const SingleActivator(
-        LogicalKeyboardKey.keyV,
-        control: true,
-        shift: true,
-      ): const OfficePasteIntent(
-        OfficePasteMode.keepTextOnly,
+  static final _shortcuts = <ShortcutActivator, Intent>{
+    const SingleActivator(LogicalKeyboardKey.keyZ, control: true):
+        const OfficeUndoIntent(),
+    const SingleActivator(LogicalKeyboardKey.keyZ, meta: true):
+        const OfficeUndoIntent(),
+    const SingleActivator(LogicalKeyboardKey.keyY, control: true):
+        const OfficeRedoIntent(),
+    const SingleActivator(LogicalKeyboardKey.keyY, meta: true):
+        const OfficeRedoIntent(),
+    const SingleActivator(LogicalKeyboardKey.keyZ, control: true, shift: true):
+        const OfficeRedoIntent(),
+    const SingleActivator(LogicalKeyboardKey.keyA, control: true):
+        const OfficeSelectAllIntent(),
+    const SingleActivator(LogicalKeyboardKey.keyA, meta: true):
+        const OfficeSelectAllIntent(),
+    const SingleActivator(LogicalKeyboardKey.keyC, control: true):
+        const OfficeCopyIntent(),
+    const SingleActivator(LogicalKeyboardKey.keyC, meta: true):
+        const OfficeCopyIntent(),
+    const SingleActivator(LogicalKeyboardKey.keyX, control: true):
+        const OfficeCutIntent(),
+    const SingleActivator(LogicalKeyboardKey.keyX, meta: true):
+        const OfficeCutIntent(),
+    const SingleActivator(LogicalKeyboardKey.keyV, control: true):
+        const OfficePasteIntent(),
+    const SingleActivator(LogicalKeyboardKey.keyV, meta: true):
+        const OfficePasteIntent(),
+    const SingleActivator(LogicalKeyboardKey.keyV, control: true, shift: true):
+        const OfficePasteIntent(OfficePasteMode.keepTextOnly),
+    const SingleActivator(LogicalKeyboardKey.keyV, meta: true, shift: true):
+        const OfficePasteIntent(OfficePasteMode.keepTextOnly),
+    const SingleActivator(LogicalKeyboardKey.keyV, control: true, alt: true):
+        const OfficePasteIntent(OfficePasteMode.mergeFormatting),
+    const SingleActivator(LogicalKeyboardKey.arrowLeft): const _MoveCaretIntent(
+      -1,
+    ),
+    const SingleActivator(LogicalKeyboardKey.arrowRight):
+        const _MoveCaretIntent(1),
+    const SingleActivator(LogicalKeyboardKey.arrowLeft, shift: true):
+        const _MoveCaretIntent(-1, extend: true),
+    const SingleActivator(LogicalKeyboardKey.arrowRight, shift: true):
+        const _MoveCaretIntent(1, extend: true),
+    const SingleActivator(LogicalKeyboardKey.arrowUp):
+        const _MoveParagraphIntent(-1),
+    const SingleActivator(LogicalKeyboardKey.arrowDown):
+        const _MoveParagraphIntent(1),
+    const SingleActivator(LogicalKeyboardKey.arrowUp, shift: true):
+        const _MoveParagraphIntent(-1, extend: true),
+    const SingleActivator(LogicalKeyboardKey.arrowDown, shift: true):
+        const _MoveParagraphIntent(1, extend: true),
+    const SingleActivator(LogicalKeyboardKey.backspace): const _DeleteIntent(
+      backward: true,
+    ),
+    const SingleActivator(LogicalKeyboardKey.delete): const _DeleteIntent(
+      backward: false,
+    ),
+    const SingleActivator(LogicalKeyboardKey.enter): const _BreakIntent(),
+    const SingleActivator(LogicalKeyboardKey.keyF, control: true):
+        const OfficeFindIntent(),
+    const SingleActivator(LogicalKeyboardKey.keyF, meta: true):
+        const OfficeFindIntent(),
+    const SingleActivator(LogicalKeyboardKey.keyH, control: true):
+        const OfficeReplaceIntent(),
+    const SingleActivator(LogicalKeyboardKey.keyH, meta: true):
+        const OfficeReplaceIntent(),
+    const SingleActivator(LogicalKeyboardKey.keyP, control: true):
+        const OfficePrintIntent(),
+    const SingleActivator(LogicalKeyboardKey.keyP, meta: true):
+        const OfficePrintIntent(),
+    const SingleActivator(LogicalKeyboardKey.f7):
+        const OfficeSpellCheckIntent(),
+    const SingleActivator(LogicalKeyboardKey.f7, alt: true):
+        const _WritingFindingIntent(1),
+    const SingleActivator(LogicalKeyboardKey.f7, alt: true, shift: true):
+        const _WritingFindingIntent(-1),
+    const SingleActivator(LogicalKeyboardKey.f10, shift: true):
+        const _WordContextIntent(),
+    const SingleActivator(LogicalKeyboardKey.contextMenu):
+        const _WordContextIntent(),
+    const SingleActivator(LogicalKeyboardKey.f7, shift: true):
+        const OfficeThesaurusIntent(),
+    const SingleActivator(LogicalKeyboardKey.f3): const OfficeFindNextIntent(),
+    const SingleActivator(LogicalKeyboardKey.f3, shift: true):
+        const OfficeFindNextIntent(forward: false),
+  };
+
+  Widget _buildCanvas(OfficeSurfaceConfig config) {
+    final semantics = SemanticsBinding.instance.semanticsEnabled;
+    final semanticsLabel = semantics ? _c.semanticsLabel : '';
+    final semanticsValue = semantics ? _c.semanticsValue : '';
+    return Semantics(
+      container: true,
+      label: semanticsLabel,
+      value: semanticsValue,
+      readOnly: !config.allowsMutation,
+      textField: config.allowsMutation,
+      child: _wrapped(
+        () => WordCanvas(
+          key: _canvasKey,
+          document: _c.laidOutDocument,
+          wrapsToWindow: _c.wrapsToWindow,
+          proofingLookup: _c.proofing.paintFindingsLookup,
+          laidOut: _c.documentLaidOut,
+          bodyLayoutIsCurrent: _c.canUseBodyLineIndex(_c.documentLaidOut),
+          caret: _c.caret,
+          findHits: _c.findSession.hits,
+          activeFindIndex: _c.findSession.index,
+          zoteroFieldRanges:
+              _c.zoteroFieldContext?.sourceRanges ??
+              const <WordZoteroFieldSelectionRange>[],
+          viewport: _c.viewport,
+          trimTrailingPageWhitespace: widget.trimTrailingPageWhitespace,
+          config: config,
+          hasFocus:
+              !_c.isEditingComment && (_focus.hasFocus || _c.input.isAttached),
+          semanticsLabel: semanticsLabel,
+          semanticsValue: semanticsValue,
+          selectedVisual: _c.selectedVisual,
+          selectedFrame: _c.selectedFrame,
+          editingFrame: _c.editingFrame,
+          selectedEquation: _c.selectedEquation,
+          equationSlot: _c.equationSlot,
+          equationCaret: _c.equationCaret,
+          pictureCropMode: _c.pictureCropMode,
+          onBeginVisualTransform: _c.beginVisualTransform,
+          onPreviewVisualMove: _c.previewVisualMove,
+          onPreviewVisualResize: _c.previewVisualResize,
+          onPreviewVisualCrop: _c.previewVisualCrop,
+          onPreviewVisualRotate: _c.previewVisualRotate,
+          onCommitVisualTransform: _c.commitVisualTransform,
+          isVisualInSelection: _c.isVisualInSelection,
+          onExtendThroughVisual: _c.extendSelectionThroughVisual,
+          onSelectVisual: _c.selectVisualFromOffice,
+          onSelectFrame: (WmlFrame? frame) => _c.selectFrame(frame),
+          onEditFrame: (WmlFrame frame) => _c.selectFrame(frame, editing: true),
+          onBeginFrameTransform: _c.beginFrameTransform,
+          onPreviewFrameMove: _c.previewFrameMove,
+          onPreviewFrameResize: _c.previewFrameResize,
+          onCommitFrameTransform: _c.commitFrameTransform,
+          onSelectEquation: (WmlEquation? equation, int? slot, int? caret) {
+            _c.selectEquation(equation, slot: slot, caret: caret);
+          },
+          onActivateVisual: (OfficeVisual visual) {
+            _c.selectVisualFromOffice(visual);
+            _c.cycleSelectedVisualKind();
+          },
+          onJumpParagraph: _c.jumpToParagraph,
+          onFollowLink: _c.followLink,
+          selectedCommentId: _c.selectedCommentId,
+          onSelectComment: _c.selectComment,
+          onContextMenu: _showWordContext,
+          onReviewTap: _showInlineReview,
+          onInsertTableRowAt: _c.insertTableRowAt,
+          onInsertTableColumnAt: _c.insertTableColumnAt,
+          onBeginTableResize: _c.beginTableResize,
+          onPreviewTableColumnWidth: _c.previewTableColumnWidth,
+          onPreviewTableRowHeight: _c.previewTableRowHeight,
+          onCommitTableResize: _c.commitTableResize,
+          selectedTable: _c.selectedTable,
+          onSelectTable: _c.selectTable,
+          selectedTableBand: _c.selectedTableBand,
+          onSelectTableBand: _c.selectTableBand,
+          storyParagraphs: _c.isEditingHeaderFooter
+              ? _c.headerFooterParagraphs
+              : null,
+          editingHeader: _c.isEditingHeader,
+          editingFooter: _c.isEditingFooter,
+          onBeginHeaderFooterEdit: _c.beginHeaderFooterEdit,
+          onEndHeaderFooterEdit: _c.endHeaderFooterEdit,
+          onBeginRulerEdit: _c.beginRulerEdit,
+          onPreviewRulerEdit: _c.previewRulerEdit,
+          onCommitRulerEdit: _c.commitRulerEdit,
+          onViewportChanged: widget.onViewportChanged ?? _c.refreshView,
+          onChanged: () {
+            _c.clearNoteEditingTarget();
+            _focus.requestFocus();
+            if (config.allowsMutation) {
+              _c.attachInput();
+            }
+            _c.refreshView();
+          },
+        ),
       ),
-      const SingleActivator(LogicalKeyboardKey.keyV, meta: true, shift: true):
-          const OfficePasteIntent(OfficePasteMode.keepTextOnly),
-      const SingleActivator(LogicalKeyboardKey.keyV, control: true, alt: true):
-          const OfficePasteIntent(OfficePasteMode.mergeFormatting),
-      const SingleActivator(LogicalKeyboardKey.arrowLeft):
-          const _MoveCaretIntent(-1),
-      const SingleActivator(LogicalKeyboardKey.arrowRight):
-          const _MoveCaretIntent(1),
-      const SingleActivator(LogicalKeyboardKey.arrowLeft, shift: true):
-          const _MoveCaretIntent(-1, extend: true),
-      const SingleActivator(LogicalKeyboardKey.arrowRight, shift: true):
-          const _MoveCaretIntent(1, extend: true),
-      const SingleActivator(LogicalKeyboardKey.arrowUp):
-          const _MoveParagraphIntent(-1),
-      const SingleActivator(LogicalKeyboardKey.arrowDown):
-          const _MoveParagraphIntent(1),
-      const SingleActivator(LogicalKeyboardKey.arrowUp, shift: true):
-          const _MoveParagraphIntent(-1, extend: true),
-      const SingleActivator(LogicalKeyboardKey.arrowDown, shift: true):
-          const _MoveParagraphIntent(1, extend: true),
-      const SingleActivator(LogicalKeyboardKey.backspace): const _DeleteIntent(
-        backward: true,
-      ),
-      const SingleActivator(LogicalKeyboardKey.delete): const _DeleteIntent(
-        backward: false,
-      ),
-      const SingleActivator(LogicalKeyboardKey.enter): const _BreakIntent(),
-      const SingleActivator(LogicalKeyboardKey.keyF, control: true):
-          const OfficeFindIntent(),
-      const SingleActivator(LogicalKeyboardKey.keyF, meta: true):
-          const OfficeFindIntent(),
-      const SingleActivator(LogicalKeyboardKey.keyH, control: true):
-          const OfficeReplaceIntent(),
-      const SingleActivator(LogicalKeyboardKey.keyH, meta: true):
-          const OfficeReplaceIntent(),
-      const SingleActivator(LogicalKeyboardKey.keyP, control: true):
-          const OfficePrintIntent(),
-      const SingleActivator(LogicalKeyboardKey.keyP, meta: true):
-          const OfficePrintIntent(),
-      const SingleActivator(LogicalKeyboardKey.f7):
-          const OfficeSpellCheckIntent(),
-      const SingleActivator(LogicalKeyboardKey.f7, alt: true):
-          const _WritingFindingIntent(1),
-      const SingleActivator(LogicalKeyboardKey.f7, alt: true, shift: true):
-          const _WritingFindingIntent(-1),
-      const SingleActivator(LogicalKeyboardKey.f10, shift: true):
-          const _WordContextIntent(),
-      const SingleActivator(LogicalKeyboardKey.contextMenu):
-          const _WordContextIntent(),
-      const SingleActivator(LogicalKeyboardKey.f7, shift: true):
-          const OfficeThesaurusIntent(),
-      const SingleActivator(LogicalKeyboardKey.f3):
-          const OfficeFindNextIntent(),
-      const SingleActivator(LogicalKeyboardKey.f3, shift: true):
-          const OfficeFindNextIntent(forward: false),
-    };
+    );
   }
+
+  OfficeSurfaceConfig? _builtConfig;
+  bool _builtReviewPane = false;
 
   @override
   /// build API.
   Widget build(BuildContext context) {
     final OfficeSurfaceConfig config = widget.config ?? _c.config;
+    _builtConfig = config;
+    _builtReviewPane = _c.reviewPaneVisible;
     return Directionality(
       textDirection: config.textDirection,
       child: Column(
@@ -1773,9 +1879,6 @@ class _QudsWordEditorState extends State<QudsWordEditor>
           Expanded(
             child: LayoutBuilder(
               builder: (context, constraints) {
-                final semantics = SemanticsBinding.instance.semanticsEnabled;
-                final semanticsLabel = semantics ? _c.semanticsLabel : '';
-                final semanticsValue = semantics ? _c.semanticsValue : '';
                 final canvas = Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
@@ -1796,7 +1899,6 @@ class _QudsWordEditorState extends State<QudsWordEditor>
                           shortcuts: _shortcuts,
                           child: Actions(
                             actions: <Type, Action<Intent>>{
-                              ..._documentActions(_c),
                               _WritingFindingIntent:
                                   CallbackAction<_WritingFindingIntent>(
                                     onInvoke: (intent) {
@@ -1886,124 +1988,9 @@ class _QudsWordEditorState extends State<QudsWordEditor>
                                 },
                               ),
                             },
-                            child: Semantics(
-                              container: true,
-                              label: semanticsLabel,
-                              value: semanticsValue,
-                              readOnly: !config.allowsMutation,
-                              textField: config.allowsMutation,
-                              child: _wrapped(
-                                () => WordCanvas(
-                                  key: _canvasKey,
-                                  document: _c.laidOutDocument,
-                                  wrapsToWindow: _c.wrapsToWindow,
-                                  proofingLookup:
-                                      _c.proofing.paintFindingsLookup,
-                                  laidOut: _c.documentLaidOut,
-                                  bodyLayoutIsCurrent: _c.canUseBodyLineIndex(
-                                    _c.documentLaidOut,
-                                  ),
-                                  caret: _c.caret,
-                                  findHits: _c.findSession.hits,
-                                  activeFindIndex: _c.findSession.index,
-                                  zoteroFieldRanges:
-                                      _c.zoteroFieldContext?.sourceRanges ??
-                                      const <WordZoteroFieldSelectionRange>[],
-                                  viewport: _c.viewport,
-                                  trimTrailingPageWhitespace:
-                                      widget.trimTrailingPageWhitespace,
-                                  config: config,
-                                  hasFocus:
-                                      !_c.isEditingComment &&
-                                      (_focus.hasFocus || _c.input.isAttached),
-                                  semanticsLabel: semanticsLabel,
-                                  semanticsValue: semanticsValue,
-                                  selectedVisual: _c.selectedVisual,
-                                  selectedFrame: _c.selectedFrame,
-                                  editingFrame: _c.editingFrame,
-                                  selectedEquation: _c.selectedEquation,
-                                  equationSlot: _c.equationSlot,
-                                  equationCaret: _c.equationCaret,
-                                  pictureCropMode: _c.pictureCropMode,
-                                  onBeginVisualTransform:
-                                      _c.beginVisualTransform,
-                                  onPreviewVisualMove: _c.previewVisualMove,
-                                  onPreviewVisualResize: _c.previewVisualResize,
-                                  onPreviewVisualCrop: _c.previewVisualCrop,
-                                  onPreviewVisualRotate: _c.previewVisualRotate,
-                                  onCommitVisualTransform:
-                                      _c.commitVisualTransform,
-                                  isVisualInSelection: _c.isVisualInSelection,
-                                  onExtendThroughVisual:
-                                      _c.extendSelectionThroughVisual,
-                                  onSelectVisual: _c.selectVisualFromOffice,
-                                  onSelectFrame: (WmlFrame? frame) =>
-                                      _c.selectFrame(frame),
-                                  onEditFrame: (WmlFrame frame) =>
-                                      _c.selectFrame(frame, editing: true),
-                                  onBeginFrameTransform: _c.beginFrameTransform,
-                                  onPreviewFrameMove: _c.previewFrameMove,
-                                  onPreviewFrameResize: _c.previewFrameResize,
-                                  onCommitFrameTransform:
-                                      _c.commitFrameTransform,
-                                  onSelectEquation:
-                                      (
-                                        WmlEquation? equation,
-                                        int? slot,
-                                        int? caret,
-                                      ) {
-                                        _c.selectEquation(
-                                          equation,
-                                          slot: slot,
-                                          caret: caret,
-                                        );
-                                      },
-                                  onActivateVisual: (OfficeVisual visual) {
-                                    _c.selectVisualFromOffice(visual);
-                                    _c.cycleSelectedVisualKind();
-                                  },
-                                  onJumpParagraph: _c.jumpToParagraph,
-                                  onFollowLink: _c.followLink,
-                                  selectedCommentId: _c.selectedCommentId,
-                                  onSelectComment: _c.selectComment,
-                                  onContextMenu: _showWordContext,
-                                  onReviewTap: _showInlineReview,
-                                  onInsertTableRowAt: _c.insertTableRowAt,
-                                  onInsertTableColumnAt: _c.insertTableColumnAt,
-                                  onBeginTableResize: _c.beginTableResize,
-                                  onPreviewTableColumnWidth:
-                                      _c.previewTableColumnWidth,
-                                  onPreviewTableRowHeight:
-                                      _c.previewTableRowHeight,
-                                  onCommitTableResize: _c.commitTableResize,
-                                  selectedTable: _c.selectedTable,
-                                  onSelectTable: _c.selectTable,
-                                  selectedTableBand: _c.selectedTableBand,
-                                  onSelectTableBand: _c.selectTableBand,
-                                  storyParagraphs: _c.isEditingHeaderFooter
-                                      ? _c.headerFooterParagraphs
-                                      : null,
-                                  editingHeader: _c.isEditingHeader,
-                                  editingFooter: _c.isEditingFooter,
-                                  onBeginHeaderFooterEdit:
-                                      _c.beginHeaderFooterEdit,
-                                  onEndHeaderFooterEdit: _c.endHeaderFooterEdit,
-                                  onBeginRulerEdit: _c.beginRulerEdit,
-                                  onPreviewRulerEdit: _c.previewRulerEdit,
-                                  onCommitRulerEdit: _c.commitRulerEdit,
-                                  onViewportChanged:
-                                      widget.onViewportChanged ??
-                                      _c.refreshView,
-                                  onChanged: () {
-                                    _c.clearNoteEditingTarget();
-                                    _focus.requestFocus();
-                                    if (config.allowsMutation) {
-                                      _c.attachInput();
-                                    }
-                                    _c.refreshView();
-                                  },
-                                ),
-                              ),
+                            child: ListenableBuilder(
+                              listenable: _c,
+                              builder: (context, _) => _buildCanvas(config),
                             ),
                           ),
                         ),

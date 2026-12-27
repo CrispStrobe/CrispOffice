@@ -15520,17 +15520,21 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     return label.isEmpty || label == '${index + 1}' ? '' : ' ($label)';
   }
 
+  String _wordStatusDetail() {
+    final counts = _wordCounts;
+    // Text wrapped to the window is not on the pages of the document.
+    return '${_wordWraps && !_word.isEditingHeaderFooter ? '' : '${_t('Page', StudioStrings.de('Page'), 'صفحة')} ${_word.visiblePageIndex + 1}'
+                  ' ${_t('of', StudioStrings.de('of'), 'من')} ${_word.pageCount} · '}'
+        '${_t('Paragraph', StudioStrings.de('Paragraph'), 'فقرة')} ${_word.documentCaret.paragraphIndex + 1}'
+        ' · ${studioParagraphs(_language, counts.paragraphs)}'
+        ' · ${studioWords(_language, counts.words)}'
+        '${_word.selectedVisual != null ? ' · ${_word.selectedVisual!.visual.title}' : ''}'
+        '${counts.comments == 0 ? '' : ' · ${studioComments(_language, counts.comments)}'}'
+        '${_word.isDirty ? ' · •' : ''}';
+  }
+
   String _statusDetail() => switch (_app) {
-    SuiteApp.word =>
-      // Text wrapped to the window is not on the pages of the document.
-      '${_wordWraps && !_word.isEditingHeaderFooter ? '' : '${_t('Page', StudioStrings.de('Page'), 'صفحة')} ${_word.visiblePageIndex + 1}'
-                    ' ${_t('of', StudioStrings.de('of'), 'من')} ${_word.pageCount} · '}'
-          '${_t('Paragraph', StudioStrings.de('Paragraph'), 'فقرة')} ${_word.documentCaret.paragraphIndex + 1}'
-          ' · ${studioParagraphs(_language, _wordCounts.paragraphs)}'
-          ' · ${studioWords(_language, _wordCounts.words)}'
-          '${_word.selectedVisual != null ? ' · ${_word.selectedVisual!.visual.title}' : ''}'
-          '${_wordCounts.comments == 0 ? '' : ' · ${studioComments(_language, _wordCounts.comments)}'}'
-          '${_word.isDirty ? ' · •' : ''}',
+    SuiteApp.word => _wordStatusDetail(),
     SuiteApp.excel =>
       '${_sheet.sheet.name}!${_sheet.selectionAddress}'
           '${_sheet.cellEditor.editing ? (_t(' · editing cell', StudioStrings.de(' · editing cell'), ' · تحرير الخلية')) : ''}'
@@ -16351,6 +16355,7 @@ class _ThrottledStatusText extends StatefulWidget {
 
 class _ThrottledStatusTextState extends State<_ThrottledStatusText> {
   Timer? _timer;
+  String? _lastLabel;
 
   @override
   void initState() {
@@ -16371,7 +16376,7 @@ class _ThrottledStatusTextState extends State<_ThrottledStatusText> {
     if (_timer != null || !mounted) return;
     _timer = Timer(const Duration(milliseconds: 90), () {
       _timer = null;
-      if (mounted) setState(() {});
+      if (mounted && widget.label() != _lastLabel) setState(() {});
     });
   }
 
@@ -16384,7 +16389,7 @@ class _ThrottledStatusTextState extends State<_ThrottledStatusText> {
 
   @override
   Widget build(BuildContext context) => Text(
-    widget.label(),
+    _lastLabel = widget.label(),
     key: const ValueKey<String>('studio-word-status-text'),
     style: const TextStyle(color: Colors.white, fontSize: 11),
     overflow: TextOverflow.ellipsis,

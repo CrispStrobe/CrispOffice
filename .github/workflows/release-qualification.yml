@@ -32,7 +32,7 @@ jobs:
       - name: Verify history, Arabic review and portable citations
         working-directory: packages/quds_office_editor
         run: |
-          flutter test --no-pub test/{pending_edit_save,pdf_save_state,word_arabic_readings,word_zotero_transfer_controller}_test.dart
+          flutter test --no-pub test/{pending_edit_save,pdf_save_state,word_input_focus,word_arabic_readings,word_zotero_transfer_controller}_test.dart
           flutter test --no-pub test/word_zotero_dialog_test.dart --plain-name 'ZIP imports'
       - name: Exercise document safety, offline mail and calendar
         working-directory: packages/quds_office_editor/example

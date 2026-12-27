@@ -4,6 +4,9 @@ All notable changes to `quds_office_editor` are documented here.
 
 ## Unreleased
 
+- Keep Word keyboard actions and focus controls mounted during typing. Update
+  the document canvas directly and skip unchanged status labels.
+
 - Studio now stages native saves, creates automatic recovery copies and offers
   command search in English, German and Arabic, including the compact menu.
 - Split editing history and each document controller into separate files.
