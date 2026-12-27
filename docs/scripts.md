@@ -53,29 +53,28 @@ must be off, since every sign would become a change of its own.
   command writes only dagesh, mappiq and the dots of shin and sin.
 - **Greek accents**: for texts without punctuation there is a command that writes
   acutes only, as nothing tells there which words stand before a pause.
-- **Check Greek accents** looks at the marks that a text already has and lists the
-  words where they cannot be right: a circumflex on ε, an accent too far from the
-  end, a missing breathing, an acute where a grave belongs. It says why and offers
-  corrections; you decide. It cannot notice a wrong mark that would be possible,
-  such as most smooth breathings instead of rough ones. In printed editions it
-  lists about two words in a thousand, among them many misprints, but also
-  editors' habits such as a grave before a comma.
-- **Check Hebrew points** does the same for pointed Hebrew: a shin without its dot,
-  a letter with two vowels or none, a dagesh in ח, no dagesh after the article or
-  at the start of a word that needs one, a word without points among pointed ones.
-  It leaves old spellings such as `שָׁלשׁ`, signs of cantillation and the divine name
-  alone. It does nothing if fewer than half of the words have points. In the
-  Hebrew Bible it lists one word in two thousand.
 - **Arabic vowel signs**: with or without case endings. The rules are those of
   the font Tashkeel Kitab and fit standard Arabic. Case endings are what goes
   wrong most often.
-- **Check Arabic vowel signs** does the same for signs that a text already has: two
-  vowels on a letter, tanwin after the article, a sun letter without shadda, a
-  noun with the article that has no kasra after a preposition, a damma after لَمْ. Missing
-  signs are no mistake, so it works in texts with signs in part. It finds few
-  of the wrong vowels, as most make another possible word. It leaves words with
-  Persian or Urdu letters alone, and lists some foreign names wrongly.
-
+- **Find wrong marks** looks at the marks that a text already has, in all three
+  scripts at once, and lists the words where they cannot be right. It says why and
+  offers corrections; you decide. It cannot notice a wrong mark that would be
+  possible, and it lists some foreign names wrongly.
+  - *Greek*: a circumflex on ε, an accent too far from the end, a missing
+    breathing, an acute where a grave belongs. In printed editions it lists about
+    two words in a thousand, among them many misprints, but also editors' habits
+    such as a grave before a comma.
+  - *Hebrew*: a shin without its dot, a letter with two vowels or none, a dagesh
+    in ח, no dagesh after the article or at the start of a word that needs one, a
+    word without points among pointed ones. It leaves old spellings such as `שָׁלשׁ`,
+    signs of cantillation and the divine name alone, and does nothing if fewer
+    than half of the words have points. In the Hebrew Bible it lists one word in
+    two thousand.
+  - *Arabic*: two vowels on a letter, tanwin after the article, a sun letter
+    without shadda, a noun with the article that has no kasra after a preposition,
+    a damma after لَمْ. Missing signs are no mistake, so it works in texts with
+    signs in part. It finds few of the wrong vowels, as most make another possible
+    word. It leaves words with Persian or Urdu letters alone.
 - **By a language model**: Arabic vowel signs, points for modern Hebrew, and Greek
   accents. The first two models are right more often than the rules: in news 89 of 100 Arabic words
   instead of 75, in modern texts 91 of 100 Hebrew words instead of 77 to 84. The

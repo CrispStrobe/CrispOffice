@@ -41,8 +41,13 @@ const _marks = {
 };
 
 // Unicode counts some apostrophes and the sign of numbers as Greek, too.
-const _letter = r'(?:(?![\u0374\u0375])(?=\p{L})\p{Script=Greek}|\p{M})';
-final _word = RegExp("$_letter+(?!$_letter|['’ʼ᾽᾿ʹ΄\u0374])", unicode: true);
+const _first = r'(?![\u0374\u0375])(?=\p{L})\p{Script=Greek}';
+const _letter = '(?:$_first|\\p{M})';
+// The vowel signs of Hebrew and Arabic are marks, too, but no words.
+final _word = RegExp(
+  "$_first$_letter*(?!$_letter|['’ʼ᾽᾿ʹ΄\u0374])",
+  unicode: true,
+);
 final _polytonic = RegExp('[\u0300\u0313\u0314\u0342]');
 final _punctuation = RegExp('[.,;:·\u0387\u037e]');
 final _nextWord = RegExp(r'^\s+[\p{Script=Greek}]', unicode: true);

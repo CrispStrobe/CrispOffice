@@ -968,7 +968,7 @@ void main() {
     }
 
     List<StudioFaultyWord> check(String text) => StudioScriptMarks.checked((
-      change: const StudioCheckMarks(MarkedScript.arabic),
+      change: const StudioCheckMarks(script: MarkedScript.arabic),
       rules: File('$_rules/arabic.cdr').readAsBytesSync(),
       texts: [text],
       ranges: [(start: 0, end: text.length)],
@@ -992,7 +992,7 @@ void main() {
 
   test('corrections keep the points that can be right', () {
     List<StudioFaultyWord> check(String text) => StudioScriptMarks.checked((
-      change: const StudioCheckMarks(MarkedScript.hebrew),
+      change: const StudioCheckMarks(script: MarkedScript.hebrew),
       rules: File('$_rules/hebrew.cdr').readAsBytesSync(),
       texts: [text],
       ranges: [(start: 0, end: text.length)],
@@ -1015,7 +1015,7 @@ void main() {
     const text = 'Τόν λο\u0342γον καὶ τὴν ψῦχην ὁ ἄνθρωπος οὐ γιγνώσκει.';
     List<StudioFaultyWord> check(int start, int end) =>
         StudioScriptMarks.checked((
-          change: const StudioCheckMarks(MarkedScript.greek),
+          change: const StudioCheckMarks(script: MarkedScript.greek),
           rules: File('$_rules/greek.cdr').readAsBytesSync(),
           texts: const [text],
           ranges: [(start: start, end: end)],
@@ -1040,7 +1040,6 @@ void main() {
               title: 'Greek',
               texts: const [text],
               words: words,
-              script: MarkedScript.greek,
               language: StudioLanguage.en,
             ),
             child: const Text('open'),
@@ -1827,6 +1826,16 @@ void main() {
     expect(results.last, isNull);
   });
 
+  test('a sentence has the direction of most of its letters', () {
+    expect(
+      studioDirectionOf('Das Wort הַיּוֹם steht hier.'),
+      TextDirection.ltr,
+    );
+    expect(studioDirectionOf('הַיּוֹם, im Text: Tag'), TextDirection.ltr);
+    expect(studioDirectionOf('قَالَ لِي (Max) كَلَامًا'), TextDirection.rtl);
+    expect(studioDirectionOf('ἐν ἀρχῇ'), TextDirection.ltr);
+  });
+
   testWidgets('the Studio points a document and keeps the layout', (
     tester,
   ) async {
@@ -2003,10 +2012,7 @@ void main() {
     expect(_text(word), 'συμπεράσματι');
 
     // Accents that cannot be right are found and corrected.
-    Future<void> check(
-      String text, {
-      String command = 'Check Greek accents',
-    }) async {
+    Future<void> check(String text) async {
       word
         ..selectAll()
         ..insertText(text)
@@ -2014,7 +2020,7 @@ void main() {
       await frames();
       await tester.tap(add);
       await frames();
-      await tester.tap(find.text(command));
+      await tester.tap(find.text('Find wrong marks'));
       await tester.pump();
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(seconds: 4)),
@@ -2034,12 +2040,12 @@ void main() {
     await frames();
     await check('τὸν ἄνθρωπον');
     expect(
-      find.text('No Greek accent or breathing here is impossible.'),
+      find.text('No Hebrew, Greek or Arabic marks here are impossible.'),
       findsOneWidget,
     );
     expect(_text(word), 'τὸν ἄνθρωπον');
 
-    await check('הַיוֹם הַטּוֹב', command: 'Check Hebrew points');
+    await check('הַיוֹם הַטּוֹב');
     expect(
       find.text('The letter after הַ or שֶׁ has a dagesh.'),
       findsOneWidget,
@@ -2048,11 +2054,25 @@ void main() {
     await frames();
     expect(_text(word), 'הַיּוֹם הַטּוֹב');
 
-    await check('فِي الْبَيْتُ', command: 'Check Arabic vowel signs');
+    await check('فِي الْبَيْتُ');
     expect(find.text('A noun has kasra after a preposition.'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('studio-marks-review-insert')));
     await frames();
     expect(_text(word), 'فِي الْبَيْتِ');
+
+    // Several scripts at once
+    await check('τὸν ἀνθρωπον הַיוֹם فِي الْبَيْتُ');
+    for (final (i, direction) in const [
+      (0, TextDirection.ltr),
+      (1, TextDirection.rtl),
+      (2, TextDirection.rtl),
+    ]) {
+      final chip = find.byKey(ValueKey('studio-reading-$i-1'));
+      expect(Directionality.of(tester.element(chip)), direction);
+    }
+    await tester.tap(find.byKey(const ValueKey('studio-marks-review-insert')));
+    await frames();
+    expect(_text(word), 'τὸν ἄνθρωπον הַיּוֹם فِي الْبَيْتِ');
 
     // And without a review
     word
