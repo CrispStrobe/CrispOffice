@@ -43,7 +43,7 @@ A macOS arm64 run with Flutter 3.47.8 produced identical page images for one
 DOCX page, two XLSX pages and two PPTX pages across saves. The large document
 produced 67 pages in 11,567 ms with a process peak of 948 MiB.
 
-All three debug runs typed 300 characters across the same multilingual
+Before the editor update, three debug runs typed 300 characters across the same multilingual
 21-page workload. The last run had no other repository tests in progress.
 The machine was still heavily loaded. Values are in milliseconds.
 
@@ -53,12 +53,19 @@ The machine was still heavily loaded. Values are in milliseconds.
 | Concurrent checks | 15.21 | 141.88 | 24.27 | 193.09 | 117.20 |
 | Standalone | 8.38 | 127.60 | 12.08 | 204.33 | 96.77 |
 
-Every run exceeded the Linux frame budget. Each rebuilt the workspace and
+All three runs exceeded the Linux frame budget. Each rebuilt the workspace and
 ribbon nine times and invoked proofing providers 32 or 33 times. The wall
 times vary too much to attribute the slow frames to a specific change.
 Use a dedicated Linux run to assess release readiness. The [earlier hosted
 measurements](performance/typing-proofing-20261120.md) provide context for
 the initial limits.
+
+After the canvas and status updates, both local runs rebuilt the Word editor
+and status line nine times each, down from 309 and 213. Each made 32 provider
+calls and reported 65 findings. The first run measured 193.95 ms frame p95
+under high load. With lower system load, frame p95 was 34.07 ms and handler
+p95 was 21.91 ms. The latter passed the unchanged budgets. These are local
+measurements and timing still depends on runner load.
 
 ## Provider and citation coverage
 
