@@ -20,6 +20,9 @@ jobs:
     uses: ./.github/workflows/ci.yml
     with:
       full: true
+  qualification:
+    if: github.event_name != 'pull_request' || github.event.label.name == 'full-ci'
+    uses: ./.github/workflows/release-qualification.yml
   fidelity:
     if: github.event_name != 'pull_request' || github.event.label.name == 'full-ci'
     uses: ./.github/workflows/office-fidelity.yml

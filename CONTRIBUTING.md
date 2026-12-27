@@ -1,21 +1,22 @@
 # Contributing
 
-Thank you for helping Quds Office Suite.
-
 ## Workspace
 
-This repo is a Dart workspace:
-
-```text
-packages/quds_office_engine   # pure Dart — never import dart:ui or Flutter
-packages/quds_office_editor   # Flutter RenderBox editors
-```
+Use the Flutter version in [`.fvmrc`](.fvmrc) and its bundled Dart SDK. The
+root [pubspec](pubspec.yaml) lists workspace packages. Studio lives in the
+editor's `example` directory. Run these commands from the repository root.
 
 ```bash
-dart pub get
-cd packages/quds_office_engine && dart test
-cd packages/quds_office_editor && flutter test
+flutter pub get --enforce-lockfile
+(cd packages/quds_office_engine && dart test)
+(cd packages/quds_office_editor && flutter test --no-pub)
+(cd packages/quds_office_editor/example && flutter test --no-pub test)
+python3 -m unittest discover -s tool/ci -p 'test_*.py'
+bash tool/ci/test_packages.sh
 ```
+
+[Release qualification](docs/release-qualification.md) covers browser recovery,
+fidelity, provider fixtures and performance checks.
 
 ## Rules
 

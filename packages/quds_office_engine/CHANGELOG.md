@@ -4,6 +4,10 @@ All notable changes to `quds_office_engine` are documented here.
 
 ## Unreleased
 
+- Share Arabic word lookup and contextual reading fallback with the editor.
+- Separate Word, spreadsheet, presentation and text PDF rendering while
+  preserving the export API.
+
 - Word: a watermark stays one. Each time a document was saved and opened again,
   its header got one more watermark and one more empty line, and removing the
   watermark had no effect. Documents that already have several are repaired when

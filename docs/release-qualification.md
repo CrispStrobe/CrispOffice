@@ -1,0 +1,58 @@
+# Release qualification
+
+[The qualification workflow](../.github/workflows/release-qualification.yml)
+runs before release builds, with full CI and on demand. The normal Studio job
+discovers its complete test directory on affected changes. To see which jobs
+a change triggers, run `python3 tool/ci/plan.py --base origin/main`.
+
+## Reproduce the release measurements
+
+Use Flutter from `.fvmrc` with its bundled Dart SDK, Python 3, Node, Chrome
+or Chromium and Poppler's `pdftoppm`. Set `CHROME_EXECUTABLE` if Chromium
+is outside the default search path. Run from the repository root in Bash.
+
+```bash
+set -eo pipefail
+flutter pub get --enforce-lockfile
+(cd packages/quds_office_engine && dart run tool/fidelity/release_roundtrip.dart)
+cd packages/quds_office_editor/example
+node --test tool/custom_service_worker_test.mjs
+dart test -p chrome tool/recovery_browser_test.dart
+QUDS_TYPING_BENCHMARK=1 flutter test --no-pub -r expanded \
+  test/studio_typing_proofing_benchmark_test.dart \
+  --plain-name 'typing benchmark (' | tee typing.log
+python3 ../../../tool/perf/release_budgets.py \
+  ../../quds_office_engine/build/release-roundtrip/report.json typing.log
+```
+
+The engine edits DOCX, XLSX and PPTX fixtures, checks preserved content,
+then compares every rendered page across two saves at 72 dpi. Failed
+comparisons leave PDFs and raster images in `build/release-roundtrip`.
+The separate Office fidelity workflow checks external interoperability.
+
+The initial Linux runner limits allow 60 seconds for the 1,200-paragraph
+save, reopen and pagination test and 1,536 MiB peak process RSS. For 300
+debug-mode keystrokes, the 95th percentile must stay within 300 ms for
+handlers and 40 ms for frames. Missing metrics fail qualification. Use
+comparable machine loads when investigating regressions. Debug timings
+include instrumentation and differ from end-user release builds.
+
+## Provider and citation coverage
+
+CI uses local fixtures for IMAP, EWS, Graph, Google and JMAP. The Studio
+suite exercises offline inboxes and calendar integration. The Zotero editor
+test imports a nested collection and a PDF attachment from a 501-reference
+fixture. [PLAN.md](../PLAN.md) describes the separate Linux restore exercise.
+
+Live probes are opt-in. Use an authorized account in a private environment.
+The smoke tests can also read a local environment file outside the checkout.
+Keep account settings and raw logs out of commits and artifacts. To run
+only the mail transport read-only smoke tests from the repository root, use
+
+```bash
+(cd packages/quds_mail_transport && CRISPOFFICE_LIVE_TESTS=1 \
+  dart test --plain-name 'Live read-only' test/phase3_live_smoke_test.dart)
+```
+
+Record skipped checks separately. A missing credential, disabled service or
+access denial leaves the corresponding live capability unverified.

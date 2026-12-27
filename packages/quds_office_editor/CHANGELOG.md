@@ -4,6 +4,11 @@ All notable changes to `quds_office_editor` are documented here.
 
 ## Unreleased
 
+- Studio now stages native saves, creates automatic recovery copies and offers
+  command search in English, German and Arabic, including the compact menu.
+- Split editing history and each document controller into separate files.
+- Keep the current Exchange mailbox and loaded pages intact across stale refreshes.
+
 - Desktop Studio adds read-only [CrispNLP analysis](../../docs/crispnlp.md)
   in the Word Review ribbon, including five verified model downloads, local
   inference and navigation from a prediction to the selected source text.
