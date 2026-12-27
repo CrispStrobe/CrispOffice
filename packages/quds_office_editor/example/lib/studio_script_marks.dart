@@ -4,10 +4,12 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
 
+import 'studio_greek_check.dart';
 import 'studio_greek_readings.dart';
 import 'studio_hebrew_readings.dart';
 import 'studio_marker_review.dart' show StudioDoubtfulWord, studioWithReadings;
-import 'studio_marks_review_dialog.dart' show StudioRuleWord, StudioSpelledWord;
+import 'studio_marks_review_dialog.dart'
+    show StudioFaultyWord, StudioRuleWord, StudioSpelledWord;
 
 /// A change of the marks or letters of a text.
 sealed class StudioScriptChange {
@@ -40,6 +42,14 @@ final class StudioAddMarks extends StudioScriptChange {
 final class StudioAddMarksByModel extends StudioScriptChange {
   const StudioAddMarksByModel(this.model);
   final MarkerModel model;
+}
+
+/// Looks for Greek words whose accents and breathings cannot be right.
+final class StudioCheckGreek extends StudioScriptChange {
+  const StudioCheckGreek({this.readings});
+
+  /// The list for [studioGreekList].
+  final Uint8List? readings;
 }
 
 /// Takes marks away.
@@ -181,6 +191,75 @@ final class StudioScriptMarks {
     ));
   }
 
+  /// The Greek words whose marks cannot be right, with what could be meant.
+  static Future<List<StudioFaultyWord>> check(
+    List<String> texts,
+    List<({int start, int end})> ranges,
+  ) async => compute(checked, (
+    change: StudioCheckGreek(
+      readings: await _load(readingsOf(MarkedScript.greek)!, folder: ''),
+    ),
+    rules: await _load('greek.cdr'),
+    texts: texts,
+    ranges: ranges,
+  ));
+
+  @visibleForTesting
+  static List<StudioFaultyWord> checked(StudioScriptJob job) {
+    final rules = Diacritizer.read(job.rules!);
+    final list = switch ((job.change as StudioCheckGreek).readings) {
+      final file? => studioGreekList(file),
+      null => const <String, List<String>>{},
+    };
+    final out = <StudioFaultyWord>[];
+    for (final (index, text) in job.texts.indexed) {
+      final range = job.ranges[index];
+      final faults = [
+        for (final one in studioGreekFaults(text))
+          if (one.start >= range.start && one.end <= range.end) one,
+      ];
+      if (faults.isEmpty) continue;
+      // The rules read these words anew, among the others as they are.
+      final bared = StringBuffer(), places = <(int, int)>[];
+      var at = 0;
+      for (final (:start, :end, fault: _) in faults) {
+        bared.write(text.substring(at, start));
+        final from = bared.length;
+        bared.write(withoutMarks(text.substring(start, end), _greekMarks));
+        places.add((from, bared.length));
+        at = end;
+      }
+      bared.write(text.substring(at));
+      final source = '$bared';
+      final changes = rules.changes(
+        source,
+        options: const {MarkOption.bareWordsOnly},
+      );
+      for (final (i, (:start, :end, :fault)) in faults.indexed) {
+        final (from, to) = places[i];
+        final ruled = applyChanges(source.substring(from, to), [
+          for (final c in changes)
+            if (c.start >= from && c.end <= to)
+              TextChange(c.start - from, c.end - from, c.text),
+        ]);
+        out.add((
+          text: index,
+          start: start,
+          end: end,
+          fault: fault,
+          repairs: studioGreekRepairs(
+            text.substring(start, end),
+            text.substring(end),
+            fault,
+            ruled,
+            list: list,
+          ),
+        ));
+      }
+    }
+    return out;
+  }
+
   /// The changes that Latin letters to Arabic makes, and its words with their
   /// other spellings.
   static Future<(List<List<OfficeTextChange>>, List<StudioSpelledWord>)>
@@ -260,6 +339,30 @@ final class StudioScriptMarks {
             'τοτε υλη φης φησι φησιν ων'
         .split(' '),
   };
+
+  /// Greek words that the rules got wrong in three of ten places or more, and
+  /// three times at least, in nine works that they were not made from, all by
+  /// Aristotle and his commentators. Five more places with the average of words
+  /// like it were added to those of each word.
+  static final _oftenWrong = {
+    ...'αιδια αιδιοις αιδιος αιδιων αιρει αιτια αιτιων ακολουθια '
+            'ακριβεστερα αλω αμεσα αναγκαια ανατολη ανδρεια αξια απαγωγη '
+            'απατη απορια απουσια ασθενεστερα αστρονομια ατρειδη αυλον '
+            'αυλου αυλους αυτη αφελης γεωμετρια γραμματικη γωνια διαφορα '
+            'διαφορων διπλασια εισι ειτ εκαστη εκατερα εναργεια ενδεια '
+            'ενεργεια επαγωγη εχομενη ηδε ηπερ ηρεμουν θερινη θερμη '
+            'θερμην θεωρια ιδια καλω κατασκευη κατηγορει κατηγορηται '
+            'κεφαλη κοινη κολλα κρατη κυριωτερα μαχη μνημη μονη μουσικη '
+            'οια οιδε οιλεως ολη ομοια ομωνυμια ορα ορος ορους ορων οτε '
+            'ουδετερα παγη παραγωγη παρμενιδη παρουσια περιπατω πη πληγη '
+            'ποι ποια ποιας ποιοι ποιον ποιω ποσον που πραγματεια '
+            'πρεσβυτερα προσθηκη προτερα σιμος συμπλοκη συνεχει σφαιρα '
+            'σωζειν σωζεται ταυτοτητος ταχυτητι τελειοι τινα τινας τινες '
+            'τινι τινος τινων τισι τισιν τοσαυτη τριτη τυφων υει υπερωα '
+            'υς φαμεν φασιν φασις φημι φης φθορα φωνη ψυξιν ψυχρας '
+            'ωρισμενη'
+        .split(' '),
+  };
   static const _greekMarks = {
     MarkKind.greekAccents,
     MarkKind.greekBreathings,
@@ -317,7 +420,7 @@ final class StudioScriptMarks {
           next++;
         }
         final marked = StringBuffer();
-        var at = match.start, unsure = false;
+        var at = match.start, unsure = false, likely = false;
         for (; next < added.length && added[next].end <= match.end; next++) {
           final one = added[next];
           marked
@@ -338,15 +441,18 @@ final class StudioScriptMarks {
                 list: greekList,
               )
             : const <String>[];
-        if (greek && greekList.containsKey(studioGreekKey(letters))) {
-          unsure = others.length > 1;
+        if (greek && others.length > 1) {
+          final key = studioGreekKey(letters).replaceAll(_apostrophe, '');
+          likely = _oftenWrong.contains(key);
+          unsure = likely || greekList.containsKey(key);
         }
         // An edition with accents in part leaves some words bare on purpose.
         var stays =
             change.options.contains(MarkOption.bareWordsOnly) ||
             withoutMarks(letters, _marks) != letters;
         marked.write(text.substring(at, match.end));
-        var unknown = hebrew && unsure, likely = unknown;
+        var unknown = hebrew && unsure;
+        likely = likely || unknown;
         String? learned;
         if (unknown) {
           if (change.learned[studioHebrewKey(letters)] case final own?) {
@@ -428,6 +534,7 @@ final class StudioScriptMarks {
           StudioAddMarksByModel() => throw UnsupportedError(
             'The work of StudioMarkerModels',
           ),
+          StudioCheckGreek() => throw UnsupportedError('The work of checked'),
           StudioRemoveMarks(:final kinds) => (text, start, end) => [
             for (final change in removalOf(text, kinds))
               if (change.start >= start && change.end <= end) change,

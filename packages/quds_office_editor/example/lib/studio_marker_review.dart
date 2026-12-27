@@ -20,6 +20,9 @@ class StudioDoubtfulWord {
   /// for this one, except those that the user has [settled].
   List<StudioDoubtfulWord> repeats = const [];
   bool settled = false;
+
+  /// Why the word is in doubt, if there is something to say.
+  String? note;
 }
 
 /// The other words of [words] with the same letters as [word], for which the model
@@ -289,6 +292,17 @@ class _StudioMarkerReviewState extends State<StudioMarkerReview> {
                     ],
                   ),
                 ),
+                if (entry.note case final note?)
+                  Directionality(
+                    textDirection: Directionality.of(context),
+                    child: Text(
+                      note,
+                      key: ValueKey('studio-reading-$i-note'),
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
                 const SizedBox(height: 4),
                 Wrap(
                   spacing: 8,
