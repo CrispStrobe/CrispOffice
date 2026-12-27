@@ -11,6 +11,7 @@ environment:
 dependencies:
   crisp_link_safety_flutter:
     path: ../../crisp_link_safety_flutter
+  archive: ^4.6.0
   shared_preferences: ^2.5.3
   crispoffice_credentials: ^0.1.0
   crispoffice_cli: ^0.1.0

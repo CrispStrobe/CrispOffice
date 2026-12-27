@@ -15,6 +15,11 @@ class StudioDoubtfulWord {
 
   /// Which of [readings] the user takes.
   int choice = 0;
+
+  /// The other places of the word, which get the reading that the user takes
+  /// for this one, except those that the user has [settled].
+  List<StudioDoubtfulWord> repeats = const [];
+  bool settled = false;
 }
 
 /// The other words of [words] with the same letters as [word], for which the model
@@ -110,7 +115,11 @@ class StudioMarkerReview extends StatefulWidget {
     this.header,
     this.write,
     this.writeTooltip,
-  });
+    this.same,
+    this.places,
+    this.lookup,
+    this.lookupTooltip,
+  }) : assert((same == null) == (places == null));
 
   /// These stand above the words and scroll with them.
   final String title, introduction;
@@ -131,6 +140,18 @@ class StudioMarkerReview extends StatefulWidget {
   final Future<String?> Function(StudioDoubtfulWord word)? write;
   final String? writeTooltip;
 
+  /// The reading of [word] as it stands in the place of [other], one of its
+  /// repeats; null if it does not fit there.
+  final String? Function(StudioDoubtfulWord word, StudioDoubtfulWord other)?
+  same;
+
+  /// What the button says that shows so many repeats of a word.
+  final String Function(int places)? places;
+
+  /// Optional dictionary picker for one occurrence.
+  final Future<String?> Function(StudioDoubtfulWord word)? lookup;
+  final String? lookupTooltip;
+
   @override
   State<StudioMarkerReview> createState() => _StudioMarkerReviewState();
 }
@@ -146,12 +167,48 @@ class _StudioMarkerReviewState extends State<StudioMarkerReview> {
   /// The word that was changed last.
   StudioDoubtfulWord? _last;
 
-  Future<void> _write(StudioDoubtfulWord entry) async {
-    final reading = await widget.write!(entry);
+  /// The words whose repeats are shown.
+  final _open = <StudioDoubtfulWord>{};
+
+  /// The words that have a row, and how many of their repeats are there to show.
+  /// A repeat has a row of its own if its first place is not in the list.
+  List<(StudioDoubtfulWord, int)> _rows() {
+    final all = widget.words.toSet();
+    final repeats = {for (final word in all) ...word.repeats};
+    return [
+      for (final word in widget.words)
+        if (!repeats.contains(word)) ...[
+          (word, word.repeats.where(all.contains).length),
+          if (_open.contains(word))
+            for (final other in word.repeats)
+              if (all.contains(other)) (other, 0),
+        ],
+    ];
+  }
+
+  void _take(StudioDoubtfulWord entry, int choice) {
+    entry
+      ..choice = choice
+      ..settled = true;
+    _last = entry;
+    for (final other in entry.repeats) {
+      if (other.settled) continue;
+      final reading = widget.same?.call(entry, other);
+      if (reading == null) continue;
+      if (!other.readings.contains(reading)) other.readings.add(reading);
+      other.choice = other.readings.indexOf(reading);
+    }
+  }
+
+  Future<void> _write(
+    StudioDoubtfulWord entry,
+    Future<String?> Function(StudioDoubtfulWord) pick,
+  ) async {
+    final reading = await pick(entry);
     if (reading == null || !mounted) return;
     setState(() {
       studioAddReading(widget.texts, widget.words, entry, reading);
-      _last = entry;
+      _take(entry, entry.choice);
     });
   }
 
@@ -173,9 +230,10 @@ class _StudioMarkerReviewState extends State<StudioMarkerReview> {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final rows = _rows();
     return ListView.separated(
       key: const ValueKey('studio-marker-review'),
-      itemCount: widget.words.length + 1,
+      itemCount: rows.length + 1,
       separatorBuilder: (_, _) => const Divider(height: 1),
       itemBuilder: (_, row) {
         if (row == 0) {
@@ -199,7 +257,8 @@ class _StudioMarkerReviewState extends State<StudioMarkerReview> {
           );
         }
         final i = row - 1;
-        final entry = widget.words[i], word = entry.word;
+        final (entry, repeats) = rows[i];
+        final word = entry.word;
         final text = widget.texts[entry.text];
         final others = entry == _last
             ? studioReadOtherwise(widget.texts, widget.words, entry)
@@ -240,27 +299,46 @@ class _StudioMarkerReviewState extends State<StudioMarkerReview> {
                         key: ValueKey('studio-reading-$i-${k + 1}'),
                         label: Text(reading, style: _style),
                         selected: entry.choice == k,
-                        onSelected: (_) => setState(() {
-                          entry.choice = k;
-                          _last = entry;
-                        }),
+                        onSelected: (_) => setState(() => _take(entry, k)),
+                      ),
+                    if (widget.lookup != null)
+                      IconButton(
+                        key: ValueKey('studio-reading-$i-lookup'),
+                        tooltip: widget.lookupTooltip,
+                        icon: const Icon(Icons.menu_book_outlined, size: 20),
+                        onPressed: () => _write(entry, widget.lookup!),
                       ),
                     if (widget.write != null)
                       IconButton(
                         key: ValueKey('studio-reading-$i-own'),
                         tooltip: widget.writeTooltip,
                         icon: const Icon(Icons.edit_outlined, size: 20),
-                        onPressed: () => _write(entry),
+                        onPressed: () => _write(entry, widget.write!),
                       ),
                   ],
                 ),
+                if (repeats > 0)
+                  TextButton.icon(
+                    key: ValueKey('studio-reading-$i-places'),
+                    icon: Icon(
+                      _open.contains(entry)
+                          ? Icons.expand_less
+                          : Icons.expand_more,
+                    ),
+                    onPressed: () => setState(() {
+                      if (!_open.remove(entry)) _open.add(entry);
+                    }),
+                    label: Text(widget.places!(repeats)),
+                  ),
                 if (others.isNotEmpty)
                   TextButton(
                     key: const ValueKey('studio-reading-everywhere'),
                     onPressed: () => setState(() {
                       final reading = entry.readings[entry.choice];
                       for (final w in others) {
-                        w.choice = w.readings.indexOf(reading);
+                        w
+                          ..choice = w.readings.indexOf(reading)
+                          ..settled = true;
                       }
                     }),
                     child: Text(widget.everywhere(others.length)),
