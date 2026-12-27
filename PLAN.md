@@ -19,10 +19,6 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
 
 - [ ] **Portable Zotero libraries** — Qualify the new ZIP picker in installed desktop and web editors, including cancellation, file-provider streaming and collection selection. Check linked user and group items against the original Zotero profile. See [Zotero support](docs/zotero-support.md#portable-crispzotlib-libraries).
 
-Taken on 26 December 2026 by `claude/zen-faraday-sl211x`:
-
-- [ ] **Greek words that are probably wrong**: so far only the words that the rules do not know count as such. See, as in Hebrew, which others the rules get wrong most often. That needs Greek texts that are neither in the rules' sources nor in the tests.
-
 ## Vowel points and accents by a model (`packages/crisp_marker`)
 
 - [ ] **Try the marks on real devices**: Studio in a browser on a phone, and the time that a document of ten pages takes.

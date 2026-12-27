@@ -53,6 +53,13 @@ must be off, since every sign would become a change of its own.
   command writes only dagesh, mappiq and the dots of shin and sin.
 - **Greek accents**: for texts without punctuation there is a command that writes
   acutes only, as nothing tells there which words stand before a pause.
+- **Check Greek accents** looks at the marks that a text already has and lists the
+  words where they cannot be right: a circumflex on ε, an accent too far from the
+  end, a missing breathing, an acute where a grave belongs. It says why and offers
+  corrections; you decide. It cannot notice a wrong mark that would be possible,
+  such as most smooth breathings instead of rough ones. In printed editions it
+  lists about two words in a thousand, among them many misprints, but also
+  editors' habits such as a grave before a comma.
 - **Arabic vowel signs**: with or without case endings. The rules are those of
   the font Tashkeel Kitab and fit standard Arabic. Case endings are what goes
   wrong most often.

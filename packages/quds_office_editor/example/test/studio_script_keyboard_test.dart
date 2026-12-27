@@ -13,6 +13,7 @@ import 'package:quds_office_studio/studio_ribbon_preferences.dart';
 import 'package:quds_office_studio/studio_script_keyboard.dart';
 import 'package:quds_office_studio/studio_script_keyboard_host.dart';
 import 'package:quds_office_studio/studio_script_keyboard_pane.dart';
+import 'package:quds_office_studio/studio_greek_check.dart';
 import 'package:quds_office_studio/studio_greek_readings.dart';
 import 'package:quds_office_studio/studio_hebrew_readings.dart';
 import 'package:quds_office_studio/studio_reading_editor.dart';
@@ -725,6 +726,19 @@ void main() {
     expect(words.map((w) => w.unsure), [true, false, false]);
     expect(words.map((w) => w.unknown), everyElement(isFalse));
     expect(words.first.others, ['διαγωγὴ', 'διαγωγῇ']);
+
+    // Often wrong, sometimes wrong, nearly always right, and not known
+    const four = 'ορων φησι λογος συμπερασματι.';
+    final (_, found) = StudioScriptMarks.reviewed((
+      change: StudioAddMarks(MarkedScript.greek, readings: file),
+      rules: File('$_rules/greek.cdr').readAsBytesSync(),
+      texts: const [four],
+      ranges: const [(start: 0, end: four.length)],
+    ));
+    expect(
+      [for (final w in found) (w.unsure, w.likely)],
+      [(true, true), (true, false), (false, false), (true, true)],
+    );
   });
 
   test('an unknown Greek word comes with the forms it can have', () {
@@ -768,6 +782,129 @@ void main() {
     expect(words.first.marked, 'συμπερασματι');
     expect(words.first.others, contains('συμπεράσματι'));
     expect(words.last.others, contains('ἀφορίσθη'));
+  });
+
+  test('Greek marks that cannot be right are found', () {
+    for (final (word, after, fault) in const [
+      ('λόγος', '', null),
+      ('ανήρ', '', StudioGreekFault.breathing),
+      ('ὐπέρ', '', StudioGreekFault.breathing),
+      ('ρῆμα', '', StudioGreekFault.breathing),
+      ('ἀνθρωπος', '', StudioGreekFault.noAccent),
+      ('και', ' τὸν', StudioGreekFault.noAccent),
+      ('ἄνθρωπου', '', StudioGreekFault.tooFarBack),
+      ('ἐποίησαμεν', '', StudioGreekFault.tooFarBack),
+      ('λῆγομεν', '', StudioGreekFault.circumflex),
+      ('λο͂γος', '', StudioGreekFault.circumflex),
+      ('δῶρου', '', StudioGreekFault.circumflex),
+      ('δώρον', '', StudioGreekFault.acute),
+      ('τὸν', '.', StudioGreekFault.grave),
+      ('τὸνδε', ' λόγον', StudioGreekFault.grave),
+      ('τόν', ' λόγον', StudioGreekFault.acuteBeforeWord),
+      ('ἄνθρωπός', ' καλός', StudioGreekFault.twoAccents),
+      // Right, though not at first sight
+      ('ἄνθρωπός', ' τις', null),
+      ('ἄνθρωπός', ' τʼ', null),
+      ('ἀγαθόν', ' ἐστιν', null),
+      ('τίς', ' λέγει', null),
+      ('πόλεως', '', null),
+      ('Πηληϊάδεω', '', null),
+      ('τούσδε', '', null),
+      ('ὥσπερ', '', null),
+      ('οὗτινος', '', null),
+      ('ὧντινων', '', null),
+      ('οἷόνπερ', '', null),
+      ('οἷστισιν', '', null),
+      ('ἦπου', '', null),
+      ('ἄνθρωποι', '', null),
+      ('οἴκοι', '', null),
+      ('Ἅιδης', '', null),
+      ('δίκηισι', '', null),
+      ('τιμῆι', '', null),
+      ('λήϊον', '', null),
+      ('βασιλήιον', '', null),
+      ('κἀν', ' τούτῳ', null),
+      ('ἐν', ' τῷ', null),
+      ('ἐστιν', '', null),
+      ('ΛΟΓΟΣ', '', null),
+      // At the end of a verse
+      ('τὸν', '', null),
+    ]) {
+      expect(studioGreekFault(word, after), fault, reason: '$word$after');
+    }
+
+    List<String> found(String text) => [
+      for (final one in studioGreekFaults(text))
+        text.substring(one.start, one.end),
+    ];
+    expect(found('ὁ λογος καὶ ἡ ψυχή'), ['λογος']);
+    expect(found('καθ᾿ ἡμᾶς, κατ’ αὐτὸν δι᾽ οὗ, μέρος ιβʹ καὶ γ΄'), isEmpty);
+    // Without punctuation
+    expect(
+      found('Ἀλυάττης δέ ὡς οἱ ταῦτα ἐξαγγέλθη αὐτίκα ἔπεμπε κήρυκα'),
+      isEmpty,
+    );
+    expect(found('Ἀλυάττης δέ ταῦτα ἔπεμπε'), ['δέ']);
+    // Modern Greek, and a word in a text without marks
+    expect(found('Ο άνθρωπος και η γυναίκα του.'), isEmpty);
+    expect(found('ο λογος και η ψυχὴ'), isEmpty);
+    expect(found('Hebräisch und English'), isEmpty);
+  });
+
+  testWidgets('impossible Greek marks are corrected', (tester) async {
+    tester.view
+      ..physicalSize = const Size(900, 2400)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    const text = 'Τόν λο\u0342γον καὶ τὴν ψῦχην ὁ ἄνθρωπος οὐ γιγνώσκει.';
+    List<StudioFaultyWord> check(int start, int end) =>
+        StudioScriptMarks.checked((
+          change: const StudioCheckGreek(),
+          rules: File('$_rules/greek.cdr').readAsBytesSync(),
+          texts: const [text],
+          ranges: [(start: start, end: end)],
+        ));
+    final words = check(0, text.length);
+    expect(words.map((w) => w.repairs.first), ['Τὸν', 'λόγον', 'ψυχὴν']);
+    expect(studioGreekRepairs('ἒχων', ',', StudioGreekFault.grave, 'ἔχων'), [
+      'ἔχων',
+      'ἐχών',
+      'ἐχῶν',
+    ]);
+    // Only what is selected
+    expect(check(4, text.length), hasLength(2));
+
+    List<List<OfficeTextChange>>? result;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () async => result = await showStudioGreekCheck(
+              context,
+              title: 'Greek',
+              texts: const [text],
+              words: words,
+              language: StudioLanguage.en,
+            ),
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(find.text('The circumflex cannot stand here.'), findsNWidgets(2));
+    // The first word is to stay.
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Τόν'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('studio-marks-review-insert')));
+    await tester.pumpAndSettle();
+    expect(
+      applyChanges(text, [
+        for (final c in result!.single) TextChange(c.start, c.end, c.text),
+      ]),
+      'Τόν λόγον καὶ τὴν ψυχὴν ὁ ἄνθρωπος οὐ γιγνώσκει.',
+    );
   });
 
   testWidgets('one choice serves all places of an unknown word', (
@@ -1707,6 +1844,40 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('studio-marks-review-insert')));
     await frames();
     expect(_text(word), 'συμπεράσματι');
+
+    // Accents that cannot be right are found and corrected.
+    Future<void> check(String text) async {
+      word
+        ..selectAll()
+        ..insertText(text)
+        ..selectAll();
+      await frames();
+      await tester.tap(add);
+      await frames();
+      await tester.tap(find.text('Check Greek accents'));
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(seconds: 4)),
+      );
+      await frames();
+    }
+
+    await check('τὸν ἀνθρωπον');
+    expect(find.text('The accent is missing.'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('studio-marks-review-insert')));
+    await frames();
+    expect(_text(word), 'τὸν ἄνθρωπον');
+    // Messages wait for those before them.
+    tester
+        .state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger).first)
+        .clearSnackBars();
+    await frames();
+    await check('τὸν ἄνθρωπον');
+    expect(
+      find.text('No Greek accent or breathing here is impossible.'),
+      findsOneWidget,
+    );
+    expect(_text(word), 'τὸν ἄνθρωπον');
 
     // And without a review
     word

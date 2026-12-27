@@ -276,6 +276,24 @@ extension _ScriptCommands on _SuiteWorkspaceState {
               ),
             ),
             change(
+              Icons.spellcheck,
+              _t(
+                'Check Greek accents',
+                'Griechische Akzente prüfen',
+                'فحص نبرات اليونانية',
+              ),
+              const StudioCheckGreek(),
+              tooltip: _t(
+                'Finds accents and breathings that cannot be right, such as a '
+                    'circumflex on ε, and offers corrections.',
+                'Findet Akzente und Hauchzeichen, die nicht stimmen können, '
+                    'etwa einen Zirkumflex auf ε, und schlägt Berichtigungen '
+                    'vor.',
+                'يجد النبرات وعلامات النفس التي لا يمكن أن تصح، كنبرة منعطفة '
+                    'على ε، ويقترح تصحيحها.',
+              ),
+            ),
+            change(
               Icons.add,
               _t(
                 'Arabic vowel signs',
@@ -563,6 +581,7 @@ extension _ScriptCommands on _SuiteWorkspaceState {
           scope.texts,
           scope.ranges,
         ),
+        StudioCheckGreek() => await _checkedGreek(scope.texts, scope.ranges),
         _ => await StudioScriptMarks.changes(change, scope.texts, scope.ranges),
       };
       if (!mounted) return;
@@ -604,6 +623,36 @@ extension _ScriptCommands on _SuiteWorkspaceState {
         'التغييرات: $count. يُرجى مراجعتها.',
       ),
     });
+  }
+
+  /// The corrections that the user wants of Greek accents that cannot be right.
+  Future<List<List<OfficeTextChange>>?> _checkedGreek(
+    List<String> texts,
+    List<({int start, int end})> ranges,
+  ) async {
+    final words = await StudioScriptMarks.check(texts, ranges);
+    if (!mounted) return null;
+    if (words.isEmpty) {
+      _toast(
+        _t(
+          'No Greek accent or breathing here is impossible.',
+          'Kein griechischer Akzent und kein Hauchzeichen ist hier unmöglich.',
+          'لا توجد هنا نبرة يونانية أو علامة نفَس مستحيلة.',
+        ),
+      );
+      return null;
+    }
+    return showStudioGreekCheck(
+      _themedContext,
+      title: _t(
+        'Check Greek accents',
+        'Griechische Akzente prüfen',
+        'فحص نبرات اليونانية',
+      ),
+      texts: texts,
+      words: words,
+      language: _language,
+    );
   }
 
   /// Arabic for Latin letters, in the spellings that the user chooses.

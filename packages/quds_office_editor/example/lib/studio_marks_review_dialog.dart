@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
 
 import 'studio_arabic_morph_host.dart';
+import 'studio_greek_check.dart';
 import 'studio_greek_readings.dart';
 import 'studio_hebrew_readings.dart';
 import 'studio_marker_review.dart';
@@ -90,6 +91,121 @@ Future<List<List<OfficeTextChange>>?> showStudioMarksReview(
     studioChosenReadings(texts, words, all, script).forEach(onChosen);
   }
   return studioWithReadings(texts, changes, all);
+}
+
+/// A Greek word whose marks cannot be right, with what could be meant.
+typedef StudioFaultyWord = ({
+  int text,
+  int start,
+  int end,
+  StudioGreekFault fault,
+  List<String> repairs,
+});
+
+/// Shows the Greek [words] whose marks cannot be right, each with the reason,
+/// what could be meant and as it is. Returns the changes that the user wants;
+/// null if the user cancels.
+Future<List<List<OfficeTextChange>>?> showStudioGreekCheck(
+  BuildContext context, {
+  required String title,
+  required List<String> texts,
+  required List<StudioFaultyWord> words,
+  required StudioLanguage language,
+}) async {
+  final all = [
+    for (final word in words)
+      StudioDoubtfulWord(
+        word.text,
+        MarkedWord(
+          word.start,
+          word.end,
+          [
+            ...word.repairs,
+            texts[word.text].substring(word.start, word.end),
+          ].first,
+          [
+            ...word.repairs,
+            texts[word.text].substring(word.start, word.end),
+          ].skip(1).toList(),
+          0,
+        ),
+      )..note = _reason(word.fault, language),
+  ];
+  String t(String en, String de, String ar) => _in(language, en, de, ar);
+  final insert = await _review(
+    context,
+    title: title,
+    introduction: t(
+      'The marks of these words cannot be right. What is meant?',
+      'Die Zeichen dieser Wörter können nicht stimmen. Was ist gemeint?',
+      'لا يمكن أن تكون علامات هذه الكلمات صحيحة. ما المقصود؟',
+    ),
+    change: t('Correct all', 'Alle berichtigen', 'تصحيح الكل'),
+    insert: t('Apply', 'Übernehmen', 'تطبيق'),
+    texts: texts,
+    words: all,
+    textDirection: TextDirection.ltr,
+    language: language,
+    script: MarkedScript.greek,
+  );
+  if (!insert) return null;
+  final changes = [for (final _ in texts) <OfficeTextChange>[]];
+  for (final word in all) {
+    for (final c in word.word.changesTo(
+      word.readings[word.choice],
+      texts[word.text],
+    )) {
+      changes[word.text].add((start: c.start, end: c.end, text: c.text));
+    }
+  }
+  return changes;
+}
+
+String _reason(StudioGreekFault fault, StudioLanguage language) {
+  String t(String en, String de, String ar) => _in(language, en, de, ar);
+  return switch (fault) {
+    StudioGreekFault.breathing => t(
+      'A vowel or ρ at the start needs a breathing; υ and ρ the rough one.',
+      'Ein Vokal oder ρ am Anfang braucht ein Hauchzeichen; υ und ρ den '
+          'Spiritus asper.',
+      'يحتاج حرف العلة أو ρ في أول الكلمة إلى علامة نفَس، وهي الخشنة مع υ وρ.',
+    ),
+    StudioGreekFault.noAccent => t(
+      'The accent is missing.',
+      'Der Akzent fehlt.',
+      'النبرة ناقصة.',
+    ),
+    StudioGreekFault.tooFarBack => t(
+      'The accent is too far from the end of the word.',
+      'Der Akzent steht zu weit vom Wortende entfernt.',
+      'النبرة بعيدة أكثر من اللازم عن آخر الكلمة.',
+    ),
+    StudioGreekFault.circumflex => t(
+      'The circumflex cannot stand here.',
+      'Der Zirkumflex kann hier nicht stehen.',
+      'لا يمكن أن تقع النبرة المنعطفة هنا.',
+    ),
+    StudioGreekFault.acute => t(
+      'A long syllable before a short last one has the circumflex.',
+      'Eine lange Silbe vor kurzer Endsilbe hat den Zirkumflex.',
+      'المقطع الطويل قبل مقطع أخير قصير يأخذ النبرة المنعطفة.',
+    ),
+    StudioGreekFault.grave => t(
+      'The grave stands only on the last syllable before another word.',
+      'Der Gravis steht nur auf der letzten Silbe vor einem weiteren Wort.',
+      'لا تقع النبرة الثقيلة إلا على المقطع الأخير قبل كلمة أخرى.',
+    ),
+    StudioGreekFault.acuteBeforeWord => t(
+      'Before another word the last syllable has the grave.',
+      'Vor einem weiteren Wort hat die letzte Silbe den Gravis.',
+      'قبل كلمة أخرى يأخذ المقطع الأخير النبرة الثقيلة.',
+    ),
+    StudioGreekFault.twoAccents => t(
+      'Two accents stand only before a word that leans on this one.',
+      'Zwei Akzente stehen nur vor einem Wort, das sich an dieses anlehnt.',
+      'لا تجتمع نبرتان إلا قبل كلمة تستند إلى هذه الكلمة.',
+    ),
+  };
 }
 
 /// The readings that the user took for words that the rules do not know, other
