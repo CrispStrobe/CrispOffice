@@ -36,6 +36,8 @@ This repository is a Dart workspace. Each published package keeps its own change
 - Choose between the spellings when Latin letters become Arabic. The Studio remembers the choice on this device, for the keyboard too, until you let it forget.
 - Checking Greek accents word by word shows the words first that are wrong most often, and offers their other readings, for 10,000 words. For a word that the rules do not know it offers the forms that are possible.
 - If no reading fits when you check marks word by word, the pencil lets you set them yourself, letter by letter. Readings of words that the rules do not know are remembered; "Forget my readings" deletes them.
+- "Check Arabic vowel signs" (Insert > Scripts > Add marks) finds signs that cannot be right, such as tanwin after the article or damma after a preposition, says why and offers corrections.
+- "Check Hebrew points" (Insert > Scripts > Add marks) finds points that cannot be right, such as a dagesh in ח or a letter without a vowel, says why and offers corrections.
 - "Check Greek accents" (Insert > Scripts > Add marks) finds accents and breathings that cannot be right, says why and offers corrections.
 - Checking marks word by word begins with the words that are probably wrong. A dropdown shows all uncertain words, or all.
 - A name or another word that the rules do not know needs one choice when you check marks word by word: it goes to all places of the word, which you can still open and set one by one.

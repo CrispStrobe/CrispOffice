@@ -4,8 +4,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
 
+import 'studio_arabic_check.dart';
 import 'studio_greek_check.dart';
 import 'studio_greek_readings.dart';
+import 'studio_hebrew_check.dart';
 import 'studio_hebrew_readings.dart';
 import 'studio_marker_review.dart' show StudioDoubtfulWord, studioWithReadings;
 import 'studio_marks_review_dialog.dart'
@@ -44,11 +46,12 @@ final class StudioAddMarksByModel extends StudioScriptChange {
   final MarkerModel model;
 }
 
-/// Looks for Greek words whose accents and breathings cannot be right.
-final class StudioCheckGreek extends StudioScriptChange {
-  const StudioCheckGreek({this.readings});
+/// Looks for words of a script whose marks cannot be right.
+final class StudioCheckMarks extends StudioScriptChange {
+  const StudioCheckMarks(this.script, {this.readings});
+  final MarkedScript script;
 
-  /// The list for [studioGreekList].
+  /// The list for [StudioHebrewReadings] or [studioGreekList].
   final Uint8List? readings;
 }
 
@@ -191,31 +194,45 @@ final class StudioScriptMarks {
     ));
   }
 
-  /// The Greek words whose marks cannot be right, with what could be meant.
+  /// The words of [script] whose marks cannot be right, with what could be
+  /// meant.
   static Future<List<StudioFaultyWord>> check(
+    MarkedScript script,
     List<String> texts,
     List<({int start, int end})> ranges,
   ) async => compute(checked, (
-    change: StudioCheckGreek(
-      readings: await _load(readingsOf(MarkedScript.greek)!, folder: ''),
+    change: StudioCheckMarks(
+      script,
+      readings: switch (readingsOf(script)) {
+        final file? => await _load(file, folder: ''),
+        null => null,
+      },
     ),
-    rules: await _load('greek.cdr'),
+    rules: await _load('${script.name}.cdr'),
     texts: texts,
     ranges: ranges,
   ));
 
   @visibleForTesting
   static List<StudioFaultyWord> checked(StudioScriptJob job) {
+    final StudioCheckMarks(:script, :readings) = job.change as StudioCheckMarks;
+    final greek = script == MarkedScript.greek;
     final rules = Diacritizer.read(job.rules!);
-    final list = switch ((job.change as StudioCheckGreek).readings) {
-      final file? => studioGreekList(file),
-      null => const <String, List<String>>{},
-    };
+    final greekList = greek && readings != null
+        ? studioGreekList(readings)
+        : const <String, List<String>>{};
+    final hebrewList = StudioHebrewReadings.read(
+      script == MarkedScript.hebrew ? readings : null,
+    );
     final out = <StudioFaultyWord>[];
     for (final (index, text) in job.texts.indexed) {
       final range = job.ranges[index];
-      final faults = [
-        for (final one in studioGreekFaults(text))
+      final faults = <({int start, int end, Enum fault})>[
+        for (final one in switch (script) {
+          MarkedScript.greek => studioGreekFaults(text),
+          MarkedScript.hebrew => studioHebrewFaults(text),
+          MarkedScript.arabic => studioArabicFaults(text),
+        })
           if (one.start >= range.start && one.end <= range.end) one,
       ];
       if (faults.isEmpty) continue;
@@ -225,7 +242,7 @@ final class StudioScriptMarks {
       for (final (:start, :end, fault: _) in faults) {
         bared.write(text.substring(at, start));
         final from = bared.length;
-        bared.write(withoutMarks(text.substring(start, end), _greekMarks));
+        bared.write(withoutMarks(text.substring(start, end), _checkedMarks));
         places.add((from, bared.length));
         at = end;
       }
@@ -233,10 +250,11 @@ final class StudioScriptMarks {
       final source = '$bared';
       final changes = rules.changes(
         source,
-        options: const {MarkOption.bareWordsOnly},
+        options: greek ? const {MarkOption.bareWordsOnly} : const {},
       );
       for (final (i, (:start, :end, :fault)) in faults.indexed) {
         final (from, to) = places[i];
+        final word = text.substring(start, end);
         final ruled = applyChanges(source.substring(from, to), [
           for (final c in changes)
             if (c.start >= from && c.end <= to)
@@ -247,13 +265,22 @@ final class StudioScriptMarks {
           start: start,
           end: end,
           fault: fault,
-          repairs: studioGreekRepairs(
-            text.substring(start, end),
-            text.substring(end),
-            fault,
-            ruled,
-            list: list,
-          ),
+          repairs: switch (fault) {
+            StudioGreekFault() => studioGreekRepairs(
+              word,
+              text.substring(end),
+              fault,
+              ruled,
+              list: greekList,
+            ),
+            StudioHebrewFault() => studioHebrewRepairs(
+              word,
+              text.substring(0, start),
+              ruled,
+              hebrewList,
+            ),
+            _ => studioArabicRepairs(word, text.substring(0, start), ruled),
+          },
         ));
       }
     }
@@ -362,6 +389,12 @@ final class StudioScriptMarks {
             'υς φαμεν φασιν φασις φημι φης φθορα φωνη ψυξιν ψυχρας '
             'ωρισμενη'
         .split(' '),
+  };
+  static const _checkedMarks = {
+    MarkKind.arabicVowels,
+    ..._greekMarks,
+    MarkKind.hebrewPoints,
+    MarkKind.hebrewAccents,
   };
   static const _greekMarks = {
     MarkKind.greekAccents,
@@ -534,7 +567,7 @@ final class StudioScriptMarks {
           StudioAddMarksByModel() => throw UnsupportedError(
             'The work of StudioMarkerModels',
           ),
-          StudioCheckGreek() => throw UnsupportedError('The work of checked'),
+          StudioCheckMarks() => throw UnsupportedError('The work of checked'),
           StudioRemoveMarks(:final kinds) => (text, start, end) => [
             for (final change in removalOf(text, kinds))
               if (change.start >= start && change.end <= end) change,

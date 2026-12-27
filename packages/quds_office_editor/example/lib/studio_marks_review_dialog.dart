@@ -5,8 +5,10 @@ import 'package:flutter/material.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
 
 import 'studio_arabic_morph_host.dart';
+import 'studio_arabic_check.dart';
 import 'studio_greek_check.dart';
 import 'studio_greek_readings.dart';
+import 'studio_hebrew_check.dart';
 import 'studio_hebrew_readings.dart';
 import 'studio_marker_review.dart';
 import 'studio_reading_editor.dart';
@@ -93,23 +95,26 @@ Future<List<List<OfficeTextChange>>?> showStudioMarksReview(
   return studioWithReadings(texts, changes, all);
 }
 
-/// A Greek word whose marks cannot be right, with what could be meant.
+/// A word whose marks cannot be right, with what could be
+/// meant. [fault] is a [StudioGreekFault],
+/// [StudioHebrewFault] or [StudioArabicFault].
 typedef StudioFaultyWord = ({
   int text,
   int start,
   int end,
-  StudioGreekFault fault,
+  Enum fault,
   List<String> repairs,
 });
 
-/// Shows the Greek [words] whose marks cannot be right, each with the reason,
+/// Shows the [words] of [script] whose marks cannot be right, each with the reason,
 /// what could be meant and as it is. Returns the changes that the user wants;
 /// null if the user cancels.
-Future<List<List<OfficeTextChange>>?> showStudioGreekCheck(
+Future<List<List<OfficeTextChange>>?> showStudioMarksCheck(
   BuildContext context, {
   required String title,
   required List<String> texts,
   required List<StudioFaultyWord> words,
+  required MarkedScript script,
   required StudioLanguage language,
 }) async {
   final all = [
@@ -144,9 +149,11 @@ Future<List<List<OfficeTextChange>>?> showStudioGreekCheck(
     insert: t('Apply', 'Übernehmen', 'تطبيق'),
     texts: texts,
     words: all,
-    textDirection: TextDirection.ltr,
+    textDirection: script == MarkedScript.greek
+        ? TextDirection.ltr
+        : TextDirection.rtl,
     language: language,
-    script: MarkedScript.greek,
+    script: script,
   );
   if (!insert) return null;
   final changes = [for (final _ in texts) <OfficeTextChange>[]];
@@ -161,7 +168,7 @@ Future<List<List<OfficeTextChange>>?> showStudioGreekCheck(
   return changes;
 }
 
-String _reason(StudioGreekFault fault, StudioLanguage language) {
+String _reason(Enum fault, StudioLanguage language) {
   String t(String en, String de, String ar) => _in(language, en, de, ar);
   return switch (fault) {
     StudioGreekFault.breathing => t(
@@ -205,6 +212,133 @@ String _reason(StudioGreekFault fault, StudioLanguage language) {
       'Zwei Akzente stehen nur vor einem Wort, das sich an dieses anlehnt.',
       'لا تجتمع نبرتان إلا قبل كلمة تستند إلى هذه الكلمة.',
     ),
+    StudioHebrewFault.shin => t(
+      'ש needs one dot, on the right or on the left.',
+      'ש braucht einen Punkt, rechts oder links.',
+      'يحتاج حرف ש إلى نقطة واحدة، يمينًا أو يسارًا.',
+    ),
+    StudioHebrewFault.twoVowels => t(
+      'A letter has two vowels.',
+      'Ein Buchstabe hat zwei Vokale.',
+      'لأحد الحروف حركتان.',
+    ),
+    StudioHebrewFault.guttural => t(
+      'The letters אהחע have no dagesh; only ה at the end can have a dot.',
+      'Die Buchstaben אהחע haben kein Dagesch; nur ה am Ende kann einen '
+          'Punkt haben.',
+      'لا تأخذ الحروف אהחע داجشًا، إلا نقطة ה في آخر الكلمة.',
+    ),
+    StudioHebrewFault.noVowel => t(
+      'A letter within the word has no vowel and no shva.',
+      'Ein Buchstabe im Wort hat weder Vokal noch Schwa.',
+      'أحد حروف وسط الكلمة بلا حركة ولا شفا.',
+    ),
+    StudioHebrewFault.finalLetter => t(
+      'This final letter has no points.',
+      'Dieser Endbuchstabe hat keine Punkte.',
+      'لا يأخذ هذا الحرف النهائي تنقيطًا.',
+    ),
+    StudioHebrewFault.chataf => t(
+      'This chataf vowel stands only under the letters אהחע.',
+      'Dieser Chatef-Vokal steht nur unter den Buchstaben אהחע.',
+      'لا تقع حركة الحطف هذه إلا تحت الحروف אהחע.',
+    ),
+    StudioHebrewFault.shva => t(
+      'At the start, the letters אהחע have a chataf vowel instead of shva.',
+      'Am Anfang haben die Buchstaben אהחע statt Schwa einen Chatef-Vokal.',
+      'في أول الكلمة تأخذ الحروف אהחע حركة حطف بدل الشفا.',
+    ),
+    StudioHebrewFault.twoShvas => t(
+      'A word cannot start with two shvas.',
+      'Ein Wort kann nicht mit zwei Schwas anfangen.',
+      'لا يمكن أن تبدأ الكلمة بشفا مرتين.',
+    ),
+    StudioHebrewFault.article => t(
+      'The letter after הַ or שֶׁ has a dagesh.',
+      'Der Buchstabe nach הַ oder שֶׁ hat ein Dagesch.',
+      'يأخذ الحرف بعد הַ أو שֶׁ داجشًا.',
+    ),
+    StudioHebrewFault.noPoints => t(
+      'This word has no points.',
+      'Dieses Wort hat keine Punkte.',
+      'هذه الكلمة بلا تنقيط.',
+    ),
+    StudioHebrewFault.noDagesh => t(
+      'The letters בגדכת at the start have a dagesh here.',
+      'Die Buchstaben בגדכת haben am Wortanfang hier ein Dagesch.',
+      'تأخذ الحروف בגדכת في أول الكلمة داجشًا هنا.',
+    ),
+    StudioArabicFault.twoVowels => t(
+      'A letter has two vowel signs.',
+      'Ein Buchstabe hat zwei Vokalzeichen.',
+      'لأحد الحروف حركتان.',
+    ),
+    StudioArabicFault.start => t(
+      'A word cannot start with sukun.',
+      'Ein Wort kann nicht mit Sukun anfangen.',
+      'لا تبدأ الكلمة بساكن.',
+    ),
+    StudioArabicFault.tanwin => t(
+      'Tanwin stands only at the end of a word.',
+      'Tanwin steht nur am Wortende.',
+      'لا يقع التنوين إلا في آخر الكلمة.',
+    ),
+    StudioArabicFault.articleTanwin => t(
+      'A word with the article has no tanwin.',
+      'Ein Wort mit Artikel hat kein Tanwin.',
+      'لا يجتمع التنوين مع أل التعريف.',
+    ),
+    StudioArabicFault.hamza => t(
+      'The hamza is above alif for a and u, below for i.',
+      'Das Hamza steht bei a und u über dem Alif, bei i darunter.',
+      'تُكتب الهمزة فوق الألف مع الفتحة والضمة، وتحتها مع الكسرة.',
+    ),
+    StudioArabicFault.sunLetter => t(
+      'A sun letter after the article has shadda, and the lam has no sign.',
+      'Ein Sonnenbuchstabe nach dem Artikel hat Schadda, das Lam kein Zeichen.',
+      'يُشدَّد الحرف الشمسي بعد أل، وتبقى اللام بلا علامة.',
+    ),
+    StudioArabicFault.moonLetter => t(
+      'A moon letter after the article has no shadda.',
+      'Ein Mondbuchstabe nach dem Artikel hat kein Schadda.',
+      'لا يُشدَّد الحرف القمري بعد أل.',
+    ),
+    StudioArabicFault.taMarbuta => t(
+      'The letter before ة has fatha.',
+      'Der Buchstabe vor ة hat Fatha.',
+      'ما قبل التاء المربوطة مفتوح.',
+    ),
+    StudioArabicFault.twoSukuns => t(
+      'Two letters in a row have sukun.',
+      'Zwei Buchstaben hintereinander haben Sukun.',
+      'التقى ساكنان.',
+    ),
+    StudioArabicFault.alif => t(
+      'The letter before alif has fatha.',
+      'Der Buchstabe vor Alif hat Fatha.',
+      'ما قبل الألف مفتوح.',
+    ),
+    StudioArabicFault.fixed => t(
+      'This word is always written with other signs.',
+      'Dieses Wort hat immer andere Zeichen.',
+      'لهذه الكلمة ضبط واحد غير هذا.',
+    ),
+    StudioArabicFault.genitive => t(
+      'A noun has kasra after a preposition.',
+      'Ein Nomen hat nach einer Präposition Kasra.',
+      'الاسم المعرّف بأل مجرور بعد حرف الجر.',
+    ),
+    StudioArabicFault.accusative => t(
+      'A noun has fatha after إنّ and its like.',
+      'Ein Nomen hat nach إنّ und Ähnlichem Fatha.',
+      'الاسم منصوب بعد إنّ وأخواتها.',
+    ),
+    StudioArabicFault.mood => t(
+      'After لَمْ a verb ends in sukun, after لَنْ in fatha.',
+      'Ein Verb endet nach لَمْ auf Sukun, nach لَنْ auf Fatha.',
+      'المضارع مجزوم بعد لَمْ، ومنصوب بعد لَنْ.',
+    ),
+    _ => fault.name,
   };
 }
 
