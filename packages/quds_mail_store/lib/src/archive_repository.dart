@@ -615,7 +615,9 @@ final class SqliteMailArchive {
 
   /// Brings the index of an older version to letters without marks, once, when
   /// a [query] first asks for such letters. Messages and their stored fields
-  /// stay as they are.
+  /// stay as they are. It takes short steps so that other work does not wait
+  /// for all of them, and a failure must not fail the search: without this,
+  /// words with marks are missing from its result as before.
   Future<void> _indexLetters(String query) async {
     if (!hasOptionalMarks(query)) return;
     // The table is there once this is done. Older versions ignore it.
@@ -624,31 +626,49 @@ final class SqliteMailArchive {
     )).isNotEmpty) {
       return;
     }
-    var last = -1;
-    while (true) {
-      final rows = await _rows(
-        'SELECT rowid,id,${_archiveIndexColumns.join(',')} FROM archive_fts '
-        'WHERE rowid>? AND (${_archiveIndexColumns.map((c) => '$c GLOB ?').join(' OR ')}) '
-        'ORDER BY rowid LIMIT 10',
-        [last, for (final _ in _archiveIndexColumns) marksGlob],
-      );
-      for (final row in rows) {
-        last = row.read<int>('rowid');
-        final fields = [
-          for (final column in _archiveIndexColumns) row.read<String>(column),
-        ];
-        final letters = [for (final f in fields) withoutOptionalMarks(f)];
-        await _db.customStatement(
-          'UPDATE archive_fts SET '
-          '${_archiveIndexColumns.map((c) => '$c=?').join(',')} WHERE rowid=?',
-          [...letters, last],
-        );
+    final columns = _archiveIndexColumns.join(',');
+    final marked = _archiveIndexColumns.map((c) => '$c GLOB ?').join(' OR ');
+    final changes = _archiveIndexColumns.map((c) => '$c=?').join(',');
+    const size = 50;
+    try {
+      final end =
+          (await _rows(
+            'SELECT max(rowid) AS n FROM archive_fts',
+          )).single.readNullable<int>('n') ??
+          0;
+      for (var start = 0; start < end; start += size) {
+        await _db.transaction(() async {
+          final rows = await _rows(
+            'SELECT rowid,$columns FROM archive_fts '
+            'WHERE rowid>? AND rowid<=? AND ($marked)',
+            [
+              start,
+              start + size,
+              for (final _ in _archiveIndexColumns) marksGlob,
+            ],
+          );
+          for (final row in rows) {
+            final fields = [
+              for (final column in _archiveIndexColumns)
+                row.read<String>(column),
+            ];
+            final letters = [for (final f in fields) withoutOptionalMarks(f)];
+            if (_sameFields(row, letters)) continue;
+            await _db.customStatement(
+              'UPDATE archive_fts SET $changes WHERE rowid=?',
+              [...letters, row.read<int>('rowid')],
+            );
+          }
+          await _fault?.call(MailArchiveCheckpoint.beforeCommit);
+        });
+        await Future<void>.delayed(Duration.zero);
       }
-      if (rows.length < 10) break;
+      await _db.customStatement(
+        'CREATE TABLE IF NOT EXISTS archive_fts_letters (done INTEGER)',
+      );
+    } on Object {
+      // The next such search tries again.
     }
-    await _db.customStatement(
-      'CREATE TABLE archive_fts_letters (done INTEGER)',
-    );
   }
 
   static const _entryColumns =
@@ -748,10 +768,11 @@ final class SqliteMailArchive {
     MailArchiveSearchRequest request, {
     MailArchiveExportLimits exportLimits = const MailArchiveExportLimits(),
     MailCancellationToken? cancellation,
-  }) => _run(
-    MailArchiveOperation.planExport,
-    (trace) => _createExportPlan(request, exportLimits, cancellation, trace),
-  );
+  }) => _run(MailArchiveOperation.planExport, (trace) async {
+    cancellation?.throwIfCancelled();
+    await _indexLetters(request.query);
+    return _createExportPlan(request, exportLimits, cancellation, trace);
+  });
 
   String _searchOrder(MailArchiveSort sort) => switch (sort) {
     MailArchiveSort.archivedNewest => 'a.archived_at DESC,a.id',
@@ -762,11 +783,10 @@ final class SqliteMailArchive {
 
   Future<MailResult<MailArchiveSearchPage>> search(
     MailArchiveSearchRequest request,
-  ) => _run(
-    MailArchiveOperation.search,
-    (trace) => _db.transaction(() async {
-      final (where, values) = _where(request);
-      await _indexLetters(request.query);
+  ) => _run(MailArchiveOperation.search, (trace) async {
+    final (where, values) = _where(request);
+    await _indexLetters(request.query);
+    return _db.transaction(() async {
       final order = _searchOrder(request.sort);
       final total = (await _rows(
         'SELECT count(*) AS n FROM archive_items a WHERE $where',
@@ -804,8 +824,8 @@ final class SqliteMailArchive {
         total: total,
         offset: request.offset,
       );
-    }),
-  );
+    });
+  });
 
   Future<MailBytes?> _original(String id) async {
     _id(id);
