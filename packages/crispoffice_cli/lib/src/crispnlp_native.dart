@@ -110,7 +110,10 @@ final class NativeCrispNlpHost implements CrispNlpHost {
     final process = await Process.start(
       executable,
       ['--language', model.code, '--model', file.absolute.path],
-      environment: const {'CRISPEMBED_ARABIC_NLP': '1'},
+      // Older helpers require a positive flag. Preserve the operator's opt-out.
+      environment: {
+        'CRISPEMBED_ARABIC_NLP': Platform.environment['CRISPEMBED_ARABIC_NLP'] ?? '1',
+      },
     );
     _process = process;
     if (_closed) process.kill(ProcessSignal.sigkill);

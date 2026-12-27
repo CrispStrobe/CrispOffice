@@ -1,5 +1,6 @@
 import 'dart:io';
 
 final _setting = Platform.environment['CRISPNLP_REFINED'];
-final useDistilledNlp = _setting == '2';
-final useRefinedNlp = _setting == '1' || useDistilledNlp;
+// Preserve the two older catalogs as explicit compatibility choices.
+final useRefinedNlp = _setting != '0';
+final useDistilledNlp = useRefinedNlp && _setting != '1';
