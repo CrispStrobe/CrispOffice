@@ -36,7 +36,7 @@ CREDENTIALS = re.compile(r'packages/crispoffice_(cli|credentials)/')
 HOSTED_MCP = re.compile(r'tool/hosted-mcp/')
 # A change here can affect every part.
 GLOBAL = re.compile(
-    r'(pubspec\.lock|analysis_options\.yaml|\.fvmrc|\.github/workflows/ci\.yml'
+    r'(pubspec\.lock|analysis_options\.yaml|\.fvmrc|\.gitattributes|\.github/workflows/ci\.yml'
     r'|\.github/actions/prepare/.*|tool/ci/.*|tool/perf/release_budgets\.py'
     r'|\.github/workflows/release-qualification\.yml)$')
 
