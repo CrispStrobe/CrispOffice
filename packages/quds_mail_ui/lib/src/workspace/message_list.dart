@@ -337,6 +337,7 @@ class MailMessageList extends StatefulWidget {
     bool? bulkEnabled,
     this.bulkStatus,
     this.onCancelBulk,
+    this.normalizeSearch,
   }) : items = List.unmodifiable(items),
        supportedBulkActions = Set.unmodifiable(supportedBulkActions),
        selectionScopeId = selectionScopeId ?? selectionRevision,
@@ -433,6 +434,10 @@ class MailMessageList extends StatefulWidget {
 
   /// Present only during a batch; remains usable while busy blocks new work.
   final VoidCallback? onCancelBulk;
+
+  /// Makes the text of the search and of the messages comparable, instead of
+  /// lower case alone: see [MailHeaderSearchQuery.parse].
+  final String Function(String text)? normalizeSearch;
 
   @override
   State<MailMessageList> createState() => _MailMessageListState();
@@ -907,7 +912,10 @@ class _MailMessageListState extends State<MailMessageList> {
 
   void _compileQuery() {
     try {
-      _compiledQuery = MailHeaderSearchQuery.parse(_query.text);
+      final normalize = widget.normalizeSearch;
+      _compiledQuery = normalize == null
+          ? MailHeaderSearchQuery.parse(_query.text)
+          : MailHeaderSearchQuery.parse(_query.text, normalize: normalize);
       _queryError = null;
     } on MailHeaderSearchException catch (error) {
       _compiledQuery = null;

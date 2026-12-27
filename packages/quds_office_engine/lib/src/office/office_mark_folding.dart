@@ -141,6 +141,10 @@ final _scripts = RegExp(
 /// Whether [text] has a letter of a script with optional marks.
 bool hasOptionalMarks(String text) => _scripts.hasMatch(text);
 
+/// [text] with the letters of these scripts alone; the rest stays as it is.
+String withoutOptionalMarks(String text) =>
+    hasOptionalMarks(text) ? FoldedText(text, ignoreCase: false).letters : text;
+
 bool _isLetter(int rune) =>
     rune >= 0x370 && rune <= 0x3FF ||
     rune >= 0x1F00 && rune <= 0x1FFF ||

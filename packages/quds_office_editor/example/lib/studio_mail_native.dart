@@ -9751,6 +9751,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     final uidValidity = preview?.uidValidity ?? _messageMailbox?.uidValidity;
     final atHeaderLimit = _verifiedHeaderCount >= _maxHeaders;
     return MailMessageList(
+      normalizeSearch: mailSearchText,
       key: _messageListKey,
       scopeId: '$_sessionGeneration:$uidValidity:${_mailbox?.path}',
       rememberFolderScroll: true,

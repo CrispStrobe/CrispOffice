@@ -38,6 +38,8 @@ export 'src/odf/odf_zotero.dart';
 export 'src/office/office_ai_origin.dart';
 export 'src/office/office_document_properties.dart';
 export 'src/office/office_find.dart';
+export 'src/office/office_mark_folding.dart'
+    show hasOptionalMarks, withoutOptionalMarks;
 export 'src/office/office_print.dart';
 export 'src/office/office_spell.dart';
 export 'src/office/office_text_stats.dart';

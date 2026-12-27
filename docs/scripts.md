@@ -100,8 +100,10 @@ Persian ی and ک as ي and ك. This also holds for replacing, in documents, she
 and slides. **Match points and accents exactly**, under **More**, turns it off.
 Accents on Latin letters always count: `schon` does not find `schön`.
 
-The search in Notes, Tasks, Contacts and Calendar works the same way. The one in
-Mail does not yet.
+The searches in Notes, Tasks, Contacts and Calendar work the same way. Those in
+Mail and its archive leave the marks aside altogether, in the query, too, and so
+do mail rules. Mail that was stored before is included: the first search for
+such a word brings the index up to date, which can take a moment.
 
 ## Fonts that show more than the text says
 

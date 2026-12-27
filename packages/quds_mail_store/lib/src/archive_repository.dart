@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:drift/drift.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
+import 'package:quds_office_engine/quds_office_engine.dart'
+    show hasOptionalMarks, withoutOptionalMarks;
 
 import 'archive_database.dart';
 import 'archive_export_models.dart';
@@ -14,6 +16,7 @@ import 'archive_restore_models.dart';
 import 'archive_text.dart';
 import 'codec.dart';
 import 'errors.dart';
+import 'search_text.dart';
 
 part 'archive_maintenance.dart';
 part 'archive_export_plan.dart';
@@ -606,7 +609,45 @@ final class SqliteMailArchive {
     await _db.customStatement(
       'INSERT INTO archive_fts(id,subject,sender,recipients_to,recipients_cc,'
       'recipients_bcc,body,attachment_names,attachment_text) VALUES(?,?,?,?,?,?,?,?,?)',
-      [id, ...fields],
+      [id, for (final field in fields) withoutOptionalMarks(field)],
+    );
+  }
+
+  /// Brings the index of an older version to letters without marks, once, when
+  /// a [query] first asks for such letters. Messages and their stored fields
+  /// stay as they are.
+  Future<void> _indexLetters(String query) async {
+    if (!hasOptionalMarks(query)) return;
+    // The table is there once this is done. Older versions ignore it.
+    if ((await _rows(
+      "SELECT 1 FROM sqlite_master WHERE name='archive_fts_letters'",
+    )).isNotEmpty) {
+      return;
+    }
+    var last = -1;
+    while (true) {
+      final rows = await _rows(
+        'SELECT rowid,id,${_archiveIndexColumns.join(',')} FROM archive_fts '
+        'WHERE rowid>? AND (${_archiveIndexColumns.map((c) => '$c GLOB ?').join(' OR ')}) '
+        'ORDER BY rowid LIMIT 10',
+        [last, for (final _ in _archiveIndexColumns) marksGlob],
+      );
+      for (final row in rows) {
+        last = row.read<int>('rowid');
+        final fields = [
+          for (final column in _archiveIndexColumns) row.read<String>(column),
+        ];
+        final letters = [for (final f in fields) withoutOptionalMarks(f)];
+        await _db.customStatement(
+          'UPDATE archive_fts SET '
+          '${_archiveIndexColumns.map((c) => '$c=?').join(',')} WHERE rowid=?',
+          [...letters, last],
+        );
+      }
+      if (rows.length < 10) break;
+    }
+    await _db.customStatement(
+      'CREATE TABLE archive_fts_letters (done INTEGER)',
     );
   }
 
@@ -725,6 +766,7 @@ final class SqliteMailArchive {
     MailArchiveOperation.search,
     (trace) => _db.transaction(() async {
       final (where, values) = _where(request);
+      await _indexLetters(request.query);
       final order = _searchOrder(request.sort);
       final total = (await _rows(
         'SELECT count(*) AS n FROM archive_items a WHERE $where',
