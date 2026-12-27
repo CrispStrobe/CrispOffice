@@ -4,10 +4,12 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
 
+import 'studio_greek_check.dart';
 import 'studio_greek_readings.dart';
 import 'studio_hebrew_readings.dart';
 import 'studio_marker_review.dart' show StudioDoubtfulWord, studioWithReadings;
-import 'studio_marks_review_dialog.dart' show StudioRuleWord, StudioSpelledWord;
+import 'studio_marks_review_dialog.dart'
+    show StudioFaultyWord, StudioRuleWord, StudioSpelledWord;
 
 /// A change of the marks or letters of a text.
 sealed class StudioScriptChange {
@@ -40,6 +42,14 @@ final class StudioAddMarks extends StudioScriptChange {
 final class StudioAddMarksByModel extends StudioScriptChange {
   const StudioAddMarksByModel(this.model);
   final MarkerModel model;
+}
+
+/// Looks for Greek words whose accents and breathings cannot be right.
+final class StudioCheckGreek extends StudioScriptChange {
+  const StudioCheckGreek({this.readings});
+
+  /// The list for [studioGreekList].
+  final Uint8List? readings;
 }
 
 /// Takes marks away.
@@ -179,6 +189,75 @@ final class StudioScriptMarks {
       texts: texts,
       ranges: ranges,
     ));
+  }
+
+  /// The Greek words whose marks cannot be right, with what could be meant.
+  static Future<List<StudioFaultyWord>> check(
+    List<String> texts,
+    List<({int start, int end})> ranges,
+  ) async => compute(checked, (
+    change: StudioCheckGreek(
+      readings: await _load(readingsOf(MarkedScript.greek)!, folder: ''),
+    ),
+    rules: await _load('greek.cdr'),
+    texts: texts,
+    ranges: ranges,
+  ));
+
+  @visibleForTesting
+  static List<StudioFaultyWord> checked(StudioScriptJob job) {
+    final rules = Diacritizer.read(job.rules!);
+    final list = switch ((job.change as StudioCheckGreek).readings) {
+      final file? => studioGreekList(file),
+      null => const <String, List<String>>{},
+    };
+    final out = <StudioFaultyWord>[];
+    for (final (index, text) in job.texts.indexed) {
+      final range = job.ranges[index];
+      final faults = [
+        for (final one in studioGreekFaults(text))
+          if (one.start >= range.start && one.end <= range.end) one,
+      ];
+      if (faults.isEmpty) continue;
+      // The rules read these words anew, among the others as they are.
+      final bared = StringBuffer(), places = <(int, int)>[];
+      var at = 0;
+      for (final (:start, :end, fault: _) in faults) {
+        bared.write(text.substring(at, start));
+        final from = bared.length;
+        bared.write(withoutMarks(text.substring(start, end), _greekMarks));
+        places.add((from, bared.length));
+        at = end;
+      }
+      bared.write(text.substring(at));
+      final source = '$bared';
+      final changes = rules.changes(
+        source,
+        options: const {MarkOption.bareWordsOnly},
+      );
+      for (final (i, (:start, :end, :fault)) in faults.indexed) {
+        final (from, to) = places[i];
+        final ruled = applyChanges(source.substring(from, to), [
+          for (final c in changes)
+            if (c.start >= from && c.end <= to)
+              TextChange(c.start - from, c.end - from, c.text),
+        ]);
+        out.add((
+          text: index,
+          start: start,
+          end: end,
+          fault: fault,
+          repairs: studioGreekRepairs(
+            text.substring(start, end),
+            text.substring(end),
+            fault,
+            ruled,
+            list: list,
+          ),
+        ));
+      }
+    }
+    return out;
   }
 
   /// The changes that Latin letters to Arabic makes, and its words with their
@@ -455,6 +534,7 @@ final class StudioScriptMarks {
           StudioAddMarksByModel() => throw UnsupportedError(
             'The work of StudioMarkerModels',
           ),
+          StudioCheckGreek() => throw UnsupportedError('The work of checked'),
           StudioRemoveMarks(:final kinds) => (text, start, end) => [
             for (final change in removalOf(text, kinds))
               if (change.start >= start && change.end <= end) change,
