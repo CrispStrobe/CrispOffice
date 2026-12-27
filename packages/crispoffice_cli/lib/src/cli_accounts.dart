@@ -174,8 +174,7 @@ final class _AccountsAdd extends _Command {
       ..addOption('env-file', help: _environmentHelp)
       ..addOption(
         'url',
-        help:
-            'CalDAV/CardDAV/JMAP URL, Exchange host/URL, or IMAP/POP3 host.',
+        help: 'CalDAV/CardDAV/JMAP URL, Exchange host/URL, or IMAP/POP3 host.',
       )
       ..addOption('port', help: 'Port for IMAP (default 993) or POP3 (995).')
       ..addOption(
@@ -186,7 +185,8 @@ final class _AccountsAdd extends _Command {
       )
       ..addOption(
         'sieve-host',
-        help: 'Optional ManageSieve host for IMAP accounts (defaults to IMAP host).',
+        help:
+            'Optional ManageSieve host for IMAP accounts (defaults to IMAP host).',
       )
       ..addOption(
         'sieve-port',

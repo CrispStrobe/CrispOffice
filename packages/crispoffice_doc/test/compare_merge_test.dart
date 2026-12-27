@@ -96,7 +96,10 @@ void main() {
         .revisions
         .map((r) => r.kind)
         .toSet();
-    expect(kinds, containsAll([WmlRevisionKind.moveFrom, WmlRevisionKind.moveTo]));
+    expect(
+      kinds,
+      containsAll([WmlRevisionKind.moveFrom, WmlRevisionKind.moveTo]),
+    );
     final accepted = '${directory.path}/moved-accepted.docx';
     await docApply(out, output: accepted, plan: _plan('revisionAccept'));
     expect(_texts(accepted).where((t) => t.isNotEmpty), [

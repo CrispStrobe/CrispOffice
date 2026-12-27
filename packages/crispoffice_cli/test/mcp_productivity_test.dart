@@ -84,7 +84,9 @@ final class _FakeMailProvider
       remoteIdentity: identity,
       envelope: header.envelope,
       body: const MailBody(plainText: 'Hello via MCP'),
-      raw: MailBytes(utf8.encode('Subject: MCP Status Update\r\n\r\nHello via MCP')),
+      raw: MailBytes(
+        utf8.encode('Subject: MCP Status Update\r\n\r\nHello via MCP'),
+      ),
     ),
   );
 
@@ -413,30 +415,31 @@ void main() {
             close: session.dispose,
           );
         },
-        discover: ({
-          required String emailAddress,
-          Duration timeout = const Duration(seconds: 10),
-          bool queryAutoconfig = true,
-          bool queryAutodiscover = true,
-          bool includeOutlookAutodiscover = true,
-          bool querySrv = false,
-        }) async => MailSuccess(
-          MailDiscoveryResult(
-            emailAddress: emailAddress,
-            domain: 'example.com',
-            displayName: 'Example Mail',
-            sourcesConsulted: const {MailDiscoverySource.autoconfigXml},
-            endpoints: [
-              MailDiscoveredEndpoint(
-                protocol: MailDiscoveredProtocol.imap,
-                tlsMode: MailDiscoveredTlsMode.implicitTls,
-                host: 'imap.example.com',
-                port: 993,
-                source: MailDiscoverySource.autoconfigXml,
+        discover:
+            ({
+              required String emailAddress,
+              Duration timeout = const Duration(seconds: 10),
+              bool queryAutoconfig = true,
+              bool queryAutodiscover = true,
+              bool includeOutlookAutodiscover = true,
+              bool querySrv = false,
+            }) async => MailSuccess(
+              MailDiscoveryResult(
+                emailAddress: emailAddress,
+                domain: 'example.com',
+                displayName: 'Example Mail',
+                sourcesConsulted: const {MailDiscoverySource.autoconfigXml},
+                endpoints: [
+                  MailDiscoveredEndpoint(
+                    protocol: MailDiscoveredProtocol.imap,
+                    tlsMode: MailDiscoveredTlsMode.implicitTls,
+                    host: 'imap.example.com',
+                    port: 993,
+                    source: MailDiscoverySource.autoconfigXml,
+                  ),
+                ],
               ),
-            ],
-          ),
-        ),
+            ),
         now: () => DateTime.utc(2026, 12, 20),
       );
 
@@ -480,9 +483,7 @@ void main() {
       expect(jsonEncode(accts), isNot(contains('SUPER-SECRET-PASSWORD')));
       expect((accts['accounts']! as List), hasLength(1));
 
-      final disc = await call('accounts_discover', {
-        'email': 'me@example.com',
-      });
+      final disc = await call('accounts_discover', {'email': 'me@example.com'});
       expect(disc['displayName'], 'Example Mail');
 
       final folders = await call('mail_folders');
@@ -551,7 +552,9 @@ void main() {
   test(
     'Live read-only MCP productivity smoke test against mailbox.org and Exchange ActiveSync',
     () async {
-      final root = await Directory.systemTemp.createTemp('crispoffice-mcp-live-');
+      final root = await Directory.systemTemp.createTemp(
+        'crispoffice-mcp-live-',
+      );
       addTearDown(() => root.delete(recursive: true));
 
       final store = _MemorySecretStore();
@@ -591,8 +594,8 @@ void main() {
         final domain = parts.length == 2 ? parts[0] : '';
         final user =
             (domain.isEmpty && !ewsAccount.contains('@') && ewsMail.isNotEmpty)
-                ? ewsMail
-                : (parts.length == 2 ? parts[1] : ewsAccount);
+            ? ewsMail
+            : (parts.length == 2 ? parts[1] : ewsAccount);
         eas = Account.ews(
           server: 'https://$host/Microsoft-Server-ActiveSync',
           login: user,
@@ -609,7 +612,9 @@ void main() {
         extraTools: buildProductivityMcpTools(openStore: () => store),
       );
 
-      final accts = _decodeToolResult(await server.callTool('accounts_list', {}));
+      final accts = _decodeToolResult(
+        await server.callTool('accounts_list', {}),
+      );
       expect((accts['accounts']! as List).length, greaterThanOrEqualTo(3));
 
       final disc = _decodeToolResult(
@@ -623,7 +628,10 @@ void main() {
       expect((folders['folders']! as List), isNotEmpty);
 
       final msgs = _decodeToolResult(
-        await server.callTool('mail_list', {'account': 'mbox-imap', 'limit': 3}),
+        await server.callTool('mail_list', {
+          'account': 'mbox-imap',
+          'limit': 3,
+        }),
       );
       expect(msgs['messages'], isA<List<Object?>>());
 
