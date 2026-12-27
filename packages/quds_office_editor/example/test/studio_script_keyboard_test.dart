@@ -13,6 +13,7 @@ import 'package:quds_office_studio/studio_ribbon_preferences.dart';
 import 'package:quds_office_studio/studio_script_keyboard.dart';
 import 'package:quds_office_studio/studio_script_keyboard_host.dart';
 import 'package:quds_office_studio/studio_script_keyboard_pane.dart';
+import 'package:quds_office_studio/studio_arabic_check.dart';
 import 'package:quds_office_studio/studio_greek_check.dart';
 import 'package:quds_office_studio/studio_greek_readings.dart';
 import 'package:quds_office_studio/studio_hebrew_check.dart';
@@ -908,6 +909,85 @@ void main() {
     );
     expect(found('הוא אמר שָלוֹם לכל האנשים'), isEmpty);
     expect(found('אָמַר רַמְבַּ״ם בְּפֶרֶק י״ב'), isEmpty);
+  });
+
+  test('Arabic vowel signs that cannot be right are found', () {
+    for (final (word, before, fault) in const [
+      ('كَُتِبَ', '', StudioArabicFault.twoVowels),
+      ('مُدَّْ', '', StudioArabicFault.twoVowels),
+      ('كْتَابٌ', '', StudioArabicFault.start),
+      ('كِتٌابِي', '', StudioArabicFault.tanwin),
+      ('الْكِتَابٌ', '', StudioArabicFault.articleTanwin),
+      ('أِسْلَام', '', StudioArabicFault.hamza),
+      ('إَكْل', '', StudioArabicFault.hamza),
+      ('الْشَمْسُ', '', StudioArabicFault.sunLetter),
+      ('الشَمْسُ', '', StudioArabicFault.sunLetter),
+      ('الْقَّمَرُ', '', StudioArabicFault.moonLetter),
+      ('مَدِينِةٌ', '', StudioArabicFault.taMarbuta),
+      ('مَكْتْبَة', '', StudioArabicFault.twoSukuns),
+      ('حِسُاب', '', StudioArabicFault.alif),
+      ('لِأَنَهُ', '', StudioArabicFault.fixed),
+      ('وَالَّذَي', '', StudioArabicFault.fixed),
+      ('الْبَيْتُ', 'فِي ', StudioArabicFault.genitive),
+      ('الْبَيْتَ', 'مِنَ ', StudioArabicFault.genitive),
+      ('بِالْقَلَمُ', '', StudioArabicFault.genitive),
+      ('الْوَلَدُ', 'إِنَّ ', StudioArabicFault.accusative),
+      ('يَكْتُبُ', 'لَمْ ', StudioArabicFault.mood),
+      ('يَكْتُبُ', 'لَنْ ', StudioArabicFault.mood),
+      // Right, though not at first sight, or without all signs
+      ('كتاب', '', null),
+      ('كِتابًا', '', null),
+      ('كِتَاباً', '', null),
+      ('الشمس', '', null),
+      ('الشَّمْسُ', '', null),
+      ('الْقَمَرُ', '', null),
+      ('الَّذِي', '', null),
+      ('الْتِفَاتٌ', '', null),
+      ('الِاجْتِمَاعُ', '', null),
+      ('لِاجْتِمَاعٍ', '', null),
+      ('بَالِغَةً', '', null),
+      ('عَمْرٍو', '', null),
+      ('بْنُ', '', null),
+      ('مِائَةٌ', '', null),
+      ('صَلَاةٌ', '', null),
+      ('خَطَأٍ', '', null),
+      ('عَبْدِالْعَزِيزِ', '', null),
+      ('تْوِيتَرْ', '', null),
+      ('الْبَيْتِ', 'فِي ', null),
+      ('الْمُسْلِمِينَ', 'مِنَ ', null),
+      ('الْبَيْتُ', 'مَنِ ', null),
+      ('الْخَمْسَةَ', 'عَلَى ', null),
+      ('يَكْتُبْهُ', 'لَمْ ', null),
+      ('يَرْجُ', 'لَمْ ', null),
+      ('يَكْتُبُ', 'لِمَ ', null),
+      ('شَيْـًٔا', '', null),
+      ('ٱلْعَٰلَمِينَ', '', null),
+      ('مِّن', '', null),
+    ]) {
+      expect(studioArabicFault(word, before), fault, reason: '$before$word');
+    }
+
+    List<StudioFaultyWord> check(String text) => StudioScriptMarks.checked((
+      change: const StudioCheckMarks(MarkedScript.arabic),
+      rules: File('$_rules/arabic.cdr').readAsBytesSync(),
+      texts: [text],
+      ranges: [(start: 0, end: text.length)],
+    ));
+    for (final (text, right) in const [
+      ('فِي الْبَيْتُ', 'الْبَيْتِ'),
+      ('إِنَّ الْوَلَدُ', 'الْوَلَدَ'),
+      ('لَمْ يَكْتُبُ', 'يَكْتُبْ'),
+      ('لَنْ يَكْتُبُ', 'يَكْتُبَ'),
+      ('فَلِأَنَهُ كَبِيرٌ', 'فَلِأَنَّهُ'),
+      ('الْشَمْسُ', 'الشَّمْسُ'),
+      ('الْكِتَابٌ', 'الْكِتَابُ'),
+      ('أِسْلَامٌ', 'إِسْلَامٌ'),
+    ]) {
+      expect(compose(check(text).single.repairs.first), compose(right));
+    }
+    expect(check('ذهب الولد إلى المدرسة'), isEmpty);
+    // Persian
+    expect(check('کْتابِ گُلِستان پْرِس'), isEmpty);
   });
 
   test('corrections keep the points that can be right', () {
@@ -1967,6 +2047,12 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('studio-marks-review-insert')));
     await frames();
     expect(_text(word), 'הַיּוֹם הַטּוֹב');
+
+    await check('فِي الْبَيْتُ', command: 'Check Arabic vowel signs');
+    expect(find.text('A noun has kasra after a preposition.'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('studio-marks-review-insert')));
+    await frames();
+    expect(_text(word), 'فِي الْبَيْتِ');
 
     // And without a review
     word

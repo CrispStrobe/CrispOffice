@@ -69,6 +69,12 @@ must be off, since every sign would become a change of its own.
 - **Arabic vowel signs**: with or without case endings. The rules are those of
   the font Tashkeel Kitab and fit standard Arabic. Case endings are what goes
   wrong most often.
+- **Check Arabic vowel signs** does the same for signs that a text already has: two
+  vowels on a letter, tanwin after the article, a sun letter without shadda, a
+  noun with the article that has no kasra after a preposition, a damma after لَمْ. Missing
+  signs are no mistake, so it works in texts with signs in part. It finds few
+  of the wrong vowels, as most make another possible word. It leaves words with
+  Persian or Urdu letters alone, and lists some foreign names wrongly.
 
 - **By a language model**: Arabic vowel signs, points for modern Hebrew, and Greek
   accents. The first two models are right more often than the rules: in news 89 of 100 Arabic words

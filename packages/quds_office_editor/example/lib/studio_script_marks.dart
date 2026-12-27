@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
 
+import 'studio_arabic_check.dart';
 import 'studio_greek_check.dart';
 import 'studio_greek_readings.dart';
 import 'studio_hebrew_check.dart';
@@ -45,7 +46,7 @@ final class StudioAddMarksByModel extends StudioScriptChange {
   final MarkerModel model;
 }
 
-/// Looks for Greek or Hebrew words whose marks cannot be right.
+/// Looks for words of a script whose marks cannot be right.
 final class StudioCheckMarks extends StudioScriptChange {
   const StudioCheckMarks(this.script, {this.readings});
   final MarkedScript script;
@@ -202,7 +203,10 @@ final class StudioScriptMarks {
   ) async => compute(checked, (
     change: StudioCheckMarks(
       script,
-      readings: await _load(readingsOf(script)!, folder: ''),
+      readings: switch (readingsOf(script)) {
+        final file? => await _load(file, folder: ''),
+        null => null,
+      },
     ),
     rules: await _load('${script.name}.cdr'),
     texts: texts,
@@ -217,13 +221,18 @@ final class StudioScriptMarks {
     final greekList = greek && readings != null
         ? studioGreekList(readings)
         : const <String, List<String>>{};
-    final hebrewList = StudioHebrewReadings.read(greek ? null : readings);
+    final hebrewList = StudioHebrewReadings.read(
+      script == MarkedScript.hebrew ? readings : null,
+    );
     final out = <StudioFaultyWord>[];
     for (final (index, text) in job.texts.indexed) {
       final range = job.ranges[index];
       final faults = <({int start, int end, Enum fault})>[
-        for (final one
-            in greek ? studioGreekFaults(text) : studioHebrewFaults(text))
+        for (final one in switch (script) {
+          MarkedScript.greek => studioGreekFaults(text),
+          MarkedScript.hebrew => studioHebrewFaults(text),
+          MarkedScript.arabic => studioArabicFaults(text),
+        })
           if (one.start >= range.start && one.end <= range.end) one,
       ];
       if (faults.isEmpty) continue;
@@ -256,20 +265,22 @@ final class StudioScriptMarks {
           start: start,
           end: end,
           fault: fault,
-          repairs: fault is StudioGreekFault
-              ? studioGreekRepairs(
-                  word,
-                  text.substring(end),
-                  fault,
-                  ruled,
-                  list: greekList,
-                )
-              : studioHebrewRepairs(
-                  word,
-                  text.substring(0, start),
-                  ruled,
-                  hebrewList,
-                ),
+          repairs: switch (fault) {
+            StudioGreekFault() => studioGreekRepairs(
+              word,
+              text.substring(end),
+              fault,
+              ruled,
+              list: greekList,
+            ),
+            StudioHebrewFault() => studioHebrewRepairs(
+              word,
+              text.substring(0, start),
+              ruled,
+              hebrewList,
+            ),
+            _ => studioArabicRepairs(word, text.substring(0, start), ruled),
+          },
         ));
       }
     }
@@ -380,6 +391,7 @@ final class StudioScriptMarks {
         .split(' '),
   };
   static const _checkedMarks = {
+    MarkKind.arabicVowels,
     ..._greekMarks,
     MarkKind.hebrewPoints,
     MarkKind.hebrewAccents,

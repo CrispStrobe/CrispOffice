@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
 
 import 'studio_arabic_morph_host.dart';
+import 'studio_arabic_check.dart';
 import 'studio_greek_check.dart';
 import 'studio_greek_readings.dart';
 import 'studio_hebrew_check.dart';
@@ -94,8 +95,9 @@ Future<List<List<OfficeTextChange>>?> showStudioMarksReview(
   return studioWithReadings(texts, changes, all);
 }
 
-/// A Greek or Hebrew word whose marks cannot be right, with what could be
-/// meant. [fault] is a [StudioGreekFault] or [StudioHebrewFault].
+/// A word whose marks cannot be right, with what could be
+/// meant. [fault] is a [StudioGreekFault],
+/// [StudioHebrewFault] or [StudioArabicFault].
 typedef StudioFaultyWord = ({
   int text,
   int start,
@@ -265,6 +267,76 @@ String _reason(Enum fault, StudioLanguage language) {
       'The letters בגדכת at the start have a dagesh here.',
       'Die Buchstaben בגדכת haben am Wortanfang hier ein Dagesch.',
       'تأخذ الحروف בגדכת في أول الكلمة داجشًا هنا.',
+    ),
+    StudioArabicFault.twoVowels => t(
+      'A letter has two vowel signs.',
+      'Ein Buchstabe hat zwei Vokalzeichen.',
+      'لأحد الحروف حركتان.',
+    ),
+    StudioArabicFault.start => t(
+      'A word cannot start with sukun.',
+      'Ein Wort kann nicht mit Sukun anfangen.',
+      'لا تبدأ الكلمة بساكن.',
+    ),
+    StudioArabicFault.tanwin => t(
+      'Tanwin stands only at the end of a word.',
+      'Tanwin steht nur am Wortende.',
+      'لا يقع التنوين إلا في آخر الكلمة.',
+    ),
+    StudioArabicFault.articleTanwin => t(
+      'A word with the article has no tanwin.',
+      'Ein Wort mit Artikel hat kein Tanwin.',
+      'لا يجتمع التنوين مع أل التعريف.',
+    ),
+    StudioArabicFault.hamza => t(
+      'The hamza is above alif for a and u, below for i.',
+      'Das Hamza steht bei a und u über dem Alif, bei i darunter.',
+      'تُكتب الهمزة فوق الألف مع الفتحة والضمة، وتحتها مع الكسرة.',
+    ),
+    StudioArabicFault.sunLetter => t(
+      'A sun letter after the article has shadda, and the lam has no sign.',
+      'Ein Sonnenbuchstabe nach dem Artikel hat Schadda, das Lam kein Zeichen.',
+      'يُشدَّد الحرف الشمسي بعد أل، وتبقى اللام بلا علامة.',
+    ),
+    StudioArabicFault.moonLetter => t(
+      'A moon letter after the article has no shadda.',
+      'Ein Mondbuchstabe nach dem Artikel hat kein Schadda.',
+      'لا يُشدَّد الحرف القمري بعد أل.',
+    ),
+    StudioArabicFault.taMarbuta => t(
+      'The letter before ة has fatha.',
+      'Der Buchstabe vor ة hat Fatha.',
+      'ما قبل التاء المربوطة مفتوح.',
+    ),
+    StudioArabicFault.twoSukuns => t(
+      'Two letters in a row have sukun.',
+      'Zwei Buchstaben hintereinander haben Sukun.',
+      'التقى ساكنان.',
+    ),
+    StudioArabicFault.alif => t(
+      'The letter before alif has fatha.',
+      'Der Buchstabe vor Alif hat Fatha.',
+      'ما قبل الألف مفتوح.',
+    ),
+    StudioArabicFault.fixed => t(
+      'This word is always written with other signs.',
+      'Dieses Wort hat immer andere Zeichen.',
+      'لهذه الكلمة ضبط واحد غير هذا.',
+    ),
+    StudioArabicFault.genitive => t(
+      'A noun has kasra after a preposition.',
+      'Ein Nomen hat nach einer Präposition Kasra.',
+      'الاسم المعرّف بأل مجرور بعد حرف الجر.',
+    ),
+    StudioArabicFault.accusative => t(
+      'A noun has fatha after إنّ and its like.',
+      'Ein Nomen hat nach إنّ und Ähnlichem Fatha.',
+      'الاسم منصوب بعد إنّ وأخواتها.',
+    ),
+    StudioArabicFault.mood => t(
+      'After لَمْ a verb ends in sukun, after لَنْ in fatha.',
+      'Ein Verb endet nach لَمْ auf Sukun, nach لَنْ auf Fatha.',
+      'المضارع مجزوم بعد لَمْ، ومنصوب بعد لَنْ.',
     ),
     _ => fault.name,
   };

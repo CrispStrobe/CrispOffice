@@ -331,6 +331,26 @@ extension _ScriptCommands on _SuiteWorkspaceState {
               const StudioAddMarks(MarkedScript.arabic, amount: Amount.reduced),
               tooltip: check,
             ),
+            change(
+              Icons.spellcheck,
+              _t(
+                'Check Arabic vowel signs',
+                'Arabische Vokalzeichen prüfen',
+                'فحص تشكيل العربية',
+              ),
+              const StudioCheckMarks(MarkedScript.arabic),
+              tooltip: _t(
+                'Finds signs that cannot be right, such as tanwin after the '
+                    'article or damma after a preposition, and offers '
+                    'corrections. Missing signs are no mistake.',
+                'Findet Zeichen, die nicht stimmen können, etwa Tanwin nach '
+                    'dem Artikel oder Damma nach einer Präposition, und '
+                    'schlägt Berichtigungen vor. Fehlende Zeichen sind kein '
+                    'Fehler.',
+                'يجد التشكيل الذي لا يمكن أن يصح، كالتنوين مع أل أو الضمة بعد '
+                    'حرف الجر، ويقترح تصحيحه. ولا يُعدّ نقص العلامات خطأً.',
+              ),
+            ),
             for (final model in _markerModels.models)
               change(
                 Icons.auto_awesome_outlined,
@@ -655,37 +675,46 @@ extension _ScriptCommands on _SuiteWorkspaceState {
   ) async {
     final words = await StudioScriptMarks.check(script, texts, ranges);
     if (!mounted) return null;
-    final greek = script == MarkedScript.greek;
     if (words.isEmpty) {
-      _toast(
-        greek
-            ? _t(
-                'No Greek accent or breathing here is impossible.',
-                'Kein griechischer Akzent und kein Hauchzeichen ist hier '
-                    'unmöglich.',
-                'لا توجد هنا نبرة يونانية أو علامة نفَس مستحيلة.',
-              )
-            : _t(
-                'No Hebrew points here are impossible.',
-                'Keine hebräischen Punkte sind hier unmöglich.',
-                'لا يوجد هنا تنقيط عبري مستحيل.',
-              ),
-      );
+      _toast(switch (script) {
+        MarkedScript.greek => _t(
+          'No Greek accent or breathing here is impossible.',
+          'Kein griechischer Akzent und kein Hauchzeichen ist hier '
+              'unmöglich.',
+          'لا توجد هنا نبرة يونانية أو علامة نفَس مستحيلة.',
+        ),
+        MarkedScript.hebrew => _t(
+          'No Hebrew points here are impossible.',
+          'Keine hebräischen Punkte sind hier unmöglich.',
+          'لا يوجد هنا تنقيط عبري مستحيل.',
+        ),
+        MarkedScript.arabic => _t(
+          'No Arabic vowel signs here are impossible.',
+          'Keine arabischen Vokalzeichen sind hier unmöglich.',
+          'لا يوجد هنا تشكيل عربي مستحيل.',
+        ),
+      });
       return null;
     }
     return showStudioMarksCheck(
       _themedContext,
-      title: greek
-          ? _t(
-              'Check Greek accents',
-              'Griechische Akzente prüfen',
-              'فحص نبرات اليونانية',
-            )
-          : _t(
-              'Check Hebrew points',
-              'Hebräische Punkte prüfen',
-              'فحص تنقيط العبرية',
-            ),
+      title: switch (script) {
+        MarkedScript.greek => _t(
+          'Check Greek accents',
+          'Griechische Akzente prüfen',
+          'فحص نبرات اليونانية',
+        ),
+        MarkedScript.hebrew => _t(
+          'Check Hebrew points',
+          'Hebräische Punkte prüfen',
+          'فحص تنقيط العبرية',
+        ),
+        MarkedScript.arabic => _t(
+          'Check Arabic vowel signs',
+          'Arabische Vokalzeichen prüfen',
+          'فحص تشكيل العربية',
+        ),
+      },
       texts: texts,
       words: words,
       script: script,
