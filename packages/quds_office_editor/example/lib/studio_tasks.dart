@@ -13,6 +13,7 @@ import 'package:quds_office_engine/quds_productivity_automation.dart'
         ProductivityApprovalOutcome;
 import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_mail_transport/quds_mail_transport.dart';
+import 'package:quds_office_engine/quds_office_engine.dart' show OfficeFind;
 import 'package:quds_tasks_caldav/quds_tasks_caldav_native.dart';
 import 'package:quds_tasks_core/quds_tasks_core.dart';
 import 'package:quds_tasks_graph/quds_tasks_graph_native.dart';
@@ -1417,8 +1418,7 @@ final class _StudioTasksPageState extends State<StudioTasksPage>
                     style: theme.textTheme.bodyLarge?.copyWith(
                       color: colors.onSurface,
                     ),
-                    onChanged: (value) =>
-                        setState(() => _query = value.trim().toLowerCase()),
+                    onChanged: (value) => setState(() => _query = value.trim()),
                     decoration: InputDecoration(
                       prefixIcon: const Icon(Icons.search),
                       hintText: _label('Search tasks'),
@@ -1600,8 +1600,8 @@ final class _StudioTasksPageState extends State<StudioTasksPage>
     if (fields == null) return _query.isEmpty;
     return _view.includes(fields, today) &&
         (_query.isEmpty ||
-            fields.title.toLowerCase().contains(_query) ||
-            (fields.notes?.value.toLowerCase().contains(_query) ?? false));
+            OfficeFind.contains(fields.title, _query) ||
+            OfficeFind.contains(fields.notes?.value ?? '', _query));
   }
 
   Widget _row(TaskFields? fields, {LocalTaskEdit? edit, RemoteTask? remote}) {

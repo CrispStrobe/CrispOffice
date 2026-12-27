@@ -4,6 +4,9 @@ All notable changes to `quds_office_engine` are documented here.
 
 ## Unreleased
 
+- `OfficeFind` finds Hebrew, Greek, Arabic and Syriac words with more marks than
+  the query has: `שלום` finds `שָׁלוֹם`. `OfficeFindOptions.matchMarks` turns this off.
+  Whole words end at letters of all scripts, not only at ASCII and Arabic ones.
 - Word: a watermark stays one. Each time a document was saved and opened again,
   its header got one more watermark and one more empty line, and removing the
   watermark had no effect. Documents that already have several are repaired when

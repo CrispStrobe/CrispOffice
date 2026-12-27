@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_mail_transport/quds_mail_transport.dart';
+import 'package:quds_office_engine/quds_office_engine.dart' show OfficeFind;
 import 'package:quds_tasks_core/quds_tasks_core.dart';
 
 import 'credentials/secure_storage_macos_keychain.dart';
@@ -497,15 +498,15 @@ class _StudioNotesPageState extends State<StudioNotesPage> {
   }
 
   List<EwsNote> get _visibleNotes {
-    final query = _search.text.trim().toLowerCase();
+    final query = _search.text.trim();
     return [
       for (final note in _notes)
         if ((_selectedCategory == null ||
                 note.categories.contains(_selectedCategory)) &&
             (query.isEmpty ||
-                note.subject.toLowerCase().contains(query) ||
-                note.body.toLowerCase().contains(query) ||
-                note.categories.any((c) => c.toLowerCase().contains(query))))
+                OfficeFind.contains(note.subject, query) ||
+                OfficeFind.contains(note.body, query) ||
+                note.categories.any((c) => OfficeFind.contains(c, query))))
           note,
     ];
   }
