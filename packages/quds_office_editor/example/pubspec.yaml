@@ -9,6 +9,7 @@ environment:
   flutter: ">=3.44.0"
 
 dependencies:
+  crisp_language: ^0.1.0
   crisp_link_safety_flutter:
     path: ../../crisp_link_safety_flutter
   archive: ^4.6.0
@@ -76,6 +77,7 @@ dependencies:
   calendar_view: 2.0.0
 
 dev_dependencies:
+  test: ^1.26.0
   drift: 2.35.4
   flutter_lints: ^6.0.0
   flutter_test:

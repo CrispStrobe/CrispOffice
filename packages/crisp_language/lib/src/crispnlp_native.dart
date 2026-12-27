@@ -47,18 +47,46 @@ final class NativeCrispNlpHost implements CrispNlpHost {
   }
 
   @override
-  Future<void> install(CrispNlpModel model) async {
+  Future<void> install(CrispNlpModel model) => _install(model, repair: false);
+
+  /// Explicitly repair a broken installation. A normal analysis never downloads.
+  Future<void> repair(CrispNlpModel model) => _install(model, repair: true);
+
+  Future<void> _install(CrispNlpModel model, {required bool repair}) async {
     if (_closed || !p.isAbsolute(directory.path)) {
       throw StateError('Invalid model directory');
     }
     final file = _file(model);
-    if (installed(model)) return _verify(file, model);
-    await directory.create(recursive: true);
-    final temp = await directory.createTemp('download-');
-    final partial = File(p.join(temp.path, model.filename));
+    if (_client != null) throw StateError('A download is already running');
+    void checkDestination() {
+      final type = FileSystemEntity.typeSync(file.path, followLinks: false);
+      if (type != FileSystemEntityType.file &&
+          type != FileSystemEntityType.notFound) {
+        throw const FormatException('Expected a regular model file');
+      }
+    }
+
+    checkDestination();
+    if (installed(model)) {
+      try {
+        await _verify(file, model);
+        return;
+      } on FormatException {
+        if (!repair ||
+            FileSystemEntity.typeSync(file.path, followLinks: false) !=
+                FileSystemEntityType.file) {
+          rethrow;
+        }
+      }
+    }
+    if (_closed || _client != null) throw StateError('Download unavailable');
     final client = _client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 15);
+    Directory? staging;
     try {
+      await directory.create(recursive: true);
+      final temp = staging = await directory.createTemp('download-');
+      final partial = File(p.join(temp.path, model.filename));
       final request = await client.getUrl(model.uri);
       final response = await request.close().timeout(
         const Duration(seconds: 30),
@@ -82,8 +110,9 @@ final class NativeCrispNlpHost implements CrispNlpHost {
         await sink.close();
       }
       await _verify(partial, model);
-      if (_closed) return;
-      if (installed(model)) {
+      if (_closed) throw StateError('Closed');
+      checkDestination();
+      if (installed(model) && !repair) {
         await _verify(file, model);
       } else {
         await partial.rename(file.path);
@@ -91,7 +120,7 @@ final class NativeCrispNlpHost implements CrispNlpHost {
     } finally {
       client.close(force: true);
       _client = null;
-      await temp.delete(recursive: true);
+      await staging?.delete(recursive: true);
     }
   }
 
@@ -101,7 +130,7 @@ final class NativeCrispNlpHost implements CrispNlpHost {
       throw StateError('CrispNLP unavailable');
     }
     final input = utf8.encode(text);
-    if (input.length > 65536 || text.contains('\u0000')) {
+    if (input.length > languageInputLimit || text.contains('\u0000')) {
       throw const FormatException('Invalid input');
     }
     final file = _file(model);
@@ -112,7 +141,8 @@ final class NativeCrispNlpHost implements CrispNlpHost {
       ['--language', model.code, '--model', file.absolute.path],
       // Older helpers require a positive flag. Preserve the operator's opt-out.
       environment: {
-        'CRISPEMBED_ARABIC_NLP': Platform.environment['CRISPEMBED_ARABIC_NLP'] ?? '1',
+        'CRISPEMBED_ARABIC_NLP':
+            Platform.environment['CRISPEMBED_ARABIC_NLP'] ?? '1',
       },
     );
     _process = process;

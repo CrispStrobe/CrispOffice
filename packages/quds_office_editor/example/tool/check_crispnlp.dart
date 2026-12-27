@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:crispoffice_cli/crispnlp.dart';
+import 'package:crisp_language/crispnlp.dart';
 
 /// End-to-end desktop adapter smoke test. An empty directory downloads models.
 Future<void> main(List<String> args) async {

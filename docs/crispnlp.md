@@ -17,9 +17,9 @@ export CRISPOFFICE_CRISP_AR="$PWD/build-nlp/crisp-ar"
 
 Start Studio from the same environment. On Windows set the variable to the full path of `crisp-ar.exe`, usually under `build-nlp\Release`. Packagers can install the executable beside the Studio executable instead. A signed or sandboxed application needs an appropriately packaged helper. Studio never downloads executable code. Web and mobile builds omit this command.
 
-For offline setup, set `CRISPOFFICE_CRISPNLP_MODELS` to an absolute directory and put the files in [Default models](#default-models) directly in it. The default is the `crispnlp` subdirectory of Studio's private data root. Delete the relevant file to remove a model or replace a damaged copy. Studio checks the byte count and SHA-256 against its pinned catalogue on download and before every analysis. A different checkpoint with the same filename will fail verification.
+For offline setup, set `CRISPOFFICE_CRISPNLP_MODELS` to an absolute directory and put the files in [Default models](#default-models) directly in it. The default is the `crispnlp` subdirectory of Studio's private data root. Delete the relevant file to remove a model. Choose **Verify and repair** to check an installed model and download a replacement only if verification fails. Studio verifies the replacement before publishing it. Symbolic links are refused. Studio checks the byte count and SHA-256 against its pinned catalogue on download and before every analysis. A different checkpoint with the same filename will fail verification.
 
-Only the explicit download contacts Hugging Face. Analysis sends at most 64 KiB of UTF-8 text through the local helper's standard input. The helper is asked to use the verified model file. Studio converts returned byte offsets to UTF-16 and checks the text again before selection. The engine allows up to 512 surface tokens per sentence. Select shorter passages if a request exceeds the limits or the 45-second timeout.
+Only an explicit download or repair contacts Hugging Face. Analysis sends at most 64 KiB of UTF-8 text through the local helper's standard input. The helper is asked to use the verified model file. Studio converts returned byte offsets to UTF-16 and checks the text again before selection. The engine allows up to 512 surface tokens per sentence. Select shorter passages if a request exceeds the limits or the 45-second timeout.
 
 ## Command line
 
@@ -37,7 +37,7 @@ Use [the CLI guide](../packages/crispoffice_cli/README.md) for each engine's ins
 
 ### Using the same models as Word
 
-The [CLI](../packages/crispoffice_cli/README.md#local-linguistic-analysis) shares the desktop model directory, verifier and analysis engine. Use `crispoffice nlp models` to inspect the catalogue, `crispoffice nlp install -l ar` to fetch Arabic, then `crispoffice --json nlp analyze -l ar --document report.docx` to analyze the extracted text. The CLI also accepts plain UTF-8 files or stdin.
+The [CLI](../packages/crispoffice_cli/README.md#local-linguistic-analysis) shares the desktop model directory, verifier and analysis engine. Use `crispoffice nlp models` to inspect the catalogue, `crispoffice nlp install -l ar` to fetch Arabic, then `crispoffice --json nlp analyze -l ar --document report.docx` to analyze the extracted text. The CLI also accepts plain UTF-8 files or stdin. Use `crispoffice nlp install -l ar --repair` to replace a damaged Arabic model. The CLI and Studio use the same catalogue and model checks from `packages/crisp_language`.
 
 ## Default models
 

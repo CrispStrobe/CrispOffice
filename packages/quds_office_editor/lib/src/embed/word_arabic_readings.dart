@@ -255,49 +255,33 @@ Future<_ReadingOrders> _read(
   ArabicMorphology morphology,
   WordArabicReadingTarget target,
 ) async {
-  if (morphology is ArabicContextMorphology && morphology.canDisambiguate) {
-    final results = await morphology.disambiguate([target.sentence]);
-    final sentence = results.singleOrNull;
-    if (sentence != null && sentence.length == target.sentence.length) {
-      final reading = sentence[target.index];
-      if (reading.analyses.isNotEmpty) {
-        final order = List.generate(reading.analyses.length, (index) => index)
-          ..sort((a, b) {
-            final rank = reading.ranks[a].compareTo(reading.ranks[b]);
-            return rank == 0 ? a.compareTo(b) : rank;
-          });
-        final previous = target.index > 0 ? sentence[target.index - 1] : null;
-        final classical = rankClassicalArabic(
-          target.word,
-          reading.analyses,
-          nativeRanks: reading.ranks,
-          previousWord: target.index > 0
-              ? target.sentence[target.index - 1]
-              : null,
-          previousAnalyses: previous?.analyses ?? const [],
-          previousNativeRanks: previous?.ranks,
-        );
-        return (
-          original: _displayReadings(order.map((i) => reading.analyses[i])),
-          classical: _displayReadings(
-            classical.map((i) => reading.analyses[i]),
-          ),
-          contextual: true,
-        );
-      }
-    }
+  final result = await lookupArabicWord(
+    morphology,
+    target.word,
+    sentence: target.sentence,
+    index: target.index,
+  );
+  final analyses = result.analyses;
+  final ranks = result.ranked?.ranks;
+  final order = List.generate(analyses.length, (index) => index);
+  if (ranks != null) {
+    order.sort((a, b) {
+      final rank = ranks[a].compareTo(ranks[b]);
+      return rank == 0 ? a.compareTo(b) : rank;
+    });
   }
-  final readings = await morphology.analyzeWords([target.word]);
-  final analyses = readings[target.word] ?? const <ArabicAnalysis>[];
   final classical = rankClassicalArabic(
     target.word,
     analyses,
+    nativeRanks: ranks,
     previousWord: target.index > 0 ? target.sentence[target.index - 1] : null,
+    previousAnalyses: result.previous?.analyses ?? const [],
+    previousNativeRanks: result.previous?.ranks,
   );
   return (
-    original: _displayReadings(analyses),
+    original: _displayReadings(order.map((i) => analyses[i])),
     classical: _displayReadings(classical.map((i) => analyses[i])),
-    contextual: false,
+    contextual: ranks != null,
   );
 }
 

@@ -30,7 +30,10 @@ Future<String> _readLinguisticInput(
   if (document) {
     final outcome = await docExtract(
       file,
-      options: const ExtractOptions(format: 'text', maxChars: 65537),
+      options: const ExtractOptions(
+        format: 'text',
+        maxChars: languageInputLimit + 1,
+      ),
     );
     if (outcome.result['truncated'] == true) {
       throw const CliException('Extracted text exceeds the 64 KiB limit.');
@@ -39,9 +42,9 @@ Future<String> _readLinguisticInput(
   } else {
     text = file == '-'
         ? await context.readStdin()
-        : readTextFile(file, maxBytes: 65536);
+        : readTextFile(file, maxBytes: languageInputLimit);
   }
-  if (text.trim().isEmpty || utf8.encode(text).length > 65536) {
+  if (text.trim().isEmpty || utf8.encode(text).length > languageInputLimit) {
     throw const CliException('Provide non-empty text of at most 64 KiB.');
   }
   return text;

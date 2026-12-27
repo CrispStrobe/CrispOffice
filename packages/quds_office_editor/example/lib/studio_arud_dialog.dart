@@ -1,8 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:crispoffice_cli/arud.dart';
-import 'package:crispoffice_cli/crispnlp.dart';
+import 'package:crisp_language/arud.dart';
+import 'package:crisp_language/crispnlp.dart';
 import 'package:flutter/material.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
 

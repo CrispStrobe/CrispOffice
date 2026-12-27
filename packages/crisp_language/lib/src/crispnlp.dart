@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'nlp_preference.dart' if (dart.library.io) 'nlp_preference_io.dart';
 
+const languageInputLimit = 64 * 1024;
+
 /// One pinned Q8 checkpoint per language for the current process.
 enum CrispNlpModel {
   arabic(
@@ -91,10 +93,12 @@ enum CrispNlpModel {
       (useRefinedNlp ? _refinements[code] : null);
   int get bytes => _alternative?.size ?? _bytes;
   String get sha256 => _alternative?.hash ?? _sha256;
-  String get filename => '${code}_v3_${_alternative?.variant ?? "md"}-q8_0.gguf';
+  String get filename =>
+      '${code}_v3_${_alternative?.variant ?? "md"}-q8_0.gguf';
   static const revision = '87678f0c067aca28ae0e8730777e9a775290ea35';
   static const _updated = 'b077e72a6a20e0814ed8a4982213e0e1cd4d6127/refinement';
-  static const _distilledPath = '934d40a24a42e39d5a577bf756dae58f9e01f211/distilled';
+  static const _distilledPath =
+      '934d40a24a42e39d5a577bf756dae58f9e01f211/distilled';
   String get _path => switch (_alternative?.variant) {
     null => revision,
     'continued' => '534282385c96b41eda3925255e86c92f7f6634fc/followup',

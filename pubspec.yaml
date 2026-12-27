@@ -27,6 +27,7 @@ workspace:
   - packages/legacy_doc_parser
   - packages/crisp_diacritics
   - packages/crisp_marker
+  - packages/crisp_language
   - packages/quds_office_engine
   - packages/quds_proofing_harper
   - packages/quds_proofing_gector

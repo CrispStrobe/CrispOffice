@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
-import 'package:crispoffice_cli/crispnlp.dart';
+import 'package:crisp_language/analysis.dart';
 import 'package:flutter/material.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
 import 'package:quds_proofing_spacy/quds_proofing_spacy.dart';

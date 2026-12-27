@@ -56,6 +56,10 @@ const studioLanguageToolsTexts = <String, (String, String)>{
   'Hebrew': ('Hebräisch', 'العبرية'),
   'Persian': ('Persisch', 'الفارسية'),
   'Latin': ('Latein', 'اللاتينية'),
+  'Find a command': ('Befehl suchen', 'البحث عن أمر'),
+  'No matching commands': ('Keine passenden Befehle', 'لا توجد أوامر مطابقة'),
+  'Model verified.': ('Modell geprüft.', 'تم التحقق من النموذج.'),
+  'Verify and repair': ('Prüfen und reparieren', 'التحقق والإصلاح'),
   'Analyze the selection or current paragraph locally. Check experimental predictions before using them.': (
     'Auswahl oder aktuellen Absatz lokal analysieren. Prüfen Sie die experimentellen Ergebnisse vor der Verwendung.',
     'حلّل التحديد أو الفقرة الحالية محليًا. راجع النتائج التجريبية قبل استخدامها.',

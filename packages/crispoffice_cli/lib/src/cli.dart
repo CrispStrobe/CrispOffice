@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:args/args.dart';
 import 'package:args/command_runner.dart';
+import 'package:crisp_language/crispnlp.dart';
 import 'package:crisp_marker/crisp_marker.dart' as markers;
 import 'package:crispoffice_doc/crispoffice_device_policy.dart';
 import 'package:crispoffice_doc/crispoffice_doc.dart';
@@ -25,8 +26,6 @@ import 'accounts.dart';
 import 'calendar_client.dart';
 import 'cloud_accounts.dart';
 import 'credential_stores.dart';
-import 'crispnlp.dart';
-import 'crispnlp_native.dart';
 import 'holidays.dart';
 import 'ics.dart';
 import 'linguistic_tools.dart' as linguistics;
@@ -84,14 +83,14 @@ Future<int> runCrispOffice(
       connectSubmission =
       openMailSubmissionClient,
   CliRulesConnection Function(
-        Account, {
-        String? refreshToken,
-        Future<void> Function(String)? saveRefreshToken,
-        String? sieveHostOverride,
-        int? sievePortOverride,
-        MailTlsMode? sieveTlsOverride,
-      })?
-      connectRules,
+    Account, {
+    String? refreshToken,
+    Future<void> Function(String)? saveRefreshToken,
+    String? sieveHostOverride,
+    int? sievePortOverride,
+    MailTlsMode? sieveTlsOverride,
+  })?
+  connectRules,
   CliTasksClient Function(
         Account, {
         String? refreshToken,

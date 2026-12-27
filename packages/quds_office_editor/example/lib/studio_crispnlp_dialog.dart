@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:crispoffice_cli/crispnlp.dart';
+import 'package:crisp_language/crispnlp.dart';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import 'package:quds_office_editor/quds_office_editor.dart';
@@ -65,13 +65,18 @@ class _StudioCrispNlpDialogState extends State<StudioCrispNlpDialog> {
     }
   }
 
-  Future<void> _install() async {
+  Future<void> _install({bool repair = false}) async {
     setState(() {
       _busy = true;
       _message = null;
     });
     try {
-      await _host.install(_model);
+      if (repair && _host is NativeCrispNlpHost) {
+        await _host.repair(_model);
+        if (mounted) _message = 'Model verified.';
+      } else {
+        await _host.install(_model);
+      }
     } on Object {
       if (mounted) {
         _message = 'Model download failed. Check your connection and storage.';
@@ -106,7 +111,7 @@ class _StudioCrispNlpDialogState extends State<StudioCrispNlpDialog> {
         _message = 'The input is empty.';
         return;
       }
-      if (utf8.encode(text).length > 65536) {
+      if (utf8.encode(text).length > languageInputLimit) {
         _message = 'Select a shorter passage.';
         return;
       }
@@ -262,6 +267,11 @@ class _StudioCrispNlpDialogState extends State<StudioCrispNlpDialog> {
           FilledButton(
             onPressed: _busy ? null : _install,
             child: Text(t('Download')),
+          ),
+        if (available && installed && _host is NativeCrispNlpHost)
+          TextButton(
+            onPressed: _busy ? null : () => _install(repair: true),
+            child: Text(t('Verify and repair')),
           ),
         if (available && installed)
           FilledButton(

@@ -106,7 +106,13 @@ final class _NlpModels extends _NlpCommand {
 }
 
 final class _NlpInstall extends _NlpCommand {
-  _NlpInstall(super.context);
+  _NlpInstall(super.context) {
+    argParser.addFlag(
+      'repair',
+      negatable: false,
+      help: 'Replace a corrupt model only after verifying its replacement.',
+    );
+  }
   @override
   final name = 'install';
   @override
@@ -115,7 +121,11 @@ final class _NlpInstall extends _NlpCommand {
   @override
   Future<void> execute(NativeCrispNlpHost host) async {
     final selected = model;
-    await host.install(selected);
+    if (argResults!.flag('repair')) {
+      await host.repair(selected);
+    } else {
+      await host.install(selected);
+    }
     final path = p.join(host.directory.path, selected.filename);
     if (asJson) {
       context.json({

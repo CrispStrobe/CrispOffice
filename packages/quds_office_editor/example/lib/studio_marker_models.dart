@@ -50,7 +50,11 @@ class StudioMarkerModels extends ChangeNotifier {
   /// Looks which models are there.
   Future<void> refresh() => _refreshing ??= () async {
     for (final model in models) {
-      if (await _read(model) != null) _installed.add(model.id);
+      if (await _read(model) != null) {
+        _installed.add(model.id);
+      } else {
+        _installed.remove(model.id);
+      }
     }
     notifyListeners();
   }().whenComplete(() => _refreshing = null);
@@ -99,7 +103,12 @@ class StudioMarkerModels extends ChangeNotifier {
       if (received != bytes.length || !await _asPublished(model, bytes)) {
         throw StateError('The file is not the published one');
       }
-      if (!await _store.write(model.id, bytes)) _loose[model.id] = bytes;
+      if (_cancelled) throw const StudioMarkerCancelled();
+      if (await _store.write(model.id, bytes)) {
+        _loose.remove(model.id);
+      } else {
+        _loose[model.id] = bytes;
+      }
       _installed.add(model.id);
     } on Object {
       // Closing the client ends the transfer with an error of its own.
