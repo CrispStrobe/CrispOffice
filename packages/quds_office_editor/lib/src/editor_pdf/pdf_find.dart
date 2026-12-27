@@ -130,7 +130,8 @@ final class PdfFind {
   }
 
   /// Case-fold, take off the marks of Hebrew, Greek, Arabic and Syriac, and map
-  /// presentation forms and ligatures to their letters.
+  /// presentation forms and ligatures to their letters, and typographic signs to
+  /// those of a keyboard.
   static String fold(String text) {
     final buffer = StringBuffer();
     _writeFolded(text, buffer);
@@ -258,7 +259,7 @@ String _foldLetters(int cp) {
   if (_isLamAlef(cp)) return '\u0644\u0627';
   final nominal = ArabicShaper.nominal(cp);
   final letter = String.fromCharCode(nominal == 0x0649 ? 0x064A : nominal);
-  final lower = withoutOptionalMarks(letter).toLowerCase();
+  final lower = withPlainSigns(withoutOptionalMarks(letter)).toLowerCase();
   // The final sigma is a sigma. İ would become two characters.
   return switch (lower) {
     'ς' => 'σ',

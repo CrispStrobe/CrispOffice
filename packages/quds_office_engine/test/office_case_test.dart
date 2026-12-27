@@ -70,4 +70,25 @@ void main() {
       }
     }
   });
+
+  test('PROPER begins a word after every sign that is no letter', () {
+    final book = SmlWorkbook();
+    final context = FormulaContext(
+      workbook: book,
+      sheet: book.firstSheet,
+      origin: SmlCellRef.parse('B1'),
+    );
+    for (final (text, proper) in [
+      ('SCHWARZ-weiß (haus)', 'Schwarz-Weiß (Haus)'),
+      ('2-way 76budGet', '2-Way 76Budget'),
+      ('ἐν ἀρχῇ', 'Ἐν Ἀρχῇ'),
+    ]) {
+      expect(evaluateFormula('=PROPER("$text")', context), proper);
+    }
+  });
+
+  test('a marked word is one word', () {
+    final issues = OfficeSpell.check('שָׁלוֹם עולם', known: {'שָׁלוֹם'});
+    expect([for (final issue in issues) issue.word], ['עולם']);
+  });
 }

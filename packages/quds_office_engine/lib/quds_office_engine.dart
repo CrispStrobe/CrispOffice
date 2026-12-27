@@ -41,7 +41,7 @@ export 'src/office/office_collation.dart' show compareOfficeText;
 export 'src/office/office_document_properties.dart';
 export 'src/office/office_find.dart';
 export 'src/office/office_mark_folding.dart'
-    show hasOptionalMarks, withoutOptionalMarks;
+    show hasOptionalMarks, withPlainSigns, withoutOptionalMarks;
 export 'src/office/office_print.dart';
 export 'src/office/office_spell.dart';
 export 'src/office/office_text_stats.dart';
