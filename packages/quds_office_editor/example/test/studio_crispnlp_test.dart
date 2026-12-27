@@ -99,12 +99,13 @@ void main() {
       final variant = switch (Platform.environment['CRISPNLP_REFINED']) {
         '0' => null,
         '1' => const {'grc': 'expanded', 'he': 'components'}[model.code],
+        '2' => const {'grc': 'expanded', 'he': 'distilled', 'fa': 'distilled', 'la': 'distilled', 'ar': 'distilled'}[model.code],
         _ => const {
           'grc': 'expanded',
           'he': 'distilled',
           'fa': 'distilled',
           'la': 'distilled',
-          'ar': 'distilled',
+          'ar': 'continued',
         }[model.code],
       };
       expect(model.uri.pathSegments.last, '${model.code}_v3_${variant ?? "md"}-q8_0.gguf');

@@ -41,7 +41,7 @@ The [CLI](../packages/crispoffice_cli/README.md#local-linguistic-analysis) share
 
 ## Default models
 
-The CLI and desktop use the distilled models and expanded Greek by default. Existing installations may need a one-time download of the selected files. The desktop model download action uses the same [pinned files](https://huggingface.co/cstr/CrispNLP-GGUF/tree/934d40a24a42e39d5a577bf756dae58f9e01f211/distilled). In a terminal with the standalone `crisp-ar` helper configured, install the five active models and analyze a short sentence.
+The CLI and desktop select the same five Q8 models by default. Existing installations may need a one-time download of the selected files. The new [Arabic file](https://huggingface.co/cstr/CrispNLP-GGUF/tree/534282385c96b41eda3925255e86c92f7f6634fc/followup) is a separate download from the previous distilled Arabic model. In a terminal with the standalone `crisp-ar` helper configured, install the five active models and analyze a short sentence.
 
 ```sh
 for lang in ar he fa la grc; do
@@ -52,19 +52,20 @@ printf 'وقال الفيلسوف إن العقل جوهر.' | crispoffice --jso
 
 | Language | Default file | Supplied-token POS | Raw span and POS F1 |
 | --- | --- | ---: | ---: |
-| Arabic | `ar_v3_distilled-q8_0.gguf` | 93.97% | 93.93% |
+| Arabic | `ar_v3_continued-q8_0.gguf` | 94.79% | 94.75% |
 | Ancient Greek | `grc_v3_expanded-q8_0.gguf` | 87.50% | 87.44% |
 | Hebrew | `he_v3_distilled-q8_0.gguf` | 91.81% | 90.82% |
 | Persian | `fa_v3_distilled-q8_0.gguf` | 93.10% | 93.04% |
 | Latin | `la_v3_distilled-q8_0.gguf` | 96.07% | 95.50% |
 
-Greek keeps the expanded model because the new candidate regressed. The improvement over the previous Hebrew variant is uncertain. Only Latin clears 95% here. Review unfamiliar genres separately. See the [paired measurements](https://github.com/CrispStrobe/CrispEmbed/blob/crispnlp-v3-distilled/docs/validation/nlp/distilled/README.md) for test coverage and the Arabic overlap check. Run CrispEmbed's `check_apps.py` with the selected files to compare desktop CLI output against native inference.
+[Continued training](https://github.com/CrispStrobe/CrispEmbed/releases/tag/crispnlp-v3-continued) improved Arabic POS by 0.82 points on PADT. The Persian follow-up was inconclusive. Greek keeps the expanded model because the new candidate regressed. The improvement over the previous Hebrew variant is uncertain. Only Latin clears 95% here. Review unfamiliar genres separately. See the [paired measurements](https://github.com/CrispStrobe/CrispEmbed/blob/crispnlp-v3-distilled/docs/validation/nlp/distilled/README.md) for the earlier comparison. Run CrispEmbed's `check_apps.py` with the selected files to compare desktop CLI output against native inference.
 
 Model selection is shared by the desktop and CLI. Restart after changing the setting. Older downloads remain available and no analysis starts a download.
 
 | `CRISPNLP_REFINED` | Selection |
 | --- | --- |
-| Unset or `2` | Distilled Arabic, Hebrew, Persian and Latin with expanded Greek |
+| Unset | Continued Arabic, expanded Greek and distilled Hebrew, Persian and Latin |
+| `2` | Distilled Arabic, Hebrew, Persian and Latin with expanded Greek |
 | `1` | Expanded Greek, component Hebrew and the original Arabic, Persian and Latin |
 | `0` | Original compact models for all five languages |
 

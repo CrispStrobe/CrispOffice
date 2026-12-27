@@ -41,6 +41,14 @@ enum CrispNlpModel {
   final int _bytes;
   final String _sha256;
 
+  static const _continued = {
+    'ar': (
+      variant: 'continued',
+      size: 12970528,
+      hash: '3414ccf4096f33f4ea9bc0c35de0274734c7c9c2e1d7bc9341bb28493582babd',
+    ),
+  };
+
   static const _distilled = {
     'he': (
       variant: 'distilled',
@@ -78,7 +86,9 @@ enum CrispNlpModel {
   };
 
   ({String variant, int size, String hash})? get _alternative =>
-      (useDistilledNlp ? _distilled[code] : null) ?? (useRefinedNlp ? _refinements[code] : null);
+      (useContinuedNlp ? _continued[code] : null) ??
+      (useDistilledNlp ? _distilled[code] : null) ??
+      (useRefinedNlp ? _refinements[code] : null);
   int get bytes => _alternative?.size ?? _bytes;
   String get sha256 => _alternative?.hash ?? _sha256;
   String get filename => '${code}_v3_${_alternative?.variant ?? "md"}-q8_0.gguf';
@@ -87,6 +97,7 @@ enum CrispNlpModel {
   static const _distilledPath = '934d40a24a42e39d5a577bf756dae58f9e01f211/distilled';
   String get _path => switch (_alternative?.variant) {
     null => revision,
+    'continued' => '534282385c96b41eda3925255e86c92f7f6634fc/followup',
     'distilled' => _distilledPath,
     _ => _updated,
   };

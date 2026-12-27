@@ -11,7 +11,9 @@ dart compile exe bin/crispoffice.dart -o crispoffice.exe
 ## Local linguistic analysis
 
 The desktop Word editor and `crispoffice nlp` share the same five verified
-compact GGUF files and local `crisp-ar` helper. See [setup](../../docs/crispnlp.md)
+compact GGUF files and local `crisp-ar` helper. No activation flag is required.
+Use `crispoffice nlp install -l ar` once for the new Arabic checkpoint.
+See [setup](../../docs/crispnlp.md)
 for helper installation and the experimental accuracy limits.
 
 ```sh
