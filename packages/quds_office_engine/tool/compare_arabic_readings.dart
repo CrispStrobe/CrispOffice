@@ -1,10 +1,10 @@
-/// Compare first readings on CrispFolio's full, native-order research export.
-/// Emit one JSON line per token so the scorer can verify alignment.
 import 'dart:convert';
 import 'dart:io';
 
-import '../lib/src/proofing/arabic_classical_rank.dart';
+import 'package:quds_office_engine/src/proofing/arabic_classical_rank.dart';
 
+/// Compare first readings on CrispFolio's full, native-order research export.
+/// Emit one JSON line per token so the scorer can verify alignment.
 void main(List<String> args) {
   final passages =
       jsonDecode(File(args.single).readAsStringSync()) as List<Object?>;
