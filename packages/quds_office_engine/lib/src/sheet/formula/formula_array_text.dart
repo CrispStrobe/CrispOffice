@@ -170,9 +170,7 @@ int _sortArrayValue(Object? a, Object? b, int direction) {
   if (type != 0) return type * direction;
   final value = switch ((a, b)) {
     (final num a, final num b) => a == b ? 0 : a.compareTo(b),
-    (final String a, final String b) => a.toLowerCase().compareTo(
-      b.toLowerCase(),
-    ),
+    (final String a, final String b) => compareOfficeText(a, b),
     (final bool a, final bool b) => a == b ? 0 : (a ? 1 : -1),
     _ => 0,
   };

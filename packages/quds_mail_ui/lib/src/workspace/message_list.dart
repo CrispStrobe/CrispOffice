@@ -338,6 +338,7 @@ class MailMessageList extends StatefulWidget {
     this.bulkStatus,
     this.onCancelBulk,
     this.normalizeSearch,
+    this.compareText,
   }) : items = List.unmodifiable(items),
        supportedBulkActions = Set.unmodifiable(supportedBulkActions),
        selectionScopeId = selectionScopeId ?? selectionRevision,
@@ -438,6 +439,10 @@ class MailMessageList extends StatefulWidget {
   /// Makes the text of the search and of the messages comparable, instead of
   /// lower case alone: see [MailHeaderSearchQuery.parse].
   final String Function(String text)? normalizeSearch;
+
+  /// The order of senders and subjects, instead of that of their characters in
+  /// lower case.
+  final int Function(String a, String b)? compareText;
 
   @override
   State<MailMessageList> createState() => _MailMessageListState();
@@ -547,6 +552,9 @@ class _MailMessageListState extends State<MailMessageList> {
       }
     }
     if (_sort != MailMessageListSort.providerOrder) {
+      final compareText =
+          widget.compareText ??
+          (String a, String b) => a.toLowerCase().compareTo(b.toLowerCase());
       rows.sort((a, b) {
         final comparison = switch (_sort) {
           MailMessageListSort.providerOrder => 0,
@@ -560,12 +568,14 @@ class _MailMessageListState extends State<MailMessageList> {
             b.item,
             false,
           ),
-          MailMessageListSort.senderAscending =>
-            a.item.sender.toLowerCase().compareTo(b.item.sender.toLowerCase()),
-          MailMessageListSort.subjectAscending =>
-            a.item.subject.toLowerCase().compareTo(
-              b.item.subject.toLowerCase(),
-            ),
+          MailMessageListSort.senderAscending => compareText(
+            a.item.sender,
+            b.item.sender,
+          ),
+          MailMessageListSort.subjectAscending => compareText(
+            a.item.subject,
+            b.item.subject,
+          ),
         };
         return comparison == 0 ? a.index.compareTo(b.index) : comparison;
       });
