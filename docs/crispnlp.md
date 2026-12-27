@@ -10,6 +10,17 @@ The [Linux x64 preview](https://github.com/CrispStrobe/CrispOffice/releases/tag/
 
 The [new dependency decoder](https://github.com/CrispStrobe/CrispEmbed/blob/639e6d40d/docs/validation/nlp/trees/README.md) picks a complete tree for the predicted root. Hebrew name suggestions recover more named tokens, with more false positives. Set `CRISPEMBED_NLP_LEGACY_DECODE=1` before launch to reproduce the previous decoder. The POS models are unchanged. Keep suggestions separate from the source text.
 
+### Verify the Linux installation
+
+After extracting the preview, enter the package directory. The verse scanner works offline immediately. The first NLP request needs the corresponding model, available through the desktop download control or the CLI installation commands below.
+
+```sh
+printf '%s\n' 'قَلَمٌ # كَتَبَ' | bin/crispoffice linguistics arud -
+printf '%s\n' 'Marcus in horto librum legit.' | bin/crispoffice --json nlp analyze -l la -
+```
+
+The first command checks the scanner connection. Its short input can be unrecognized as verse. The second returns the original spelling, UTF-16 offsets and predicted grammatical heads. An explicit `CRISPOFFICE_CRISP_AR` or `CRISP_ARUD_EXECUTABLE` setting takes precedence over the package copy.
+
 ## Desktop setup
 
 Use a trusted build of [CrispEmbed with v3 support](https://github.com/CrispStrobe/CrispEmbed/tree/feature/crisp-arabic). Build the standalone tool in that checkout.
