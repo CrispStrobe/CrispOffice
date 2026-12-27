@@ -21,7 +21,7 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
 
 ## Search
 
-- [ ] **Mail with vowel signs**: the index of the mail search (`mail_fts`, `archive_fts`) cuts words at Hebrew points and Arabic vowel signs, so `محمد` does not find `مُحَمَّد`, and `λογος` does not find `λόγος`. Index the letters as `office_mark_folding.dart` has them, and index stored mail again.
+- [ ] **Mail with vowel signs**: the index of the mail search (`mail_fts`, `archive_fts`) cuts words at Hebrew points and Arabic vowel signs, so `محمد` does not find `مُحَمَّد`, and `λογος` does not find `λόγος`. Index the letters as `office_mark_folding.dart` has them, and index stored mail again. To mind: previews of matches come from the indexed text, so the letters need a place of their own; `verifyIntegrity` compares the archive's index with its fields; nothing in the app calls `reindex` yet.
 
 ## Vowel points and accents by a model (`packages/crisp_marker`)
 
