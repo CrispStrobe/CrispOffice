@@ -4,6 +4,9 @@ All notable changes to `quds_office_engine` are documented here.
 
 ## Unreleased
 
+- Documents break lines between pictures, between Chinese and Japanese letters, after dashes, and
+  inside of words that are wider than the line. Before, all of them ran off the page. Brackets and
+  punctuation stay with what they belong to.
 - Old Windows pictures (WMF and EMF), as clip art and logos in old files often are, are read as
   drawings, with shapes, letters, clips and bitmaps, and PDF files draw them so. Instructions that
   are not known are left out, where before the whole picture was. `OfficeMetafile` has the parts
