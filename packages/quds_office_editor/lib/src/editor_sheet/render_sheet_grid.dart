@@ -67,6 +67,8 @@ class SheetGrid extends LeafRenderObjectWidget {
     this.onResizeColumn,
     this.onResizeRow,
     this.onFitColumn,
+    this.onFill,
+    this.onFillDown,
     this.onFitRow,
     this.onCommitResize,
     this.onBeginDrawingTransform,
@@ -189,6 +191,15 @@ class SheetGrid extends LeafRenderObjectWidget {
   /// The edge of a column was double-clicked.
   final void Function(int col)? onFitColumn;
 
+  /// Called when the corner of the selection was dragged so that it covers
+  /// `target`. With `other`, a key asks for what is not usual: to count up a
+  /// single number, or to copy a series.
+  final void Function(SmlRange source, SmlRange target, {required bool other})?
+  onFill;
+
+  /// Called when the corner of the selection was tapped twice.
+  final VoidCallback? onFillDown;
+
   /// The edge of a row was double-clicked.
   final void Function(int row)? onFitRow;
 
@@ -273,6 +284,8 @@ class SheetGrid extends LeafRenderObjectWidget {
       onResizeColumn: onResizeColumn,
       onResizeRow: onResizeRow,
       onFitColumn: onFitColumn,
+      onFill: onFill,
+      onFillDown: onFillDown,
       onFitRow: onFitRow,
       onCommitResize: onCommitResize,
       onBeginDrawingTransform: onBeginDrawingTransform,
@@ -327,6 +340,8 @@ class SheetGrid extends LeafRenderObjectWidget {
       ..onResizeColumn = onResizeColumn
       ..onResizeRow = onResizeRow
       ..onFitColumn = onFitColumn
+      ..onFill = onFill
+      ..onFillDown = onFillDown
       ..onFitRow = onFitRow
       ..onCommitResize = onCommitResize
       ..onBeginDrawingTransform = onBeginDrawingTransform
@@ -389,6 +404,8 @@ class RenderSheetGrid extends RenderBox
     this.onResizeColumn,
     this.onResizeRow,
     this.onFitColumn,
+    this.onFill,
+    this.onFillDown,
     this.onFitRow,
     this.onCommitResize,
     this.onBeginDrawingTransform,
@@ -508,6 +525,11 @@ class RenderSheetGrid extends RenderBox
 
   /// The edge of a column was double-clicked.
   void Function(int col)? onFitColumn;
+
+  /// The corner of the selection was dragged, or tapped twice.
+  void Function(SmlRange source, SmlRange target, {required bool other})?
+  onFill;
+  VoidCallback? onFillDown;
 
   /// The edge of a row was double-clicked.
   void Function(int row)? onFitRow;
@@ -704,6 +726,9 @@ class RenderSheetGrid extends RenderBox
     }
     if (_hitScrollBar(local) != null) {
       return SystemMouseCursors.grab;
+    }
+    if (_hitFillHandle(local, PointerDeviceKind.mouse)) {
+      return SystemMouseCursors.precise;
     }
     final int? handle = _hitDrawingHandle(local);
     if (handle != null) {
@@ -1087,6 +1112,119 @@ class RenderSheetGrid extends RenderBox
         (focus.row < _fr) == (r0 < _fr)) {
       _paintCellEditor(canvas);
     }
+    if (_fillTarget case final target?) {
+      canvas.drawRect(
+        _rangeRect(target).deflate(0.6),
+        Paint()
+          ..color = _theme.selectionStroke
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2,
+      );
+    }
+    if (_fillHandle case final handle?) {
+      final (col, row) = _fillCorner;
+      if ((col < _fc) == (c0 < _fc) && (row < _fr) == (r0 < _fr)) {
+        canvas
+          ..drawRect(handle.inflate(1), Paint()..color = _theme.pageBackground)
+          ..drawRect(handle, Paint()..color = _theme.selectionStroke);
+      }
+    }
+  }
+
+  SmlRange? _fillSource;
+  SmlRange? _fillTarget;
+
+  /// The last selected column and row that are not hidden.
+  (int col, int row) get _fillCorner {
+    var (c0, col, r0, row) = _selectionBounds();
+    if (_colWAt(col) <= 0) {
+      col = math.max(c0, _columnAt(_columnLeft(col) - 1e-6));
+    }
+    if (_rowHAt(row) <= 0) {
+      row = math.max(r0, _rowAt(_rowTop(row) - 1e-6));
+    }
+    return (col, row);
+  }
+
+  /// The square at the corner of the selection. Dragging it continues the
+  /// selected cells.
+  @visibleForTesting
+  Rect? get fillHandle => _fillHandle;
+
+  Rect? get _fillHandle {
+    if (!config.allowsMutation ||
+        !config.allowsSelection ||
+        onFill == null ||
+        editing ||
+        selectedDrawingIndex != null ||
+        selection.kind != SheetSelectionKind.cells) {
+      return null;
+    }
+    final (col, row) = _fillCorner;
+    if (_colWAt(col) <= 0 || _rowHAt(row) <= 0) return null;
+    final cell = _cellRect(col, row);
+    return Rect.fromCenter(
+      center: _rtl ? cell.bottomLeft : cell.bottomRight,
+      width: 7,
+      height: 7,
+    );
+  }
+
+  bool _hitFillHandle(Offset local, PointerDeviceKind kind) {
+    final handle = _fillHandle;
+    if (handle == null ||
+        !handle
+            .inflate(kind == PointerDeviceKind.touch ? 12 : 2)
+            .contains(local)) {
+      return false;
+    }
+    // The corner may be scrolled under the headers or the frozen cells.
+    final (col, row) = _fillCorner;
+    final pane = switch ((col < _fc, row < _fr)) {
+      (true, true) => _frozenCornerRect,
+      (true, false) => _frozenColBand,
+      (false, true) => _frozenRowScrollRect,
+      (false, false) => _unfrozenRect,
+    };
+    return pane.inflate(1).contains(handle.center);
+  }
+
+  /// What the selection becomes if its corner is dragged to [ref]: longer to
+  /// the side where that is further away.
+  void _dragFill(SmlCellRef ref) {
+    final source = _fillSource!;
+    final down = math.max(ref.row - source.maxRow, source.minRow - ref.row);
+    final across = math.max(ref.col - source.maxCol, source.minCol - ref.col);
+    _fillTarget = down <= 0 && across <= 0
+        ? null
+        : down >= across
+        ? SmlRange(
+            SmlCellRef(source.minCol, math.min(source.minRow, ref.row)),
+            SmlCellRef(source.maxCol, math.max(source.maxRow, ref.row)),
+          )
+        : SmlRange(
+            SmlCellRef(math.min(source.minCol, ref.col), source.minRow),
+            SmlCellRef(math.max(source.maxCol, ref.col), source.maxRow),
+          );
+  }
+
+  void _finishFill({required bool canceled}) {
+    final (source, target) = (_fillSource, _fillTarget);
+    _fillSource = _fillTarget = null;
+    if (source == null) return;
+    // A drag is not the first of two taps.
+    if (target != null) _lastFillTap = null;
+    if (!canceled && target != null) {
+      onFill?.call(
+        source,
+        target,
+        other:
+            HardwareKeyboard.instance.isControlPressed ||
+            HardwareKeyboard.instance.isMetaPressed,
+      );
+    }
+    markNeedsPaint();
+    onChanged?.call();
   }
 
   /// The nearest cells with content before [c0] and from [c1] on, which are
@@ -2008,6 +2146,22 @@ class RenderSheetGrid extends RenderBox
         onChanged?.call();
         return;
       }
+      if (_hitScrollBar(event.localPosition) == null &&
+          _hitFillHandle(event.localPosition, event.kind)) {
+        final now = DateTime.now();
+        final last = _lastFillTap;
+        _lastFillTap = now;
+        if (last != null && now.difference(last).inMilliseconds < 400) {
+          _lastFillTap = null;
+          onFillDown?.call();
+          return;
+        }
+        final (c0, c1, r0, r1) = _selectionBounds();
+        _fillSource = SmlRange(SmlCellRef(c0, r0), SmlCellRef(c1, r1));
+        _ensurePan();
+        _pan!.addPointer(event);
+        return;
+      }
       _ensurePan();
       _pan!.addPointer(event);
       final String? bar = _hitScrollBar(event.localPosition);
@@ -2145,6 +2299,7 @@ class RenderSheetGrid extends RenderBox
     }
   }
 
+  DateTime? _lastFillTap;
   (bool, int)? _lastResizeTap;
   DateTime? _lastResizeTime;
 
@@ -2164,6 +2319,12 @@ class RenderSheetGrid extends RenderBox
   void _ensurePan() {
     _pan ??= PanGestureRecognizer(debugOwner: this)
       ..onUpdate = (DragUpdateDetails details) {
+        if (_fillSource != null) {
+          final ref = _hitCell(details.localPosition);
+          if (ref != null) _dragFill(ref);
+          markNeedsPaint();
+          return;
+        }
         if (_resizeCol != null) {
           final double dx = _rtl ? -details.delta.dx : details.delta.dx;
           _resizeAccum += dx;
@@ -2237,9 +2398,11 @@ class RenderSheetGrid extends RenderBox
         onChanged?.call();
       }
       ..onEnd = (DragEndDetails details) {
+        _finishFill(canceled: false);
         _finishResize();
       }
       ..onCancel = () {
+        _finishFill(canceled: true);
         _finishResize();
       };
   }

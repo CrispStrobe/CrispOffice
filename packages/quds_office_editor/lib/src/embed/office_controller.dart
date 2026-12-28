@@ -17797,6 +17797,144 @@ class SheetEditorController extends OfficeController {
     _pasteSheetCells(cells, formulas: true);
   }
 
+  /// The rows of [range] that are shown. Of whole columns, those in use.
+  List<int> _filledRows(SmlRange range) {
+    final last = range.maxRow == SmlWorksheet.excelRowCount - 1
+        ? sheet.usedExtent().row
+        : range.maxRow;
+    return [
+      for (var row = range.minRow; row <= last; row++)
+        if (!_isFilteredOut(row)) row,
+    ];
+  }
+
+  List<int> _filledCols(SmlRange range) {
+    final last = range.maxCol == SmlWorksheet.excelColumnCount - 1
+        ? sheet.usedExtent().col
+        : range.maxCol;
+    return [for (var col = range.minCol; col <= last; col++) col];
+  }
+
+  /// Continues the cells of [source] into the others of [target], which is
+  /// longer to one side, as dragging the corner of a selection does.
+  void fillFrom(
+    SmlRange source,
+    SmlRange target, {
+    SmlFillMode mode = SmlFillMode.auto,
+  }) {
+    if (!config.allowsMutation || cellEditor.editing) return;
+    final down =
+        target.minCol == source.minCol && target.maxCol == source.maxCol;
+    final across =
+        target.minRow == source.minRow && target.maxRow == source.maxRow;
+    if (down == across) return;
+    selectedDrawingIndex = null;
+    final along = down ? _filledRows(target) : _filledCols(target);
+    final first = down ? source.minRow : source.minCol;
+    final last = down ? source.maxRow : source.maxCol;
+    final start = along.indexWhere((at) => at >= first);
+    if (start < 0 || along[start] > last) return;
+    String? error;
+    _mutateSheetGrid((sheet) {
+      for (final line in down ? _filledCols(source) : _filledRows(source)) {
+        SmlCellRef ref(int at) =>
+            down ? SmlCellRef(line, at) : SmlCellRef(at, line);
+        final problem = _continueCells(
+          sheet,
+          [
+            for (final at in along)
+              if (at >= first && at <= last) ref(at),
+          ],
+          [
+            for (final (i, at) in along.indexed)
+              if (at < first || at > last) (cell: ref(at), index: i - start),
+          ],
+          mode,
+        );
+        error ??= problem;
+      }
+    });
+    lastValidationError = error;
+    selection
+      ..selectCell(target.start)
+      ..extendTo(target.end);
+    notifyListeners();
+  }
+
+  /// Continues the selection down as far as the column beside it goes, or the
+  /// cells below it. False if there is nothing to go by.
+  bool fillDownBesideNeighbor() {
+    final range = selection.range;
+    bool full(int col, int row) =>
+        col >= 0 &&
+        row < SmlWorksheet.excelRowCount &&
+        (sheet.cellOrNull(SmlCellRef(col, row))?.hasContent ?? false);
+    for (final col in [range.minCol - 1, range.maxCol + 1]) {
+      var last = range.maxRow;
+      while (full(col, last + 1)) {
+        last++;
+      }
+      // Cells that are in use already are not written over.
+      for (var row = range.maxRow + 1; row <= last; row++) {
+        for (var c = range.minCol; c <= range.maxCol; c++) {
+          if (full(c, row)) last = row - 1;
+        }
+      }
+      if (last == range.maxRow) continue;
+      fillFrom(range, SmlRange(range.start, SmlCellRef(range.maxCol, last)));
+      return true;
+    }
+    return false;
+  }
+
+  /// Writes what follows the cells of [source] into [target]. Returns why it
+  /// did not, if some of them do not allow it.
+  String? _continueCells(
+    SmlWorksheet sheet,
+    List<SmlCellRef> source,
+    List<({SmlCellRef cell, int index})> target,
+    SmlFillMode mode,
+  ) {
+    String? error;
+    final series = SmlFillSeries(
+      [
+        for (final ref in source)
+          sheet.cellOrNull(ref)?.copy() ?? SmlCell(ref: ref),
+      ],
+      styles: workbook.styles,
+      locale: workbook.formulaLocale ?? Intl.getCurrentLocale(),
+      uses1904Dates: workbook.uses1904Dates,
+      mode: mode,
+    );
+    for (final (cell: ref, :index) in target) {
+      if (sheet.isCovered(ref.col, ref.row)) continue;
+      var cell = series.cellAt(index);
+      if (series.valueAt(index) case (:final value)?) {
+        cell = cell.copy()
+          ..value = value
+          ..sourceRichString = null;
+      }
+      final into = sheet.cell(ref);
+      final problem = _cellInputError(
+        sheet,
+        into,
+        cell.asString,
+        known: (cell.value,),
+      );
+      if (problem != null) {
+        error ??= problem;
+        continue;
+      }
+      _pasteSheetCell(
+        sheet,
+        into,
+        OfficeClipboardCell(source: cell),
+        formulas: true,
+      );
+    }
+    return error;
+  }
+
   /// clearSelectedCells API.
   void clearSelectedCells() {
     if (!config.allowsMutation || cellEditor.editing) {
@@ -19139,7 +19277,28 @@ class SheetEditorController extends OfficeController {
     commitPendingEdits();
     final target = range ?? selection.range;
     if (_refusesOverwrite()) return;
-    _mutateSheetGrid((sheet) => SmlAnalysis.fillSeries(sheet, target));
+    final across = target.minRow == target.maxRow;
+    _mutateSheetGrid((sheet) {
+      for (final line in across ? [target.minRow] : _filledCols(target)) {
+        final cells = [
+          if (across)
+            for (final col in _filledCols(target)) SmlCellRef(col, line)
+          else
+            for (final row in _filledRows(target)) SmlCellRef(line, row),
+        ];
+        bool full(SmlCellRef ref) => sheet.cellOrNull(ref)?.hasContent ?? false;
+        final start = cells.indexWhere(full);
+        if (start < 0) continue;
+        var end = start;
+        while (end < cells.length && full(cells[end])) {
+          end++;
+        }
+        _continueCells(sheet, cells.sublist(start, end), [
+          for (var i = end; i < cells.length; i++)
+            if (!full(cells[i])) (cell: cells[i], index: i - start),
+        ], SmlFillMode.series);
+      }
+    });
     notifyListeners();
   }
 

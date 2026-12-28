@@ -1112,6 +1112,10 @@ All notable changes to `quds_office_editor` are documented here.
 - In Studio, dialogs choose what cells allow, set and ask for passwords, search a
   goal, read CSV files (also from Windows in Greek, Hebrew and Arabic) and
   summarize a table. Before, these buttons wrote a fixed list, goal or example.
+- The corner of a selection in a sheet can be dragged to continue its cells: also
+  days, the ends of months, names of days and months, and texts such as `Week 1`.
+  With Ctrl, a single number counts up and a series is copied. A double click
+  fills as far as the cells beside it go (`fillFrom`, `fillDownBesideNeighbor`).
 
 ## 1.6.0
 

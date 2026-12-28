@@ -2606,6 +2606,24 @@ class _QudsSheetEditorState extends State<QudsSheetEditor> {
     return _c.stepInSelection(across: across, back: back);
   }
 
+  void _fill(SmlRange source, SmlRange target, {required bool other}) {
+    final single =
+        target.minCol == source.minCol && target.maxCol == source.maxCol
+        ? source.minRow == source.maxRow
+        : source.minCol == source.maxCol;
+    final value = _c.sheet.cellOrNull(source.start)?.value;
+    _c.fillFrom(
+      source,
+      target,
+      // With Ctrl, 1 becomes 1, 2, 3, but Monday stays Monday.
+      mode: !other
+          ? SmlFillMode.auto
+          : single && value is num
+          ? SmlFillMode.series
+          : SmlFillMode.copy,
+    );
+  }
+
   bool _isSheetNavKey(LogicalKeyboardKey key) {
     return key == LogicalKeyboardKey.arrowLeft ||
         key == LogicalKeyboardKey.arrowRight ||
@@ -2987,6 +3005,8 @@ class _QudsSheetEditorState extends State<QudsSheetEditor> {
                         onResizeRow: _c.previewRowHeight,
                         onCommitResize: _c.commitResize,
                         onFitColumn: _fitColumns,
+                        onFill: _fill,
+                        onFillDown: _c.fillDownBesideNeighbor,
                         onFitRow: _fitRows,
                         onBeginDrawingTransform: _c.beginDrawingTransform,
                         onMoveDrawing: _c.previewDrawingMove,

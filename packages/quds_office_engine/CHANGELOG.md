@@ -1485,6 +1485,8 @@ All notable changes to `quds_office_engine` are documented here.
   solution next to the present value, and changes nothing if there is none.
 - `OfficeTextEncoding` reads texts of Windows in Western European languages,
   Greek, Hebrew, Arabic and Persian.
+- `SmlFillSeries` continues cells: numbers with their trend, dates, times, names
+  of days and months in many languages, and numbers within texts.
 
 ## 1.5.0
 
