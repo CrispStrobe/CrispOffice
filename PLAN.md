@@ -19,6 +19,13 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
 
 - [ ] **Portable Zotero libraries** — Qualify the new ZIP picker in installed desktop and web editors, including cancellation, file-provider streaming and collection selection. Check linked user and group items against the original Zotero profile. See [Zotero support](docs/zotero-support.md#portable-crispzotlib-libraries).
 
+- [ ] **Sheets, as people know them from other programs**
+  - A dialog for data validation. The button of Studio always makes a list of Yes and No.
+  - A fill handle that continues series (`SmlAnalysis.fillSeries` exists) and copies formulas.
+  - The password of a protected XLSX sheet is kept, but not asked for when the protection is taken off.
+  - Formatting, resizing and pasting formats on protected sheets, as the file allows them.
+  - Limits of data validation with times in ODS files are written, but not read.
+
 ## Vowel points and accents by a model (`packages/crisp_marker`)
 
 - [ ] **Try the marks on real devices**: Studio in a browser on a phone, and the time that a document of ten pages takes.
