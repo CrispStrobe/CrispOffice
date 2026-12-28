@@ -4,6 +4,14 @@ All notable changes to `quds_office_engine` are documented here.
 
 ## Unreleased
 
+- Text boxes, arrows and other shapes of ODS files are read, with their outlines, gradients,
+  texts and places, and those of all sheets are written into ODS files. Before, their
+  texts were taken for that of the cell under them.
+- `SheetShape.moves` tells what a shape does when columns and rows change.
+- ODS files keep what is in the cells under a merged one, also pictures and comments.
+- PDF files of sheets have shapes under and over pictures and charts as on screen, and fills
+  that can be seen through. Pictures and charts are at their exact place, also from right
+  to left, and go on on the next page if there is no room.
 - Corners, tips and notches of ready-made shapes on slides and sheets are as large as the
   file says (`PmlShape.guides`), and stay so when it is saved. `PresetPaths.ofShape` gives
   their outline.

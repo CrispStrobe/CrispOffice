@@ -271,6 +271,15 @@ abstract final class SheetShapes {
                 : end,
             position: (number(position, 'x'), number(position, 'y')),
             size: (number(size, 'cx'), number(size, 'cy')),
+            moves: start == null
+                ? SheetShapeMoves.none
+                : anchor.localName == 'oneCellAnchor'
+                ? SheetShapeMoves.withCells
+                : switch (anchor.getAttribute('editAs')) {
+                    'absolute' => SheetShapeMoves.none,
+                    'oneCell' => SheetShapeMoves.withCells,
+                    _ => SheetShapeMoves.andSizes,
+                  },
             prints: prints != '0' && prints != 'false',
             within: !group
                 ? null
@@ -350,6 +359,18 @@ abstract final class SheetShapes {
   }
 }
 
+/// What a shape does when the columns and rows under it change.
+enum SheetShapeMoves {
+  /// It stays at its place on the sheet.
+  none,
+
+  /// It goes with the cell where it begins.
+  withCells,
+
+  /// It also becomes as large as its cells.
+  andSizes,
+}
+
 /// A shape on a sheet, and where it is.
 class SheetShape {
   const SheetShape._({
@@ -361,6 +382,7 @@ class SheetShape {
     required this.end,
     required this.position,
     required this.size,
+    required this.moves,
     required this.prints,
     required this.within,
   });
@@ -386,6 +408,9 @@ class SheetShape {
   /// The place on the sheet without a [start], in units of the file.
   final (int, int) position;
   final (int, int) size;
+
+  /// What it does when columns and rows change.
+  final SheetShapeMoves moves;
 
   /// Whether it is on paper, too.
   final bool prints;

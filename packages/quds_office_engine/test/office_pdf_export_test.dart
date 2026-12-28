@@ -1151,7 +1151,8 @@ void main() {
       title: 'Sheet PDF',
     );
     expect(_header(pdf), '%PDF-1.7');
-    expect(_pageCount(pdf), 2);
+    // The chart is wider than the rest of the page, and goes on on the next.
+    expect(_pageCount(pdf), 3);
     if (font == null) {
       final String body = _inflated(pdf).join();
       expect(body, contains('Data'));
@@ -1166,6 +1167,7 @@ void main() {
       options: PdfSheetPrintOptions.a4Landscape(),
     );
     expect(_ascii(landscape), contains('/MediaBox [0 0 841.890 595.280]'));
+    expect(_pageCount(landscape), 2);
   });
 
   test('worksheet charts at either printable edge are clipped safely', () {

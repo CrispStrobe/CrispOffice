@@ -13,11 +13,13 @@ import '../formula/formula_tables.dart';
 import '../model/sml_analysis.dart';
 import '../model/sml_table_formats.dart';
 import '../model/sml_workbook.dart';
+import '../serial/sheet_shapes.dart';
 import 'ods_cell_style.dart';
 import 'ods_charts.dart';
 import 'ods_formula.dart';
 import 'ods_number_format.dart';
 import 'ods_pivots.dart';
+import 'ods_shape_writer.dart';
 
 /// Bounded ODS writer for the shared spreadsheet model.
 ///
@@ -195,8 +197,21 @@ abstract final class OdsSheetWriter {
       'number',
       'urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0',
     );
+    w.writeNamespace(
+      'draw',
+      'urn:oasis:names:tc:opendocument:xmlns:drawing:1.0',
+    );
+    w.writeNamespace(
+      'svg',
+      'urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0',
+    );
+    w.writeNamespace(
+      'loext',
+      'urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0',
+    );
     w.writeAttribute('office:version', '1.3');
     w.writeStartElement('styles', prefix: 'office');
+    layout.shapes.definitions.forEach(w.writeRaw);
     w.writeStartElement('default-style', prefix: 'style');
     w.writeAttribute('style:family', 'table-cell');
     w.writeStartElement('text-properties', prefix: 'style');
@@ -274,6 +289,7 @@ abstract final class OdsSheetWriter {
     layout.writeColumnStyles(w);
     layout.writeRowStyles(w);
     layout.writeCellStyles(w);
+    layout.shapes.styles.forEach(w.writeRaw);
     w.writeEndElement();
     w.writeStartElement('body', prefix: 'office');
     w.writeStartElement('spreadsheet', prefix: 'office');
@@ -648,6 +664,12 @@ abstract final class OdsSheetWriter {
     ]) {
       if (col > lastColumn) lastColumn = col;
     }
+    final floating = layout.shapes.on(sheet);
+    if (floating.isNotEmpty) {
+      w.writeStartElement('shapes', prefix: 'table');
+      floating.forEach(w.writeRaw);
+      w.writeEndElement();
+    }
     _writeColumns(w, sheet, layout, lastColumn);
     void writeBlanks(int row, int from) {
       for (final (:count, :name) in layout.validationRuns(sheet, row, from)) {
@@ -762,15 +784,12 @@ abstract final class OdsSheetWriter {
               .where((merge) => merge.contains(col, row))
               .firstOrNull;
           if (merge != null && (merge.c0 != col || merge.r0 != row)) {
-            final cell = cells[col];
-            w.writeEmptyElement(
-              'covered-table-cell',
-              prefix: 'table',
-              attributes: {
-                if (cell != null)
-                  'table:style-name': ?layout.cellStyle(sheet, col, row),
-              },
-            );
+            if (cells[col] == null && !placed.contains((col, row))) {
+              w.writeEmptyElement('covered-table-cell', prefix: 'table');
+            } else {
+              // What is under a merged cell is still there.
+              _writeCell(w, book, sheet, col, row, null, layout, covered: true);
+            }
             continue;
           }
           bool blank(int col) =>
@@ -952,10 +971,14 @@ abstract final class OdsSheetWriter {
     int col,
     int row,
     SmlMerge? merge,
-    _OdsLayout layout,
-  ) {
+    _OdsLayout layout, {
+    bool covered = false,
+  }) {
     final cell = sheet.cellOrNull(SmlCellRef(col, row));
-    w.writeStartElement('table-cell', prefix: 'table');
+    w.writeStartElement(
+      covered ? 'covered-table-cell' : 'table-cell',
+      prefix: 'table',
+    );
     final style = layout.cellStyle(sheet, col, row);
     if (style != null) {
       w.writeAttribute('table:style-name', style);
@@ -1047,6 +1070,7 @@ abstract final class OdsSheetWriter {
     for (final image in layout.imagesAt(sheet, col, row)) {
       String inches(double points) => '${(points / 72).toStringAsFixed(4)}in';
       w.writeStartElement('frame', prefix: 'draw');
+      w.writeAttribute('draw:z-index', '${image.order}');
       w.writeAttribute('draw:name', image.name);
       w.writeAttribute('draw:style-name', 'grObject');
       w.writeAttribute('svg:width', inches(image.width));
@@ -1067,6 +1091,7 @@ abstract final class OdsSheetWriter {
       );
       w.writeEndElement();
     }
+    layout.shapes.inCell(sheet, col, row).forEach(w.writeRaw);
     w.writeEndElement();
   }
 
@@ -1312,7 +1337,9 @@ class _OdsLayout {
         '${sheet.tabColorRgb == null ? '' : ' table:tab-color="#${sheet.tabColorRgb!.toLowerCase()}"'}/>'
         '</style:style>',
       );
-      for (final drawing in sheet.drawings) {
+      final drawn = SheetShapes.of(book, sheet);
+      shapes.add(sheet, drawn);
+      for (final (index, drawing) in sheet.drawings.indexed) {
         final visual = drawing.visual;
         final chart = visual.isChart
             ? OdsCharts.write(book, sheet, drawing)
@@ -1323,10 +1350,7 @@ class _OdsLayout {
           path = 'Object ${objects.length + 1}';
           objects[path] = chart.xml;
         } else if (bytes != null && bytes.isNotEmpty) {
-          path =
-              'Pictures/image${media.length + 1}'
-              '.${OdsSheetWriter._imageExt(bytes)}';
-          media[path] = bytes;
+          path = _picture(bytes);
         } else {
           continue;
         }
@@ -1340,6 +1364,7 @@ class _OdsLayout {
               _WriterImage(
                 path: chart == null ? path : './$path',
                 ranges: chart?.ranges,
+                order: OdsShapeWriter.orderOfDrawing(drawn, index),
                 name: visual.title.isNotEmpty
                     ? visual.title
                     : chart == null
@@ -1402,6 +1427,10 @@ class _OdsLayout {
   }
 
   final SmlWorkbook book;
+  late final shapes = OdsShapeWriter(
+    font: book.styles?.normalFont?.family ?? 'Calibri',
+    addMedia: _picture,
+  );
   final Map<String, String> _columnStyles = {};
   final Map<String, String> _rowStyles = {};
   final Map<SmlWorksheet, Set<(int, int)>> _anchors = {};
@@ -1427,9 +1456,18 @@ class _OdsLayout {
 
   final Map<(int, int, int), String> cellStyles = {};
 
-  /// The columns and rows of cells with pictures or comments.
+  String _picture(List<int> bytes) {
+    final path =
+        'Pictures/image${media.length + 1}'
+        '.${OdsSheetWriter._imageExt(bytes)}';
+    media[path] = bytes;
+    return path;
+  }
+
+  /// The columns and rows of cells with pictures, shapes or comments.
   Set<(int, int)> anchored(SmlWorksheet sheet) => {
     ...?_anchors[sheet],
+    ...shapes.cells(sheet),
     for (final comment in sheet.comments) (comment.ref.col, comment.ref.row),
   };
 
@@ -1841,6 +1879,7 @@ class _OdsLayout {
 class _WriterImage {
   const _WriterImage({
     required this.path,
+    required this.order,
     required this.name,
     required this.width,
     required this.height,
@@ -1850,6 +1889,9 @@ class _WriterImage {
   });
 
   final String path;
+
+  /// Its place among all pictures, charts and shapes of the sheet.
+  final int order;
 
   /// The cells of a chart, or null for a picture.
   final String? ranges;

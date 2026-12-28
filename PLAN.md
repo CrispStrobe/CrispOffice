@@ -23,7 +23,8 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
   - Pivot tables have one field for the rows, one for the columns and one for the values. Those from Excel with more fields, filters or groups are kept, but cannot be calculated again here.
   - Surface charts become columns in `.xls` and ODS files.
   - Old `.xls` files lose pictures of the kinds WMF, DIB, TIFF and PICT.
-  - Shapes in ODS files are neither read nor written, and copies of a sheet have none.
+  - Copies of a sheet have none of its text boxes, arrows and other shapes.
+  - Dashed lines of shapes on slides and sheets are drawn without gaps.
   - Formulas with a range of cells in another file keep their last value, and only those with single cells are calculated.
 
 ## Vowel points and accents by a model (`packages/crisp_marker`)

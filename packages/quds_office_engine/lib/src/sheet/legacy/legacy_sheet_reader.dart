@@ -22,6 +22,7 @@ import '../formula/formula_eval.dart';
 import '../model/sml_analysis.dart';
 import '../model/sml_external_book.dart';
 import '../model/sml_workbook.dart';
+import '../serial/shape_anchor.dart';
 import '../serial/sheet_drawing_io.dart';
 import '../shared_strings.dart';
 import '../styles/sml_styles.dart';
@@ -777,7 +778,7 @@ class _BiffWorkbookParser {
                 (shown[sheet] ?? const []).take(charts).where((it) => it).length,
             anchor: anchor,
           ),
-      ], BiffShape.namespaces);
+      ], ShapeAnchor.namespaces);
     }
   }
 

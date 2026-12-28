@@ -1,10 +1,8 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import '../../visual/drawingml_visual_io.dart';
 import '../../visual/office_visual.dart';
-import '../../xml/namespaces.dart';
-import '../../xml/xml_writer.dart';
+import '../serial/shape_anchor.dart';
 import '../shared_strings.dart';
 import 'biff_formula.dart';
 
@@ -284,87 +282,51 @@ class BiffShape {
     }
     final line = kind == 20 || kind >= 32 && kind <= 40;
     final connector = flags & 0x100 != 0 && line;
-    final w = XmlWriter();
-    void element(String name, void Function() body, [Map<String, String>? of]) {
-      w.writeStartElement(name, prefix: 'xdr');
-      of?.forEach(w.writeAttribute);
-      body();
-      w.writeEndElement();
-    }
-
-    void a(String name, [Map<String, String>? of, void Function()? body]) {
-      w.writeStartElement(name, prefix: 'a');
-      of?.forEach(w.writeAttribute);
-      body?.call();
-      w.writeEndElement();
-    }
-
-    void marker(String name, SmlDrawingMarker marker) => element(name, () {
-      for (final (name, value) in [
-        ('col', marker.col),
-        ('colOff', marker.colEmu),
-        ('row', marker.row),
-        ('rowOff', marker.rowEmu),
-      ]) {
-        element(name, () => w.writeText('$value'));
-      }
-    });
-
-    w.writeStartElement('twoCellAnchor', prefix: 'xdr');
-    if (moves != null) w.writeAttribute('editAs', moves);
-    marker('from', start);
-    marker('to', end);
-    element(connector ? 'cxnSp' : 'sp', () {
-      element(connector ? 'nvCxnSpPr' : 'nvSpPr', () {
-        element('cNvPr', () {}, {
-          'id': '$id',
-          'name': name.isEmpty ? 'Shape $id' : name,
-          if (description.isNotEmpty) 'descr': description,
-        });
-        element(connector ? 'cNvCxnSpPr' : 'cNvSpPr', () {}, {
-          if (kind == 202) 'txBox': '1',
-        });
-      });
-      element('spPr', () {
-        final degrees = (numbers[0x0004] ?? 0).toSigned(32) / 65536 % 360;
-        final quarter = degrees % 180 >= 45 && degrees % 180 < 135;
-        final (cx, cy) = quarter ? (height, width) : (width, height);
-        a(
-          'xfrm',
-          {
-            if (degrees != 0) 'rot': '${(degrees * 60000).round()}',
-            if (flags & 0x40 != 0) 'flipH': '1',
-            if (_upsideDown) 'flipV': '1',
-          },
-          () {
-            a('off', {'x': '0', 'y': '0'});
-            a('ext', {
-              'cx': '${DrawingmlVisualIo.pixelsToEmu(cx)}',
-              'cy': '${DrawingmlVisualIo.pixelsToEmu(cy)}',
-            });
-          },
-        );
+    return ShapeAnchor.write(
+      id: id,
+      name: name,
+      description: description,
+      start: start,
+      end: end,
+      width: width,
+      height: height,
+      moves: moves,
+      prints: object.prints,
+      textBox: kind == 202,
+      connector: connector,
+      degrees: (numbers[0x0004] ?? 0).toSigned(32) / 65536,
+      flipH: flags & 0x40 != 0,
+      // Newer files have a trapezoid with the short side on top.
+      flipV: (flags & 0x80 != 0) != (kind == 8),
+      look: (a, width, height) {
         if (own != null) {
-          a('prstGeom', {'prst': own}, () {
-            a('avLst', null, () {
-              _guides(own, cx, cy).forEach(
-                (name, value) => a('gd', {'name': name, 'fmla': 'val $value'}),
-              );
-            });
-          });
+          ShapeAnchor.preset(a, own, _guides(own, width, height));
         } else {
-          _writePath(a, path!);
+          ShapeAnchor.outline(a, path!);
         }
         if (!line) _writeFill(a);
         _writeLine(a);
-      });
-      if (object.text.isNotEmpty && !connector) {
-        element('txBody', () => _writeText(w, a));
-      }
-    }, connector ? {'macro': ''} : {'macro': '', 'textlink': ''});
-    element('clientData', () {}, {if (!object.prints) 'fPrintsWithSheet': '0'});
-    w.writeEndElement();
-    return w.toXml();
+      },
+      body: {
+        if (object.turned == 2) 'vert': 'vert270',
+        if (object.turned == 3) 'vert': 'vert',
+        'wrap': numbers[0x0085] == 2 ? 'none' : 'square',
+        for (final (name, property) in const [
+          ('lIns', 0x0081),
+          ('tIns', 0x0082),
+          ('rIns', 0x0083),
+          ('bIns', 0x0084),
+        ])
+          if (numbers[property] case final inset?)
+            name: '${inset.toSigned(32)}',
+        'anchor': switch (object.vertical) {
+          2 => 'ctr',
+          3 => 'b',
+          _ => 't',
+        },
+      },
+      text: object.text.isEmpty ? const [] : _paragraphs(),
+    );
   }
 
   /// The numbers for corners and tips, which count to 21600 in old files.
@@ -443,7 +405,7 @@ class BiffShape {
     return value & bit << 16 == 0 || value & bit != 0;
   }
 
-  void _writeFill(_Element a) {
+  void _writeFill(DrawingElement a) {
     if (!_on(0x01BF, 0x10)) {
       a('noFill');
       return;
@@ -482,7 +444,7 @@ class BiffShape {
     });
   }
 
-  void _writeLine(_Element a) {
+  void _writeLine(DrawingElement a) {
     a('ln', {'w': '${(numbers[0x01CB] ?? 9525).clamp(0, 20116800)}'}, () {
       if (!_on(0x01FF, 0x08)) {
         a('noFill');
@@ -521,27 +483,7 @@ class BiffShape {
     });
   }
 
-  void _writeText(XmlWriter w, _Element a) {
-    a('bodyPr', {
-      // In newer files the text would be turned over, too.
-      if (_upsideDown) 'rot': '10800000',
-      if (object.turned == 2) 'vert': 'vert270',
-      if (object.turned == 3) 'vert': 'vert',
-      'wrap': numbers[0x0085] == 2 ? 'none' : 'square',
-      for (final (name, property) in const [
-        ('lIns', 0x0081),
-        ('tIns', 0x0082),
-        ('rIns', 0x0083),
-        ('bIns', 0x0084),
-      ])
-        if (numbers[property] case final inset?) name: '${inset.toSigned(32)}',
-      'anchor': switch (object.vertical) {
-        2 => 'ctr',
-        3 => 'b',
-        _ => 't',
-      },
-    });
-    a('lstStyle');
+  List<ShapeParagraph> _paragraphs() {
     final paragraphs = <List<SmlRichStringPart>>[[]];
     for (final part in object.text) {
       for (final (index, line) in part.text.split('\n').indexed) {
@@ -551,48 +493,19 @@ class BiffShape {
         }
       }
     }
-    for (final paragraph in paragraphs) {
-      a('p', null, () {
-        a('pPr', {
-          'algn': switch (object.horizontal) {
+    return [
+      for (final parts in paragraphs)
+        (
+          align: switch (object.horizontal) {
             2 => 'ctr',
             3 => 'r',
             4 => 'just',
             _ => 'l',
           },
-          if (numbers[0x008B] == 1) 'rtl': '1',
-        });
-        for (final part in paragraph) {
-          a('r', null, () {
-            final font = part.font;
-            a(
-              'rPr',
-              {
-                if (font != null && font.size > 0)
-                  'sz': '${(font.size * 100).round()}',
-                if (font?.bold ?? false) 'b': '1',
-                if (font?.italic ?? false) 'i': '1',
-                if (font?.underline case final kind? when kind.isNotEmpty)
-                  'u': kind.startsWith('double') ? 'dbl' : 'sng',
-                if (font?.strike ?? false) 'strike': 'sngStrike',
-              },
-              () {
-                if (font == null) return;
-                final color = font.rgb;
-                if (color.length == 6) {
-                  a('solidFill', null, () => a('srgbClr', {'val': color}));
-                }
-                if (font.family.isNotEmpty) {
-                  a('latin', {'typeface': font.family});
-                  a('cs', {'typeface': font.family});
-                }
-              },
-            );
-            a('t', null, () => w.writeText(part.text));
-          });
-        }
-      });
-    }
+          rightToLeft: numbers[0x008B] == 1,
+          parts: parts,
+        ),
+    ];
   }
 
   // An outline of its own.
@@ -614,10 +527,7 @@ class BiffShape {
   }
 
   /// The points of all curves are ready to be written: `M`, `L`, `C` or `Z`.
-  ({double width, double height, List<(String, List<double>)> steps})? _path(
-    double width,
-    double height,
-  ) {
+  ShapeOutline? _path(double width, double height) {
     int number(int property) => (numbers[property] ?? 0).toSigned(32);
     final (left, top) = (number(0x0140), number(0x0141));
     var right = numbers[0x0142]?.toSigned(32) ?? 21600;
@@ -646,19 +556,8 @@ class BiffShape {
           ),
     ];
     if (points.length < 2 || points.length > 20000) return null;
-    final steps = <(String, List<double>)>[];
+    final pen = ShapePen();
     var at = 0;
-    (double, double)? pen;
-    void add(String step, List<(double, double)> points) {
-      if (points.isNotEmpty) pen = points.last;
-      steps.add((
-        step,
-        [
-          for (final (x, y) in points) ...[x, y],
-        ],
-      ));
-    }
-
     List<(double, double)> take(int count) {
       final end = math.min(at + count, points.length);
       final taken = points.sublist(at, end);
@@ -666,55 +565,31 @@ class BiffShape {
       return taken.length == count ? taken : const [];
     }
 
-    // Part of the ellipse in a box, from one direction to another.
-    void arc(
-      (double, double) first,
-      (double, double) last,
-      double from,
-      double sweep, {
-      bool joined = true,
-    }) {
-      final (x, y) = ((first.$1 + last.$1) / 2, (first.$2 + last.$2) / 2);
-      final (rx, ry) = (
-        (last.$1 - first.$1).abs() / 2,
-        (last.$2 - first.$2).abs() / 2,
-      );
-      final count = math.max(4, (sweep.abs() / (math.pi / 18)).ceil());
-      for (var i = 0; i <= count; i++) {
-        final angle = from + sweep * i / count;
-        add(i == 0 && !(joined && pen != null) ? 'M' : 'L', [
-          (x + rx * math.cos(angle), y + ry * math.sin(angle)),
-        ]);
-      }
-    }
-
     final segments = [
       for (final item in _items(arrays[0x0146]))
         if (item.length >= 2) item[0] | item[1] << 8,
     ];
     if (segments.isEmpty) {
-      add('M', take(1));
-      while (at < points.length) {
-        add('L', take(1));
-      }
-      if (points.first == points.last) add('Z', const []);
+      points.forEach(pen.line);
+      if (points.isNotEmpty && points.first == points.last) pen.close();
     }
     for (final segment in segments) {
-      final count = segment & 0x1FFF;
+      final count = math.max(1, segment & 0x1FFF);
       switch (segment >> 13) {
         case 0:
-          for (var i = 0; i < math.max(1, count) && at < points.length; i++) {
-            add('L', take(1));
+          for (var i = 0; i < count && at < points.length; i++) {
+            pen.line(take(1).single);
           }
         case 1:
-          for (var i = 0; i < math.max(1, count) && at < points.length; i++) {
-            final curve = take(3);
-            if (curve.isNotEmpty) add('C', curve);
+          for (var i = 0; i < count && at < points.length; i++) {
+            if (take(3) case [final one, final two, final to]) {
+              pen.curve(one, two, to);
+            }
           }
         case 2:
-          if (take(1) case [final point]) add('M', [point]);
+          if (take(1) case [final point]) pen.move(point);
         case 3:
-          add('Z', const []);
+          pen.close();
         case 5:
           final points = segment & 0xFF;
           switch (segment >> 8 & 0x1F) {
@@ -722,9 +597,10 @@ class BiffShape {
               for (var i = 0; i < points ~/ 3; i++) {
                 if (take(3) case [final center, final radii, final turns]) {
                   const unit = math.pi / 180 / 65536;
-                  arc(
-                    (center.$1 - radii.$1, center.$2 - radii.$2),
-                    (center.$1 + radii.$1, center.$2 + radii.$2),
+                  pen.arc(
+                    center,
+                    radii.$1,
+                    radii.$2,
                     (turns.$1 + left) * unit,
                     (turns.$2 + top) * unit,
                     joined: kind == 1,
@@ -739,51 +615,34 @@ class BiffShape {
                   final start,
                   final end,
                 ]) {
-                  double direction((double, double) point) {
-                    final rx = math.max(1.0, (last.$1 - first.$1).abs());
-                    final ry = math.max(1.0, (last.$2 - first.$2).abs());
-                    return math.atan2(
-                      (point.$2 - (first.$2 + last.$2) / 2) / ry,
-                      (point.$1 - (first.$1 + last.$1) / 2) / rx,
-                    );
-                  }
-
-                  final from = direction(start);
-                  var sweep = (direction(end) - from) % (2 * math.pi);
-                  if (kind < 5) sweep -= 2 * math.pi;
-                  arc(first, last, from, sweep, joined: kind.isOdd);
+                  pen.arcBetween(
+                    first,
+                    last,
+                    start,
+                    end,
+                    clockwise: kind >= 5,
+                    joined: kind.isOdd,
+                  );
                 }
               }
             case final kind when kind == 7 || kind == 8:
               // Quarters of ellipses that begin along one axis or the other.
               for (var i = 0; i < points; i++) {
-                final start = pen;
-                final end = take(1).firstOrNull;
-                if (start == null || end == null) break;
-                final flat = (kind == 7) == i.isEven;
-                const k = 0.5522847498;
-                final (dx, dy) = (end.$1 - start.$1, end.$2 - start.$2);
-                add('C', [
-                  flat
-                      ? (start.$1 + dx * k, start.$2)
-                      : (start.$1, start.$2 + dy * k),
-                  flat ? (end.$1, end.$2 - dy * k) : (end.$1 - dx * k, end.$2),
-                  end,
-                ]);
+                if (take(1) case [final to]) {
+                  pen.quarter(to, flat: (kind == 7) == i.isEven);
+                }
               }
           }
       }
     }
-    if (steps.length < 2) return null;
+    pen.end();
+    if (pen.parts.isEmpty) return null;
     return (
       width: (right - left).toDouble(),
       height: (bottom - top).toDouble(),
-      steps: steps,
+      parts: pen.parts,
     );
   }
-
-  /// Newer files have a trapezoid with the short side on top.
-  bool get _upsideDown => (flags & 0x80 != 0) != (kind == 8);
 
   /// Whether numbers in the formulas did not fit. LibreOffice writes that for
   /// shapes from newer files, and does not draw them again, either.
@@ -844,53 +703,4 @@ class BiffShape {
     }
     return values;
   }
-
-  void _writePath(
-    _Element a,
-    ({double width, double height, List<(String, List<double>)> steps}) path,
-  ) {
-    a('custGeom', null, () {
-      for (final name in ['avLst', 'gdLst', 'ahLst', 'cxnLst']) {
-        a(name);
-      }
-      a('rect', {'l': '0', 't': '0', 'r': 'r', 'b': 'b'});
-      a('pathLst', null, () {
-        a(
-          'path',
-          {'w': '${path.width.round()}', 'h': '${path.height.round()}'},
-          () {
-            for (final (step, points) in path.steps) {
-              final name = switch (step) {
-                'M' => 'moveTo',
-                'L' => 'lnTo',
-                'C' => 'cubicBezTo',
-                _ => 'close',
-              };
-              a(name, null, () {
-                for (var i = 0; i + 1 < points.length; i += 2) {
-                  a('pt', {
-                    'x': '${points[i].round()}',
-                    'y': '${points[i + 1].round()}',
-                  });
-                }
-              });
-            }
-          },
-        );
-      });
-    });
-  }
-
-  /// The names that the anchors need.
-  static const namespaces = {
-    'xdr': OfficeNamespaces.xdr,
-    'a': OfficeNamespaces.a,
-  };
 }
-
-typedef _Element =
-    void Function(
-      String name, [
-      Map<String, String>? attributes,
-      void Function()? body,
-    ]);
