@@ -77,10 +77,17 @@ abstract final class OfficePdfVisuals {
           alternateSvg,
         );
       case OfficeVisualKind.chartColumn:
-        _column(canvas, x, y, width, height, visual, drawText);
       case OfficeVisualKind.chartBar:
         if (visual.importedBarChart == null) {
-          _bar(canvas, x, y, width, height, visual, drawText);
+          (visual.kind == OfficeVisualKind.chartColumn ? _column : _bar)(
+            canvas,
+            x,
+            y,
+            width,
+            height,
+            visual,
+            drawText,
+          );
         } else {
           final layout = OfficeBarLayout(
             visual,
@@ -130,6 +137,28 @@ abstract final class OfficePdfVisuals {
             canvas.closePath();
           }
           if (fill != null) canvas.fill();
+          for (final area in layout.areas) {
+            canvas.setFillColor(area.color);
+            for (final (index, point) in area.points.indexed) {
+              (index == 0 ? canvas.moveTo : canvas.lineTo)(
+                x + point.x,
+                y + point.y,
+              );
+            }
+            canvas.closePath();
+            canvas.fill();
+          }
+          for (final line in layout.lines) {
+            canvas.setLineWidth(line.width);
+            canvas.setStrokeColor(line.color);
+            for (final (index, point) in line.points.indexed) {
+              (index == 0 ? canvas.moveTo : canvas.lineTo)(
+                x + point.x,
+                y + point.y,
+              );
+            }
+            canvas.stroke();
+          }
           for (final label in layout.labels) {
             final advance =
                 measureChartText?.call(
@@ -524,6 +553,24 @@ abstract final class OfficePdfVisuals {
       }
       if (worksheet) canvas.lineTo(cx, cy, precision: pathPrecision);
       canvas.closePath();
+      canvas.fill();
+    }
+    if (visual.chart.ring) {
+      final hole = radius * visual.chart.holeSize.clamp(10, 90) / 100;
+      const quarter = 0.5522847498;
+      canvas.setFillColor('FFFFFF');
+      canvas.moveTo(cx + hole, cy);
+      for (var i = 0; i < 4; i++) {
+        final (c, s) = const [(1, 0), (0, 1), (-1, 0), (0, -1)][i];
+        canvas.curveTo(
+          cx + hole * (c - quarter * s),
+          cy + hole * (s + quarter * c),
+          cx + hole * (-s + quarter * c),
+          cy + hole * (c + quarter * s),
+          cx - hole * s,
+          cy + hole * c,
+        );
+      }
       canvas.fill();
     }
     final drawLabel = worksheet && visual.chart.showPercent

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import '../../builders/drawingml_charts.dart';
@@ -16,7 +17,9 @@ import '../../xml/namespaces.dart';
 import '../../xml/xml_node.dart';
 import '../../xml/xml_reader.dart';
 import '../../xml/xml_writer.dart';
+import '../model/sheet_rename.dart';
 import '../model/sml_workbook.dart';
+import 'sheet_charts.dart';
 
 /// Native group anchors occupy slots among the editable top-level anchors.
 /// Save their original fragments so unsupported drawing features survive edits
@@ -174,6 +177,15 @@ abstract final class SheetDrawingIo {
     for (final SmlDrawing drawing in sheet.drawings) {
       final OfficeVisual visual = drawing.visual;
       if (visual.isChart) {
+        // A chart that was changed keeps all of its series.
+        if (workbook != null &&
+            identical(workbook.package, package) &&
+            (visual.importedBarChart?.series.length ??
+                    visual.importedLineChart?.series.length ??
+                    0) >
+                1) {
+          changeNativeChart(workbook, sheet, drawing);
+        }
         final preserve =
             drawing.sourceChartPartUri != null &&
             package.getPart(drawing.sourceChartPartUri!) != null &&
@@ -286,13 +298,15 @@ abstract final class SheetDrawingIo {
               'lineChart',
               chart.nativeSeriesIndices,
               chart.series,
+              all: visual.importedBarChart != null,
             );
-          } else if (visual.importedBarChart case final chart?) {
+          }
+          if (visual.importedBarChart case final chart?) {
             _refreshSecondaryChartCaches(
               workbook,
               sheet,
               part,
-              'barChart',
+              chart.element,
               Iterable<int>.generate(chart.series.length),
               chart.series,
             );
@@ -422,7 +436,10 @@ abstract final class SheetDrawingIo {
     for (final source in sources) {
       final original = refreshed[source.index];
       final range = source.range;
-      final first = source.nativeIndex == 0;
+      // The first series is refreshed with the points of the drawing, unless
+      // these are the columns under the lines.
+      final first =
+          source.nativeIndex == 0 && drawing.visual.importedBarChart == null;
       final usesCurrentRange =
           !first ||
           (source.sheet.name == (drawing.sourceSheetName ?? owner.name) &&
@@ -517,7 +534,7 @@ abstract final class SheetDrawingIo {
     final native = document.root
         ?.firstChild('chart')
         ?.firstChild('plotArea')
-        ?.firstChild('barChart')
+        ?.firstChild(chart.element)
         ?.childrenNamed('ser');
     if (native == null || native.length != chart.series.length) return;
     final categories = chart.categories.toList();
@@ -533,7 +550,7 @@ abstract final class SheetDrawingIo {
       workbook,
       owner,
       document,
-      'barChart',
+      chart.element,
       Iterable<int>.generate(series.length),
     )) {
       final original = series[source.index];
@@ -623,9 +640,10 @@ abstract final class SheetDrawingIo {
     PackagePart part,
     String chartElement,
     Iterable<int> indices,
-    List<ChartSeries> series,
-  ) {
-    if (!indices.any((index) => index > 0)) return;
+    List<ChartSeries> series, {
+    bool all = false,
+  }) {
+    if (!all && !indices.any((index) => index > 0)) return;
     final native = XmlDocument.parse(part.readText());
     var changed = false;
     for (final source in _chartSources(
@@ -635,7 +653,7 @@ abstract final class SheetDrawingIo {
       chartElement,
       indices,
     )) {
-      if (source.nativeIndex == 0) continue;
+      if (source.nativeIndex == 0 && !all) continue;
       final cache = source.reference.firstChild('numCache');
       if (cache == null) continue;
       final values = {
@@ -737,7 +755,7 @@ abstract final class SheetDrawingIo {
         );
       }
     }
-    return _bindChartRefs(
+    final xml = _bindChartRefs(
       _chartXml(visual, sheetRtl: sheet.rightToLeft),
       SmlDrawing(
         visual: drawing.visual,
@@ -749,6 +767,10 @@ abstract final class SheetDrawingIo {
       ),
       ownerName ?? sheet.name,
     );
+    if (includeValues) return xml;
+    // What the chart of a single series would not show.
+    final look = visual.chart;
+    return '$xml ${[visual.kind.name, visual.title, look.showTitle, look.showLegend, look.legendPos.name, look.showAxes, look.showGridlines, look.showDataLabels, look.showPercent, look.ring].join(' ')}';
   }
 
   /// drawingRelationshipId API.
@@ -1126,10 +1148,11 @@ abstract final class SheetDrawingIo {
       height: height,
     );
     if (visual.kind == OfficeVisualKind.chartLine) {
-      _projectLineChart(xml, visual, name);
+      _projectLineChart(xml, visual, name, themeColors);
     } else if (visual.kind == OfficeVisualKind.chartPie) {
       _projectPieChart(xml, visual, themeColors);
-    } else if (visual.kind == OfficeVisualKind.chartBar) {
+    } else if (visual.kind == OfficeVisualKind.chartBar ||
+        visual.kind == OfficeVisualKind.chartColumn) {
       _projectBarChart(xml, visual, themeColors, themeTextFamily);
     }
     final refs = DrawingmlVisualIo.chartSeriesRefs(xml);
@@ -1140,6 +1163,94 @@ abstract final class SheetDrawingIo {
       values,
       labels != null && labels.sheet != values?.sheet ? null : labels,
     );
+  }
+
+  /// Shows charts of files that hold no values for them, only their cells, as
+  /// many programs that write files leave them.
+  static void projectUncached(SmlWorkbook book) {
+    for (final sheet in book.sheets) {
+      for (final drawing in sheet.drawings) {
+        final uri = drawing.sourceChartPartUri;
+        final part = uri == null ? null : book.package?.getPart(uri);
+        if (part == null || !drawing.visual.isChart) continue;
+        final text = part.readText();
+        if (text.contains('numCache')) continue;
+        final document = XmlDocument.parse(text);
+        if (!_fillCaches(book, sheet, document.root)) continue;
+        final old = drawing.visual;
+        drawing.visual =
+            _projectChart(
+                document.toXmlString(),
+                name: old.title,
+                width: old.width,
+                height: old.height,
+                themeColors: book.styles?.themeColors ?? const [],
+                themeTextFamily: old.importedBarChart?.labelFamily,
+              ).$1
+              ..picture = old.picture
+              ..offsetX = old.offsetX
+              ..offsetY = old.offsetY;
+      }
+    }
+  }
+
+  /// Adds the values of the cells to the references in [node].
+  static bool _fillCaches(
+    SmlWorkbook book,
+    SmlWorksheet owner,
+    XmlElement? node,
+  ) {
+    if (node == null) return false;
+    var filled = false;
+    if (node.localName == 'numRef' || node.localName == 'strRef') {
+      final numeric = node.localName == 'numRef';
+      final name = numeric ? 'numCache' : 'strCache';
+      final source = seriesRange(node.firstChild('f')?.text);
+      final sheet = source?.sheet == null
+          ? owner
+          : book.sheetByName(source!.sheet!);
+      if (source == null || sheet == null || node.firstChild(name) != null) {
+        return false;
+      }
+      final range = source.range;
+      final used = sheet.usedExtent();
+      final last = SmlCellRef(
+        math.min(range.maxCol, math.max(used.col, range.minCol)),
+        math.min(range.maxRow, math.max(used.row, range.minRow)),
+      );
+      final cells = SmlRange(range.start, last);
+      final count =
+          (cells.maxCol - cells.minCol + 1) * (cells.maxRow - cells.minRow + 1);
+      if (count > _maxChartCategories) return false;
+      XmlElement element(String name) =>
+          XmlElement(localName: name, prefix: node.prefix);
+      final cache = element(name)
+        ..addChild(element('ptCount')..setAttribute('val', '$count'));
+      for (final (index, ref) in cells.cells.indexed) {
+        final cell = sheet.cellOrNull(ref);
+        final value = cell == null
+            ? null
+            : numeric
+            // Some programs write their labels as numbers.
+            ? cell.asNumber?.toString() ??
+                  (node.parent?.localName == 'cat'
+                      ? book.shownText(cell)
+                      : null)
+            : book.shownText(cell);
+        if (value == null) continue;
+        cache.addChild(
+          element('pt')
+            ..setAttribute('idx', '$index')
+            ..addChild(element('v')..addText(value)),
+        );
+      }
+      node.addChild(cache);
+      return true;
+    }
+    for (final child in node.childElements.toList()) {
+      filled = _fillCaches(book, owner, child) || filled;
+    }
+    return filled;
   }
 
   /// Puts the native chart [xml] on [sheet], with all of its series.
@@ -1163,11 +1274,7 @@ abstract final class SheetDrawingIo {
       height: height,
       themeColors: book.styles?.themeColors ?? const [],
     );
-    var n = 1;
-    String uri;
-    do {
-      uri = '/xl/charts/linkedChart${n++}.xml';
-    } while (package.getPart(uri) != null);
+    final uri = _freeChartUri(package);
     package.createPart(uri, OfficeContentTypes.drawingChart, utf8.encode(xml));
     final drawing = SmlDrawing(
       visual: visual,
@@ -1186,6 +1293,104 @@ abstract final class SheetDrawingIo {
     drawing.sourceChartState = chartState(drawing, sheet);
     sheet.drawings.add(drawing);
     return drawing;
+  }
+
+  /// Changes the native chart of [drawing] to look as the drawing does now, so
+  /// that it keeps all of its series and what else is only known in the file.
+  /// Returns false where there is nothing to change, or no way to do it.
+  static bool changeNativeChart(
+    SmlWorkbook book,
+    SmlWorksheet sheet,
+    SmlDrawing drawing,
+  ) {
+    final uri = drawing.sourceChartPartUri;
+    final package = book.package;
+    final part = uri == null ? null : package?.getPart(uri);
+    if (part == null ||
+        !drawing.visual.isChart ||
+        drawing.sourceChartState == chartState(drawing, sheet)) {
+      return false;
+    }
+    final native = XmlDocument.parse(part.readText());
+    _fillCaches(book, sheet, native.root);
+    final visual = drawing.visual;
+    OfficeVisual project(String xml) =>
+        _projectChart(
+            xml,
+            name: visual.title,
+            width: visual.width,
+            height: visual.height,
+            themeColors: book.styles?.themeColors ?? const [],
+            themeTextFamily: visual.importedBarChart?.labelFamily,
+          ).$1
+          ..picture = visual.picture
+          ..offsetX = visual.offsetX
+          ..offsetY = visual.offsetY;
+    final before = native.toXmlString();
+    final xml = SheetCharts.changed(before, project(before), visual);
+    if (xml == null) return false;
+    final shared = book.sheets.any(
+      (tab) => tab.drawings.any(
+        (other) =>
+            !identical(other, drawing) && other.sourceChartPartUri == uri,
+      ),
+    );
+    if (shared) {
+      drawing.sourceChartPartUri = _freeChartUri(package!);
+      package.createPart(
+        drawing.sourceChartPartUri!,
+        OfficeContentTypes.drawingChart,
+        utf8.encode(xml),
+      );
+    } else {
+      part.writeText(xml);
+    }
+    visual.restoreFrom(project(xml));
+    SheetChartData.refreshDrawing(book, sheet, drawing);
+    drawing.sourceChartState = chartState(drawing, sheet);
+    return true;
+  }
+
+  static String _freeChartUri(OpcPackage package) {
+    var n = 1;
+    String uri;
+    do {
+      uri = '/xl/charts/linkedChart${n++}.xml';
+    } while (package.getPart(uri) != null);
+    return uri;
+  }
+
+  /// Gives [copy], a drawing on the copied sheet [to], a native chart like that
+  /// of [drawing] on [from].
+  static void copyNativeChart(
+    SmlWorkbook book,
+    SmlWorksheet from,
+    SmlDrawing drawing,
+    SmlWorksheet to,
+    SmlDrawing copy,
+  ) {
+    final uri = drawing.sourceChartPartUri;
+    final package = book.package;
+    final part = uri == null ? null : package?.getPart(uri);
+    if (part == null || drawing.sourceChartState != chartState(drawing, from)) {
+      return;
+    }
+    final native = XmlDocument.parse(part.readText());
+    void rename(XmlElement node) {
+      if (node.localName == 'f') {
+        node.text = SheetRename.rewriteFormula(node.text, from.name, to.name);
+      }
+      node.childElements.forEach(rename);
+    }
+
+    if (native.root case final root?) rename(root);
+    copy.sourceChartPartUri = _freeChartUri(package!);
+    package.createPart(
+      copy.sourceChartPartUri!,
+      OfficeContentTypes.drawingChart,
+      utf8.encode(native.toXmlString()),
+    );
+    copy.sourceChartState = chartState(copy, to);
   }
 
   /// The chart of [drawing] as it would be saved: the native one with all of
@@ -1251,7 +1456,10 @@ abstract final class SheetDrawingIo {
     List<String> themeColors,
   ) {
     final chart = XmlDocument.parse(xml).root?.firstChild('chart');
-    final pie = chart?.firstChild('plotArea')?.firstChild('pieChart');
+    final plot = chart?.firstChild('plotArea');
+    final ring = plot?.firstChild('doughnutChart');
+    final pie = plot?.firstChild('pieChart') ?? ring;
+    visual.chart.ring = ring != null;
     final series = pie?.firstChild('ser');
     if (series == null) return;
     _applyTitleStyle(chart?.firstChild('title'), visual.chart);
@@ -1358,16 +1566,40 @@ abstract final class SheetDrawingIo {
     final root = XmlDocument.parse(xml).root;
     final chart = root?.firstChild('chart');
     final plot = chart?.firstChild('plotArea');
-    final bar = plot?.firstChild('barChart');
+    final columns = visual.kind == OfficeVisualKind.chartColumn;
+    final area = columns ? plot?.firstChild('areaChart') : null;
+    final bar = plot?.firstChild('barChart') ?? area;
+    final areas = bar != null && bar == area;
     final native = bar?.childrenNamed('ser');
-    if (native == null ||
-        native.length < 2 ||
-        native.length > 255 ||
-        bar?.firstChild('grouping')?.getAttribute('val') != 'clustered') {
+    final over = columns ? plot?.firstChild('lineChart') : null;
+    if (native == null || native.isEmpty || native.length > 255) return;
+    if (native.length < 2 && over == null && !areas) {
+      _colorSingleSeries(bar!, native.single, visual, themeColors);
       return;
     }
-    final categoryAxis = plot?.firstChild('catAx');
-    final valueAxis = plot?.firstChild('valAx');
+    final grouping = bar?.firstChild('grouping')?.getAttribute('val');
+    final stacking = switch (grouping) {
+      // Columns have this one if they name none.
+      'clustered' || 'standard' || null => ChartStacking.none,
+      'stacked' => ChartStacking.stacked,
+      'percentStacked' => ChartStacking.percent,
+      _ => null,
+    };
+    if (stacking == null || grouping == null && !columns) return;
+    Iterable<String?> axesOf(XmlElement? group) =>
+        group?.childrenNamed('axId').map((axis) => axis.getAttribute('val')) ??
+        const [];
+    XmlElement? axis(List<String> kinds, Iterable<String?> ids) {
+      final all = [
+        for (final node in plot?.childElements ?? const <XmlElement>[])
+          if (kinds.contains(node.localName)) node,
+      ];
+      return all.where((node) => ids.contains(_axisId(node))).firstOrNull ??
+          all.firstOrNull;
+    }
+
+    final categoryAxis = axis(const ['catAx', 'dateAx'], axesOf(bar));
+    final valueAxis = axis(const ['valAx'], axesOf(bar));
     final scaling = valueAxis?.firstChild('scaling');
     if (scaling?.firstChild('logBase') != null ||
         scaling?.firstChild('orientation')?.getAttribute('val') == 'maxMin') {
@@ -1385,6 +1617,7 @@ abstract final class SheetDrawingIo {
       final val = _seriesCache(item.firstChild('val'));
       final values = _cachePoints(val);
       final categories = _cachePoints(cat);
+      final colors = _pointColors(item, themeColors);
       budget -= values.length + categories.length;
       if (budget < 0) return;
       for (final entry in categories.entries) {
@@ -1403,17 +1636,9 @@ abstract final class SheetDrawingIo {
         if (i >= count) count = i + 1;
       }
       final tx = item.firstChild('tx');
-      final fill = item.firstChild('spPr')?.firstChild('solidFill');
-      final rgb = fill?.firstChild('srgbClr')?.getAttribute('val');
-      final scheme = fill?.firstChild('schemeClr')?.getAttribute('val');
-      final accent = scheme != null && scheme.startsWith('accent')
-          ? int.tryParse(scheme.substring(6))
-          : null;
-      final color = rgb != null && RegExp(r'^[0-9A-Fa-f]{6}$').hasMatch(rgb)
-          ? rgb.toUpperCase()
-          : accent != null && accent >= 1 && accent <= 6
-          ? palette[(accent - 1) % palette.length]
-          : palette[index % palette.length];
+      final color =
+          _fillColor(item.firstChild('spPr'), themeColors) ??
+          palette[index % palette.length];
       series.add(
         ChartSeries(
           name:
@@ -1429,7 +1654,7 @@ abstract final class SheetDrawingIo {
                     label: categories[entry.key] ?? '',
                     value: value,
                     x: entry.key.toDouble(),
-                    color: color,
+                    color: colors[entry.key] ?? color,
                   ),
           ]),
         ),
@@ -1508,14 +1733,23 @@ abstract final class SheetDrawingIo {
       valueLabelSize: valueLabels.size,
       valueLabelFamily: valueLabels.family,
       valueGridlines: valueAxis?.firstChild('majorGridlines') != null,
-      axisFormat:
-          (valueAxis?.firstChild('numFmt')?.getAttribute('sourceLinked') != '0'
-              ? _seriesCache(
-                  native.first.firstChild('val'),
-                )?.firstChild('formatCode')?.text
-              : null) ??
-          valueAxis?.firstChild('numFmt')?.getAttribute('formatCode') ??
-          '#,##0.###',
+      axisFormat: stacking == ChartStacking.percent
+          ? '0%'
+          : (valueAxis?.firstChild('numFmt')?.getAttribute('sourceLinked') !=
+                        '0'
+                    ? _seriesCache(
+                        native.first.firstChild('val'),
+                      )?.firstChild('formatCode')?.text
+                    : null) ??
+                valueAxis?.firstChild('numFmt')?.getAttribute('formatCode') ??
+                '#,##0.###',
+      stacking: stacking,
+      areas: areas,
+      betweenCategories:
+          valueAxis?.firstChild('crossBetween')?.getAttribute('val') ==
+          'between',
+      linesOnSecondAxis:
+          over != null && axis(const ['valAx'], axesOf(over)) != valueAxis,
       locale:
           root?.firstChild('lang')?.getAttribute('val')?.replaceAll('-', '_') ??
           'en_US',
@@ -1523,24 +1757,89 @@ abstract final class SheetDrawingIo {
       maximum: finite(scaling?.firstChild('max')),
       majorUnit: finite(valueAxis?.firstChild('majorUnit')),
     );
+    if (!columns) return;
+    final showTitle = visual.chart.showTitle;
+    final title = visual.title;
+    if (over != null) _projectLineChart(xml, visual, title, themeColors);
+    visual
+      ..title = title
+      ..chart.showTitle = showTitle
+      ..chart.categoryTitle = _titleText(categoryAxis?.firstChild('title'))
+      ..chart.valueTitle = _titleText(valueAxis?.firstChild('title'));
   }
 
-  static void _projectLineChart(String xml, OfficeVisual visual, String name) {
+  static String? _axisId(XmlElement axis) =>
+      axis.firstChild('axId')?.getAttribute('val');
+
+  static String _titleText(XmlElement? title) {
+    final text = title?.firstChild('tx');
+    final cached = text?.firstChild('strRef')?.firstChild('strCache');
+    return (text?.firstChild('rich')?.text ??
+            cached?.firstChild('pt')?.firstChild('v')?.text ??
+            '')
+        .trim();
+  }
+
+  /// The color that [properties] fill something with, if they have one.
+  static String? _fillColor(XmlElement? properties, List<String> themeColors) {
+    final fill = properties?.firstChild('solidFill');
+    final rgb = fill?.firstChild('srgbClr')?.getAttribute('val');
+    if (rgb != null && RegExp(r'^[0-9A-Fa-f]{6}$').hasMatch(rgb)) {
+      return rgb.toUpperCase();
+    }
+    final scheme = fill?.firstChild('schemeClr')?.getAttribute('val');
+    final accent = scheme != null && scheme.startsWith('accent')
+        ? int.tryParse(scheme.substring(6))
+        : null;
+    if (accent == null || accent < 1 || accent > 6) return null;
+    return themeColors.length >= 10
+        ? themeColors[accent + 3]
+        : VisualPalette.fills[accent - 1];
+  }
+
+  /// The points of [series] with a color of their own.
+  static Map<int, String> _pointColors(
+    XmlElement series,
+    List<String> themeColors,
+  ) => {
+    for (final point in series.childrenNamed('dPt'))
+      int.tryParse(point.firstChild('idx')?.getAttribute('val') ?? '') ?? -1:
+          ?_fillColor(point.firstChild('spPr'), themeColors),
+  };
+
+  /// Gives the bars of the only [series] the color that it has in the file.
+  static void _colorSingleSeries(
+    XmlElement group,
+    XmlElement series,
+    OfficeVisual visual,
+    List<String> themeColors,
+  ) {
+    final own = _pointColors(series, themeColors);
+    final color = _fillColor(series.firstChild('spPr'), themeColors);
+    final vary = group.firstChild('varyColors')?.getAttribute('val');
+    if (color == null && vary != '0' && vary != 'false' && own.isEmpty) return;
+    final palette = themeColors.length >= 10
+        ? themeColors.sublist(4, 10)
+        : VisualPalette.fills;
+    for (var i = 0; i < visual.points.length; i++) {
+      visual.points[i] = visual.points[i].copyWith(
+        color: own[i] ?? color ?? palette.first,
+      );
+    }
+  }
+
+  static void _projectLineChart(
+    String xml,
+    OfficeVisual visual,
+    String name,
+    List<String> themeColors,
+  ) {
     final chart = XmlDocument.parse(xml).root?.firstChild('chart');
     final plot = chart?.firstChild('plotArea');
     final line = plot?.firstChild('lineChart');
     if (chart == null || plot == null || line == null) return;
     final grouping = line.firstChild('grouping')?.getAttribute('val');
     if (grouping != null && grouping != 'standard') return;
-
-    String titleText(XmlElement? title) {
-      final text = title?.firstChild('tx');
-      final cached = text?.firstChild('strRef')?.firstChild('strCache');
-      return (text?.firstChild('rich')?.text ??
-              cached?.firstChild('pt')?.firstChild('v')?.text ??
-              '')
-          .trim();
-    }
 
     final labels = <int, String>{};
     final series = <ChartSeries>[];
@@ -1587,13 +1886,15 @@ abstract final class SheetDrawingIo {
           _cachePoints(_seriesCache(title))[0] ??
           '';
       final stroke = item.firstChild('spPr')?.firstChild('ln');
-      final rgb = stroke
-          ?.firstChild('solidFill')
-          ?.firstChild('srgbClr')
-          ?.getAttribute('val');
-      final color = rgb != null && RegExp(r'^[0-9a-fA-F]{6}$').hasMatch(rgb)
-          ? rgb.toUpperCase()
-          : VisualPalette.fills[series.length % VisualPalette.fills.length];
+      final place =
+          int.tryParse(item.firstChild('idx')?.getAttribute('val') ?? '') ??
+          series.length;
+      final color =
+          _fillColor(stroke, themeColors) ??
+          (themeColors.length >= 10
+              ? themeColors[4 + place.abs() % 6]
+              : VisualPalette.fills[series.length %
+                    VisualPalette.fills.length]);
       final samples = <ChartPoint>[];
       final indices = blanks == 'zero'
           ? Iterable<int>.generate(size)
@@ -1718,13 +2019,13 @@ abstract final class SheetDrawingIo {
       return value != null && value.isFinite ? value : null;
     }
 
-    final title = titleText(chart.firstChild('title'));
+    final title = _titleText(chart.firstChild('title'));
     visual.title = title.isEmpty ? name : title;
     visual.chart
       ..showTitle = chart.firstChild('title') != null
-      ..categoryTitle = titleText(categoryAxis?.firstChild('title'))
+      ..categoryTitle = _titleText(categoryAxis?.firstChild('title'))
       ..categoryTitleOverlay = _titleOverlay(categoryAxis?.firstChild('title'))
-      ..valueTitle = titleText(axis?.firstChild('title'))
+      ..valueTitle = _titleText(axis?.firstChild('title'))
       ..valueTitleOverlay = _titleOverlay(axis?.firstChild('title'));
     if (series.isNotEmpty) {
       visual.importedLineChart = OfficeLineChart(
@@ -2027,6 +2328,13 @@ abstract final class SheetDrawingIo {
         : visual.points;
     final bool rtl = visual.chart.rtl || sheetRtl;
     return switch (visual.kind) {
+      OfficeVisualKind.chartPie when visual.chart.ring => DrawingmlCharts.donut(
+        title: title,
+        series: points,
+        rtl: rtl,
+        holeSize: visual.chart.holeSize,
+        display: visual.chart,
+      ),
       OfficeVisualKind.chartPie => DrawingmlCharts.pie(
         title: title,
         series: points,

@@ -112,9 +112,8 @@ abstract final class SheetChartData {
         valueAt,
         (source, ref) => _labelText(book, source, ref),
       );
-    } else {
-      SheetDrawingIo.refreshNativeLineSeries(book, sheet, drawing, valueAt);
     }
+    SheetDrawingIo.refreshNativeLineSeries(book, sheet, drawing, valueAt);
     final String? fromA1 = drawing.sourceFromA1;
     final String? toA1 = drawing.sourceToA1;
     if (fromA1 == null || toA1 == null || !drawing.visual.isChart) {
@@ -157,6 +156,7 @@ abstract final class SheetChartData {
       ..addAll(merged);
     final imported = drawing.visual.importedLineChart;
     if (imported == null ||
+        drawing.visual.importedBarChart != null ||
         imported.series.isEmpty ||
         (imported.nativeSeriesIndices.firstOrNull ?? 0) != 0 ||
         merged.length != imported.categories.length) {
@@ -191,6 +191,17 @@ abstract final class SheetChartData {
       refreshSheet(book, sheet);
     }
   }
+
+  /// The value of a cell, with its formula evaluated.
+  static double? number(SmlWorkbook book, SmlWorksheet sheet, SmlCellRef ref) =>
+      _number(book, sheet, ref);
+
+  /// The text of a cell as charts show it.
+  static String labelText(
+    SmlWorkbook book,
+    SmlWorksheet sheet,
+    SmlCellRef ref,
+  ) => _labelText(book, sheet, ref);
 
   static double? _number(SmlWorkbook book, SmlWorksheet sheet, SmlCellRef ref) {
     final SmlCell cell = sheet.cell(ref);

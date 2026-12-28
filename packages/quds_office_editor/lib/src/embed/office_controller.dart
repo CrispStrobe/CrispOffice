@@ -16787,6 +16787,53 @@ class SheetEditorController extends OfficeController {
     notifyListeners();
   }
 
+  /// Puts a chart of the selected cells, or of those around a single selected
+  /// one, beside them, with a series for each column or row. Returns false if
+  /// there are no numbers in them.
+  bool insertChart(ChartKind kind, {bool horizontal = false, String? title}) {
+    if (_refusesObjects()) return true;
+    commitPendingEdits();
+    var range = selection.range;
+    if (range.isSingleCell) range = SmlAnalysis.region(sheet, range.start);
+    final used = sheet.usedExtent();
+    if (range.minCol > used.col || range.minRow > used.row) return false;
+    range = SmlRange(
+      range.start,
+      SmlCellRef(
+        math.min(range.maxCol, used.col),
+        math.min(range.maxRow, used.row),
+      ),
+    );
+    if (range.isSingleCell ||
+        !range.cells.any(
+          (cell) =>
+              sheet.cellOrNull(cell) != null &&
+              SheetChartData.number(workbook, sheet, cell) != null,
+        )) {
+      return false;
+    }
+    final SmlDrawing drawing;
+    try {
+      drawing = SheetCharts.insert(
+        workbook,
+        sheet,
+        range,
+        kind: kind,
+        horizontal: horizontal,
+        rowsToo: true,
+        title: title,
+        col: math.min(range.maxCol + 2, SmlWorksheet.excelColumnCount - 1),
+        row: range.minRow,
+        height: 220,
+      );
+    } on ArgumentError {
+      return false;
+    }
+    sheet.drawings.remove(drawing);
+    addDrawing(drawing);
+    return true;
+  }
+
   /// deleteSelectedDrawing API.
   void deleteSelectedDrawing() {
     final int? index = selectedDrawingIndex;
@@ -16965,46 +17012,18 @@ class SheetEditorController extends OfficeController {
     if (drawing == null || _refusesObjects()) {
       return;
     }
-    final OfficeVisual visual = drawing.visual;
-    final OfficeVisualKind prevKind = visual.kind;
-    final String prevTitle = visual.title;
-    final List<ChartPoint> prevPoints = List<ChartPoint>.from(visual.points);
-    final double prevW = visual.width;
-    final double prevH = visual.height;
-    commands.commit(
-      _CallbackCommand(
-        executeFn: () {
-          if (title != null) {
-            visual.title = title;
-          }
-          if (kind != null) {
-            visual.kind = kind;
-          }
-          if (points != null) {
-            visual.points
-              ..clear()
-              ..addAll(points);
-          }
-          if (width != null) {
-            visual.width = width;
-          }
-          if (height != null) {
-            visual.height = height;
-          }
-        },
-        undoFn: () {
-          visual
-            ..kind = prevKind
-            ..title = prevTitle
-            ..width = prevW
-            ..height = prevH;
-          visual.points
-            ..clear()
-            ..addAll(prevPoints);
-        },
-      ),
-    );
-    notifyListeners();
+    mutateSelectedDrawing((visual) {
+      visual
+        ..title = title ?? visual.title
+        ..kind = kind ?? visual.kind
+        ..width = width ?? visual.width
+        ..height = height ?? visual.height;
+      if (points != null) {
+        visual.points
+          ..clear()
+          ..addAll(points.toList());
+      }
+    });
   }
 
   /// mutateSelectedDrawing API.
@@ -17015,12 +17034,22 @@ class SheetEditorController extends OfficeController {
     }
     final OfficeVisual visual = drawing.visual;
     final OfficeVisual before = visual.copy();
+    final chart = SheetCharts.source(workbook, drawing);
     edit(visual);
+    final native = SheetDrawingIo.changeNativeChart(workbook, sheet, drawing)
+        ? SheetCharts.source(workbook, drawing)
+        : null;
     final OfficeVisual after = visual.copy();
     commands.commit(
       _CallbackCommand(
-        executeFn: () => visual.restoreFrom(after),
-        undoFn: () => visual.restoreFrom(before),
+        executeFn: () {
+          visual.restoreFrom(after);
+          if (native != null) SheetCharts.restore(workbook, drawing, native);
+        },
+        undoFn: () {
+          visual.restoreFrom(before);
+          if (native != null) SheetCharts.restore(workbook, drawing, chart);
+        },
       ),
     );
     notifyListeners();

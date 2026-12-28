@@ -110,6 +110,7 @@ export 'src/sheet/model/sml_table_formats.dart';
 export 'src/sheet/model/sml_tables.dart';
 export 'src/sheet/model/sml_validation_check.dart';
 export 'src/sheet/model/sml_workbook.dart';
+export 'src/sheet/serial/sheet_charts.dart';
 export 'src/sheet/serial/sheet_drawing_io.dart';
 export 'src/sheet/serial/sheet_serial.dart';
 export 'src/sheet/shared_strings.dart';

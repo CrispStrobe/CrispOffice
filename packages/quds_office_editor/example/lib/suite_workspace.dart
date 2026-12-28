@@ -12911,6 +12911,12 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   }
 
   void _insertSheetChart(OfficeVisualKind kind) {
+    final inserted = _sheet.insertChart(switch (kind) {
+      OfficeVisualKind.chartLine => ChartKind.line,
+      OfficeVisualKind.chartPie => ChartKind.pie,
+      _ => ChartKind.bar,
+    }, horizontal: kind == OfficeVisualKind.chartBar);
+    if (inserted) return;
     final SmlRange range = _sheet.selection.range;
     final bool linked =
         range.start.col != range.end.col || range.start.row != range.end.row;

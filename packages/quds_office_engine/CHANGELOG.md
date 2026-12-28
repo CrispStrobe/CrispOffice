@@ -4,6 +4,15 @@ All notable changes to `quds_office_engine` are documented here.
 
 ## Unreleased
 
+- `OfficeBarChart` and `OfficeBarLayout` draw columns with several series, stacks,
+  shares (`ChartStacking`), areas, and lines over columns, in PDF files, too, and
+  pies with a hole (`ChartDisplay.ring`). Charts whose file holds no values take
+  those of the cells.
+- `SheetCharts.insert` puts a chart with a series for each column or row on a sheet.
+  `SheetDrawingIo.changeNativeChart` changes the chart of a file to look as its
+  drawing does and keeps all of its series; saving does so, too.
+- `OfficeTextExtractor` no longer takes the empty rows that fill an ODS sheet to its
+  end for a row of text.
 - ODS files have charts: `OdsSheetWriter` saves them with all of their series, and
   `OdsSheetReader` reads them as native charts, which XLSX files keep. Pictures keep
   their place within the cell, and those on the sheet itself are read.

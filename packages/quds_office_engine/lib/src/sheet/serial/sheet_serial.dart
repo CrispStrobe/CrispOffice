@@ -255,6 +255,7 @@ class SheetDeserializer {
     _readDefinedNames(workbookRoot, book);
     _readExternalCellValues(workbookRoot, package, rels, book);
     book.sourceDefinedNameState = book.definedNameState();
+    SheetDrawingIo.projectUncached(book);
     SheetChartData.refreshWorkbook(book);
     for (final sheet in book.sheets) {
       for (final drawing in sheet.drawings) {

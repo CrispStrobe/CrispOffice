@@ -21,8 +21,9 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
 
 - [ ] **Sheets, as people know them from other programs**
   - Pivot tables have one field for the rows, one for the columns and one for the values. Those from Excel with more fields, filters or groups are kept, but cannot be calculated again here.
-  - Columns with several series are kept in files, but only the first is drawn here. Bubble, stock and
-    surface charts become simpler kinds in ODS files.
+  - Bubble, stock and surface charts become simpler kinds in ODS files, and charts of points are not
+    drawn here. Rings with several series show only the first. The dialog for charts has no choice of
+    stacks, areas, points or lines over columns.
   - Old `.xls` files lose which cells are unlocked.
   - Only one table of a sheet can be filtered at a time.
 

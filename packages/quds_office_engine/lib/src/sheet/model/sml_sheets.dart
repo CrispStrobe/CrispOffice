@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import '../../visual/office_visual.dart';
+import '../serial/sheet_drawing_io.dart';
 import 'sml_analysis.dart';
 import 'sml_tables.dart';
 import 'sml_workbook.dart';
@@ -158,6 +159,15 @@ abstract final class SmlSheets {
           ..spillAnchor = cell.spillAnchor
           ..spillRange = cell.currentSpillRange;
       }
+    }
+    for (final (index, drawing) in source.drawings.indexed) {
+      SheetDrawingIo.copyNativeChart(
+        book,
+        source,
+        drawing,
+        copy,
+        copy.drawings[index],
+      );
     }
     SmlTables.renameIn(copy, {
       for (final (index, table) in source.tables.indexed)

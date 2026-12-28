@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:quds_office_engine/quds_office_engine.dart';
@@ -1224,7 +1223,17 @@ void _chart(SmlWorkbook book, SmlWorksheet sheet, StepInput s) {
       !_chartKinds.containsKey(kindName) ||
       (kindName != 'pie' && !horizontal && _cols(range) > 2);
   if (native) {
-    _linkedChart(book, sheet, range, linkedKind!, title, anchor);
+    final (chartKind, bars, _) = linkedKind!;
+    SheetCharts.insert(
+      book,
+      sheet,
+      range,
+      kind: chartKind,
+      horizontal: bars,
+      title: title,
+      col: anchor.col,
+      row: anchor.row,
+    );
     return;
   }
   final kind = _chartKinds[kindName]!;
@@ -1268,121 +1277,6 @@ void _chart(SmlWorkbook book, SmlWorksheet sheet, StepInput s) {
     labelsToA1: labels?.end.a1,
   );
   SheetChartData.refreshDrawing(book, sheet, drawing);
-  sheet.drawings.add(drawing);
-}
-
-const _maxChartSeries = 255;
-
-/// Writes a native multi-series chart part and attaches it as an imported
-/// chart, so the drawing writer keeps it while the drawing is unchanged.
-void _linkedChart(
-  SmlWorkbook book,
-  SmlWorksheet sheet,
-  SmlRange range,
-  (ChartKind, bool, OfficeVisualKind) kind,
-  String? title,
-  SmlCellRef anchor,
-) {
-  final package = book.package;
-  if (package == null) {
-    throw ArgumentError('Native charts need a workbook opened from a file');
-  }
-  final (chartKind, horizontalBars, visualKind) = kind;
-  final scatter = chartKind == ChartKind.scatter;
-  String text(SmlCellRef ref) {
-    final value = sheet.cellOrNull(ref)?.value;
-    if (value is double && value == value.roundToDouble()) {
-      return value.toInt().toString();
-    }
-    return value?.toString() ?? '';
-  }
-
-  double? number(SmlCellRef ref) => sheet.cellOrNull(ref)?.asNumber;
-  bool isHeader(SmlCellRef ref) {
-    final value = sheet.cellOrNull(ref)?.value;
-    return value is String &&
-        value.trim().isNotEmpty &&
-        double.tryParse(value.trim()) == null;
-  }
-
-  final sheetPrefix = "'${sheet.name.replaceAll("'", "''")}'!";
-  String ref(SmlRange cells) => '$sheetPrefix${_absolute(cells)}';
-  // Each series: optional name cell and its value cells.
-  final columns = <(SmlCellRef?, SmlRange)>[];
-  SmlRange? categories;
-  var header = false;
-  if (_rows(range) == 1) {
-    columns.add((null, range));
-  } else {
-    final valueColumns = _cols(range) == 1
-        ? [range.minCol]
-        : [for (var c = range.minCol + 1; c <= range.maxCol; c++) c];
-    header = valueColumns.any((col) => isHeader(SmlCellRef(col, range.minRow)));
-    final top = header ? range.minRow + 1 : range.minRow;
-    if (top > range.maxRow) throw ArgumentError('The chart range has no data');
-    if (valueColumns.length > _maxChartSeries) {
-      throw ArgumentError('A chart takes at most $_maxChartSeries series');
-    }
-    if (_cols(range) > 1) {
-      categories = SmlRange(
-        SmlCellRef(range.minCol, top),
-        SmlCellRef(range.minCol, range.maxRow),
-      );
-    }
-    for (final col in valueColumns) {
-      columns.add((
-        header ? SmlCellRef(col, range.minRow) : null,
-        SmlRange(SmlCellRef(col, top), SmlCellRef(col, range.maxRow)),
-      ));
-    }
-  }
-  final series = <LinkedChartSeries>[
-    for (final (index, (nameCell, values)) in columns.indexed)
-      (
-        name: nameCell == null || text(nameCell).isEmpty
-            ? 'Series ${index + 1}'
-            : text(nameCell),
-        nameRef: nameCell == null ? null : ref(SmlRange(nameCell, nameCell)),
-        valuesRef: ref(values),
-        values: [for (final cell in values.cells) number(cell)],
-      ),
-  ];
-  final categoryRange = categories;
-  final resolvedTitle =
-      title ?? (series.length == 1 && header ? series.single.name : '');
-  final xml = DrawingmlCharts.linked(
-    kind: chartKind,
-    title: resolvedTitle,
-    series: series,
-    horizontal: horizontalBars,
-    categoriesRef: categoryRange == null ? null : ref(categoryRange),
-    categories: categoryRange == null
-        ? const []
-        : [for (final cell in categoryRange.cells) text(cell)],
-    xValues: categoryRange == null || !scatter
-        ? const []
-        : [for (final cell in categoryRange.cells) number(cell)],
-  );
-  final first = columns.first.$2;
-  final drawing = SmlDrawing(
-    visual: OfficeVisual(kind: visualKind, title: resolvedTitle),
-    col: anchor.col,
-    row: anchor.row,
-    sourceFromA1: first.start.a1,
-    sourceToA1: first.end.a1,
-    labelsFromA1: scatter ? null : categoryRange?.start.a1,
-    labelsToA1: scatter ? null : categoryRange?.end.a1,
-  );
-  SheetChartData.refreshDrawing(book, sheet, drawing);
-  var n = 1;
-  String uri;
-  do {
-    uri = '/xl/charts/linkedChart${n++}.xml';
-  } while (package.getPart(uri) != null);
-  package.createPart(uri, OfficeContentTypes.drawingChart, utf8.encode(xml));
-  drawing
-    ..sourceChartPartUri = uri
-    ..sourceChartState = SheetDrawingIo.chartState(drawing, sheet);
   sheet.drawings.add(drawing);
 }
 
