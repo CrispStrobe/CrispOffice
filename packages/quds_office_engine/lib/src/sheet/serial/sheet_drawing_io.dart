@@ -2326,7 +2326,12 @@ abstract final class SheetDrawingIo {
                   'General',
             ),
       categories: List.unmodifiable([
-        for (var i = 0; i < count; i++) labels[i] ?? '',
+        // Categories without any names are counted.
+        for (var i = 0; i < count; i++)
+          labels[i] ??
+              (scattered || native.any((item) => item.firstChild('cat') != null)
+                  ? ''
+                  : '${i + 1}'),
       ]),
       series: List.unmodifiable(series),
       gapWidth: gap.clamp(0, 500) / 100,
@@ -2452,7 +2457,17 @@ abstract final class SheetDrawingIo {
     final line = plot?.firstChild('lineChart');
     if (chart == null || plot == null || line == null) return;
     final grouping = line.firstChild('grouping')?.getAttribute('val');
-    if (grouping != null && grouping != 'standard') return;
+    final stacking = switch (grouping) {
+      'stacked' => ChartStacking.stacked,
+      'percentStacked' => ChartStacking.percent,
+      null || 'standard' => ChartStacking.none,
+      _ => null,
+    };
+    // Stacked lines with nothing below them are read as the columns are.
+    if (stacking == null ||
+        stacking != ChartStacking.none && visual.importedBarChart == null) {
+      return;
+    }
 
     final labels = <int, String>{};
     final series = <ChartSeries>[];
@@ -2677,6 +2692,7 @@ abstract final class SheetDrawingIo {
         locale:
             chart.parent?.firstChild('lang')?.getAttribute('val') ?? 'en_US',
         connectGaps: blanks == 'span',
+        stacking: stacking,
         betweenCategories:
             axis?.firstChild('crossBetween')?.getAttribute('val') == 'between',
         labelsAtZero:

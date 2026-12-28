@@ -1449,6 +1449,7 @@ class OfficeLineChart {
     required List<String> categories,
     required List<ChartSeries> series,
     required this.connectGaps,
+    this.stacking = ChartStacking.none,
     List<String?> labelFormats = const [],
     List<LinePointLabelStyle> labelStyles = const [],
     List<LineLabelPosition> labelPositions = const [],
@@ -1486,6 +1487,9 @@ class OfficeLineChart {
 
   /// Each series keeps its own name, color, and indexed values.
   final List<ChartSeries> series;
+
+  /// Whether each line lies on the ones before.
+  final ChartStacking stacking;
 
   /// Whether a line spans empty cells.
   final bool connectGaps;
@@ -1582,6 +1586,7 @@ class OfficeLineChart {
     categories: categories ?? this.categories,
     series: series,
     connectGaps: connectGaps,
+    stacking: stacking,
     labelFormats: labelFormats,
     labelStyles: labelStyles,
     labelPositions: labelPositions,
@@ -1613,6 +1618,7 @@ class OfficeLineChart {
       ],
       series: [for (final item in series) _seriesAt(item, next)],
       connectGaps: connectGaps,
+      stacking: stacking,
       labelFormats: labelFormats,
       labelStyles: labelStyles,
       labelPositions: labelPositions,
@@ -1648,6 +1654,7 @@ class OfficeLineChart {
           categories: categories,
           series: _listWithout(series, places),
           connectGaps: connectGaps,
+          stacking: stacking,
           labelFormats: _listWithout(labelFormats, places),
           labelStyles: _listWithout(labelStyles, places),
           labelPositions: _listWithout(labelPositions, places),
@@ -1679,7 +1686,7 @@ class OfficeLineChart {
     required void Function(double, double, double, double, double, double)
     curveTo,
   }) {
-    final points = series[seriesIndex].points;
+    final points = placed[seriesIndex].points;
     final smooth = smoothSeries.elementAtOrNull(seriesIndex) ?? false;
     bool joins(ChartPoint a, ChartPoint b) => connectGaps || a.x! + 1 == b.x;
     var startX = 0.0;
@@ -1865,11 +1872,48 @@ class OfficeLineChart {
     ];
   }
 
+  /// The [series] with the values at which their points are drawn.
+  late final List<ChartSeries> placed = stacking == ChartStacking.none
+      ? series
+      : _stacked();
+
+  List<ChartSeries> _stacked() {
+    final whole = <int, double>{};
+    if (stacking == ChartStacking.percent) {
+      for (final item in series) {
+        for (final point in item.points) {
+          final category = point.x!.toInt();
+          whole[category] = (whole[category] ?? 0) + point.value.abs();
+        }
+      }
+    }
+    final reached = <int, double>{};
+    return [
+      for (final item in series)
+        ChartSeries(
+          name: item.name,
+          color: item.color,
+          points: [
+            for (final point in item.points)
+              point.copyWith(
+                value: () {
+                  final category = point.x!.toInt();
+                  final sum = (reached[category] ?? 0) + point.value;
+                  reached[category] = sum;
+                  final all = whole[category] ?? 0;
+                  return all == 0 ? sum : sum / all;
+                }(),
+              ),
+          ],
+        ),
+    ];
+  }
+
   /// Shared signed limits for all series.
   ({double min, double max}) get limits {
     var min = 0.0;
     var max = 0.0;
-    for (final series in this.series) {
+    for (final series in placed) {
       for (final point in series.points) {
         min = math.min(min, point.value);
         max = math.max(max, point.value);
@@ -3123,27 +3167,44 @@ class OfficeBarLayout {
       final scale = second.isEmpty ? ticks : second;
       for (final (index, series) in over.series.indexed) {
         var points = <({double x, double y})>[];
-        int? last;
-        for (final point in series.points) {
-          final category = point.x!.toInt();
-          if (last != null && category != last + 1 && !over.connectGaps) {
-            lines.add((
-              points: points,
-              color: series.color ?? point.color,
-              width: over.lineWidth(index, 2),
-            ));
-            points = [];
-          }
-          last = category;
-          points.add((x: center(category), y: place(point.value, scale)));
-        }
-        if (points.isNotEmpty) {
+        void finish() {
+          if (points.isEmpty) return;
           lines.add((
             points: points,
             color: series.color ?? series.points.first.color,
             width: over.lineWidth(index, 2),
           ));
+          points = [];
         }
+
+        over.traceSeries(
+          index,
+          category: center,
+          ordinate: (value) => place(value, scale),
+          moveTo: (x, y) {
+            finish();
+            points.add((x: x, y: y));
+          },
+          lineTo: (x, y) => points.add((x: x, y: y)),
+          curveTo: (x1, y1, x2, y2, x3, y3) {
+            final from = points.last;
+            const steps = 12;
+            for (var i = 1; i <= steps; i++) {
+              final t = i / steps;
+              final u = 1 - t;
+              double at(double a, double b, double c, double d) =>
+                  u * u * u * a +
+                  3 * u * u * t * b +
+                  3 * u * t * t * c +
+                  t * t * t * d;
+              points.add((
+                x: at(from.x, x1, x2, x3),
+                y: at(from.y, y1, y2, y3),
+              ));
+            }
+          },
+        );
+        finish();
       }
     }
     if (!showAxes) return;

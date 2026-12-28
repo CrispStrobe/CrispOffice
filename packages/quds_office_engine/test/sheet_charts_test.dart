@@ -460,6 +460,95 @@ void main() {
     expect(chart.axisTicks.last, 1);
   });
 
+  test('lines over columns can be stacked and smooth', () {
+    final data = book([
+      ['', 'First', 'Second', 'Third'],
+      ['A', 1, 5, 2],
+      ['B', 1, 4, 1],
+      ['C', 1, 6, 3],
+    ]);
+    final drawing = insert(
+      data,
+      shape: SheetChartShape.columnsWithLine,
+      range: 'A1:D4',
+    );
+    final part = data.package!.getPart(drawing.sourceChartPartUri!)!;
+    // The second column becomes a line, too.
+    final document = XmlDocument.parse(part.readText());
+    final plot = document.root!.firstChild('chart')!.firstChild('plotArea')!;
+    final (bars, over) = (
+      plot.firstChild('barChart')!,
+      plot.firstChild('lineChart')!,
+    );
+    final moved = bars.childrenNamed('ser').last;
+    bars.children.remove(moved);
+    moved.parent = over;
+    over.children.insert(
+      over.children.indexOf(over.childrenNamed('ser').first),
+      moved,
+    );
+    final standard = document.toXmlString();
+    OfficeVisual read(String grouping, {bool smooth = false}) {
+      var text = standard.replaceFirst(
+        '<c:grouping val="standard"/>',
+        '<c:grouping val="$grouping"/>',
+      );
+      text = text.replaceAll(RegExp(r'<c:smooth val="\d"/>'), '');
+      if (!smooth) {
+        final split = text.indexOf('<c:lineChart>');
+        text =
+            text.substring(0, split) +
+            text
+                .substring(split)
+                .replaceAll('</c:ser>', '<c:smooth val="0"/></c:ser>');
+      }
+      part.writeText(text);
+      return reopened(data).firstSheet.drawings.single.visual;
+    }
+
+    List<double> tops(OfficeVisual visual) => [
+      for (final item in visual.importedLineChart!.placed)
+        item.points.last.value,
+    ];
+    expect(tops(read('standard')), [6, 3]);
+    final stacked = read('stacked');
+    expect(tops(stacked), [6, 9]);
+    expect(stacked.importedLineChart!.limits.max, 9);
+    // The values themselves stay as they are in the cells.
+    expect(stacked.importedLineChart!.series.last.points.last.value, 3);
+    final plain = OfficeBarLayout(stacked, 400, 300).lines;
+    expect(plain.map((line) => line.points.length), [3, 3]);
+    expect(plain.last.points.last.y, lessThan(plain.first.points.last.y));
+    final share = read('percentStacked');
+    expect(tops(share).first, closeTo(6 / 9, 1e-9));
+    expect(tops(share).last, 1);
+    final curved = OfficeBarLayout(read('stacked', smooth: true), 400, 300);
+    expect(curved.lines.first.points, hasLength(1 + 2 * 12));
+    expect(curved.lines.first.points.last, plain.first.points.last);
+  });
+
+  test('categories without names are counted', () {
+    final data = book([
+      ['', 'First', 'Second'],
+      ['A', 3, 5],
+      ['B', 4, 4],
+    ]);
+    final drawing = insert(
+      data,
+      shape: SheetChartShape.columns,
+      range: 'A1:C3',
+    );
+    final part = data.package!.getPart(drawing.sourceChartPartUri!)!;
+    part.writeText(
+      part.readText().replaceAll(
+        RegExp('<c:cat>.*?</c:cat>', dotAll: true),
+        '',
+      ),
+    );
+    final visual = reopened(data).firstSheet.drawings.single.visual;
+    expect(visual.importedBarChart!.categories, ['1', '2']);
+  });
+
   test('prices can lie in rows, too', () {
     final data = book([
       ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'],
