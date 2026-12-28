@@ -8,7 +8,7 @@ All notable changes to `quds_office_editor` are documented here.
   `changePivot`, `refreshPivots` and `removePivot` are new. All can be undone.
 - `addTable` takes the block of cells around the active one, finds its header and
   refuses what cannot be a table. `changeTable`, `setTableTotals` and
-  `removeTable` are new. Tables grow with what is typed below or beside them, and
+  `removeTable` are new. Tables grow with what is typed or pasted below or beside them, and
   the first formula in a column fills it. All of that can be undone.
 - `addSparklines` draws the numbers of each selected row or of a column, and
   `removeSparklines` takes them away.

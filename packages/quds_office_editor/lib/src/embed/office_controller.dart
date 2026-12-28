@@ -17884,7 +17884,7 @@ class SheetEditorController extends OfficeController {
     }
     columns = math.min(columns, SmlWorksheet.excelColumnCount - range.minCol);
     String? error;
-    _mutateSheetGrid((target) {
+    void write(SmlWorksheet target) {
       for (final (r, row) in targetRows.indexed) {
         final cells = rows[r % rows.length];
         for (var c = 0; c < columns; c++) {
@@ -17914,9 +17914,20 @@ class SheetEditorController extends OfficeController {
           }
         }
       }
-    });
-    lastValidationError = error;
+    }
+
     final last = SmlCellRef(range.minCol + columns - 1, targetRows.last);
+    final target = sheet;
+    if (_growingTable(target, SmlRange(range.start, last))
+        case (final table, final next)?) {
+      _commitTables(target, () {
+        write(target);
+        if (error == null) _growTable(target, table, next);
+      });
+    } else {
+      _mutateSheetGrid(write);
+    }
+    lastValidationError = error;
     selection
       ..selectCell(range.start)
       ..extendTo(last);
@@ -18710,7 +18721,8 @@ class SheetEditorController extends OfficeController {
       onInputProblem?.call(_ruleMessage(rule), refused: false);
     }
     if (text.trim().isNotEmpty && !cell.hasContent) {
-      if (_growingTable(target, cell.ref) case (final table, final range)?) {
+      if (_growingTable(target, SmlRange(cell.ref, cell.ref))
+          case (final table, final range)?) {
         _commitTables(target, () {
           FormulaEvaluator.applyInput(workbook, target, cell, text);
           if (cell.formula == null && text.contains('\n')) cell.wrapText = true;
@@ -19914,36 +19926,39 @@ class SheetEditorController extends OfficeController {
     notifyListeners();
   }
 
-  /// The table that takes in [cell] as its next row or column when something is
-  /// typed there, with its new range.
-  (SmlTable, SmlRange)? _growingTable(SmlWorksheet sheet, SmlCellRef cell) {
+  /// The table that takes in [input] as its next rows or columns when something
+  /// is typed or pasted there, with its new range.
+  (SmlTable, SmlRange)? _growingTable(SmlWorksheet sheet, SmlRange input) {
     for (final table in sheet.tables) {
       final range = table.range;
       final below =
           !table.totalsRow &&
-          cell.row == range.maxRow + 1 &&
-          cell.col >= range.minCol &&
-          cell.col <= range.maxCol;
+          input.minRow > range.minRow &&
+          input.minRow <= range.maxRow + 1 &&
+          input.maxRow > range.maxRow &&
+          input.minCol >= range.minCol &&
+          input.maxCol <= range.maxCol;
       final beside =
-          cell.col == range.maxCol + 1 &&
-          cell.row >= range.minRow &&
-          cell.row <= range.maxRow;
+          input.minCol > range.minCol &&
+          input.minCol <= range.maxCol + 1 &&
+          input.maxCol > range.maxCol &&
+          input.minRow >= range.minRow &&
+          input.maxRow <= range.maxRow;
       if (!below && !beside) continue;
       final next = SmlRange(
         range.start,
         SmlCellRef(
-          beside ? cell.col : range.maxCol,
-          below ? cell.row : range.maxRow,
+          beside ? input.maxCol : range.maxCol,
+          below ? input.maxRow : range.maxRow,
         ),
       );
       // Other cells there have their own meaning.
       final added = below
-          ? SmlRange(SmlCellRef(range.minCol, cell.row), next.end)
-          : SmlRange(SmlCellRef(cell.col, range.minRow), next.end);
+          ? SmlRange(SmlCellRef(range.minCol, range.maxRow + 1), next.end)
+          : SmlRange(SmlCellRef(range.maxCol + 1, range.minRow), next.end);
       if (added.cells.any((ref) {
             final other = sheet.cellOrNull(ref);
-            return (ref.col != cell.col || ref.row != cell.row) &&
-                (other?.hasContent ?? false);
+            return !input.containsRef(ref) && (other?.hasContent ?? false);
           }) ||
           SmlTables.problem(
                 sheet,
@@ -19960,7 +19975,7 @@ class SheetEditorController extends OfficeController {
     return null;
   }
 
-  /// Extends [table] to [range], with the formulas of its last row in a new one.
+  /// Extends [table] to [range], with the formulas of its last row in new ones.
   void _growTable(SmlWorksheet sheet, SmlTable table, SmlRange range) {
     final before = table.range;
     final filter = sheet.autoFilter;
@@ -19975,33 +19990,35 @@ class SheetEditorController extends OfficeController {
     }
     if (range.maxCol > before.maxCol) _settleTable(sheet, table);
     if (range.maxRow == before.maxRow || before.maxRow <= before.minRow) return;
-    for (var col = range.minCol; col <= range.maxCol; col++) {
-      final above = sheet.cellOrNull(SmlCellRef(col, before.maxRow));
-      if (above == null) continue;
-      final target = SmlCellRef(col, range.maxRow);
-      final now = sheet.cellOrNull(target);
-      if (now?.hasContent ?? false) {
-        // What is typed looks like the cells above it.
-        if (now!.styleIndex == 0) {
-          final typed = now.copy();
-          now
-            ..assignFormat(above)
-            ..hyperlink = typed.hyperlink;
+    for (var row = before.maxRow + 1; row <= range.maxRow; row++) {
+      for (var col = range.minCol; col <= range.maxCol; col++) {
+        final above = sheet.cellOrNull(SmlCellRef(col, before.maxRow));
+        if (above == null) continue;
+        final target = SmlCellRef(col, row);
+        final now = sheet.cellOrNull(target);
+        if (now?.hasContent ?? false) {
+          // What is typed looks like the cells above it.
+          if (now!.styleIndex == 0) {
+            final typed = now.copy();
+            now
+              ..assignFormat(above)
+              ..hyperlink = typed.hyperlink;
+          }
+          continue;
         }
-        continue;
+        if (above.formula == null || above.spillRange != null) {
+          sheet.cell(target)
+            ..assignFormat(above)
+            ..hyperlink = null;
+          continue;
+        }
+        _continueCells(
+          sheet,
+          [above.ref],
+          [(cell: target, index: row - before.maxRow)],
+          SmlFillMode.copy,
+        );
       }
-      if (above.formula == null || above.spillRange != null) {
-        sheet.cell(target)
-          ..assignFormat(above)
-          ..hyperlink = null;
-        continue;
-      }
-      _continueCells(
-        sheet,
-        [above.ref],
-        [(cell: target, index: 1)],
-        SmlFillMode.copy,
-      );
     }
   }
 

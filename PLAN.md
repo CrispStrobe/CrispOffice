@@ -22,7 +22,7 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
 - [ ] **Sheets, as people know them from other programs**
   - Pivot tables have one field for the rows, one for the columns and one for the values. Those from Excel with more fields, filters or groups are kept, but cannot be calculated again here.
   - Charts are not written to ODS files, and old `.xls` files lose which cells are unlocked.
-  - Tables grow as people type below them, but not when cells are pasted there. Only one table of a sheet can be filtered at a time.
+  - Only one table of a sheet can be filtered at a time.
 
 ## Vowel points and accents by a model (`packages/crisp_marker`)
 

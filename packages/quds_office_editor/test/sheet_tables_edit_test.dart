@@ -274,4 +274,32 @@ void main() {
     );
     expect(_value(controller, 'E6'), 'mine');
   });
+
+  test('a table grows with what is pasted below it', () async {
+    final controller = _sheet();
+    final table = controller.addTable(range: SmlRange.parse('A1:C3'))!;
+    _type(controller, 'D2', '=[@Price]*[@Count]');
+    controller.selection.selectCell(SmlCellRef.parse('A4'));
+    await OfficeClipboard.instance.write(
+      OfficeClipboardPayload.fromPlain('Bags\t30\t2\nMaps\t7\t4'),
+    );
+    await controller.pasteFromClipboard();
+    expect(table.range.end.a1, 'D5');
+    expect(_value(controller, 'D4'), 60);
+    expect(_value(controller, 'D5'), 28);
+    controller.undo();
+    expect(table.range.end.a1, 'D3');
+    expect(_value(controller, 'A5'), isNull);
+    expect(_formula(controller, 'D5'), isNull);
+    controller.redo();
+    expect(table.range.end.a1, 'D5');
+
+    // Something wider is not a part of the table.
+    controller.selection.selectCell(SmlCellRef.parse('C6'));
+    await OfficeClipboard.instance.write(
+      OfficeClipboardPayload.fromPlain('1\t2\t3'),
+    );
+    await controller.pasteFromClipboard();
+    expect(table.range.end.a1, 'D5');
+  });
 }
