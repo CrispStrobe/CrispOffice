@@ -4,6 +4,8 @@ All notable changes to `quds_office_editor` are documented here.
 
 ## Unreleased
 
+- Whole numbers that are too wide for their column are shown with an exponent
+  (`1.23E+11`) if they have no format, as they are printed, and not as `###`.
 - Each table of a sheet can have a filter, beside that of other cells.
   `SheetEditorController.activeFilter` is that of the active cell, which
   `filterSelection`, `hideFilterValues` and `clearFilter` change.

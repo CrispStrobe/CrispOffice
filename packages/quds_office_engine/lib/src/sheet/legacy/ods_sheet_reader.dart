@@ -206,6 +206,8 @@ abstract final class OdsSheetReader {
           ),
         ) ??
         _odfDefaultRowHeightPoints;
+    book.locksStructure =
+        _attribute(spreadsheet, 'structure-protected', _table) == 'true';
     // ODF stores shared definitions beside the worksheet tables. Keep legacy
     // table-local definitions scoped to their own sheet for compatibility.
     final nullDate = spreadsheet

@@ -596,6 +596,13 @@ class RenderSheetGrid extends RenderBox
   );
 
   final _cellTextPainters = <_CellTextLayout, TextPainter>{};
+
+  /// The texts that were laid out for cells, also those that did not fit.
+  @visibleForTesting
+  Set<String> get cellTexts => {
+    for (final layout in _cellTextPainters.keys) layout.label,
+  };
+
   final _headerLabels = <(bool, int, double, Color, String?), ui.Paragraph>{};
   ui.Picture? _formulaBarPicture;
   double? _formulaBarWidth;
@@ -1477,7 +1484,7 @@ class RenderSheetGrid extends RenderBox
           : width(label) - (rect.width - 4);
       if (missing > 0.01) {
         if (value is num) {
-          label = _fittingNumber(label, value, data, rect.width - 4, width);
+          label = _fittingNumber(label, data, rect.width - 4, width);
         } else if (merge == null) {
           room = _reach(
             textCell,
@@ -1521,27 +1528,29 @@ class RenderSheetGrid extends RenderBox
     );
   }
 
-  /// A number never loses digits that its reader would miss: it is rounded if
-  /// it has no format of its own, and otherwise shown as `###`.
+  /// A number never loses digits that its reader would miss: it is rounded, or
+  /// gets an exponent, if it has no format of its own, and otherwise it is
+  /// shown as `###`.
   String _fittingNumber(
     String label,
-    num value,
     SmlCell cell,
     double room,
     double Function(String text) width,
   ) {
-    final format = workbook?.styles?.numberFormatCodeAt(cell.styleIndex);
-    final point = RegExp(r'^[-−]?\d+([.,٫])(\d+)$').firstMatch(label);
-    if (point != null &&
-        (format == null ||
-            format.isEmpty ||
-            format.toLowerCase() == 'general')) {
-      for (var digits = point[2]!.length - 1; digits >= 0; digits--) {
-        var text = value.toStringAsFixed(math.min(digits, 20));
-        if (digits > 0) text = text.replaceFirst(RegExp(r'\.?0+$'), '');
-        text = text.replaceFirst('.', point[1]!);
-        if (width(text) <= room) return text;
-      }
+    final styles = workbook?.styles;
+    final format = styles?.numberFormatCodeAt(cell.styleIndex);
+    if (format == null || format.isEmpty || format.toLowerCase() == 'general') {
+      final text = label.replaceFirst('\u2212', '-');
+      final half = styles?.format(
+        .5,
+        cell.styleIndex,
+        locale: workbook?.formulaLocale,
+      );
+      final separator =
+          RegExp('[.,\u066b]').firstMatch(text)?[0] ??
+          (half != null && half.length == 3 ? half[1] : '.');
+      final fitting = fitGeneralNumber(text, separator, room, width);
+      if (fitting != text) return fitting;
     }
     final mark = width('#');
     return '#' * (mark <= 0 ? 1 : (room / mark).floor().clamp(1, 255));

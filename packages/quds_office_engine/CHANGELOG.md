@@ -17,6 +17,8 @@ All notable changes to `quds_office_engine` are documented here.
 - `SheetChartShape.pricesWithVolumes` makes charts of prices over the columns of their volumes.
 - Prices are drawn over the columns of their volumes (`OfficeLineChart.stock`), also in `.xls`
   and ODS files, and a second axis keeps the limits of its file.
+- Protected sheets of a book (`SmlWorkbook.locksStructure`) stay so in ODS files, and
+  `fitGeneralNumber` shortens numbers without a format as PDF files do.
 - `ChartStock` draws charts of prices with lines from the lowest to the highest and
   boxes from the first to the last one; `SheetChartShape.prices` makes them, also in
   ODS files.

@@ -8481,7 +8481,7 @@ abstract final class OfficePdfExport {
                       // before General switches to an exponent.
                       available += scale;
                     } else {
-                      final fitted = _fitSheetGeneralNumber(
+                      final fitted = fitGeneralNumber(
                         shown.text,
                         separator,
                         // Wrapped General cells allow more fitting
@@ -11513,61 +11513,6 @@ abstract final class OfficePdfExport {
   }
 
   static final _sheetGeneralInteger = RegExp(r'^-?\d+$');
-  static final _sheetGeneralDecimal = RegExp(r'^-?[0-9]+\.(\d+)$');
-  static final _sheetFractionZeros = RegExp(r'\.?0+$');
-
-  static String _fitSheetGeneralNumber(
-    String text,
-    String separator,
-    double available,
-    double Function(String) measure, {
-    required bool scientific,
-  }) {
-    final invariant = text.replaceFirst(separator, '.');
-    final value = double.tryParse(invariant);
-    if (value == null || !value.isFinite || value == 0) return text;
-    // Keep as much precision as the column allows. Print formatting leaves
-    // the stored value intact.
-    final decimal = scientific
-        ? null
-        : _sheetGeneralDecimal.firstMatch(invariant);
-    if (decimal != null) {
-      for (var digits = decimal[1]!.length - 1; digits >= 0; digits--) {
-        final fixed = value.toStringAsFixed(digits);
-        final trimmed = digits == 0
-            ? fixed
-            : fixed.replaceFirst(_sheetFractionZeros, '');
-        if (trimmed == '0' || trimmed == '-0') break;
-        final candidate = trimmed.replaceFirst('.', separator);
-        if (measure(candidate) <= available + 1e-9) return candidate;
-      }
-    }
-    // General uses at most six significant digits in scientific notation.
-    // Narrow cells can reduce that precision further to fit the exponent.
-    for (var digits = 5; digits >= 0; digits--) {
-      final candidate = _sheetScientificNumber(value, separator, digits);
-      // Excel reserves the wider exponent sign when choosing precision.
-      final fitLabel = candidate.replaceFirst('E-', 'E+');
-      if (measure(fitLabel) <= available + 1e-9) return candidate;
-    }
-    return text;
-  }
-
-  static String _sheetScientificNumber(
-    num value,
-    String separator,
-    int fractionDigits,
-  ) {
-    final parts = value.toStringAsExponential(fractionDigits).split('e');
-    final coefficient = fractionDigits == 0
-        ? parts.first
-        : parts.first.replaceFirst(_sheetFractionZeros, '');
-    final exponent = int.parse(parts.last);
-    final sign = exponent < 0 ? '-' : '+';
-    final magnitude = exponent.abs().toString().padLeft(2, '0');
-    return '${coefficient.replaceFirst('.', separator)}E$sign$magnitude';
-  }
-
   static final _unwrappedPrintControls = RegExp(r'[\r\n\u200B]');
   static final _westernPrintControls = RegExp(r'[\r\n\u200B\u200E]');
   static final _trailingLineBreaks = RegExp(r'(?:\r?\n)+$');
