@@ -177,7 +177,13 @@ abstract final class SheetCharts {
         title: heading,
         series: items,
         looks: [
-          for (var i = 0; i < items.length; i++) shape._look(i, items.length),
+          for (var i = 0; i < items.length; i++)
+            shape._look(
+              i,
+              items.length,
+              showValue: display?.showDataLabels ?? false,
+              showPercent: display?.showPercent ?? false,
+            ),
         ],
         horizontal: shape.horizontal,
         display: display,

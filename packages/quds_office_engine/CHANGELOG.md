@@ -8,7 +8,19 @@ All notable changes to `quds_office_engine` are documented here.
   shares (`ChartStacking`), areas, and lines over columns, in PDF files, too, and
   pies with a hole (`ChartDisplay.ring`). Charts whose file holds no values take
   those of the cells.
-- `ChartScatter` and `OfficeBarLayout.dots` draw points, joined points and bubbles.
+- `LegacySheetReader` reads names, borders, alignment, protection, hidden sheets, rows
+  and columns, notes, links, validation, conditional formats, headers, page breaks,
+  filters, array formulas, pictures, rich text, row and column formats, and
+  right-to-left sheets of `.xls` files. Formulas with
+  names, `LN`, `EXP`, `CHOOSE`, `RAND`, financial and add-in functions were wrong or
+  missing. Damaged files always end in `LegacySheetFormatException`.
+- Pictures with more than 49% of a side cropped, and with edges beyond the picture,
+  stay as they are in saved XLSX, PPTX and DOCX files, and up to 99% in PDF files.
+- `SmlRichString.of` makes a text with several fonts.
+- New XLSX files keep the page breaks of their first sheet, the active sheet and the
+  lock of the workbook.
+- `ChartScatter` and `OfficeBarLayout.dots` draw points, joined points and bubbles,
+  and `OfficeVisual.importedRings` the rings of charts with several.
 - `SheetCharts.insert` puts a chart with a series for each column or row on a sheet,
   in one of the shapes of `SheetChartShape`.
   `SheetDrawingIo.changeNativeChart` changes the chart of a file to look as its
