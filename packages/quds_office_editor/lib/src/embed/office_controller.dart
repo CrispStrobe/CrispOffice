@@ -17228,7 +17228,8 @@ class SheetEditorController extends OfficeController {
     if (!canCut) {
       return;
     }
-    await copyToClipboard();
+    final payload = _captureSheetClipboard(cut: true);
+    await OfficeClipboard.instance.write(payload);
     if (cellEditor.editing) {
       _replaceCellEditorSelection('');
       return;
@@ -17253,17 +17254,20 @@ class SheetEditorController extends OfficeController {
       _replaceCellEditorSelection(payload.plain);
       return;
     }
-    if (mode != OfficePasteMode.keepTextOnly && payload.hasCells) {
-      _pasteSheetCells(
-        payload.cells,
-        formulas: mode == OfficePasteMode.keepSource,
-      );
-      return;
-    }
-    _pasteSheetTsv(payload.plain, formulas: mode == OfficePasteMode.keepSource);
+    _pasteSheetCells(
+      payload.cells.any((row) => row.any((cell) => cell.source != null))
+          ? payload.cells
+          : [
+              for (final row in OfficeClipboardPayload.parseTsv(payload.plain))
+                [for (final text in row) OfficeClipboardCell(text: text)],
+            ],
+      formulas: mode == OfficePasteMode.keepSource,
+      from: payload.workbook,
+      moved: payload.cut,
+    );
   }
 
-  OfficeClipboardPayload _captureSheetClipboard() {
+  OfficeClipboardPayload _captureSheetClipboard({bool cut = false}) {
     if (cellEditor.editing) {
       final String text = cellEditor.hasSelection
           ? cellEditor.formulaBar.substring(
@@ -17299,32 +17303,32 @@ class SheetEditorController extends OfficeController {
       }
     }
     final List<List<OfficeClipboardCell>> rows = <List<OfficeClipboardCell>>[];
-    final StringBuffer tsv = StringBuffer();
     for (int r = r0; r <= r1; r++) {
       if (r1 > r0 && _isFilteredOut(r)) continue;
       final List<OfficeClipboardCell> row = <OfficeClipboardCell>[];
       for (int c = c0; c <= c1; c++) {
-        final SmlCell cell = sheet.cell(SmlCellRef(c, r));
-        final String text = cell.formula ?? cell.asString;
+        final ref = SmlCellRef(c, r);
+        final SmlCell cell = sheet.cellOrNull(ref)?.copy() ?? SmlCell(ref: ref);
         row.add(
           OfficeClipboardCell(
             value: cell.value,
             formula: cell.formula,
             type: cell.type,
-            text: text,
+            text: cellDisplayText(cell),
+            source: cell,
           ),
         );
       }
       rows.add(row);
-      if (r > r0) {
-        tsv.write('\n');
-      }
-      tsv.write(row.map((OfficeClipboardCell cell) => cell.text).join('\t'));
     }
     return OfficeClipboardPayload(
       kind: OfficeClipboardKind.cells,
-      plain: tsv.toString(),
+      plain: OfficeClipboardPayload.writeTsv([
+        for (final row in rows) [for (final cell in row) cell.text],
+      ]),
       cells: rows,
+      workbook: workbook,
+      cut: cut,
     );
   }
 
@@ -17353,68 +17357,196 @@ class SheetEditorController extends OfficeController {
     );
   }
 
+  /// Writes [rows] from the first selected cell on, or, if the selection is a
+  /// multiple of them, into all of it. [formulas] keeps formulas and formats,
+  /// otherwise only the values are written. Cells that were [moved] keep their
+  /// references. Rows that the filter hides are passed over.
   void _pasteSheetCells(
     List<List<OfficeClipboardCell>> rows, {
     required bool formulas,
+    SmlWorkbook? from,
+    bool moved = false,
   }) {
-    if (rows.isEmpty) {
-      return;
-    }
-    final int originC = selection.range.start.col < selection.range.end.col
-        ? selection.range.start.col
-        : selection.range.end.col;
-    final int originR = selection.range.start.row < selection.range.end.row
-        ? selection.range.start.row
-        : selection.range.end.row;
-    commands.beginBatch();
-    for (int r = 0; r < rows.length; r++) {
-      for (int c = 0; c < rows[r].length; c++) {
-        final OfficeClipboardCell snap = rows[r][c];
-        final SmlCell cell = sheet.cell(SmlCellRef(originC + c, originR + r));
-        final Object? prevValue = cell.value;
-        final String? prevFormula = cell.formula;
-        final SmlCellType prevType = cell.type;
-        commands.commit(
-          _CallbackCommand(
-            executeFn: () {
-              if (formulas && snap.formula != null) {
-                cell.formula = snap.formula;
-                cell.type = snap.type;
-                cell.value = snap.value;
-              } else {
-                _applyCellText(cell, snap.text);
-              }
-            },
-            undoFn: () {
-              cell.value = prevValue;
-              cell.formula = prevFormula;
-              cell.type = prevType;
-            },
-          ),
-        );
+    final width = rows.fold(0, (width, row) => math.max(width, row.length));
+    if (width == 0) return;
+    final range = selection.range;
+    var height = range.maxRow - range.minRow + 1;
+    var columns = range.maxCol - range.minCol + 1;
+    // Whole rows and columns are filled as far as the sheet is used.
+    final used = sheet.usedExtent();
+    if (height == SmlWorksheet.excelRowCount) height = used.row + 1;
+    if (columns == SmlWorksheet.excelColumnCount) columns = used.col + 1;
+    final targetRows = <int>[
+      for (var row = range.minRow; row < range.minRow + height; row++)
+        if (!_isFilteredOut(row)) row,
+    ];
+    if (targetRows.isEmpty) return;
+    if (targetRows.length < rows.length ||
+        targetRows.length % rows.length != 0 ||
+        columns % width != 0) {
+      columns = width;
+      while (targetRows.length > rows.length) {
+        targetRows.removeLast();
+      }
+      for (
+        var row = targetRows.last + 1;
+        targetRows.length < rows.length && row < SmlWorksheet.excelRowCount;
+        row++
+      ) {
+        if (!_isFilteredOut(row)) targetRows.add(row);
       }
     }
-    commands.endBatch();
-    recalculateWorkbook();
+    columns = math.min(columns, SmlWorksheet.excelColumnCount - range.minCol);
+    String? error;
+    _mutateSheetGrid((target) {
+      for (final (r, row) in targetRows.indexed) {
+        final cells = rows[r % rows.length];
+        for (var c = 0; c < columns; c++) {
+          if (c % width >= cells.length) continue;
+          final ref = SmlCellRef(range.minCol + c, row);
+          if (target.isCovered(ref.col, ref.row)) continue;
+          final cell = cells[c % width];
+          final into = target.cell(ref);
+          final problem = _cellInputError(
+            target,
+            into,
+            formulas
+                ? cell.source?.formula ?? cell.source?.asString ?? cell.text
+                : cell.source?.asString ?? cell.text,
+          );
+          if (problem != null) {
+            error ??= problem;
+          } else {
+            _pasteSheetCell(
+              target,
+              into,
+              cell,
+              formulas: formulas,
+              from: from,
+              moved: moved,
+            );
+          }
+        }
+      }
+    });
+    lastValidationError = error;
+    final last = SmlCellRef(range.minCol + columns - 1, targetRows.last);
+    selection
+      ..selectCell(range.start)
+      ..extendTo(last);
     notifyListeners();
   }
 
-  void _pasteSheetTsv(String text, {required bool formulas}) {
-    final List<List<String>> rows = OfficeClipboardPayload.parseTsv(text);
-    if (rows.isEmpty) {
+  void _pasteSheetCell(
+    SmlWorksheet target,
+    SmlCell into,
+    OfficeClipboardCell cell, {
+    required bool formulas,
+    SmlWorkbook? from,
+    bool moved = false,
+  }) {
+    final source = cell.source;
+    if (source == null) {
+      FormulaEvaluator.applyInput(workbook, target, into, cell.text);
       return;
     }
-    _pasteSheetCells(<List<OfficeClipboardCell>>[
-      for (final List<String> row in rows)
-        <OfficeClipboardCell>[
-          for (final String cell in row)
-            OfficeClipboardCell(
-              text: cell,
-              value: cell,
-              type: SmlCellType.string,
-            ),
-        ],
-    ], formulas: formulas);
+    if (source.formula case final formula? when formulas) {
+      final shifted = moved
+          ? formula
+          : FormulaRefShift.shift(
+              formula,
+              rows: into.ref.row - source.ref.row,
+              columns: into.ref.col - source.ref.col,
+            );
+      FormulaEvaluator.applyInput(
+        workbook,
+        target,
+        into,
+        shifted.startsWith('=') ? shifted : '=$shifted',
+      );
+    } else {
+      // Ends the array of a formula that was here.
+      FormulaEvaluator.applyInput(workbook, target, into, '');
+      final value = source.value;
+      into
+        ..value = value
+        ..type = source.type != SmlCellType.formula
+            ? source.type
+            : value is bool
+            ? SmlCellType.boolean
+            : value is num
+            ? SmlCellType.number
+            : SmlCellType.string
+        ..sourceRichString = formulas ? source.sourceRichString : null;
+    }
+    if (!formulas) return;
+    into.assignFormat(source);
+    if (from == null || identical(from, workbook)) return;
+    // The number of a style means something else in another workbook.
+    into
+      ..styleIndex = (workbook.styles ??= SmlStyleSheet()).xfFor(
+        numFmtCode: from.styles?.numberFormatCodeAt(source.styleIndex),
+        align: source.horizontalAlign,
+        fillRgb: source.fillRgb,
+        fillColorExplicit: source.hasExplicitFillColorEdit,
+        fontRgb: source.fontRgb,
+        fontColorExplicit: source.hasExplicitFontColorEdit,
+        bold: source.fontBold,
+        size: source.fontSize,
+        fontFamily: source.fontFamily,
+        wrapText: source.wrapText,
+        italic: source.fontItalic,
+      )
+      ..hasExplicitStyleIndex = true;
+  }
+
+  /// Fills the selection with its first row, or with its first column if
+  /// [right]. A single row or column takes the cells before it.
+  void fillSelection({bool right = false}) {
+    if (!config.allowsMutation || cellEditor.editing) return;
+    selectedDrawingIndex = null;
+    final range = selection.range;
+    final single = right
+        ? range.minCol == range.maxCol
+        : range.minRow == range.maxRow;
+    var row = range.minRow;
+    var col = range.minCol;
+    if (single && right) col--;
+    if (single && !right) {
+      row--;
+      while (row >= 0 && _isFilteredOut(row)) {
+        row--;
+      }
+    }
+    if (row < 0 || col < 0) return;
+    while (row < range.maxRow && _isFilteredOut(row)) {
+      row++;
+    }
+    final used = sheet.usedExtent();
+    final lastRow = right
+        ? range.maxRow == SmlWorksheet.excelRowCount - 1
+              ? used.row
+              : range.maxRow
+        : row;
+    final lastCol = right
+        ? col
+        : range.maxCol == SmlWorksheet.excelColumnCount - 1
+        ? used.col
+        : range.maxCol;
+    OfficeClipboardCell source(int c, int r) {
+      final ref = SmlCellRef(c, r);
+      return OfficeClipboardCell(
+        source: sheet.cellOrNull(ref)?.copy() ?? SmlCell(ref: ref),
+      );
+    }
+
+    final cells = [
+      for (var r = row; r <= lastRow; r++)
+        if (!_isFilteredOut(r))
+          [for (var c = col; c <= lastCol; c++) source(c, r)],
+    ];
+    if (cells.isEmpty) return;
+    _pasteSheetCells(cells, formulas: true);
   }
 
   /// clearSelectedCells API.
@@ -17868,14 +18000,6 @@ class SheetEditorController extends OfficeController {
       return 'The sheet is protected.';
     }
     return SmlAnalysis.validateInput(target, cell.ref, text);
-  }
-
-  void _applyCellText(SmlCell cell, String text) {
-    lastValidationError = _cellInputError(sheet, cell, text);
-    if (lastValidationError != null) {
-      return;
-    }
-    FormulaEvaluator.applyInput(workbook, sheet, cell, text);
   }
 
   @override
@@ -20565,31 +20689,7 @@ class _SheetGridSnap {
       ],
       cells: <({SmlCell target, SmlCell state})>[
         for (final SmlCell cell in sheet.allCells)
-          (
-            target: cell,
-            state: SmlCell(
-              ref: cell.ref,
-              type: cell.type,
-              value: cell.value,
-              formula: cell.formula,
-              styleIndex: cell.styleIndex,
-              hasExplicitStyleIndex: cell.hasExplicitStyleIndex,
-              horizontalAlign: cell.horizontalAlign,
-              wrapText: cell.wrapText,
-              fillRgb: cell.fillRgb,
-              hasExplicitFillColorEdit: cell.hasExplicitFillColorEdit,
-              fontRgb: cell.fontRgb,
-              hasExplicitFontColorEdit: cell.hasExplicitFontColorEdit,
-              fontBold: cell.fontBold,
-              fontItalic: cell.fontItalic,
-              fontSize: cell.fontSize,
-              fontFamily: cell.fontFamily,
-              borderRgb: cell.borderRgb,
-              borderWidth: cell.borderWidth,
-              locked: cell.locked,
-              hyperlink: cell.hyperlink,
-            ),
-          ),
+          (target: cell, state: cell.copy()),
       ],
       widths: sheet.captureColumns(),
       heights: {
@@ -20631,25 +20731,7 @@ class _SheetGridSnap {
       final SmlCell target = entry.target;
       target
         ..ref = cell.ref
-        ..type = cell.type
-        ..value = cell.value
-        ..formula = cell.formula
-        ..styleIndex = cell.styleIndex
-        ..hasExplicitStyleIndex = cell.hasExplicitStyleIndex
-        ..horizontalAlign = cell.horizontalAlign
-        ..wrapText = cell.wrapText
-        ..fillRgb = cell.fillRgb
-        ..hasExplicitFillColorEdit = cell.hasExplicitFillColorEdit
-        ..fontRgb = cell.fontRgb
-        ..hasExplicitFontColorEdit = cell.hasExplicitFontColorEdit
-        ..fontBold = cell.fontBold
-        ..fontItalic = cell.fontItalic
-        ..fontSize = cell.fontSize
-        ..fontFamily = cell.fontFamily
-        ..borderRgb = cell.borderRgb
-        ..borderWidth = cell.borderWidth
-        ..locked = cell.locked
-        ..hyperlink = cell.hyperlink;
+        ..assign(cell);
       sheet.row(cell.ref.row).cells[cell.ref.col] = target;
     }
     sheet.restoreColumns(widths);

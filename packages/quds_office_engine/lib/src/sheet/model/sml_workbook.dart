@@ -371,6 +371,38 @@ class SmlCell {
   /// asString API.
   String get asString => value?.toString() ?? '';
 
+  /// Another cell with the same content and format.
+  SmlCell copy() => SmlCell(ref: ref)..assign(this);
+
+  /// Takes the content and format of [source], but not its place.
+  void assign(SmlCell source) {
+    type = source.type;
+    value = source.value;
+    formula = source.formula;
+    sourceRichString = source.sourceRichString;
+    assignFormat(source);
+  }
+
+  /// Takes the format of [source], whose style is one of the same workbook.
+  void assignFormat(SmlCell source) {
+    styleIndex = source.styleIndex;
+    hasExplicitStyleIndex = source.hasExplicitStyleIndex;
+    horizontalAlign = source.horizontalAlign;
+    wrapText = source.wrapText;
+    _fillRgb = source.fillRgb;
+    hasExplicitFillColorEdit = source.hasExplicitFillColorEdit;
+    _fontRgb = source.fontRgb;
+    hasExplicitFontColorEdit = source.hasExplicitFontColorEdit;
+    fontBold = source.fontBold;
+    fontItalic = source.fontItalic;
+    fontSize = source.fontSize;
+    fontFamily = source.fontFamily;
+    borderRgb = source.borderRgb;
+    borderWidth = source.borderWidth;
+    locked = source.locked;
+    hyperlink = source.hyperlink;
+  }
+
   /// hasContent API.
   bool get hasContent {
     if (formula != null && formula!.isNotEmpty) {

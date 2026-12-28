@@ -2440,6 +2440,13 @@ class _QudsSheetEditorState extends State<QudsSheetEditor> {
       _c.cutToClipboard();
       return KeyEventResult.handled;
     }
+    if (ctrl &&
+        !_c.cellEditor.editing &&
+        (event.logicalKey == LogicalKeyboardKey.keyD ||
+            event.logicalKey == LogicalKeyboardKey.keyR)) {
+      _c.fillSelection(right: event.logicalKey == LogicalKeyboardKey.keyR);
+      return KeyEventResult.handled;
+    }
     if (ctrl && event.logicalKey == LogicalKeyboardKey.keyV) {
       _c.pasteFromClipboard(
         mode: HardwareKeyboard.instance.isShiftPressed

@@ -4,6 +4,14 @@ All notable changes to `quds_office_editor` are documented here.
 
 ## Unreleased
 
+- Copied sheet cells keep their format, and their formulas point at the cells
+  beside the new place. Before, they stayed as they were. Cut formulas keep their
+  references. Other programs get the values as they are shown, not the formulas.
+- Text with line breaks, tabs or quotation marks stays in one cell when copied to
+  or from another program.
+- Copied cells fill a selection that is a multiple of them, and pass over rows
+  that a filter hides. Pasting is one step to undo. Ctrl+D and Ctrl+R fill down
+  and right.
 - The arrow of a sheet filter opens a menu to sort, search and choose values,
   also with Alt+Down. Before, a click hid all values but the first. The arrow of
   a cell with a list shows its items.

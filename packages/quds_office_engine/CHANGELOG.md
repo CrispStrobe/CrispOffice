@@ -4,6 +4,8 @@ All notable changes to `quds_office_engine` are documented here.
 
 ## Unreleased
 
+- Add `SmlCell.copy`, `assign` and `assignFormat`. Sorting keeps the parts of a
+  text that have a format of their own.
 - `SmlAnalysis.removeDuplicates` keeps the first of equal rows and moves the
   others up. `region` finds the block of cells around a cell. `sort` takes the
   formulas along with their rows.

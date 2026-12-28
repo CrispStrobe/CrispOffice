@@ -689,7 +689,7 @@ abstract final class SmlAnalysis {
       for (final int r in rows)
         <int, SmlCell>{
           for (int c = range.minCol; c <= range.maxCol; c++)
-            c: _copyCell(sheet.cell(SmlCellRef(c, r))),
+            c: sheet.cell(SmlCellRef(c, r)).copy(),
         },
     ];
     for (int i = 0; i < rows.length; i++) {
@@ -698,32 +698,10 @@ abstract final class SmlAnalysis {
       for (int c = range.minCol; c <= range.maxCol; c++) {
         final SmlCell src = snapshot[i][c]!;
         final SmlCell cell = sheet.cell(SmlCellRef(c, dest));
-        cell
-          ..type = src.type
-          ..value = src.value
-          ..formula = switch (src.formula) {
-            final formula? => FormulaRefShift.shift(
-              formula,
-              rows: dest - rows[i],
-            ),
-            null => null,
-          }
-          ..styleIndex = src.styleIndex
-          ..hasExplicitStyleIndex = src.hasExplicitStyleIndex
-          ..fillRgb = src.fillRgb
-          ..hasExplicitFillColorEdit = src.hasExplicitFillColorEdit
-          ..fontRgb = src.fontRgb
-          ..hasExplicitFontColorEdit = src.hasExplicitFontColorEdit
-          ..fontBold = src.fontBold
-          ..fontItalic = src.fontItalic
-          ..fontSize = src.fontSize
-          ..fontFamily = src.fontFamily
-          ..horizontalAlign = src.horizontalAlign
-          ..wrapText = src.wrapText
-          ..borderRgb = src.borderRgb
-          ..borderWidth = src.borderWidth
-          ..locked = src.locked
-          ..hyperlink = src.hyperlink;
+        cell.assign(src);
+        if (src.formula case final formula?) {
+          cell.formula = FormulaRefShift.shift(formula, rows: dest - rows[i]);
+        }
       }
     }
   }
@@ -871,31 +849,6 @@ abstract final class SmlAnalysis {
       }
     }
     return duplicates.length;
-  }
-
-  static SmlCell _copyCell(SmlCell src) {
-    return SmlCell(
-      ref: src.ref,
-      type: src.type,
-      value: src.value,
-      formula: src.formula,
-      styleIndex: src.styleIndex,
-      hasExplicitStyleIndex: src.hasExplicitStyleIndex,
-      horizontalAlign: src.horizontalAlign,
-      fillRgb: src.fillRgb,
-      hasExplicitFillColorEdit: src.hasExplicitFillColorEdit,
-      fontRgb: src.fontRgb,
-      hasExplicitFontColorEdit: src.hasExplicitFontColorEdit,
-      fontBold: src.fontBold,
-      fontItalic: src.fontItalic,
-      fontSize: src.fontSize,
-      fontFamily: src.fontFamily,
-      wrapText: src.wrapText,
-      borderRgb: src.borderRgb,
-      borderWidth: src.borderWidth,
-      locked: src.locked,
-      hyperlink: src.hyperlink,
-    );
   }
 
   /// Returns an error string when [text] violates a rule covering [ref].
