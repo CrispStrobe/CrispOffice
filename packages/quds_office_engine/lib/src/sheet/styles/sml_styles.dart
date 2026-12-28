@@ -2401,6 +2401,7 @@ String applyNumberFormat(
     out = _formatText(
       _generalNumber(shown, displayDecimalSeparator ?? decimalSeparator),
       general,
+      width: ' ',
     );
   } else if (isSpreadsheetDateFormat(clean) &&
       !RegExp(r'[0#?]').hasMatch(_literalFree(clean))) {
@@ -2458,8 +2459,9 @@ final _condition = RegExp(
   r'^(?:\[[^\]<>=]*\])*\[(<=|>=|<>|<|>|=)\s*(-?\d+(?:\.\d+)?)\]',
 );
 
-/// Writes [text] where [section] has an `@`.
-String _formatText(String text, String section) {
+/// Writes [text] where [section] has an `@`. The width of a character, as in
+/// `_-`, is a space beside numbers. Beside texts, whoever draws them leaves it.
+String _formatText(String text, String section, {String width = ''}) {
   final out = StringBuffer();
   final parts = RegExp(
     r'"([^"]*)"?|\\(.)|\[\$([^\]-]*)[^\]]*\]|\[[^\]]*\]|(_.)|\*.|(@)|.',
@@ -2472,7 +2474,7 @@ String _formatText(String text, String section) {
           part[2] ??
           part[3] ??
           (part[4] != null
-              ? ' '
+              ? width
               : part[5] != null
               ? text
               : whole.length > 1
