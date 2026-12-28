@@ -1,10 +1,8 @@
-import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import 'package:legacy_doc_parser/legacy_doc_parser.dart';
-
 import '../builders/office_markup.dart';
+import '../visual/office_metafile.dart';
 import '../visual/office_visual.dart';
 import 'office_pdf_svg.dart';
 import 'pdf_canvas.dart';
@@ -93,6 +91,8 @@ abstract final class OfficePdfVisuals {
           resolvePicture,
           interpolatePictureAlpha,
           alternateSvg,
+          drawChartText,
+          measureChartText,
         );
       case OfficeVisualKind.chartColumn:
       case OfficeVisualKind.chartBar:
@@ -319,6 +319,8 @@ abstract final class OfficePdfVisuals {
     PdfPictureResolver? resolvePicture,
     bool interpolateAlpha,
     Uint8List? alternateSvg,
+    PdfChartText? drawStyledText,
+    ChartTextMeasure? measure,
   ) {
     final adj = visual.picture;
     final bytes = visual.imageBytes;
@@ -335,9 +337,9 @@ abstract final class OfficePdfVisuals {
         !adj.flipV &&
         !adj.shadow &&
         adj.outerShadow == null) {
-      final svg =
-          (alternateSvg == null ? null : OfficePdfSvg.tryParse(alternateSvg)) ??
-          (bytes == null ? null : _wmfVector(bytes));
+      final svg = alternateSvg == null
+          ? null
+          : OfficePdfSvg.tryParse(alternateSvg);
       if (svg != null) {
         svg.paint(canvas, x, y, w, h);
         return;
@@ -357,7 +359,10 @@ abstract final class OfficePdfVisuals {
       );
       if (image != null) images.add(image);
     }
-    if (image == null) {
+    final drawing = image == null && bytes != null
+        ? OfficeMetafile.of(bytes)
+        : null;
+    if (image == null && drawing == null) {
       canvas.fillRect(x, y, w, h, 'F3F6FB');
       canvas.strokeRect(x, y, w, h, '8FAADC');
       drawText(
@@ -369,7 +374,32 @@ abstract final class OfficePdfVisuals {
       );
       return;
     }
-    final name = image.name;
+    void paint(double x, double y, double w, double h) {
+      if (drawing == null) return canvas.drawImage(image!.name, x, y, w, h);
+      _metafile(
+        canvas,
+        drawing,
+        math.Rectangle(x, y, w, h),
+        (png) {
+          const plain = _plainPicture;
+          if (resolvePicture != null) {
+            return resolvePicture(png, plain(), false)?.name;
+          }
+          final part = embedPicture(
+            png,
+            plain(),
+            nextName: nextImageName ?? () => 'Im${images.length + 1}',
+            interpolateAlpha: false,
+          );
+          if (part != null) images.add(part);
+          return part?.name;
+        },
+        drawStyledText ??
+            (text, x, y, size, color, _, _) => drawText(text, x, y, size, color),
+        measure,
+      );
+    }
+
     if (adj.shadow) {
       canvas.save();
       canvas.setFillColor('B0B0B0');
@@ -392,8 +422,7 @@ abstract final class OfficePdfVisuals {
       final double fullH = h / keepH;
       canvas.save();
       canvas.clipRect(x, y, w, h);
-      canvas.drawImage(
-        name,
+      paint(
         x - cropLeft * fullW,
         y - cropTop * fullH,
         fullW,
@@ -401,7 +430,7 @@ abstract final class OfficePdfVisuals {
       );
       canvas.restore();
     } else {
-      canvas.drawImage(name, x, y, w, h);
+      paint(x, y, w, h);
     }
     if (adj.transparency > 0) {
       // Picture transparency affects its pixels, not the authored border.
@@ -416,28 +445,120 @@ abstract final class OfficePdfVisuals {
     }
   }
 
-  static OfficePdfSvg? _wmfVector(Uint8List bytes) {
-    if (bytes.length < 40 ||
-        bytes.length > 1024 * 1024 ||
-        ByteData.sublistView(bytes).getUint32(0, Endian.little) != 0x9ac6cdd7) {
-      return null;
-    }
-    try {
-      final preview = parseLegacyWordMetafile(
-        bytes,
-        format: LegacyWordImageFormat.wmf,
-        allowWmfGdiFallback: true,
-        maxPreviewCharacters: 256 * 1024,
-      ).previewSvg;
-      return preview == null
-          ? null
-          : OfficePdfSvg.tryParse(
-              utf8.encode(preview),
-              generatedMetafile: true,
+  static PictureAdjust _plainPicture() => PictureAdjust();
+
+  /// Draws a metafile in [box], with [embed] for the names of its pictures.
+  static void _metafile(
+    PdfCanvas canvas,
+    OfficeMetafile drawing,
+    math.Rectangle<double> box,
+    String? Function(Uint8List png) embed,
+    PdfChartText drawText,
+    ChartTextMeasure? measure,
+  ) {
+    final sx = box.width / drawing.width;
+    final sy = box.height / drawing.height;
+    double x(double value) => box.left + (value - drawing.left) * sx;
+    double y(double value) => box.top + (value - drawing.top) * sy;
+    final scale = math.sqrt((sx * sy).abs());
+    void trace(List<MetafileStep> steps) {
+      for (final (:op, :at) in steps) {
+        switch (op) {
+          case 'M':
+            canvas.moveTo(x(at[0]), y(at[1]));
+          case 'L':
+            canvas.lineTo(x(at[0]), y(at[1]));
+          case 'C':
+            canvas.curveTo(
+              x(at[0]),
+              y(at[1]),
+              x(at[2]),
+              y(at[3]),
+              x(at[4]),
+              y(at[5]),
             );
-    } on FormatException {
-      return null;
+          default:
+            canvas.closePath();
+        }
+      }
     }
+
+    canvas
+      ..save()
+      ..clipRect(box.left, box.top, box.width, box.height);
+    for (final mark in drawing.marks) {
+      canvas.endText();
+      if (mark.clips.isNotEmpty) {
+        canvas.save();
+        for (final clip in mark.clips) {
+          trace(clip.steps);
+          canvas.clip(evenOdd: clip.evenOdd);
+        }
+      }
+      switch (mark) {
+        case MetafileShape(:final steps, :final fill, :final stroke):
+          if (fill != null) canvas.setFillColor(fill);
+          if (stroke != null) {
+            final wide = math.max(.25, stroke.width * scale);
+            canvas
+              ..setStrokeColor(stroke.color)
+              ..setLineWidth(wide)
+              ..setLineCap(stroke.round ? 1 : 0)
+              ..setLineJoin(stroke.round ? 1 : 0);
+            if (stroke.dashes.isNotEmpty) {
+              canvas.setDash([for (final dash in stroke.dashes) dash * wide]);
+            }
+          }
+          trace(steps);
+          if (fill != null && stroke != null) {
+            canvas.fillAndStroke(evenOdd: mark.evenOdd);
+          } else if (fill != null) {
+            canvas.fill(evenOdd: mark.evenOdd);
+          } else {
+            canvas.stroke();
+          }
+          if (stroke != null) {
+            if (stroke.dashes.isNotEmpty) canvas.resetDash();
+            canvas
+              ..setLineCap(0)
+              ..setLineJoin(0);
+          }
+        case MetafileImage(:final png, :final place):
+          if (embed(png) case final name?) {
+            canvas.drawImage(
+              name,
+              x(place.left),
+              y(place.top),
+              place.width * sx,
+              place.height * sy,
+            );
+          }
+        case MetafileText():
+          final size = mark.size * sy;
+          final (left, base) = (x(mark.x), y(mark.y));
+          final wide =
+              measure?.call(mark.text, size, mark.bold, mark.family) ??
+              mark.text.length * size / 2;
+          canvas.save();
+          // Letters are squeezed with the picture.
+          if ((sx - sy).abs() > .01 * sy) {
+            canvas.scaleAround(left, base, sx / sy, 1);
+          }
+          if (mark.angle != 0) canvas.rotateAround(left, base, mark.angle);
+          drawText(
+            mark.text,
+            left - mark.anchor * wide,
+            base,
+            size,
+            mark.color,
+            mark.bold,
+            mark.family,
+          );
+          canvas.restore();
+      }
+      if (mark.clips.isNotEmpty) canvas.restore();
+    }
+    canvas.restore();
   }
 
   static void _column(

@@ -14,6 +14,7 @@ import 'dart:typed_data';
 
 import '../../odf/odf_text.dart';
 import '../../opc/zip/zip_reader.dart';
+import '../../visual/office_media.dart';
 import '../../visual/office_visual.dart';
 import '../../xml/xml_node.dart';
 import '../../xml/xml_reader.dart';
@@ -2158,10 +2159,7 @@ abstract final class OdsSheetReader {
   );
 
   static bool _isPicture(Uint8List bytes) =>
-      bytes.length > 3 &&
-      (bytes[0] == 0x89 && bytes[1] == 0x50 ||
-          bytes[0] == 0xFF && bytes[1] == 0xD8 ||
-          bytes[0] == 0x47 && bytes[1] == 0x49);
+      OfficeMedia.of(bytes) != null;
 
   static List<_OdsImage> _readImages(
     XmlElement element,

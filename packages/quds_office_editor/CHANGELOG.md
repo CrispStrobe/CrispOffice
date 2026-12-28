@@ -4,6 +4,8 @@ All notable changes to `quds_office_editor` are documented here.
 
 ## Unreleased
 
+- Old Windows pictures (WMF and EMF) are seen in documents, sheets and slides. Before, only those
+  with a bitmap inside were.
 - Raised and lowered letters on slides, as in x² and H₂O, stand above and below their line on the
   screen, too.
 - Letters of charts on dark slides are light.

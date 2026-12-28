@@ -228,9 +228,9 @@ class PdfCanvas {
   void closePath() => _buf.writeln('h');
 
   /// clip API.
-  void clip() {
+  void clip({bool evenOdd = false}) {
     endText();
-    _buf.writeln('W n');
+    _buf.writeln(evenOdd ? 'W* n' : 'W n');
   }
 
   /// clipRect API.

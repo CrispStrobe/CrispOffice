@@ -4,6 +4,14 @@ All notable changes to `quds_office_engine` are documented here.
 
 ## Unreleased
 
+- Old Windows pictures (WMF and EMF), as clip art and logos in old files often are, are read as
+  drawings, with shapes, letters, clips and bitmaps, and PDF files draw them so. Instructions that
+  are not known are left out, where before the whole picture was. `OfficeMetafile` has the parts
+  of a drawing and makes an SVG file of it.
+- Old `.xls` files show their WMF, bitmap and TIFF pictures.
+- GIF, BMP, TIFF, WebP, WMF and EMF pictures keep their name and kind in saved files, where some
+  were called PNG or had none. Texts of OpenDocument with such pictures can be opened, and PDF
+  files show them. `OfficeMedia` knows the kinds.
 - Letters of charts on slides and in documents have the color of the file, and one that can be
   read on the slide if it has none. Charts on dark slides lie on the slide itself, without a
   white ground, also in ODP files.
