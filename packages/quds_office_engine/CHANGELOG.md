@@ -1500,6 +1500,13 @@ All notable changes to `quds_office_engine` are documented here.
 - Conditional formats from LibreOffice keep their colors, references, dates and
   all their ranges, and those saved as ODS files work there as well: "not equal",
   formulas in limits, several ranges, and the steps of scales, bars and icons.
+- `CONCAT`, `DAYS`, `FORMULATEXT`, `IFS`, `NUMBERVALUE`, `SHEET`, `SHEETS`,
+  `STDEV.P`, `STDEV.S`, `SWITCH`, `UNICHAR`, `UNICODE`, `VAR.P`, `VAR.S`, `XOR`
+  and the names in `LET` are saved as Excel expects them. It showed `#NAME?`.
+- LibreOffice sees the filters of Excel files saved here.
+- `CONCAT` joins the cells of a range, `CONCATENATE` gives one text for each.
+  `ISERR` no longer counts `#N/A`, and `AVERAGEA`, `MAXA` and `MINA` count text
+  and logical values in cells.
 
 ## 1.5.0
 

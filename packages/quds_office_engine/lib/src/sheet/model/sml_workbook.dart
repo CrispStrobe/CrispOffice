@@ -2223,6 +2223,7 @@ class SmlWorkbook {
             range(sheet.printTitleRows),
             range(sheet.printTitleCols),
             range(sheet.printArea),
+            range(sheet.autoFilter?.range),
           ],
       ],
     ]);

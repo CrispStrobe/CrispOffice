@@ -281,6 +281,8 @@ class SheetDeserializer {
         _applyPrintArea(book, raw.trim(), scope);
         continue;
       }
+      // The sheet has the filter itself.
+      if (name == '_xlnm._FilterDatabase') continue;
       final localSheetId = scope == null ? null : (int.tryParse(scope) ?? -1);
       final attributes = <String, String>{
         for (final attribute in element.attributes)
@@ -2623,6 +2625,13 @@ class SheetSerializer {
     OpcPackage package,
     List<String> sheetIds,
   ) {
+    // Excel keeps the range of a filter in a hidden name as well, and other
+    // programs look for the filter there.
+    const filterName = '_xlnm._FilterDatabase';
+    final filters = <int, SmlRange>{
+      for (final (index, sheet) in book.sheets.indexed)
+        if (sheet.autoFilter case final filter?) index: filter.range,
+    };
     final preserveNames =
         book.sourceDefinedNameState != null &&
         book.sourceDefinedNameState == book.definedNameState();
@@ -2647,6 +2656,7 @@ class SheetSerializer {
     w.writeEndElement();
     if (!preserveNames &&
         (book.definedNames.isNotEmpty ||
+            filters.isNotEmpty ||
             book.sheets.any(
               (SmlWorksheet s) =>
                   s.printTitleRows != null ||
@@ -2669,13 +2679,24 @@ class SheetSerializer {
         );
         w.writeEndElement();
       }
+      String absolute(SmlCellRef cell) => cell.a1.replaceFirstMapped(
+        RegExp(r'^([A-Z]+)(\d+)$'),
+        (match) => '\$${match[1]}\$${match[2]}',
+      );
       for (int i = 0; i < book.sheets.length; i++) {
         final SmlWorksheet sheet = book.sheets[i];
-        if (sheet.printArea != null) {
-          String absolute(SmlCellRef cell) => cell.a1.replaceFirstMapped(
-            RegExp(r'^([A-Z]+)(\d+)$'),
-            (match) => '\$${match[1]}\$${match[2]}',
+        if (filters[i] case final range?) {
+          w.writeStartElement('definedName');
+          w.writeAttribute('name', filterName);
+          w.writeAttribute('localSheetId', '$i');
+          w.writeAttribute('hidden', '1');
+          w.writeText(
+            "'${sheet.name.replaceAll("'", "''")}'!"
+            '${absolute(range.start)}:${absolute(range.end)}',
           );
+          w.writeEndElement();
+        }
+        if (sheet.printArea != null) {
           final area = sheet.printArea!;
           final String ref;
           if (area.minCol == 0 &&

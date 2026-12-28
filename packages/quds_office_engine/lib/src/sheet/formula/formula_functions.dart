@@ -274,6 +274,9 @@ abstract final class FormulaFunctions {
       return _conditionalSingle(ctx, args, operation: n);
     }
     if (n == 'SUBTOTAL') return _subtotal(args, ctx);
+    if (n == 'AVERAGEA' || n == 'MAXA' || n == 'MINA') {
+      return _BatchSpecial._deviations(n, args, ctx);
+    }
     switch (n) {
       case 'ANCHORARRAY':
         return _anchorArray(args, ctx);
@@ -296,6 +299,8 @@ abstract final class FormulaFunctions {
               .map(
                 (FormulaNode a) => a is WholeAxisRangeNode
                     ? a.sparseValues(ctx, numericOnly: numericOnly)
+                    : n == 'CONCAT' || n == 'TEXTJOIN'
+                    ? evaluateArrayOperand(a, ctx)
                     : a.eval(ctx),
               )
               .toList();
@@ -600,8 +605,18 @@ abstract final class FormulaFunctions {
       case 'COUNTBLANK':
         return _countBlank(args, vals, ctx);
       case 'CONCATENATE':
+        // Several cells in one place give one text for each of them.
+        return vals.any((value) => value is List || value is FormulaSpill)
+            ? _BatchHypothesis._broadcast(
+                args,
+                ctx,
+                (values) =>
+                    values.whereType<FormulaErrorValue>().firstOrNull ??
+                    values.map(formulaString).join(),
+              )
+            : vals.map(formulaString).join();
       case 'CONCAT':
-        return vals.map(formulaString).join();
+        return flattenValues(vals).map(formulaString).join();
       case 'LEFT':
         return formulaString(vals[0]).substring(
           0,
@@ -859,8 +874,9 @@ abstract final class FormulaFunctions {
       case 'ISBLANK':
         return vals[0] == null || vals[0] == '';
       case 'ISERROR':
-      case 'ISERR':
         return _isErr(vals[0], ctx);
+      case 'ISERR':
+        return _isErr(vals[0], ctx) && formulaString(vals[0]) != '#N/A';
       case 'ISNA':
         return (_isErr(vals[0], ctx) && formulaString(vals[0]) == '#N/A');
       case 'ISTEXT':
@@ -1084,9 +1100,6 @@ abstract final class FormulaFunctions {
   /// to a simpler function: Excel-compatible-looking but wrong numbers are
   /// worse than an explicit `#NAME?`.
   static const Map<String, String> _aliases = <String, String>{
-    'AVERAGEA': 'AVERAGE',
-    'MAXA': 'MAX',
-    'MINA': 'MIN',
     'COUNTA': 'COUNTA',
     'COUNTBLANK': 'COUNTBLANK',
     'STDEV.S': 'STDEV',
@@ -1095,10 +1108,8 @@ abstract final class FormulaFunctions {
     'VAR.P': 'VARP',
     'ROUNDUP': 'ROUNDUP',
     'ROUNDDOWN': 'ROUNDDOWN',
-    'CONCAT': 'CONCATENATE',
     'UNICHAR': 'UNICHAR',
     'UNICODE': 'UNICODE',
-    'ISERR': 'ISERROR',
     'FINDB': 'FIND',
     'LEFTB': 'LEFT',
     'RIGHTB': 'RIGHT',
