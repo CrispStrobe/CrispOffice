@@ -27,7 +27,7 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
   - Surface charts become columns in `.xls` and ODS files.
   - Old `.xls` files lose pictures of the kind PICT, from old Macs.
   - Charts on slides with a picture behind them have a white ground if their letters are dark.
-  - Formulas with a range of cells in another file keep their last value, and only those with single cells are calculated.
+  - External references use saved cells and complete rectangles. Whole columns, relative defined names and incomplete external ranges still need their saved results. Linked files stay closed.
 
 ## Vowel points and accents by a model (`packages/crisp_marker`)
 

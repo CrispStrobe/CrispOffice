@@ -4,6 +4,9 @@ All notable changes to `quds_office_engine` are documented here.
 
 ## Unreleased
 
+- Recalculate linked spreadsheet ranges and absolute range names from values
+  stored in the workbook. Preserve saved results when cells are missing, without
+  opening linked files.
 - Share Arabic word lookup and contextual reading fallback with the editor.
 - Separate Word, spreadsheet, presentation and text PDF rendering while
   preserving the export API.
