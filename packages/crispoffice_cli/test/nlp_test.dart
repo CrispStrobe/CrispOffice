@@ -37,6 +37,7 @@ void main() {
         'grc',
         'la',
         'he-biblical',
+        'he-biblical-broader',
         'ar-tafsir',
         'ar-tafsir-encoder',
       ]),
@@ -47,6 +48,25 @@ void main() {
       expect(entry['sha256'], model.sha256);
     }
     expect(dir.listSync(), isEmpty);
+  });
+  test('broader Biblical Hebrew resolves a separate pinned GGUF', () {
+    const model = CrispNlpModel.broaderBiblicalHebrew;
+    expect(model.code, 'he-biblical-broader');
+    expect(model.language, 'he');
+    expect(model.bytes, 9336480);
+    expect(model.filename, 'he_v3_biblical-broader-q8_0.gguf');
+    expect(
+      model.sha256,
+      '00d958169c004096387721fc891222f0fb75de8507d8d6c2d05d5b2eba6d6257',
+    );
+    expect(
+      model.uri.toString(),
+      'https://huggingface.co/cstr/CrispNLP-GGUF/resolve/'
+      'a650cade6273683fc816c88e1c17a358e48e4afc/hebrew-biblical-broader/'
+      'he_v3_biblical-broader-q8_0.gguf',
+    );
+    expect(model.filename, isNot(CrispNlpModel.hebrew.filename));
+    expect(model.filename, isNot(CrispNlpModel.biblicalHebrew.filename));
   });
   test('Biblical Hebrew uses its own file and the Hebrew runtime language', () {
     const biblical = CrispNlpModel.biblicalHebrew;

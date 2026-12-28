@@ -17,6 +17,17 @@ printf '%s\n' 'וַיְהִי דְבַר יְהוָה אֶל יוֹנָה' | bin
 
 The [Biblical Hebrew evaluation](https://github.com/CrispStrobe/CrispEmbed/blob/main/docs/validation/nlp/hebrew-biblical/README.md) measured limited stem-tag agreement on pointed Jonah. The model remains experimental. Try the same checkpoint in the [browser demo](https://crispstrobe.github.io/CrispEmbed/nlp/#he-biblical).
 
+### Broader books
+
+Select **Biblical Hebrew (broader books)** to try the separate 9 MB model trained with Genesis, Exodus and 1 Samuel. For the command line, use a build with `he-biblical-broader` in its model catalogue.
+
+```sh
+bin/crispoffice nlp install -l he-biblical-broader
+printf '%s\n' 'וַיְהִי דְבַר יְהוָה אֶל יוֹנָה' | bin/crispoffice --json nlp analyze -l he-biblical-broader -
+```
+
+In the [held-out comparison](https://github.com/CrispStrobe/CrispEmbed/blob/main/docs/validation/nlp/hebrew-broader-books/README.md), coarse agreement rose from 64.38% to 75.59% on pointed Jonah and from 62.85% to 70.62% on pointed Esther. These figures cover selected stem classes on supplied words. Use the general Hebrew checkpoint for modern writing.
+
 ## Qurʾanic Arabic
 
 In Studio, open **Review → Language analysis → CrispNLP** and select **Qurʾanic Arabic**. Approve the separate 14 MB download. For general Arabic, choose the standard Arabic model.
