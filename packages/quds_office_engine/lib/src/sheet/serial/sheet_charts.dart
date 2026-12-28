@@ -82,6 +82,9 @@ enum SheetChartShape {
       },
       OfficeVisualKind.chartColumn when chart?.areas ?? false =>
         stacking == ChartStacking.none ? areas : stackedAreas,
+      OfficeVisualKind.chartColumn
+          when visual.importedLineChart?.stock != null =>
+        null,
       OfficeVisualKind.chartColumn when visual.importedLineChart != null =>
         columnsWithLine,
       OfficeVisualKind.chartColumn => switch (stacking) {

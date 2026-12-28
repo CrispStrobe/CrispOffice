@@ -109,11 +109,19 @@ class BiffCharts {
       final other? => other.bytes.u16() << 1,
       _ => 0,
     };
+    // Prices are lines from the highest to the lowest one, alone or over the
+    // columns of their volumes.
+    final priced = used.where(
+      (index) =>
+          groups[index].node.all(0x101C).any((line) => line.bytes.u16() == 1),
+    );
+    final priceCount = all
+        .where((series) => series.group == priced.firstOrNull)
+        .length;
     final prices =
-        kind == ChartKind.line &&
-        used.length == 1 &&
-        (all.length == 3 || all.length == 4) &&
-        group.all(0x101C).any((line) => line.bytes.u16() == 1);
+        (priceCount == 3 || priceCount == 4) &&
+        (kind == ChartKind.line && used.length == 1 ||
+            bars && used.length == 2 && priced.first != main);
 
     // The labels of all points of a series.
     final labels = <int, int>{};
@@ -190,22 +198,11 @@ class BiffCharts {
     }
 
     final value = axis(1);
-    final range = value?.child(0x101F)?.bytes;
-    double? minimum, maximum, unit;
-    if (range != null && range.remaining >= 42) {
-      final [low, high, major, _, _] = [
-        for (var i = 0; i < 5; i++) range.f64(),
-      ];
-      final automatic = range.u16();
-      double? own(double number, int bit) =>
-          automatic & bit == 0 && number.isFinite ? number : null;
-      minimum = own(low, 1);
-      maximum = own(high, 2);
-      unit = switch (own(major, 4)) {
-        final unit? when unit > 0 => unit,
-        _ => null,
-      };
-    }
+    final second = parents
+        .where((parent) => parent.bytes.u16() == 1)
+        .expand((parent) => parent.all(0x101D))
+        .where((axis) => axis.bytes.u16() == 1)
+        .firstOrNull;
     final legend = groups
         .map((group) => group.node.child(0x1015))
         .nonNulls
@@ -267,9 +264,30 @@ class BiffCharts {
         2 => 'span',
         _ => 'gap',
       },
-      scale: (minimum: minimum, maximum: maximum, unit: unit),
+      scale: _scaleOf(value),
+      secondScale: _scaleOf(second),
     );
     return (xml: xml, title: heading);
+  }
+
+  /// The limits of [axis] that are not chosen by themselves.
+  static ChartAxisScale _scaleOf(_Node? axis) {
+    final range = axis?.child(0x101F)?.bytes;
+    if (range == null || range.remaining < 42) {
+      return (minimum: null, maximum: null, unit: null);
+    }
+    final [low, high, major, _, _] = [for (var i = 0; i < 5; i++) range.f64()];
+    final automatic = range.u16();
+    double? own(double number, int bit) =>
+        automatic & bit == 0 && number.isFinite ? number : null;
+    return (
+      minimum: own(low, 1),
+      maximum: own(high, 2),
+      unit: switch (own(major, 4)) {
+        final unit? when unit > 0 => unit,
+        _ => null,
+      },
+    );
   }
 
   static bool _isBars(_Node group) =>

@@ -247,6 +247,73 @@ void main() {
     }
   });
 
+  test('prices lie over the columns of their volumes', () {
+    final read = LegacySheetReader.readBytes(file('legacy-prices.xls'));
+    for (final book in [
+      read,
+      saved(read),
+      OdsSheetReader.readBytes(OdsSheetWriter.writeBytes(read)),
+    ]) {
+      final sheet = book.firstSheet;
+      final [boxes, plain] = [
+        for (final drawing in sheet.drawings) drawing.visual,
+      ];
+      expect(boxes.importedBarChart!.series.single.name, 'Volume');
+      final prices = boxes.importedLineChart!;
+      expect(prices.series.map((item) => item.name), [
+        'Open',
+        'High',
+        'Low',
+        'Close',
+      ]);
+      expect(prices.series[1].points.map((point) => point.value), [
+        55,
+        57,
+        50,
+        58,
+        60,
+      ]);
+      expect(prices.stock!.range, isTrue);
+      expect(prices.stock!.rising, isNotNull);
+      expect(boxes.importedBarChart!.linesOnSecondAxis, isTrue);
+      expect(SheetChartShape.of(boxes), isNull);
+      // Five columns and one mark in the legend, and for each day a line and a
+      // box with an edge.
+      final layout = OfficeBarLayout(boxes, 400, 300);
+      expect(layout.bars, hasLength(5 + 1 + 5 * 3));
+      expect(layout.lines, isEmpty);
+      expect(layout.labels.map((label) => label.text), contains('70'));
+
+      expect(plain.importedLineChart!.series, hasLength(3));
+      expect(plain.importedLineChart!.stock!.rising, isNull);
+      // The axis of the prices starts where its file says.
+      final texts = OfficeBarLayout(
+        plain,
+        400,
+        300,
+      ).labels.map((label) => label.text);
+      expect(texts, containsAll(['30', '65']));
+
+      // The prices follow their cells.
+      sheet.cell(const SmlCellRef(3, 1)).value = 99;
+      SheetChartData.refreshDrawing(book, sheet, sheet.drawings.first);
+      expect(
+        sheet
+            .drawings
+            .first
+            .visual
+            .importedLineChart!
+            .series[1]
+            .points
+            .first
+            .value,
+        99,
+      );
+      sheet.cell(const SmlCellRef(3, 1)).value = 55;
+      SheetChartData.refreshDrawing(book, sheet, sheet.drawings.first);
+    }
+  });
+
   test('a chart that is a sheet of its own lies on an empty one', () {
     final bytes = file('legacy-charts.xls');
     int find(List<int> pattern, [int from = 0]) {
@@ -478,6 +545,7 @@ void main() {
       'legacy-pictures.xls',
       'legacy-rich-text.xls',
       'legacy-charts.xls',
+      'legacy-prices.xls',
     ]) {
       final original = file(name);
       for (var round = 0; round < 150; round++) {

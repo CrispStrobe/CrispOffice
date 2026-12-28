@@ -56,6 +56,11 @@ abstract final class OdsCharts {
           group,
     ];
     if (groups.isEmpty) return null;
+    // Prices come after their volumes.
+    final prices = groups.indexWhere(
+      (group) => group.localName == 'stockChart',
+    );
+    if (prices >= 0) groups.add(groups.removeAt(prices));
     return _OdsChartWriter(
       book,
       sheet,
@@ -143,17 +148,20 @@ abstract final class OdsCharts {
 
     final class_ = kindOf(chart);
     final items = plot.childrenNamed('series', namespaceUri: _chart);
+    final volumes = items.isNotEmpty && kindOf(items.first) == 'bar';
     final prices =
         class_ == 'stock' &&
-        (items.length == 3 || items.length == 4) &&
-        items.every((item) => kindOf(item) != 'bar');
+        items.length >= 3 &&
+        items.length <= (volumes ? 5 : 4) &&
+        items.skip(volumes ? 1 : 0).every((item) => kindOf(item) != 'bar') &&
+        (!volumes || items.length > 3);
     final stacked = flag(plot, 'stacked');
     final percentage = flag(plot, 'percentage');
     final kind = switch (class_) {
       'circle' => ChartKind.pie,
       'ring' => ChartKind.donut,
       'line' => ChartKind.line,
-      _ when prices => ChartKind.line,
+      _ when prices && !volumes => ChartKind.line,
       'area' => ChartKind.area,
       'scatter' || 'bubble' => ChartKind.scatter,
       'radar' || 'filled-radar' => ChartKind.radar,
@@ -181,6 +189,13 @@ abstract final class OdsCharts {
 
     final categoryAxis = axis('x');
     final valueAxis = axis('y');
+    final secondAxis = plot
+        .childrenNamed('axis', namespaceUri: _chart)
+        .where(
+          (axis) =>
+              axis.getAttribute('name', namespaceUri: _chart) == 'secondary-y',
+        )
+        .firstOrNull;
     final categories = cells(
       range(categoryAxis?.firstChild('categories', namespaceUri: _chart)),
     );
@@ -210,7 +225,7 @@ abstract final class OdsCharts {
           kind == ChartKind.line ||
           scatter ||
           class_ == 'radar' ||
-          bars && itemKind == 'line';
+          bars && (itemKind == 'line' || prices && itemKind != 'bar');
       final points = <String?>[];
       for (final point in item.childrenNamed(
         'data-point',
@@ -351,6 +366,11 @@ abstract final class OdsCharts {
         minimum: number(valueAxis, 'minimum'),
         maximum: number(valueAxis, 'maximum'),
         unit: number(valueAxis, 'interval-major'),
+      ),
+      secondScale: (
+        minimum: number(secondAxis, 'minimum'),
+        maximum: number(secondAxis, 'maximum'),
+        unit: number(secondAxis, 'interval-major'),
       ),
     );
     return (xml: xml, title: heading);
@@ -720,11 +740,14 @@ class _OdsChartWriter {
     bool filled(XmlElement group) =>
         group.localName == 'radarChart' &&
         _val(group, 'radarStyle') == 'filled';
-    final own = groups.first.childrenNamed('ser');
+    final last = groups.last.childrenNamed('ser');
     final prices =
-        groups.length == 1 &&
-        groups.first.localName == 'stockChart' &&
-        (own.length == 3 || own.length == 4);
+        groups.last.localName == 'stockChart' &&
+        (last.length == 3 || last.length == 4) &&
+        (groups.length == 1 ||
+            groups.length == 2 &&
+                groups.first.localName == 'barChart' &&
+                groups.first.childrenNamed('ser').length == 1);
     final kind = prices
         ? 'stock'
         : filled(groups.first)
@@ -734,8 +757,8 @@ class _OdsChartWriter {
     final all = [
       for (final group in groups)
         for (final item
-            in prices
-                ? OdsCharts._pricesSwapped(own)
+            in prices && group == groups.last
+                ? OdsCharts._pricesSwapped(last)
                 : group.childrenNamed('ser'))
           (group, item),
     ];
@@ -882,7 +905,7 @@ class _OdsChartWriter {
         'chart:values-cell-range-address="${_escape(place.cells)}"'
         '${place.title.isEmpty ? literal : ' chart:label-cell-address="${_escape(place.title)}"'}'
         // Those of a ring are written like those of a pie.
-        '${prices ? '' : ' chart:class="chart:${type == 'ring' ? 'circle' : type}"'}'
+        '${prices && group == groups.last ? '' : ' chart:class="chart:${type == 'ring' ? 'circle' : type}"'}'
         '${secondary ? ' chart:attached-axis="secondary-y"' : ''}>'
         '$domainXml${_points(item, cells.texts.length, line, varied: type == 'circle' || type == 'ring')}'
         '</chart:series>',
@@ -898,7 +921,9 @@ class _OdsChartWriter {
       'chart': {
         'chart:vertical': _val(group, 'barDir') == 'bar' ? 'true' : null,
         'chart:japanese-candle-stick':
-            prices && group.firstChild('upDownBars') != null ? 'true' : null,
+            prices && groups.last.firstChild('upDownBars') != null
+            ? 'true'
+            : null,
         'chart:stacked': grouping == 'stacked' ? 'true' : null,
         'chart:percentage': grouping == 'percentStacked' ? 'true' : null,
         'chart:three-dimensional': group.localName.contains('3D')
@@ -932,7 +957,7 @@ class _OdsChartWriter {
       // Slices follow each other clockwise.
       '${_axis('y', 'primary-y', firstValues, hidden: round, reverse: round, gap: gap, overlap: overlap)}'
       '${second.isEmpty ? '' : _axis('y', 'secondary-y', secondValues)}'
-      '$series${prices ? _priceMarkers(group) : ''}'
+      '$series${prices ? _priceMarkers(groups.last) : ''}'
       '<chart:wall chart:style-name="$none"/>'
       '<chart:floor chart:style-name="$none"/></chart:plot-area>',
     );
