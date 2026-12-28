@@ -10,6 +10,7 @@ import '../../opc/content_types.dart';
 import '../../opc/opc_archive.dart';
 import '../../opc/package_part.dart';
 import '../../opc/relationships.dart';
+import '../../sheet/serial/native_charts.dart';
 import '../../visual/drawingml_visual_io.dart';
 import '../../visual/office_visual.dart';
 import '../../visual/png_bytes.dart';
@@ -107,13 +108,20 @@ abstract final class WordDrawingIo {
     final Map<OfficeVisual, String> ids = <OfficeVisual, String>{};
     for (final OfficeVisual visual in visuals) {
       if (visual.isChart) {
-        final String uri = _storePayload(
-          package,
-          '/word/charts/${mediaPrefix == 'image' ? '' : mediaPrefix}chart$chartIndex.xml',
-          OfficeContentTypes.drawingChart,
-          Uint8List.fromList(utf8.encode(_chartXml(visual))),
-        );
-        chartIndex++;
+        final native = NativeCharts.xmlOf(visual);
+        final String uri = native != null
+            ? NativeCharts.store(
+                package,
+                visual,
+                native,
+                folder: '/word/charts',
+              )
+            : _storePayload(
+                package,
+                '/word/charts/${mediaPrefix == 'image' ? '' : mediaPrefix}chart${chartIndex++}.xml',
+                OfficeContentTypes.drawingChart,
+                Uint8List.fromList(utf8.encode(_chartXml(visual))),
+              );
         final String target = OpcUris.relativize(partUri, uri);
         PackageRelationship? found;
         for (final PackageRelationship rel in rels.items) {
@@ -1128,12 +1136,17 @@ abstract final class WordDrawingIo {
     if (part == null) {
       return null;
     }
-    return DrawingmlVisualIo.parseChart(
-      part.readText(),
+    final theme = package.getPart('/word/theme/theme1.xml')?.readText();
+    final visual = NativeCharts.read(
+      package,
+      part.uri,
       name: name,
       width: cx > 0 ? emuToPoints(cx) : 360,
       height: cy > 0 ? emuToPoints(cy) : 180,
+      themeColors: NativeCharts.themeColors(theme),
     );
+    if (NativeCharts.isFrameless(visual)) visual.chart.ground = 'FFFFFF';
+    return visual;
   }
 
   static String _elementText(XmlPullReader reader) {

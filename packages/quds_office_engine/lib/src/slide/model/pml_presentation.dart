@@ -747,10 +747,6 @@ class PmlShape {
   /// embedRelId API.
   String? embedRelId;
 
-  /// The native chart of the opened file, and what the chart of [visual] was
-  /// saved as at that time.
-  ({String xml, String state})? sourceChart;
-
   /// path API.
   List<PmlPathPoint> path;
   int? pathWidth;
@@ -1076,7 +1072,7 @@ class PmlShape {
       lineStart: lineStart,
       lineEnd: lineEnd,
       hyperlinkUrl: hyperlinkUrl,
-    )..sourceChart = sourceChart;
+    );
   }
 }
 

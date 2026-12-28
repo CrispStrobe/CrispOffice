@@ -11,6 +11,7 @@ import '../../opc/opc_archive.dart';
 import '../../opc/package_part.dart';
 import '../../opc/relationships.dart';
 import '../../opc/zip/crc32.dart';
+import '../../sheet/serial/native_charts.dart';
 import '../../sheet/serial/sheet_drawing_io.dart';
 import '../../visual/drawingml_visual_io.dart';
 import '../../visual/office_visual.dart';
@@ -215,7 +216,9 @@ class SlideDeserializer {
             backgroundGradient == null &&
             _isLight(ground)) {
           for (final shape in shapes) {
-            if (shape.sourceChart != null) shape.visual!.chart.ground = ground;
+            if (shape.visual case final visual? when visual.isChart) {
+              visual.chart.ground = ground;
+            }
           }
         }
         _applyMasterTextStyles(
@@ -800,9 +803,9 @@ class SlideDeserializer {
           picture: picture,
         );
       } else if (rel.type == RelationshipTypes.chart) {
-        final xml = part.readText();
-        shape.visual = SheetDrawingIo.projectSlideChart(
-          SheetDrawingIo.withInheritedLooks(xml),
+        shape.visual = NativeCharts.read(
+          package,
+          part.uri,
           name: '',
           width: shape.transform.widthPoints,
           height: shape.transform.heightPoints,
@@ -815,12 +818,6 @@ class SlideDeserializer {
           ],
           themeTextFamily: fonts['+mn-lt'],
         );
-        if (shape.visual case final visual? when visual.isChart) {
-          shape.sourceChart = (
-            xml: xml,
-            state: SlideSerializer._chartXml(visual),
-          );
-        }
       }
     }
   }
@@ -1312,7 +1309,7 @@ class SlideSerializer {
       for (final shape in slide.shapes)
         if (shape.visual case final visual?)
           shape.id: switch (visual) {
-            _ when visual.isChart => _chartXml(visual),
+            _ when visual.isChart => NativeCharts.signatureOf(visual),
             _ when visual.imageBytes != null =>
               '${visual.imageBytes!.length}:${Crc32.compute(visual.imageBytes!)}',
             _ => '${visual.kind}:${visual.title}',
@@ -1368,11 +1365,15 @@ class SlideSerializer {
         continue;
       }
       if (visual.isChart) {
-        final String uri = '/ppt/charts/${owner}_chart$chartIndex.xml';
-        chartIndex++;
-        final String xml = _chartXml(visual);
+        final chart = chartXml(visual);
+        final String xml = chart.xml;
+        final String uri = chart.native
+            ? NativeCharts.store(package, visual, xml, folder: '/ppt/charts')
+            : '/ppt/charts/${owner}_chart${chartIndex++}.xml';
         final PackagePart? existing = package.getPart(uri);
-        if (existing == null) {
+        if (chart.native) {
+          // It is there already.
+        } else if (existing == null) {
           package.createPart(
             uri,
             OfficeContentTypes.drawingChart,
@@ -1576,15 +1577,13 @@ class SlideSerializer {
     }
   }
 
-  /// The chart of [shape] as it would be saved: the native one with all of its
-  /// series, unless the chart was changed since.
-  static ({String xml, bool native}) chartXml(PmlShape shape) {
-    final own = _chartXml(shape.visual!);
-    return switch (shape.sourceChart) {
-      final source? when source.state == own => (xml: source.xml, native: true),
-      _ => (xml: own, native: false),
-    };
-  }
+  /// The chart of [visual] as it would be saved: the native one with all of its
+  /// series, or one of its own points.
+  static ({String xml, bool native}) chartXml(OfficeVisual visual) =>
+      switch (NativeCharts.xmlOf(visual)) {
+        final xml? => (xml: xml, native: true),
+        _ => (xml: _chartXml(visual), native: false),
+      };
 
   static String _chartXml(OfficeVisual visual) {
     final String title = visual.title.isEmpty ? 'Chart' : visual.title;

@@ -155,11 +155,12 @@ void main() {
 
     final opened = SlideDeserializer().readBytes(package.save());
     expect(saved(opened), contains('office:value="77'));
-    // One that was changed is written as it is now.
+    // One that was changed is written as it is now, with the others.
     final points = opened.slides.single.shapes.single.visual!.points;
     points.first = points.first.copyWith(value: 5);
-    expect(saved(opened), isNot(contains('office:value="77')));
+    expect(saved(opened), contains('office:value="77'));
     expect(saved(opened), contains('office:value="5'));
+    expect(saved(opened), isNot(contains('office:value="10.5')));
   });
 
   test('an existing image stays preferred over chart fallback data', () {

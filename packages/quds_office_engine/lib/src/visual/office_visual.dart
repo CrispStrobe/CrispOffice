@@ -3652,6 +3652,28 @@ class OfficeBarLayout {
   final labels = <_BarLabel>[];
 }
 
+/// A native chart as it was in the file, and how it was shown.
+class OfficeChartSource {
+  const OfficeChartSource({
+    required this.uri,
+    required this.xml,
+    required this.look,
+    this.colors = const [],
+    this.family,
+  });
+
+  /// The part with the chart, and what was in it.
+  final String uri;
+  final String xml;
+
+  /// The chart before anything was changed.
+  final OfficeVisual look;
+
+  /// The colors and the typeface of the theme.
+  final List<String> colors;
+  final String? family;
+}
+
 /// An editable visual and its optional native chart projection.
 class OfficeVisual {
   /// OfficeVisual API.
@@ -3669,6 +3691,7 @@ class OfficeVisual {
     this.importedLineChart,
     this.importedBarChart,
     this.importedRings,
+    this.source,
   }) : points = points ?? <ChartPoint>[],
        picture = picture ?? PictureAdjust(),
        chart = chart ?? ChartDisplay();
@@ -3690,6 +3713,9 @@ class OfficeVisual {
 
   /// The rings of a chart with several, from the inner to the outer one.
   List<ChartSeries>? importedRings;
+
+  /// The chart of the file that this one was read from.
+  OfficeChartSource? source;
 
   /// Offset of a title line from the top of the chart frame.
   double chartTitleLineTop(int index, double size) {
@@ -3815,6 +3841,7 @@ class OfficeVisual {
     importedLineChart: importedLineChart,
     importedBarChart: importedBarChart,
     importedRings: importedRings,
+    source: source,
   );
 
   /// A chart without some of its [lines] and of its [bars], or what else it has.
@@ -3869,6 +3896,7 @@ class OfficeVisual {
     importedLineChart = source.importedLineChart;
     importedBarChart = source.importedBarChart;
     importedRings = source.importedRings;
+    this.source = source.source;
   }
 
   /// addSamplePoint API.

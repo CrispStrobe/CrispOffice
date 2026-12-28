@@ -8287,7 +8287,8 @@ class WordLayoutEngine {
       width: width,
       height: height,
       fillColor: visual.isPicture ? null : 'FFFFFF',
-      strokeColor: visual.isPicture ? '' : '8FAADC',
+      // Charts draw their frame themselves.
+      strokeColor: visual.isPicture || visual.isChart ? '' : '8FAADC',
       kind: visual.isDiagram
           ? LaidOutBoxKind.diagram
           : visual.kind == OfficeVisualKind.picture

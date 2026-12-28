@@ -101,7 +101,10 @@ void main() {
       _series(1, 'New', [3, 4]),
     ]);
     final shape = _opened(xml);
-    expect(shape.sourceChart!.xml, xml);
-    expect(SlideSerializer.chartXml(shape.copy()), (xml: xml, native: true));
+    expect(shape.visual!.source!.xml, xml);
+    expect(SlideSerializer.chartXml(shape.copy().visual!), (
+      xml: xml,
+      native: true,
+    ));
   });
 }

@@ -1005,6 +1005,8 @@ abstract final class OfficePdfExport {
       visual,
       sink.images,
       drawText: sink.drawText,
+      measureChartText: sink.measureChartText,
+      drawChartText: sink.drawChartText,
       nextImageName: sink.nextImageName,
       resolvePicture: sink.resolvePicture,
     );

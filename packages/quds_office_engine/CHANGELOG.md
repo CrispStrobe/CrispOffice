@@ -4,6 +4,10 @@ All notable changes to `quds_office_engine` are documented here.
 
 ## Unreleased
 
+- Documents keep their charts when they are saved. Before, a chart lost all series but the
+  first one, its colors and its workbook, even if nothing was changed. `NativeCharts` reads the
+  charts of documents and slides with all series, puts changes of titles, legends, axes,
+  labels, points and kinds into the chart of the file, and leaves the rest as it is.
 - Charts on slides are read as those on sheets are: with all of their series, points, rings,
   areas, axes and titles, and with the letters of the chart as a whole. Before, only the first
   series was there. They have no frame and lie on the slide.

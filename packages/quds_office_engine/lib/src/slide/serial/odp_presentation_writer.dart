@@ -184,12 +184,12 @@ abstract final class OdpPresentationWriter {
     final visual = shape.visual;
     if (visual == null ||
         !visual.isChart ||
-        (visual.points.isEmpty && shape.sourceChart == null) ||
+        (visual.points.isEmpty && visual.source == null) ||
         shape.table != null ||
         shape.transform.rot % (360 * 60000) != 0) {
       return null;
     }
-    final source = SlideSerializer.chartXml(shape);
+    final source = SlideSerializer.chartXml(visual);
     final xml = OdsCharts.writeAlone(
       SheetDrawingIo.withInheritedLooks(source.xml),
       width: shape.transform.widthPoints,
