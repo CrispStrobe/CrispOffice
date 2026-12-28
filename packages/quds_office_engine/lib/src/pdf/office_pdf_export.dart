@@ -29,6 +29,8 @@ import '../sheet/shared_strings.dart';
 import '../sheet/styles/sml_styles.dart';
 import '../slide/model/pml_presentation.dart';
 import '../slide/serial/slide_serial.dart';
+import '../slide/shapes/line_ends.dart';
+import '../slide/shapes/preset_paths.dart';
 import '../visual/drawingml_visual_io.dart';
 import '../visual/office_emf_bitmap.dart';
 import '../visual/office_visual.dart';
@@ -11640,37 +11642,27 @@ abstract final class OfficePdfExport {
     } else {
       // A connector is a single stroke. Its legacy fill color is a fallback
       // only when no authored stroke exists, never a second wider underlay.
+      final flipped =
+          shape.preset != PmlShapePreset.connector &&
+          (shape.transform.flipH || shape.transform.flipV);
+      if (flipped) {
+        sink.canvas
+          ..save()
+          ..scaleAround(
+            x + w / 2,
+            y + h / 2,
+            shape.transform.flipH ? -1 : 1,
+            shape.transform.flipV ? -1 : 1,
+          );
+      }
       if (shape.preset != PmlShapePreset.connector ||
           shape.strokeColor.isEmpty) {
-        _fillPreset(
-          sink.canvas,
-          shape.preset,
-          x,
-          y,
-          w,
-          h,
-          shape.fillColor,
-          shape.path,
-          shape.transform.flipH,
-          shape.transform.flipV,
-          gradient: shape.gradient,
-        );
+        _fillPreset(sink.canvas, shape, x, y, w, h);
       }
       if (shape.strokeColor.isNotEmpty) {
-        _strokePreset(
-          sink.canvas,
-          shape.preset,
-          x,
-          y,
-          w,
-          h,
-          shape.strokeColor,
-          shape.strokeWidth <= 0 ? 1 : shape.strokeWidth,
-          shape.path,
-          shape.transform.flipH,
-          shape.transform.flipV,
-        );
+        _strokePreset(sink.canvas, shape, x, y, w, h);
       }
+      if (flipped) sink.canvas.restore();
       final String text = deck.resolveText(shape, slide);
       if (text.isNotEmpty && shape.textScale > 0) {
         final List<PmlTextParagraph> paragraphs = shape.resolvedRichText;
@@ -11709,18 +11701,59 @@ abstract final class OfficePdfExport {
     sink.canvas.restore();
   }
 
-  static void _paintGradient(
+  /// The path of a free outline or a callout, or false for other shapes.
+  static bool _outline(
     PdfCanvas canvas,
-    PmlShapePreset preset,
+    PmlShape shape,
     double x,
     double y,
     double w,
     double h,
-    PmlGradientFill gradient,
-    List<PmlPathPoint> path,
   ) {
+    var (path, width, height) = (shape.path, shape.pathWidth, shape.pathHeight);
+    if (shape.roundedCallout case final callout?
+        when shape.preset == PmlShapePreset.roundRect) {
+      (width, height) = ((w * 12700).round(), (h * 12700).round());
+      path =
+          PresetPaths.of('wedgeRoundRectCallout', w * 12700, h * 12700, {
+            'adj1': callout.tipX,
+            'adj2': callout.tipY,
+            'adj3': callout.corner,
+          }) ??
+          const [];
+    } else if (shape.preset != PmlShapePreset.freeform) {
+      return false;
+    }
+    if (path.length < 2) return false;
+    final sx = width != null && width > 0 ? w / width : 1 / 12700;
+    final sy = height != null && height > 0 ? h / height : 1 / 12700;
+    for (final (index, point) in path.indexed) {
+      if (point.close) {
+        canvas.closePath();
+      } else if (index == 0 || point.move) {
+        canvas.moveTo(x + point.x * sx, y + point.y * sy);
+      } else {
+        canvas.lineTo(x + point.x * sx, y + point.y * sy);
+      }
+    }
+    if (width == null) canvas.closePath();
+    return true;
+  }
+
+  static void _paintGradient(
+    PdfCanvas canvas,
+    PmlShape shape,
+    double x,
+    double y,
+    double w,
+    double h,
+  ) {
+    final gradient = shape.gradient!;
     canvas.save();
-    switch (preset) {
+    final outlined = _outline(canvas, shape, x, y, w, h);
+    switch (shape.preset) {
+      case _ when outlined:
+        break;
       case PmlShapePreset.rect:
         canvas.rect(x, y, w, h);
       case PmlShapePreset.roundRect:
@@ -11739,7 +11772,7 @@ abstract final class OfficePdfExport {
       case PmlShapePreset.chevron:
       case PmlShapePreset.parallelogram:
       case PmlShapePreset.trapezoid:
-        _shapePath(canvas, preset, x, y, w, h);
+        _shapePath(canvas, shape.preset, x, y, w, h);
       case PmlShapePreset.downArrow:
         _arrowPath(canvas, x, y, w, h, _ArrowDirection.down);
       case PmlShapePreset.upArrow:
@@ -11751,15 +11784,7 @@ abstract final class OfficePdfExport {
       case PmlShapePreset.connector:
         canvas.rect(x, y, w, h);
       case PmlShapePreset.freeform:
-        if (path.length >= 2) {
-          canvas.moveTo(x + path.first.x / 12700, y + path.first.y / 12700);
-          for (final point in path.skip(1)) {
-            canvas.lineTo(x + point.x / 12700, y + point.y / 12700);
-          }
-          canvas.closePath();
-        } else {
-          canvas.rect(x, y, w, h);
-        }
+        canvas.rect(x, y, w, h);
     }
     canvas.clip();
     final double angle = gradient.angleDegrees;
@@ -11956,20 +11981,39 @@ abstract final class OfficePdfExport {
 
   static void _strokePreset(
     PdfCanvas canvas,
-    PmlShapePreset preset,
+    PmlShape shape,
     double x,
     double y,
     double w,
     double h,
-    String stroke,
-    double width,
-    List<PmlPathPoint> path,
-    bool flipH,
-    bool flipV,
   ) {
-    canvas.setStrokeColor(stroke);
+    final width = shape.strokeWidth <= 0 ? 1.0 : shape.strokeWidth;
+    final (flipH, flipV) = (shape.transform.flipH, shape.transform.flipV);
+    canvas.setStrokeColor(shape.strokeColor);
     canvas.setLineWidth(width.clamp(0.25, 8.0));
-    switch (preset) {
+    if (endedLine(shape, x, y, w, h) case (:final line, :final ends)?) {
+      void draw(List<(double, double)> points) {
+        canvas.moveTo(points.first.$1, points.first.$2);
+        for (final (x, y) in points.skip(1)) {
+          canvas.lineTo(x, y);
+        }
+      }
+
+      draw(line);
+      canvas.stroke();
+      canvas.setFillColor(shape.strokeColor);
+      for (final end in ends) {
+        draw(end);
+        canvas.closePath();
+        canvas.fill();
+      }
+      return;
+    }
+    if (_outline(canvas, shape, x, y, w, h)) {
+      canvas.stroke();
+      return;
+    }
+    switch (shape.preset) {
       case PmlShapePreset.roundRect:
         canvas.roundedRect(x, y, w, h, 8);
         canvas.stroke();
@@ -12005,20 +12049,9 @@ abstract final class OfficePdfExport {
       case PmlShapePreset.chevron:
       case PmlShapePreset.parallelogram:
       case PmlShapePreset.trapezoid:
-        _shapePath(canvas, preset, x, y, w, h);
+        _shapePath(canvas, shape.preset, x, y, w, h);
         canvas.stroke();
       case PmlShapePreset.freeform:
-        if (path.length >= 2) {
-          canvas.moveTo(x + path.first.x / 12700, y + path.first.y / 12700);
-          for (int i = 1; i < path.length; i++) {
-            canvas.lineTo(x + path[i].x / 12700, y + path[i].y / 12700);
-          }
-          canvas.closePath();
-          canvas.stroke();
-        } else {
-          canvas.rect(x, y, w, h);
-          canvas.stroke();
-        }
       case PmlShapePreset.rect:
         canvas.rect(x, y, w, h);
         canvas.stroke();
@@ -12072,28 +12105,28 @@ abstract final class OfficePdfExport {
 
   static void _fillPreset(
     PdfCanvas canvas,
-    PmlShapePreset preset,
+    PmlShape shape,
     double x,
     double y,
     double w,
     double h,
-    String fill,
-    List<PmlPathPoint> path,
-    bool flipH,
-    bool flipV, {
-    PmlGradientFill? gradient,
-  }) {
-    if (gradient != null &&
-        gradient.stops.length >= 2 &&
-        preset != PmlShapePreset.connector) {
-      _paintGradient(canvas, preset, x, y, w, h, gradient, path);
+  ) {
+    final fill = shape.fillColor;
+    final (flipH, flipV) = (shape.transform.flipH, shape.transform.flipV);
+    if ((shape.gradient?.stops.length ?? 0) >= 2 &&
+        shape.preset != PmlShapePreset.connector) {
+      _paintGradient(canvas, shape, x, y, w, h);
       return;
     }
     if (fill.isEmpty) {
       return;
     }
     canvas.setFillColor(fill);
-    switch (preset) {
+    if (_outline(canvas, shape, x, y, w, h)) {
+      canvas.fill();
+      return;
+    }
+    switch (shape.preset) {
       case PmlShapePreset.roundRect:
         canvas.roundedRect(x, y, w, h, 8);
         canvas.fill();
@@ -12131,20 +12164,9 @@ abstract final class OfficePdfExport {
       case PmlShapePreset.chevron:
       case PmlShapePreset.parallelogram:
       case PmlShapePreset.trapezoid:
-        _shapePath(canvas, preset, x, y, w, h);
+        _shapePath(canvas, shape.preset, x, y, w, h);
         canvas.fill();
       case PmlShapePreset.freeform:
-        if (path.length >= 2) {
-          canvas.moveTo(x + path.first.x / 12700, y + path.first.y / 12700);
-          for (int i = 1; i < path.length; i++) {
-            canvas.lineTo(x + path[i].x / 12700, y + path[i].y / 12700);
-          }
-          canvas.closePath();
-          canvas.fill();
-        } else {
-          canvas.rect(x, y, w, h);
-          canvas.fill();
-        }
       case PmlShapePreset.rect:
         canvas.rect(x, y, w, h);
         canvas.fill();

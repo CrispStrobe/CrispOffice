@@ -9,6 +9,7 @@ import '../../xml/xml_writer.dart';
 import '../anim/pml_motion_io.dart';
 import '../model/pml_arrange.dart';
 import '../model/pml_presentation.dart';
+import 'preset_paths.dart';
 import 'slide_rich_text.dart';
 
 /// parseSlideShapes helper.
@@ -295,6 +296,20 @@ List<PmlShape> parseSlideShapes(
       if (target != null && target.isNotEmpty) {
         current.hyperlinkUrl = target;
       }
+    } else if ((reader.localName == 'headEnd' ||
+            reader.localName == 'tailEnd') &&
+        inSpPr &&
+        inLn &&
+        current != null) {
+      final end =
+          PmlLineEnd.values.asNameMap()[reader.getAttribute('type')] ??
+          PmlLineEnd.none;
+      // The head is where a line begins.
+      if (reader.localName == 'headEnd') {
+        current.lineStart = end;
+      } else {
+        current.lineEnd = end;
+      }
     } else if (reader.localName == 'solidFill' && inSpPr && inLn) {
       strokePending = current != null;
       explicitLine = true;
@@ -365,9 +380,9 @@ List<PmlShape> parseSlideShapes(
       positioned?.add(current);
     } else if (reader.localName == 'prstGeom' && current != null) {
       current.preset = switch (reader.getAttribute('prst')) {
-        'ellipse' => PmlShapePreset.ellipse,
+        'ellipse' || 'flowChartConnector' => PmlShapePreset.ellipse,
         'roundRect' || 'wedgeRoundRectCallout' => PmlShapePreset.roundRect,
-        'triangle' => PmlShapePreset.triangle,
+        'triangle' || 'flowChartExtract' => PmlShapePreset.triangle,
         'straightConnector1' || 'line' || 'lineInv' => PmlShapePreset.connector,
         'downArrow' => PmlShapePreset.downArrow,
         'upArrow' => PmlShapePreset.upArrow,
@@ -384,6 +399,7 @@ List<PmlShape> parseSlideShapes(
         'round2SameRect' ||
         'round2DiagRect' ||
         'plaque' ||
+        'flowChartAlternateProcess' ||
         'flowChartTerminator' => PmlShapePreset.roundRect,
         _ => PmlShapePreset.rect,
       };
@@ -588,12 +604,19 @@ List<PmlShape> parseSlideShapes(
   return shapes;
 }
 
+final _presetNames = RegExp('prst="([a-zA-Z0-9]+)"');
+
 typedef _SlidePointMap = (double, double) Function(double x, double y);
 
 void _resolveGroupGeometry(String xml, List<PmlShape> shapes) {
   if (!xml.contains('grpSp>') &&
       !xml.contains('custGeom>') &&
-      !xml.contains('wedgeRoundRectCallout')) {
+      !xml.contains('wedgeRoundRectCallout') &&
+      !_presetNames
+          .allMatches(xml)
+          .map((match) => match[1]!)
+          .toSet()
+          .any((name) => PresetPaths.of(name, 1, 1) != null)) {
     return;
   }
   final root = XmlDocument.parse(xml).root;
@@ -645,21 +668,38 @@ void _resolveGroupGeometry(String xml, List<PmlShape> shapes) {
       if (shape == null) continue;
       final properties = child.firstChild('spPr');
       final preset = a(properties, 'prstGeom');
-      if (preset?.getAttribute('prst') == 'wedgeRoundRectCallout') {
-        final guides = <String, int>{};
+      final guides = <String, int>{};
+      if (preset != null) {
         for (final guide
             in a(preset, 'avLst')?.childElements ?? const <XmlElement>[]) {
           final name = guide.getAttribute('name');
           final formula = guide.getAttribute('fmla')?.trim();
           if (guide.localName != 'gd' ||
-              !const {'adj1', 'adj2', 'adj3'}.contains(name) ||
+              name == null ||
               formula == null ||
               !formula.startsWith('val ')) {
             continue;
           }
           final value = int.tryParse(formula.substring(4).trim());
-          if (value != null) guides[name!] = value;
+          if (value != null) guides[name] = value;
         }
+        final path = PresetPaths.of(
+          preset.getAttribute('prst') ?? '',
+          shape.transform.cx.toDouble(),
+          shape.transform.cy.toDouble(),
+          guides,
+        );
+        // Rounded callouts have a kind of their own.
+        if (path != null &&
+            preset.getAttribute('prst') != 'wedgeRoundRectCallout') {
+          shape
+            ..preset = PmlShapePreset.freeform
+            ..path = path
+            ..pathWidth = shape.transform.cx
+            ..pathHeight = shape.transform.cy;
+        }
+      }
+      if (preset?.getAttribute('prst') == 'wedgeRoundRectCallout') {
         const defaults = PmlRoundedCallout();
         shape.roundedCallout = PmlRoundedCallout(
           tipX: guides['adj1'] ?? defaults.tipX,
@@ -1492,6 +1532,13 @@ void _writeSlideShape(XmlWriter w, PmlShape shape) {
       attributes: <String, String>{'val': shape.strokeColor},
     );
     w.writeEndElement();
+    for (final (name, end) in [
+      ('headEnd', shape.lineStart),
+      ('tailEnd', shape.lineEnd),
+    ]) {
+      if (end == PmlLineEnd.none) continue;
+      w.writeEmptyElement(name, prefix: 'a', attributes: {'type': end.name});
+    }
     w.writeEndElement();
   }
 

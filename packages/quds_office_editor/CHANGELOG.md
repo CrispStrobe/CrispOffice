@@ -4,6 +4,8 @@ All notable changes to `quds_office_editor` are documented here.
 
 ## Unreleased
 
+- Slides show stars, braces, clouds, callouts, bent lines and other ready-made shapes
+  as they are, not as rectangles, lines with their arrows, and shapes that are turned over.
 - Whole numbers that are too wide for their column are shown with an exponent
   (`1.23E+11`) if they have no format, as they are printed, and not as `###`.
 - Each table of a sheet can have a filter, beside that of other cells.

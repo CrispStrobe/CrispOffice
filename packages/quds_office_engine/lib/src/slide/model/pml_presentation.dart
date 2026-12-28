@@ -94,6 +94,9 @@ enum PmlShapePreset {
   homePlate,
 }
 
+/// What a line has at one of its ends.
+enum PmlLineEnd { none, triangle, stealth, arrow, diamond, oval }
+
 /// One colour stop in a DrawingML gradient fill.
 class PmlGradientStop {
   PmlGradientStop({required this.position, required this.color});
@@ -656,6 +659,8 @@ class PmlShape {
     List<int>? mediaBytes,
     this.strokeColor = '',
     this.strokeWidth = 1,
+    this.lineStart = PmlLineEnd.none,
+    this.lineEnd = PmlLineEnd.none,
     this.hyperlinkUrl = '',
   }) : textInsetOverrides = {...?textInsetOverrides},
        _textScale = _autofitRatio(textScale, 'textScale'),
@@ -974,6 +979,12 @@ class PmlShape {
   /// Outline width in points when [strokeColor] is set.
   double strokeWidth;
 
+  /// What is at the first point of a line.
+  PmlLineEnd lineStart;
+
+  /// What is at the last point of a line.
+  PmlLineEnd lineEnd;
+
   /// External hyperlink URL for the shape (`a:hlinkClick` target).
   String hyperlinkUrl;
 
@@ -1037,6 +1048,8 @@ class PmlShape {
       mediaBytes: <int>[...mediaBytes],
       strokeColor: strokeColor,
       strokeWidth: strokeWidth,
+      lineStart: lineStart,
+      lineEnd: lineEnd,
       hyperlinkUrl: hyperlinkUrl,
     );
   }
