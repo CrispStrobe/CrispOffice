@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../../builders/drawingml_charts.dart';
 import '../../builders/office_markup.dart';
 import '../../opc/content_types.dart';
 import '../../opc/opc_archive.dart';
@@ -23,8 +24,26 @@ abstract final class NativeCharts {
     required double height,
     List<String> themeColors = const [],
     String? themeTextFamily,
+  }) => fromXml(
+    package.getPart(uri)!.readText(),
+    uri: uri,
+    name: name,
+    width: width,
+    height: height,
+    themeColors: themeColors,
+    themeTextFamily: themeTextFamily,
+  );
+
+  /// The chart [xml], which is in the part [uri] if it has one.
+  static OfficeVisual fromXml(
+    String xml, {
+    required String name,
+    required double width,
+    required double height,
+    String uri = '',
+    List<String> themeColors = const [],
+    String? themeTextFamily,
   }) {
-    final xml = package.getPart(uri)!.readText();
     final visual = _project(
       xml,
       name: name,
@@ -234,6 +253,50 @@ abstract final class NativeCharts {
     return SheetCharts.changed(document.toXmlString(), before, visual);
   }
 
+  /// The chart of [visual] as it is saved: the native one with all of its
+  /// series, or one of its own points.
+  static ({String xml, bool native}) chartXml(
+    OfficeVisual visual, {
+    bool? rtl,
+  }) => switch (xmlOf(visual)) {
+    final xml? => (xml: xml, native: true),
+    _ => (xml: _simple(visual, rtl: rtl ?? visual.chart.rtl), native: false),
+  };
+
+  static String _simple(OfficeVisual visual, {required bool rtl}) {
+    final String title = visual.title.isEmpty ? 'Chart' : visual.title;
+    final List<ChartPoint> points = visual.points.isEmpty
+        ? OfficeVisual.sampleSeries()
+        : visual.points;
+    return switch (visual.kind) {
+      OfficeVisualKind.chartPie => DrawingmlCharts.pie(
+        title: title,
+        series: points,
+        rtl: rtl,
+        display: visual.chart,
+      ),
+      OfficeVisualKind.chartLine => DrawingmlCharts.line(
+        title: title,
+        series: <ChartSeries>[ChartSeries(name: title, points: points)],
+        rtl: rtl,
+        display: visual.chart,
+      ),
+      OfficeVisualKind.chartBar => DrawingmlCharts.bar(
+        title: title,
+        series: points,
+        rtl: rtl,
+        display: visual.chart,
+      ),
+      _ => DrawingmlCharts.bar(
+        title: title,
+        series: points,
+        rtl: rtl,
+        horizontal: false,
+        display: visual.chart,
+      ),
+    };
+  }
+
   static XmlElement _element(XmlElement near, String name, [String? value]) {
     final node = XmlElement(
       localName: name,
@@ -392,7 +455,7 @@ abstract final class NativeCharts {
     required String folder,
   }) {
     final source = visual.source!;
-    final old = package.getPart(source.uri);
+    final old = source.uri.isEmpty ? null : package.getPart(source.uri);
     final here = old != null && old.readText() == source.xml;
     if (here && xml == source.xml) return source.uri;
     var text = xml;

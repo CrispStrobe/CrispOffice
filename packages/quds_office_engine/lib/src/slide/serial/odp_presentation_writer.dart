@@ -6,11 +6,11 @@ import '../../odf/odf_shape_writer.dart';
 import '../../odf/odf_text.dart';
 import '../../opc/zip/zip_writer.dart';
 import '../../sheet/legacy/ods_charts.dart';
+import '../../sheet/serial/native_charts.dart';
 import '../../sheet/serial/sheet_drawing_io.dart';
 import '../../xml/xml_writer.dart';
 import '../anim/pml_motion.dart';
 import '../model/pml_presentation.dart';
-import 'slide_serial.dart';
 
 /// Bounded new-document ODP writer for the shared slide model.
 ///
@@ -189,7 +189,7 @@ abstract final class OdpPresentationWriter {
         shape.transform.rot % (360 * 60000) != 0) {
       return null;
     }
-    final source = SlideSerializer.chartXml(visual);
+    final source = NativeCharts.chartXml(visual);
     final xml = OdsCharts.writeAlone(
       SheetDrawingIo.withInheritedLooks(source.xml),
       width: shape.transform.widthPoints,

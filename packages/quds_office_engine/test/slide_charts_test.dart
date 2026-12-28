@@ -102,7 +102,7 @@ void main() {
     ]);
     final shape = _opened(xml);
     expect(shape.visual!.source!.xml, xml);
-    expect(SlideSerializer.chartXml(shape.copy().visual!), (
+    expect(NativeCharts.chartXml(shape.copy().visual!), (
       xml: xml,
       native: true,
     ));

@@ -2,8 +2,6 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import '../../builders/drawingml_charts.dart';
-import '../../builders/office_markup.dart';
 import '../../builders/pptx_builder.dart';
 import '../../office/office_document_properties.dart';
 import '../../opc/content_types.dart';
@@ -1365,7 +1363,7 @@ class SlideSerializer {
         continue;
       }
       if (visual.isChart) {
-        final chart = chartXml(visual);
+        final chart = NativeCharts.chartXml(visual);
         final String xml = chart.xml;
         final String uri = chart.native
             ? NativeCharts.store(package, visual, xml, folder: '/ppt/charts')
@@ -1575,49 +1573,6 @@ class SlideSerializer {
       }
       if (replacements.isNotEmpty) part.writeText(xml.toXmlString());
     }
-  }
-
-  /// The chart of [visual] as it would be saved: the native one with all of its
-  /// series, or one of its own points.
-  static ({String xml, bool native}) chartXml(OfficeVisual visual) =>
-      switch (NativeCharts.xmlOf(visual)) {
-        final xml? => (xml: xml, native: true),
-        _ => (xml: _chartXml(visual), native: false),
-      };
-
-  static String _chartXml(OfficeVisual visual) {
-    final String title = visual.title.isEmpty ? 'Chart' : visual.title;
-    final List<ChartPoint> points = visual.points.isEmpty
-        ? OfficeVisual.sampleSeries()
-        : visual.points;
-    final bool rtl = visual.chart.rtl;
-    return switch (visual.kind) {
-      OfficeVisualKind.chartPie => DrawingmlCharts.pie(
-        title: title,
-        series: points,
-        rtl: rtl,
-        display: visual.chart,
-      ),
-      OfficeVisualKind.chartLine => DrawingmlCharts.line(
-        title: title,
-        series: <ChartSeries>[ChartSeries(name: title, points: points)],
-        rtl: rtl,
-        display: visual.chart,
-      ),
-      OfficeVisualKind.chartBar => DrawingmlCharts.bar(
-        title: title,
-        series: points,
-        rtl: rtl,
-        display: visual.chart,
-      ),
-      _ => DrawingmlCharts.bar(
-        title: title,
-        series: points,
-        rtl: rtl,
-        horizontal: false,
-        display: visual.chart,
-      ),
-    };
   }
 
   String _presentationXml(

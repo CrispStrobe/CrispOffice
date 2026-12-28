@@ -1951,6 +1951,10 @@ abstract final class OdsSheetReader {
       )
       .join(':');
 
+  /// The cells of an address like `Sheet.A1:Sheet.B2`.
+  static ({String sheet, SmlRange range})? rangeAddress(String? raw) =>
+      _odsRangeAddress(raw);
+
   static ({String sheet, SmlRange range})? _odsRangeAddress(String? raw) {
     if (raw == null || raw.isEmpty) return null;
     final text = raw.trim();

@@ -169,6 +169,65 @@ void main() {
     expect(package.relationshipsFor(uri).items, isEmpty);
   });
 
+  test('a chart comes back from an OpenDocument text', () async {
+    final document = _document();
+    _visual(document).title = 'Sales & more';
+    _visual(document).chart.showTitle = true;
+    _visual(document).chart.legendPos = ChartLegendPos.top;
+    final bytes = OdtDocumentWriter.writeBytes(document);
+    final zip = ZipReader.fromBytes(bytes);
+    final content = utf8.decode(zip.read('content.xml'));
+    expect(content, contains('xlink:href="./Object 1"'));
+    expect(
+      utf8.decode(zip.read('META-INF/manifest.xml')),
+      contains('manifest:full-path="Object 1/"'),
+    );
+    final opened = await OdtDocumentReader.readBytes(bytes);
+    final visual = opened.visuals.single.visual;
+    expect(visual.title, 'Sales & more');
+    expect(visual.width, closeTo(_visual(document).width, .01));
+    expect(_names(visual), ['Old', 'New']);
+    expect(visual.importedBarChart!.categories, ['North', 'South']);
+    expect(
+      visual.importedBarChart!.series.last.points.map((point) => point.value),
+      [3, 4],
+    );
+    expect(visual.chart.legendPos, ChartLegendPos.top);
+    // From there, it goes into a Word file.
+    final (xml, _, _) = _saved(opened);
+    expect(xml, contains('New'));
+  });
+
+  test('a chart among words stays there in a Word file', () {
+    final document = WmlDocument(
+      sections: [
+        WmlSection(
+          blocks: [
+            WmlParagraph(
+              properties: WmlParagraphProps(
+                justification: WmlJustification.center,
+              ),
+              inlines: [
+                WmlRun(text: 'See '),
+                WmlRun(
+                  text: '\uFFFC',
+                  inlineVisual: WmlVisual(visual: _visual(_document()).copy()),
+                ),
+                WmlRun(text: ' here'),
+              ],
+            ),
+          ],
+        ),
+      ],
+    );
+    final (_, package, _) = _saved(document);
+    final opened = WordDeserializer().readBytes(package.save());
+    final paragraph = opened.sections.single.blocks.single as WmlParagraph;
+    expect(paragraph.text, 'See \uFFFC here');
+    expect(paragraph.properties.justification, WmlJustification.center);
+    expect(_names(_visual(opened)), ['Old', 'New']);
+  });
+
   test('a changed chart of a slide keeps its other series', () {
     final deck = OpcPackage.openBytes(
       SlideSerializer().writeBytes(

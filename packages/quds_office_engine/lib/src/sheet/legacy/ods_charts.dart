@@ -4,10 +4,12 @@ import '../../builders/drawingml_charts.dart';
 import '../../builders/office_markup.dart';
 import '../../visual/office_visual.dart';
 import '../../visual/sheet_chart_data.dart';
+import '../../xml/namespaces.dart';
 import '../../xml/xml_node.dart';
 import '../model/sml_workbook.dart';
 import '../serial/sheet_drawing_io.dart';
 import '../styles/sml_styles.dart';
+import 'ods_sheet_reader.dart';
 
 /// The cells of a chart in an ODS file, or its own values in place of them.
 typedef _Cells = ({String? address, List<String> texts, List<double?> numbers});
@@ -56,20 +58,47 @@ abstract final class OdsCharts {
     );
   }
 
-  /// The document for the native chart [xml] of a slide, which has its values
-  /// in itself. It has no frame.
+  /// The document for the native chart [xml] of a slide or a document, which
+  /// has its values in itself.
   static String? writeAlone(
     String xml, {
     required double width,
     required double height,
     bool titled = true,
+    bool framed = false,
   }) => _write(
     xml,
     width: width,
     height: height,
     titled: titled,
-    framed: false,
+    framed: framed,
   )?.xml;
+
+  /// The chart in the document [root] of a text, with its own values.
+  static ({String xml, String title, bool framed})? readAlone(XmlElement root) {
+    final chart = read(root, SmlWorkbook(), OdsSheetReader.rangeAddress);
+    if (chart == null) return null;
+    final name = root
+        .firstChild('body', namespaceUri: _office)
+        ?.firstChild('chart', namespaceUri: _office)
+        ?.firstChild('chart', namespaceUri: _chart)
+        ?.getAttribute('style-name', namespaceUri: _chart);
+    var framed = true;
+    for (final style
+        in root
+                .firstChild('automatic-styles', namespaceUri: _office)
+                ?.childrenNamed('style', namespaceUri: _style) ??
+            const <XmlElement>[]) {
+      if (style.getAttribute('name', namespaceUri: _style) == name &&
+          style
+                  .firstChild('graphic-properties', namespaceUri: _style)
+                  ?.getAttribute('stroke', namespaceUri: _drawing) ==
+              'none') {
+        framed = false;
+      }
+    }
+    return (xml: chart.xml, title: chart.title, framed: framed);
+  }
 
   static ({String xml, String ranges})? _write(
     String xml, {
@@ -365,16 +394,15 @@ abstract final class OdsCharts {
       gapWidth: (number(valueAxis, 'gap-width') ?? 100).round().clamp(0, 500),
       firstSliceAng: (90 - angle).round() % 360,
     );
-    final size = RegExp(r'^([\d.]+)pt$')
-        .firstMatch(
-          property(
-                chart.firstChild('title', namespaceUri: _chart),
-                'font-size',
-                'text',
-              ) ??
-              '',
-        )
-        ?.group(1);
+    double? sizeOf(XmlElement? node) {
+      final text = property(node, 'font-size', 'text') ?? '';
+      final points = RegExp(r'^([\d.]+)pt$').firstMatch(text)?[1];
+      return points == null
+          ? null
+          : (double.tryParse(points) ?? 10).clamp(1, 200).toDouble();
+    }
+
+    final size = sizeOf(chart.firstChild('title', namespaceUri: _chart));
     final labelCells = SheetDrawingIo.seriesRange(labels?.address);
     final labelSheet = book.sheetByName(labelCells?.sheet ?? '');
     final xml = DrawingmlCharts.linked(
@@ -391,9 +419,7 @@ abstract final class OdsCharts {
       looks: looks,
       points: scatter ? places : const [],
       display: display,
-      titleSize: size == null
-          ? null
-          : (double.tryParse(size) ?? 14).clamp(6, 72).toDouble(),
+      titleSize: size?.clamp(6, 72).toDouble(),
       filled: class_ == 'filled-radar',
       prices: prices,
       stacking: scatter || pie || kind == ChartKind.radar
@@ -419,7 +445,74 @@ abstract final class OdsCharts {
         unit: number(secondAxis, 'interval-major'),
       ),
     );
-    return (xml: xml, title: heading);
+    final sizes = (
+      legend: sizeOf(legend),
+      categories: sizeOf(categoryAxis),
+      values: sizeOf(valueAxis),
+      second: sizeOf(secondAxis),
+    );
+    return (xml: _withSizes(xml, sizes), title: heading);
+  }
+
+  /// The native chart [xml] with letters of these [sizes] in points.
+  static String _withSizes(
+    String xml,
+    ({double? legend, double? categories, double? values, double? second})
+    sizes,
+  ) {
+    if (sizes == (legend: null, categories: null, values: null, second: null)) {
+      return xml;
+    }
+    final document = XmlDocument.parse(xml);
+    final chart = document.root?.firstChild('chart');
+    void write(XmlElement? node, double? points) {
+      if (node == null || points == null) return;
+      final text = XmlDocument.parse(
+        '<txPr xmlns:a="${OfficeNamespaces.a}"><a:bodyPr/><a:lstStyle/>'
+        '<a:p><a:pPr><a:defRPr sz="${(points * 100).round()}"/></a:pPr>'
+        '<a:endParaRPr/></a:p></txPr>',
+      ).root!.copy()..prefix = node.prefix;
+      final old = node.firstChild('txPr');
+      if (old != null) {
+        old
+            .firstChild('p')
+            ?.firstChild('pPr')
+            ?.firstChild('defRPr')
+            ?.setAttribute('sz', '${(points * 100).round()}');
+        return;
+      }
+      final next = node.children.indexWhere(
+        (child) =>
+            child is XmlElement &&
+            const {'crossAx', 'extLst'}.contains(child.localName),
+      );
+      node.children.insert(
+        next < 0 ? node.children.length : next,
+        text..parent = node,
+      );
+    }
+
+    write(chart?.firstChild('legend'), sizes.legend);
+    final axes = [
+      for (final node
+          in chart?.firstChild('plotArea')?.childElements ??
+              const <XmlElement>[])
+        if (node.localName.endsWith('Ax')) node,
+    ];
+    final values = [
+      for (final node in axes)
+        if (node.localName == 'valAx') node,
+    ];
+    // Both axes of points are axes of values.
+    final categories = axes.where((node) => node.localName != 'valAx');
+    write(
+      categories.firstOrNull ?? (values.length > 1 ? values.first : null),
+      sizes.categories,
+    );
+    if (categories.isEmpty && values.length > 1) values.removeAt(0);
+    write(values.firstOrNull, sizes.values);
+    if (values.length > 1) write(values[1], sizes.second);
+    return document.toXmlString();
   }
 
   static String? _unquoted(String? text) =>

@@ -4,6 +4,15 @@ All notable changes to `quds_office_engine` are documented here.
 
 ## Unreleased
 
+- OpenDocument texts have charts, too: they are saved as real charts, which LibreOffice can edit,
+  and shown when a file is opened. Before, charts were lost in ODT files, and files with a chart
+  could not be opened.
+- ODT files from the LibreOffice of Ubuntu and Debian can be opened. They were refused because of
+  the way that these name their version.
+- A chart within a line of text stays there in Word files, with the alignment of its paragraph.
+  It was moved below the paragraph when a file was opened, and saved as a broken picture when it
+  came from elsewhere.
+- Charts of ODS files keep the size of the letters at their axes and in their legend.
 - Documents keep their charts when they are saved. Before, a chart lost all series but the
   first one, its colors and its workbook, even if nothing was changed. `NativeCharts` reads the
   charts of documents and slides with all series, puts changes of titles, legends, axes,
