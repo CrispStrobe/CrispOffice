@@ -13,6 +13,7 @@ import '../../xml/xml_node.dart';
 import '../../xml/xml_reader.dart';
 import '../../xml/xml_writer.dart';
 import '../formula/dep_graph.dart';
+import '../formula/formula_array_marks.dart';
 import '../formula/formula_ast.dart';
 import '../formula/formula_eval.dart';
 import '../formula/formula_functions.dart';
@@ -229,6 +230,7 @@ class SheetDeserializer {
               dynamicMetadata: dynamicMetadata,
               richArrayErrors: richArrayErrors,
             );
+            sheet.nativeStyles = styles;
           }
         }
       }
@@ -281,6 +283,8 @@ class SheetDeserializer {
         _applyPrintArea(book, raw.trim(), scope);
         continue;
       }
+      // The sheet has the filter itself.
+      if (name == '_xlnm._FilterDatabase') continue;
       final localSheetId = scope == null ? null : (int.tryParse(scope) ?? -1);
       final attributes = <String, String>{
         for (final attribute in element.attributes)
@@ -513,6 +517,13 @@ class SheetDeserializer {
     required Set<int> dynamicMetadata,
     required Map<int, _RichArrayError> richArrayErrors,
   }) {
+    String shown(SmlCell cell) =>
+        styles?.format(
+          cell.value,
+          cell.styleIndex,
+          uses1904Dates: uses1904Dates,
+        ) ??
+        cell.asString;
     final XmlPullReader reader = XmlPullReader(
       xml,
       preserveTextCarriageReturns: true,
@@ -629,7 +640,7 @@ class SheetDeserializer {
           reader.depth == 2 &&
           reader.namespaceUri == OfficeNamespaces.x &&
           reader.localName == 'autoFilter') {
-        sheet.autoFilter = _readNativeAutoFilter(reader, sheet);
+        sheet.autoFilter = _readNativeAutoFilter(reader, sheet, shown);
       }
       if (reader.eventType == XmlEventType.startElement &&
           reader.localName == 'sheetProtection') {
@@ -1218,16 +1229,7 @@ class SheetDeserializer {
         richArrayError = t == 'e'
             ? richArrayErrors[int.tryParse(reader.getAttribute('vm') ?? '')]
             : null;
-        current.styleIndex = s;
-        current.hasExplicitStyleIndex = nativeStyle != null;
-        current.horizontalAlign = styles?.alignAt(s) ?? SmlHAlign.general;
-        current.fillRgb = styles?.fillAt(s) ?? '';
-        current.hasExplicitFillColorEdit = false;
-        current.fontRgb = styles?.fontAt(s) ?? '';
-        current.hasExplicitFontColorEdit = false;
-        current.fontBold = styles?.boldAt(s) ?? false;
-        current.fontSize = styles?.sizeAt(s) ?? 11;
-        current.fontFamily = styles?.familyAt(s) ?? 'Calibri';
+        current.applyNativeStyle(styles, s, explicit: nativeStyle != null);
         current.type = switch (t) {
           's' => SmlCellType.string,
           'b' => SmlCellType.boolean,
@@ -1318,10 +1320,12 @@ class SheetDeserializer {
             current.formula = formula;
             if (formulaKind != 'array' &&
                 !dynamicMetadata.contains(cellMetadataIndex) &&
-                _ifNaCall.hasMatch(formula)) {
-              current.excelIfNaMode = (formula: formula, scalar: true);
+                mayTakeOneValue(formula)) {
+              current.arrayMode = (formula: formula, scalar: true);
             }
-            if (dynamicMetadata.contains(cellMetadataIndex)) {
+            if (dynamicMetadata.contains(cellMetadataIndex) ||
+                _nativeFormulaRange(arrayRange, current.ref) != null &&
+                    _givesArray(formula)) {
               final range =
                   _nativeFormulaRange(arrayRange, current.ref) ??
                   _nativeFormulaRange(
@@ -1449,7 +1453,7 @@ class SheetDeserializer {
       themeColors: styles?.themeColors ?? const [],
     );
     if (filterMode) sheet.rememberImportedFilterMode();
-    _readSheetExtras(sheet, package, sheetUri);
+    _readSheetExtras(sheet, package, sheetUri, shown);
     sheet.sourceValidationState = sheet.validationState();
     sheet.sourceConditionalFormatState = sheet.conditionalFormatState();
   }
@@ -1620,6 +1624,16 @@ class SheetDeserializer {
     return ranges;
   }
 
+  /// Whether an array formula of the older kind, which fills a fixed range,
+  /// can fill it as a dynamic array does.
+  static bool _givesArray(String formula) {
+    try {
+      return FormulaFunctions.mayUseArrays(parseFormula(formula));
+    } on Object {
+      return false;
+    }
+  }
+
   static SmlRange? _nativeFormulaRange(
     String? address,
     SmlCellRef master, {
@@ -1720,6 +1734,7 @@ class SheetDeserializer {
   static SmlAutoFilter? _readNativeAutoFilter(
     XmlPullReader reader,
     SmlWorksheet sheet,
+    String Function(SmlCell cell) shown,
   ) {
     final ref = reader.getAttribute('ref');
     if (ref == null || ref.isEmpty) return null;
@@ -1776,8 +1791,7 @@ class SheetDeserializer {
       if (row <= range.minRow || row > range.maxRow) continue;
       for (final entry in columns.entries) {
         final ref = SmlCellRef(range.minCol + entry.key, row);
-        final text = sheet.cellOrNull(ref)?.asString.toLowerCase() ?? '';
-        if (!entry.value.contains(text)) {
+        if (!SmlAutoFilter.allows(entry.value, sheet.cellOrNull(ref), shown)) {
           filteredRows.add(row);
           break;
         }
@@ -1787,6 +1801,7 @@ class SheetDeserializer {
       filteredRows,
       opaque: opaque,
       allowed: columns,
+      shown: shown,
     );
     return filter;
   }
@@ -1795,6 +1810,7 @@ class SheetDeserializer {
     SmlWorksheet sheet,
     OpcPackage package,
     String sheetUri,
+    String Function(SmlCell cell) shown,
   ) {
     final comments = _sheetCommentsPart(sheet, package, sheetUri);
     if (comments != null) sheet.comments.addAll(_readComments(comments).notes);
@@ -1811,7 +1827,7 @@ class SheetDeserializer {
             reader.depth == 2 &&
             reader.namespaceUri == OfficeNamespaces.x &&
             reader.localName == 'autoFilter') {
-          final filter = _readNativeAutoFilter(reader, sheet);
+          final filter = _readNativeAutoFilter(reader, sheet, shown);
           if (filter != null) sheet.importedTableFilters.add(filter);
           break;
         }
@@ -1980,7 +1996,7 @@ class SheetSerializer {
       '/xl/workbook.xml',
     );
     final hasSpills = book.sheets.any(
-      (sheet) => sheet.allCells.any((cell) => _dynamicRange(cell) != null),
+      (sheet) => sheet.allCells.any((cell) => dynamicArrayRange(cell) != null),
     );
     final dynamicMetadataIndex = hasSpills
         ? _ensureDynamicMetadata(package, rels)
@@ -2037,6 +2053,7 @@ class SheetSerializer {
               uri,
               dynamicMetadataIndex,
               richErrorIndexes,
+              book.shownText,
             ),
           );
       // The native rule XML now represents this state, not the state originally
@@ -2272,7 +2289,8 @@ class SheetSerializer {
             cell.fontBold ||
             cell.fontItalic != null ||
             cell.fontSize != 11 ||
-            cell.wrapText != null) {
+            cell.wrapText != null ||
+            !cell.locked) {
           needsStyles = true;
           break;
         }
@@ -2303,6 +2321,12 @@ class SheetSerializer {
           wrapText: cell.wrapText,
           italic: cell.fontItalic,
         );
+        if (cell.locked != styles.lockedAt(cell.styleIndex)) {
+          cell.styleIndex = styles.xfWithDecorations(
+            cell.styleIndex,
+            locked: cell.locked,
+          );
+        }
       }
     }
     book.styles = styles;
@@ -2623,6 +2647,13 @@ class SheetSerializer {
     OpcPackage package,
     List<String> sheetIds,
   ) {
+    // Excel keeps the range of a filter in a hidden name as well, and other
+    // programs look for the filter there.
+    const filterName = '_xlnm._FilterDatabase';
+    final filters = <int, SmlRange>{
+      for (final (index, sheet) in book.sheets.indexed)
+        if (sheet.autoFilter case final filter?) index: filter.range,
+    };
     final preserveNames =
         book.sourceDefinedNameState != null &&
         book.sourceDefinedNameState == book.definedNameState();
@@ -2647,6 +2678,7 @@ class SheetSerializer {
     w.writeEndElement();
     if (!preserveNames &&
         (book.definedNames.isNotEmpty ||
+            filters.isNotEmpty ||
             book.sheets.any(
               (SmlWorksheet s) =>
                   s.printTitleRows != null ||
@@ -2669,13 +2701,24 @@ class SheetSerializer {
         );
         w.writeEndElement();
       }
+      String absolute(SmlCellRef cell) => cell.a1.replaceFirstMapped(
+        RegExp(r'^([A-Z]+)(\d+)$'),
+        (match) => '\$${match[1]}\$${match[2]}',
+      );
       for (int i = 0; i < book.sheets.length; i++) {
         final SmlWorksheet sheet = book.sheets[i];
-        if (sheet.printArea != null) {
-          String absolute(SmlCellRef cell) => cell.a1.replaceFirstMapped(
-            RegExp(r'^([A-Z]+)(\d+)$'),
-            (match) => '\$${match[1]}\$${match[2]}',
+        if (filters[i] case final range?) {
+          w.writeStartElement('definedName');
+          w.writeAttribute('name', filterName);
+          w.writeAttribute('localSheetId', '$i');
+          w.writeAttribute('hidden', '1');
+          w.writeText(
+            "'${sheet.name.replaceAll("'", "''")}'!"
+            '${absolute(range.start)}:${absolute(range.end)}',
           );
+          w.writeEndElement();
+        }
+        if (sheet.printArea != null) {
           final area = sheet.printArea!;
           final String ref;
           if (area.minCol == 0 &&
@@ -2743,6 +2786,7 @@ class SheetSerializer {
     String sheetUri,
     int? dynamicMetadataIndex,
     Map<SmlCell, int> richErrorIndexes,
+    String Function(SmlCell cell) shown,
   ) {
     final sourceXml = package.getPart(sheetUri)?.readText();
     final drawingId = SheetDrawingIo.drawingRelationshipId(
@@ -2872,7 +2916,7 @@ class SheetSerializer {
                   sourceArray?.address == cell.ref.a1
               ? sourceArray
               : null;
-          final dynamicRange = shared == null ? _dynamicRange(cell) : null;
+          final dynamicRange = shared == null ? dynamicArrayRange(cell) : null;
           final metadata = dynamicRange == null
               ? array?.metadataIndex
               : dynamicMetadataIndex;
@@ -2973,15 +3017,11 @@ class SheetSerializer {
         w.writeAttribute('ref', ref);
         for (final entry in filter.hiddenValues.entries) {
           if (entry.value.isEmpty) continue;
-          final visible = filter
-              .uniqueValues(sheet, entry.key)
-              .where((value) => !entry.value.contains(value))
-              .toList();
           w.writeStartElement('filterColumn');
           w.writeAttribute('colId', '${entry.key}');
           w.writeStartElement('filters');
           if (!entry.value.contains('')) w.writeAttribute('blank', '1');
-          for (final value in visible) {
+          for (final value in filter.visibleTexts(sheet, entry.key, shown)) {
             w.writeEmptyElement('filter', attributes: {'val': value});
           }
           w.writeEndElement();

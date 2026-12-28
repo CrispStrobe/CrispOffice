@@ -880,7 +880,9 @@ SmlWorksheet _copySheet(SmlWorksheet source, String name, int sheetId) {
       target.cells[entry.key] = _cloneCell(entry.value);
     }
   }
-  copy.restoreColumns(source.captureColumns());
+  copy
+    ..nativeStyles = source.nativeStyles
+    ..restoreColumns(source.captureColumns());
   copy.restoreRowHeights({
     for (final row in source.rowHeights.keys) row: source.captureRowHeight(row),
   }, authoredAttributes: source.captureAuthoredRowHeights());

@@ -22,7 +22,7 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
 - [ ] **Sheets, as people know them from other programs**
   - Formatting, resizing and pasting formats on protected sheets, as the file allows them.
   - Pivot tables made here are saved as plain cells, and are not calculated again.
-  - Limits of data validation with times in ODS files are written, but not read.
+  - Charts are not written to ODS files, and old `.xls` files lose which cells are unlocked.
 
 ## Vowel points and accents by a model (`packages/crisp_marker`)
 

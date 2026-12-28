@@ -421,7 +421,7 @@ class FormulaParser {
         break;
       }
       _eat();
-      final FormulaNode right = _expr(lbp + (tok.lexeme == '^' ? 0 : 1));
+      final FormulaNode right = _expr(lbp + 1);
       if (tok.lexeme == ':') {
         left = _rangeJoin(left, right);
       } else {
@@ -822,12 +822,16 @@ Object? evaluateFormula(String source, FormulaContext ctx) =>
 Object? evaluateFormulaForCache(String source, FormulaContext ctx) =>
     ctx.withErrorTypes(() {
       final origin = ctx.sheet.cellOrNull(ctx.origin);
-      ctx.legacyScalarIfNa =
-          origin?.excelIfNaMode == (formula: source, scalar: true);
-      ctx.evaluatedArrayIfNa = false;
+      ctx.legacyScalar = origin?.arrayMode == (formula: source, scalar: true);
+      ctx.evaluatedArray = false;
       try {
         final formula = parseFormula(source, cellResult: true);
-        final result = formula.eval(ctx);
+        var result = evaluateOperand(formula, ctx);
+        if (ctx.legacyScalar &&
+            result is FormulaSpill &&
+            !FormulaFunctions.maySpill(formula)) {
+          result = result.rows.firstOrNull?.firstOrNull;
+        }
         return FormulaFunctions.lambdaCellResult(result) ??
             (formula is CellNode ? 0.0 : null);
       } on Object catch (error) {
@@ -874,10 +878,13 @@ class FormulaEvaluator {
     if (cell.value != null && cell.value != cell.formula) {
       return cell.value;
     }
-    return evaluateFormula(
+    final result = evaluateFormula(
       cell.formula!,
       FormulaContext(workbook: book, sheet: sheet, origin: cell.ref),
     );
+    return result is FormulaSpill
+        ? result.rows.firstOrNull?.firstOrNull
+        : result;
   }
 
   /// Writes a typed value or formula into [cell] and caches the result.
@@ -889,7 +896,7 @@ class FormulaEvaluator {
   ) {
     final String trimmed = text.trim();
     if (trimmed.startsWith('=')) {
-      cell.excelIfNaMode = null;
+      cell.arrayMode = null;
       final context = FormulaContext(
         workbook: book,
         sheet: sheet,
@@ -897,8 +904,8 @@ class FormulaEvaluator {
       );
       final Object? result = evaluateFormulaForCache(trimmed, context);
       cell.formula = trimmed;
-      if (context.evaluatedArrayIfNa) {
-        cell.excelIfNaMode = (formula: trimmed, scalar: false);
+      if (context.evaluatedArray) {
+        cell.arrayMode = (formula: trimmed, scalar: false);
       }
       final placement = FormulaSpillPlacement(sheet);
       final scalar = placement.stage(cell.ref, result);

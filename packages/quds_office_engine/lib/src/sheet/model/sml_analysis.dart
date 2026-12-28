@@ -589,18 +589,74 @@ class SmlAutoFilter {
   /// Records visibility in an XLSX file. Excel saves a single hidden bit for a
   /// row, so the criteria are needed to distinguish filtering from manual hiding.
   /// [allowed] has the visible values of the columns with a list, in small
-  /// letters.
+  /// letters. The file has them as its cells show them, which [shown] tells.
   void recordImportedVisibility(
     Set<int> filteredRows, {
     required bool opaque,
     Map<int, Set<String>> allowed = const {},
+    String Function(SmlCell cell)? shown,
   }) {
+    _shown = shown;
     _importedFilteredRows.addAll(filteredRows);
     _hasOpaqueImportedCriteria = opaque;
     _importedAllowed.addAll(allowed);
   }
 
   final _importedAllowed = <int, Set<String>>{};
+  String Function(SmlCell cell)? _shown;
+
+  /// What a cell is filtered by, which is '' for a blank one. A number is the
+  /// same whether it was typed as 2 or calculated as 2.0.
+  static String valueOf(SmlCell? cell) => switch (cell?.value) {
+    final double value
+        when value.abs() < 1e15 && value == value.truncateToDouble() =>
+      '${value.toInt()}',
+    final value => value?.toString() ?? '',
+  };
+
+  /// Whether [cell] is one of the [allowed] values of a file, in small letters.
+  static bool allows(
+    Set<String> allowed,
+    SmlCell? cell,
+    String Function(SmlCell cell)? shown,
+  ) =>
+      allowed.contains(valueOf(cell).toLowerCase()) ||
+      cell != null &&
+          (allowed.contains(cell.asString.toLowerCase()) ||
+              shown != null &&
+                  cell.value != null &&
+                  allowed.contains(shown(cell).toLowerCase()));
+
+  /// The texts of a column that the filter does not hide, as [shown] gives
+  /// them, without blank ones. Files have these.
+  List<String> visibleTexts(
+    SmlWorksheet sheet,
+    int relativeCol,
+    String Function(SmlCell cell) shown,
+  ) {
+    final hidden = hiddenIn(sheet, relativeCol);
+    final texts = <String, Set<String>>{};
+    for (final cell in _cells(sheet, relativeCol)) {
+      final value = valueOf(cell);
+      if (value.isEmpty || hidden.contains(value)) continue;
+      final text = shown(cell!);
+      if (text.isNotEmpty) (texts[value] ??= {}).add(text);
+    }
+    return [
+      for (final value in texts.keys.toList()..sort(SmlAnalysis.compareValues))
+        ...texts[value]!,
+    ];
+  }
+
+  /// The cells of a column below the header.
+  Iterable<SmlCell?> _cells(SmlWorksheet sheet, int relativeCol) sync* {
+    for (var row = range.minRow + 1; row <= range.maxRow; row++) {
+      yield sheet.cellOrNull(SmlCellRef(range.minCol + relativeCol, row));
+    }
+  }
+
+  static bool _hides(Set<String> values, SmlCell? cell) =>
+      values.contains(valueOf(cell)) || values.contains(cell?.asString ?? '');
 
   /// This filter for [range] after rows or columns were inserted or deleted.
   /// [row] and [column], the latter relative to the range, give the new place
@@ -620,18 +676,28 @@ class SmlAutoFilter {
       {for (final index in _importedFilteredRows) ?row(index)},
       opaque: _hasOpaqueImportedCriteria,
       allowed: lists(_importedAllowed),
+      shown: _shown,
     );
   }
 
   /// The values of a column that the filter hides, those of a native filter
   /// included. A blank cell has the value ''.
   Set<String> hiddenIn(SmlWorksheet sheet, int relativeCol) {
-    if (!retainsNativeSettings) return {...?hiddenValues[relativeCol]};
+    if (!retainsNativeSettings) {
+      final values = hiddenValues[relativeCol];
+      if (values == null || values.isEmpty) return {};
+      return {
+        ...values,
+        for (final cell in _cells(sheet, relativeCol))
+          if (_hides(values, cell)) valueOf(cell),
+      };
+    }
     final allowed = _importedAllowed[relativeCol];
     if (allowed == null) return {};
     return {
-      for (final value in [...uniqueValues(sheet, relativeCol), ''])
-        if (!allowed.contains(value.toLowerCase())) value,
+      if (!allowed.contains('')) '',
+      for (final cell in _cells(sheet, relativeCol))
+        if (!allows(allowed, cell, _shown)) valueOf(cell),
     };
   }
 
@@ -701,9 +767,7 @@ class SmlAutoFilter {
         continue;
       }
       final int col = range.minCol + entry.key;
-      final String text =
-          sheet.cellOrNull(SmlCellRef(col, row))?.asString ?? '';
-      if (entry.value.contains(text)) {
+      if (_hides(entry.value, sheet.cellOrNull(SmlCellRef(col, row)))) {
         return true;
       }
     }
@@ -713,14 +777,9 @@ class SmlAutoFilter {
   /// The values of a column below the header, numbers first and texts in the
   /// order of a dictionary, without blank ones.
   List<String> uniqueValues(SmlWorksheet sheet, int relativeCol) {
-    final int col = range.minCol + relativeCol;
-    final Set<String> values = <String>{};
-    for (int r = range.minRow + 1; r <= range.maxRow; r++) {
-      final String text = sheet.cellOrNull(SmlCellRef(col, r))?.asString ?? '';
-      if (text.isNotEmpty) {
-        values.add(text);
-      }
-    }
+    final values = {
+      for (final cell in _cells(sheet, relativeCol)) valueOf(cell),
+    }..remove('');
     return values.toList()..sort(SmlAnalysis.compareValues);
   }
 }

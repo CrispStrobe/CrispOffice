@@ -193,7 +193,14 @@ class SmlValidationCheck {
     Object? value,
   ) {
     try {
-      return _run(_formulaAt(rule, formula, cell), cell, value: (value,));
+      final result = _run(
+        _formulaAt(rule, formula, cell),
+        cell,
+        value: (value,),
+      );
+      return result is FormulaSpill
+          ? result.rows.firstOrNull?.firstOrNull
+          : result;
     } on Object {
       return null;
     }
