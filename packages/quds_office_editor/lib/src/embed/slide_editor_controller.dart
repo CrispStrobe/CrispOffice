@@ -1711,6 +1711,7 @@ class SlideEditorController extends OfficeController {
     }
     final OfficeVisual before = visual.copy();
     edit(visual);
+    if (visual.isChart) NativeCharts.refresh(visual);
     final OfficeVisual after = visual.copy();
     commands.commit(
       _CallbackCommand(

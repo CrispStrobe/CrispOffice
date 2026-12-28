@@ -28,6 +28,7 @@ import '../sheet/serial/sheet_serial.dart';
 import '../sheet/serial/sheet_shapes.dart';
 import '../sheet/shared_strings.dart';
 import '../sheet/styles/sml_styles.dart';
+import '../slide/model/pml_numbering.dart';
 import '../slide/model/pml_presentation.dart';
 import '../slide/serial/slide_serial.dart';
 import '../slide/shapes/line_ends.dart';
@@ -317,39 +318,7 @@ abstract final class OfficePdfExport {
       }
       for (final SmlDrawing drawing in sheet.drawings) {
         final visual = SheetChartData.shown(book, sheet, drawing);
-        _collectShaped(visual.title, cps);
-        if (visual.importedLineChart case final chart?) {
-          for (final value in chart.axisTicks) {
-            _collectShaped(
-              chart.axisLabel(value, locale: book.formulaLocale),
-              cps,
-            );
-          }
-          for (final index in chart.labelIndices) {
-            _collectShaped(chart.categories[index], cps);
-          }
-          for (final series in chart.series) {
-            _collectShaped(series.name, cps);
-          }
-          _collectShaped(visual.chart.categoryTitle, cps);
-        }
-        if (visual.importedBarChart case final chart?) {
-          for (final label in chart.axisLabels(
-            chart.axisTicks,
-            localeOverride: book.formulaLocale,
-          )) {
-            _collectShaped(label, cps);
-          }
-          for (final label in chart.categories) {
-            _collectShaped(label, cps);
-          }
-          for (final series in chart.series) {
-            _collectShaped(series.name, cps);
-          }
-        }
-        for (final point in visual.points) {
-          _collectShaped(point.label, cps);
-        }
+        _collectVisual(visual, cps, locale: book.formulaLocale);
       }
     }
     for (int i = 0; i < 26; i++) {
@@ -486,24 +455,18 @@ abstract final class OfficePdfExport {
     final bool pair = slidesPerPage == 2;
     final double pageW = notes || pair ? 595.28 : slideW;
     final double pageH = notes || pair ? 841.89 : slideH;
-    final Set<int> cps = <int>{};
+    final cps = <int>{...'0123456789.,-+% '.codeUnits};
     for (final PmlSlide slide in deck.slides) {
       _collectShaped(slide.notes, cps);
       for (final PmlShape shape in <PmlShape>[
         ...slide.backgroundShapes,
         ...slide.shapes,
       ]) {
-        _collectShaped(deck.resolveText(shape, slide), cps);
-        if (shape.visual != null) {
-          _collectShaped(shape.visual!.title, cps);
-          for (final point in shape.visual!.points) {
-            _collectShaped(point.label, cps);
-          }
-        }
+        _collectSlideShape(shape, deck.resolveText(shape, slide), cps);
       }
     }
     for (final PmlShape shape in deck.master.shapes) {
-      _collectShaped(shape.text, cps);
+      _collectSlideShape(shape, shape.text, cps);
     }
     final _FontPack pack = _FontPack.build(set, cps);
     final PdfDocument pdf = PdfDocument(title: title);
@@ -544,7 +507,7 @@ abstract final class OfficePdfExport {
         sink.canvas.translateScale(ox, oy, scale);
       }
       sink.canvas.fillRect(0, 0, slideW, slideH, _slideBackground(deck, slide));
-      for (final PmlShape shape in _slideBackgroundShapes(deck, slide)) {
+      for (final PmlShape shape in deck.shapesBehind(slide)) {
         _paintShape(sink, deck, slide, shape);
       }
       for (final PmlShape shape in slide.shapes) {
@@ -584,7 +547,7 @@ abstract final class OfficePdfExport {
         }
       }
 
-      linkShapes(_slideBackgroundShapes(deck, slide), scaled: notes);
+      linkShapes(deck.shapesBehind(slide), scaled: notes);
       linkShapes(slide.shapes, scaled: notes);
       if (notes) {
         sink.drawText(
@@ -653,6 +616,7 @@ class _RichSegment {
     required this.bold,
     required this.italic,
     required this.family,
+    this.run,
   });
 
   String text;
@@ -661,6 +625,9 @@ class _RichSegment {
   final bool bold;
   final bool italic;
   final String family;
+
+  /// Where the text is from, with its lines and its height over the others.
+  final PmlTextRun? run;
 
   bool matches(
     double size,
@@ -677,11 +644,14 @@ class _RichSegment {
 }
 
 class _RichWord {
-  _RichWord(this.segments, this.spaceBefore, this.breakBefore);
+  _RichWord(this.segments, this.spaceBefore, this.breakBefore, [this.spaceRun]);
 
   final List<_RichSegment> segments;
   final bool spaceBefore;
   final bool breakBefore;
+
+  /// Where the space before is from.
+  final PmlTextRun? spaceRun;
 
   double get size => segments.isEmpty ? 0 : segments.first.size;
 

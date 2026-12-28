@@ -36,7 +36,7 @@ Uint8List _twoSlidesPerPage({
       sink.canvas.clipRect(ox, oy, drawnW, drawnH);
       sink.canvas.translateScale(ox, oy, scale);
       sink.canvas.fillRect(0, 0, slideW, slideH, _slideBackground(deck, slide));
-      for (final PmlShape shape in _slideBackgroundShapes(deck, slide)) {
+      for (final PmlShape shape in deck.shapesBehind(slide)) {
         _paintShape(sink, deck, slide, shape);
       }
       for (final PmlShape shape in slide.shapes) {
@@ -60,7 +60,7 @@ Uint8List _twoSlidesPerPage({
         }
       }
 
-      linkShapes(_slideBackgroundShapes(deck, slide));
+      linkShapes(deck.shapesBehind(slide));
       linkShapes(slide.shapes);
       sink.drawText(
         '${index + 1} / ${deck.slides.length}',
@@ -124,6 +124,8 @@ void _paintShape(
       shape.visual!,
       sink.images,
       drawText: sink.drawText,
+      measureChartText: sink.measureChartText,
+      drawChartText: sink.drawChartText,
       nextImageName: sink.nextImageName,
       resolvePicture: sink.resolvePicture,
     );
@@ -463,23 +465,6 @@ void _fillPreset(
   }
 }
 
-List<PmlShape> _slideBackgroundShapes(PmlPresentation deck, PmlSlide slide) {
-  // Resolved decorations already exclude hidden master shapes. Layout
-  // decorations remain visible even when the slide hides its master.
-  if (slide.backgroundShapesResolved || slide.backgroundShapes.isNotEmpty) {
-    if (slide.inheritsMasterBackground && deck.master.hasAuthoredBackground) {
-      // Direct master edits take effect before a native save, without
-      // deleting imported snapshots or overriding local slide/layout fills.
-      return [
-        for (final shape in slide.backgroundShapes)
-          if (!shape.isBackgroundFill) shape,
-      ];
-    }
-    return slide.backgroundShapes;
-  }
-  return slide.showMasterShapes ? deck.master.shapes : const <PmlShape>[];
-}
-
 String _slideBackground(PmlPresentation deck, PmlSlide slide) {
   return slide.resolveBackground(deck.master.background);
 }
@@ -553,29 +538,29 @@ void _paintRichText(
     }
   }
   final double sizeScale = fitScale * shape.textScale;
-  double paragraphHeight(
-    PmlTextParagraph paragraph,
-    double top, {
-    bool paint = false,
-  }) => _paintRichParagraph(
-    sink,
-    shape,
-    paragraph,
-    x + insets.left,
-    top,
-    width,
-    fallbackSize,
-    fallbackColor,
-    sizeScale,
-    paint: paint,
-  );
-  final double total = paragraphs.fold<double>(
-    0,
-    (height, paragraph) => height + paragraphHeight(paragraph, 0),
-  );
-  double cy = y + insets.textTop(h, total, shape.textAnchor);
-  for (final PmlTextParagraph paragraph in paragraphs) {
-    cy += paragraphHeight(paragraph, cy, paint: true);
+  final markers = PmlNumbering.markersOf(paragraphs);
+  double paragraphHeight(int index, double top, {bool paint = false}) =>
+      _paintRichParagraph(
+        sink,
+        shape,
+        paragraphs[index],
+        markers[index],
+        x + insets.left,
+        top,
+        width,
+        fallbackSize,
+        fallbackColor,
+        sizeScale,
+        first: index == 0,
+        paint: paint,
+      );
+  final total = [
+    for (var index = 0; index < paragraphs.length; index++)
+      paragraphHeight(index, 0),
+  ].fold(0.0, (height, own) => height + own);
+  var cy = y + insets.textTop(h, total, shape.displayTextAnchor);
+  for (var index = 0; index < paragraphs.length; index++) {
+    cy += paragraphHeight(index, cy, paint: true);
   }
 }
 
@@ -584,16 +569,37 @@ void _paintRichText(
 double _paintRichParagraph(
   _PageSink sink,
   PmlShape shape,
-  PmlTextParagraph paragraph,
+  PmlTextParagraph source,
+  String? marker,
   double x,
   double y,
   double width,
   double fallbackSize,
   String fallbackColor,
   double sizeScale, {
+  required bool first,
   required bool paint,
 }) {
+  var paragraph = source;
   final PmlTextRun? run = _firstRichRun(paragraph);
+  final symbol = marker == null || paragraph.numbering != null
+      ? null
+      : PmlNumbering.symbol(marker, paragraph.bulletFont);
+  final markerFont = symbol == null ? paragraph.bulletFont : null;
+  if (marker != null && paragraph.indentPt == 0) {
+    // Without a place of its own, it is the beginning of the text.
+    paragraph = paragraph.copy()
+      ..runs.insert(
+        0,
+        PmlTextRun(
+          text: symbol ?? marker,
+          fontSizePt: run?.fontSizePt ?? 0,
+          bold: paragraph.numbering != null && (run?.bold ?? false),
+          color: paragraph.bulletColor ?? run?.color ?? '',
+          fontFamily: markerFont ?? run?.fontFamily ?? '',
+        ),
+      );
+  }
   final String text = _paragraphText(paragraph);
   final double unscaledSize = (run?.fontSizePt ?? 0) > 0
       ? run!.fontSizePt
@@ -621,14 +627,50 @@ double _paintRichParagraph(
     italic: italic,
     family: family,
   );
-  final double cy = y + paragraph.spaceBeforePt;
+  final natural = size * 1.2;
+  final before = first
+      ? 0.0
+      : paragraph.spaceBeforePt + natural * paragraph.spaceBeforeLineRatio;
+  final double cy = y + before;
   final double px = x + paragraph.marginLeftPt;
-  final double maxWidth = math.max(8, width - paragraph.marginLeftPt);
+  final double maxWidth = math.max(
+    8,
+    width - paragraph.marginLeftPt - paragraph.marginRightPt,
+  );
   final _TextAlign align = switch (paragraph.align) {
     PmlTextAlign.center => _TextAlign.center,
     PmlTextAlign.right => _TextAlign.right,
-    PmlTextAlign.left || PmlTextAlign.justify => _TextAlign.left,
+    PmlTextAlign.left || PmlTextAlign.justify =>
+      paragraph.rightToLeft ? _TextAlign.right : _TextAlign.left,
   };
+  if (paint && marker != null && paragraph.indentPt != 0) {
+    final label = symbol ?? marker;
+    final labelBold = paragraph.numbering != null && bold;
+    final labelFamily = markerFont ?? family;
+    final labelWidth = sink.measureStyled(
+      label,
+      size,
+      bold: labelBold,
+      family: labelFamily,
+    );
+    // It hangs before the text, and never reaches into it.
+    final hang = paragraph.indentPt < 0
+        ? math.min(paragraph.indentPt, -labelWidth - size * .1)
+        : paragraph.indentPt;
+    sink.drawText(
+      label,
+      paragraph.rightToLeft
+          ? x + width - paragraph.marginRightPt - hang - labelWidth
+          : px + hang,
+      cy + size,
+      size,
+      paragraph.bulletColor ?? color,
+      bold: labelBold,
+      family: labelFamily,
+      baseLevel: paragraph.rightToLeft ? 1 : 0,
+    );
+  }
+  final firstIndent = marker == null ? paragraph.indentPt : 0.0;
   double height;
   if (text.trim().isEmpty) {
     height = lineAdvance;
@@ -684,7 +726,7 @@ double _paintRichParagraph(
       cx = math.min(px + maxWidth, px + ((offset / tab).floor() + 1) * tab);
     }
     height = lines * lineAdvance;
-  } else if (_hasMixedRichStyles(paragraph)) {
+  } else if (firstIndent != 0 || _hasMixedRichStyles(paragraph)) {
     height = _paintStyledParagraph(
       sink,
       paragraph,
@@ -696,6 +738,7 @@ double _paintRichParagraph(
       fallbackColor,
       sizeScale,
       shape,
+      firstIndent: firstIndent,
       paint: paint,
     );
   } else {
@@ -727,13 +770,17 @@ double _paintRichParagraph(
     }
     height = lines * lineAdvance;
   }
-  return paragraph.spaceBeforePt + height + paragraph.spaceAfterPt;
+  return before +
+      height +
+      paragraph.spaceAfterPt +
+      natural * paragraph.spaceAfterLineRatio;
 }
 
 bool _hasMixedRichStyles(PmlTextParagraph paragraph) {
   String? first;
   for (final PmlTextRun run in paragraph.runs) {
     if (run.text.trim().isEmpty) continue;
+    if (run.underline || run.strike || run.baseline != 0) return true;
     final String key =
         '${run.fontSizePt}|${run.bold}|${run.italic}|${run.color}|${run.fontFamily}';
     if (first == null) {
@@ -756,18 +803,21 @@ double _paintStyledParagraph(
   String fallbackColor,
   double sizeScale,
   PmlShape shape, {
+  double firstIndent = 0,
   bool paint = true,
 }) {
   final List<_RichWord> words = <_RichWord>[];
   var segments = <_RichSegment>[];
   var spaceBefore = false;
+  PmlTextRun? spaceRun;
+  PmlTextRun? pendingRun;
   var pendingSpace = false;
   var pendingBreak = false;
   for (final PmlTextRun run in paragraph.runs) {
     // The paragraph fallback is already scaled by the caller.
-    final double size = run.fontSizePt > 0
-        ? run.fontSizePt * sizeScale
-        : fallbackSize;
+    final double size =
+        (run.fontSizePt > 0 ? run.fontSizePt * sizeScale : fallbackSize) *
+        (run.baseline == 0 ? 1 : 2 / 3);
     final String color = run.color.isEmpty ? fallbackColor : run.color;
     final bool bold =
         run.bold &&
@@ -776,7 +826,7 @@ double _paintStyledParagraph(
       final String ch = String.fromCharCode(cp);
       if (ch == '\n') {
         if (segments.isNotEmpty) {
-          words.add(_RichWord(segments, spaceBefore, pendingBreak));
+          words.add(_RichWord(segments, spaceBefore, pendingBreak, spaceRun));
           segments = <_RichSegment>[];
         }
         pendingBreak = true;
@@ -785,15 +835,17 @@ double _paintStyledParagraph(
       }
       if (ch.trim().isEmpty) {
         if (segments.isNotEmpty) {
-          words.add(_RichWord(segments, spaceBefore, pendingBreak));
+          words.add(_RichWord(segments, spaceBefore, pendingBreak, spaceRun));
           segments = <_RichSegment>[];
           pendingBreak = false;
         }
         pendingSpace = true;
+        pendingRun = run;
         continue;
       }
       if (segments.isEmpty) {
         spaceBefore = pendingSpace;
+        spaceRun = pendingRun;
         pendingSpace = false;
       }
       if (segments.isNotEmpty &&
@@ -803,7 +855,8 @@ double _paintStyledParagraph(
             bold,
             run.italic,
             run.fontFamily,
-          )) {
+          ) &&
+          _sameLines(segments.last.run, run)) {
         segments.last.text += ch;
       } else {
         segments.add(
@@ -814,11 +867,12 @@ double _paintStyledParagraph(
             bold: bold,
             italic: run.italic,
             family: run.fontFamily,
+            run: run,
           ),
         );
       }
       if (ch == '-') {
-        words.add(_RichWord(segments, spaceBefore, pendingBreak));
+        words.add(_RichWord(segments, spaceBefore, pendingBreak, spaceRun));
         segments = <_RichSegment>[];
         pendingBreak = false;
         spaceBefore = false;
@@ -826,7 +880,7 @@ double _paintStyledParagraph(
     }
   }
   if (segments.isNotEmpty) {
-    words.add(_RichWord(segments, spaceBefore, pendingBreak));
+    words.add(_RichWord(segments, spaceBefore, pendingBreak, spaceRun));
   }
   if (words.isEmpty) return 0;
 
@@ -851,7 +905,8 @@ double _paintStyledParagraph(
           )
         : 0;
     final double wordWidth = gap + word.width(sink);
-    if (line.isNotEmpty && lineWidth + wordWidth > maxWidth) {
+    final room = lines.isEmpty ? maxWidth - firstIndent : maxWidth;
+    if (line.isNotEmpty && lineWidth + wordWidth > room) {
       lines.add(line);
       line = <_RichWord>[];
       lineWidth = 0;
@@ -899,31 +954,45 @@ double _paintStyledParagraph(
     } else if (align == _TextAlign.right) {
       cx += maxWidth - width;
     }
+    if (identical(current, lines.first)) {
+      cx += switch (align) {
+        _TextAlign.center => firstIndent / 2,
+        _TextAlign.right => paragraph.rightToLeft ? -firstIndent : 0,
+        _ => firstIndent,
+      };
+    }
     // Letters of all sizes stand on one line.
     final baseline =
         cy +
         current
             .expand((word) => word.segments)
             .fold(0.0, (size, segment) => math.max(size, segment.size));
-    for (final (:segment, :text, :level) in _inVisualOrder(
+    for (final (:segment, :run, :text, :level) in _inVisualOrder(
       current,
       paragraph.rightToLeft ? 1 : 0,
     )) {
       final family = segment.family.isEmpty ? null : segment.family;
-      if (text == null) {
-        cx += sink.spaceWidth(
-          segment.size,
-          bold: segment.bold,
-          italic: segment.italic,
-          family: segment.family,
-        );
-        continue;
-      }
-      if (paint) {
+      final advance = text == null
+          ? sink.spaceWidth(
+              segment.size,
+              bold: segment.bold,
+              italic: segment.italic,
+              family: segment.family,
+            )
+          : sink.measureStyled(
+              text,
+              segment.size,
+              bold: segment.bold,
+              italic: segment.italic,
+              family: segment.family,
+              baseLevel: level & 1,
+            );
+      final raised = baseline - segment.size * 1.5 * (run?.baseline ?? 0);
+      if (paint && text != null) {
         sink.drawText(
           text,
           cx,
-          baseline,
+          raised,
           segment.size,
           segment.color,
           bold: segment.bold,
@@ -932,46 +1001,61 @@ double _paintStyledParagraph(
           baseLevel: level & 1,
         );
       }
-      cx += sink.measureStyled(
-        text,
-        segment.size,
-        bold: segment.bold,
-        italic: segment.italic,
-        family: segment.family,
-        baseLevel: level & 1,
-      );
+      if (paint && run != null) {
+        for (final (drawn, offset) in [
+          (run.underline, .12),
+          (run.strike, -.28),
+        ]) {
+          if (!drawn) continue;
+          sink.canvas
+            ..setStrokeColor(segment.color)
+            ..setLineWidth(segment.size / 18)
+            ..moveTo(cx, raised + segment.size * offset)
+            ..lineTo(cx + advance, raised + segment.size * offset)
+            ..stroke();
+        }
+      }
+      cx += advance;
     }
     cy += height;
   }
   return cy - y;
 }
 
+bool _sameLines(PmlTextRun? a, PmlTextRun b) =>
+    a != null &&
+    a.underline == b.underline &&
+    a.strike == b.strike &&
+    a.baseline == b.baseline;
+
 /// The words of a line from left to right, which is not the way they are read
 /// if some of them are in Arabic or Hebrew. Pieces without a text are spaces.
-List<({_RichSegment segment, String? text, int level})> _inVisualOrder(
-  List<_RichWord> line,
-  int baseLevel,
-) {
+List<({_RichSegment segment, PmlTextRun? run, String? text, int level})>
+_inVisualOrder(List<_RichWord> line, int baseLevel) {
   final letters = <int>[];
   final owners = <_RichSegment>[];
   final spaces = <bool>[];
+  final runs = <PmlTextRun?>[];
   for (final (index, word) in line.indexed) {
     if (word.segments.isEmpty) continue;
     if (word.spaceBefore && index > 0) {
       letters.add(0x20);
       owners.add(word.segments.first);
       spaces.add(true);
+      runs.add(word.spaceRun);
     }
     for (final segment in word.segments) {
       for (final letter in segment.text.runes) {
         letters.add(letter);
         owners.add(segment);
         spaces.add(false);
+        runs.add(segment.run);
       }
     }
   }
   final levels = Uax9Bidi.embeddingLevels(letters, baseLevel: baseLevel);
-  final pieces = <({_RichSegment segment, String? text, int level})>[];
+  final pieces =
+      <({_RichSegment segment, PmlTextRun? run, String? text, int level})>[];
   for (var at = 0; at < letters.length;) {
     var end = at + 1;
     while (!spaces[at] &&
@@ -983,6 +1067,7 @@ List<({_RichSegment segment, String? text, int level})> _inVisualOrder(
     }
     pieces.add((
       segment: owners[at],
+      run: runs[at],
       text: spaces[at] ? null : String.fromCharCodes(letters.sublist(at, end)),
       level: levels[at],
     ));
@@ -1104,4 +1189,57 @@ void _wrapShapeText(
     }
     cy += lineAdvance ?? size * 1.35;
   }
+}
+
+/// The letters of a chart, or of the title of a picture.
+void _collectVisual(OfficeVisual visual, Set<int> cps, {String? locale}) {
+  _collectShaped(visual.title, cps);
+  if (visual.importedLineChart case final chart?) {
+    for (final value in chart.axisTicks) {
+      _collectShaped(chart.axisLabel(value, locale: locale), cps);
+    }
+    for (final index in chart.labelIndices) {
+      _collectShaped(chart.categories[index], cps);
+    }
+    for (final series in chart.series) {
+      _collectShaped(series.name, cps);
+    }
+    _collectShaped(visual.chart.categoryTitle, cps);
+  }
+  if (visual.importedBarChart case final chart?) {
+    for (final label in chart.axisLabels(
+      chart.axisTicks,
+      localeOverride: locale,
+    )) {
+      _collectShaped(label, cps);
+    }
+    for (final label in chart.categories) {
+      _collectShaped(label, cps);
+    }
+    for (final series in chart.series) {
+      _collectShaped(series.name, cps);
+    }
+  }
+  for (final point in visual.points) {
+    _collectShaped(point.label, cps);
+  }
+}
+
+/// The letters of a shape on a slide, also those before its paragraphs and
+/// in its table.
+void _collectSlideShape(PmlShape shape, String text, Set<int> cps) {
+  _collectShaped(text, cps);
+  final paragraphs = shape.resolvedRichText;
+  for (final (index, marker) in PmlNumbering.markersOf(paragraphs).indexed) {
+    if (marker == null) continue;
+    _collectShaped(marker, cps);
+    final symbol = PmlNumbering.symbol(marker, paragraphs[index].bulletFont);
+    if (symbol != null) _collectShaped(symbol, cps);
+  }
+  for (final row in shape.table?.rows ?? const <List<PmlTableCell>>[]) {
+    for (final cell in row) {
+      _collectShaped(cell.text, cps);
+    }
+  }
+  if (shape.visual case final visual?) _collectVisual(visual, cps);
 }

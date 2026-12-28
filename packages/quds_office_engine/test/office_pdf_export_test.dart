@@ -610,7 +610,8 @@ void main() {
     final pdf = OfficePrint.workbook(workbook);
     final content = _inflated(pdf).join();
     expect(content, contains('0 0 1 rg'));
-    expect(content, contains('B\n'));
+    // The rectangle has an outline, too.
+    expect(content, contains('B*\n'));
     expect(content, isNot(contains('/Im1 Do')));
     expect(
       PdfFile.open(pdf).displayList(0).plainText,
@@ -621,18 +622,26 @@ void main() {
       orderedEquals(wmf),
     );
 
-    for (final invalid in [
+    // Unknown or broken data for printers does not hide the drawing.
+    for (final odd in [
       _placeableWmfFixture(escape: 9),
       _placeableWmfFixture(payloadLength: 4),
     ]) {
-      picture.writeBytes(invalid);
-      final rejected = OfficePrint.workbook(SheetDeserializer().read(source));
+      picture.writeBytes(odd);
+      final printed = OfficePrint.workbook(SheetDeserializer().read(source));
       expect(
-        PdfFile.open(rejected).displayList(0).plainText,
-        contains('Vector preview'),
+        PdfFile.open(printed).displayList(0).plainText,
+        isNot(contains('Vector preview')),
       );
-      expect(_inflated(rejected).join(), isNot(contains('0 0 1 rg')));
+      expect(_inflated(printed).join(), contains('0 0 1 rg'));
     }
+
+    picture.writeBytes(wmf.sublist(0, 50));
+    final broken = OfficePrint.workbook(SheetDeserializer().read(source));
+    expect(
+      PdfFile.open(broken).displayList(0).plainText,
+      contains('Vector preview'),
+    );
   });
 
   for (final bool cropped in <bool>[false, true]) {

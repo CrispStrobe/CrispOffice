@@ -316,6 +316,8 @@ void _paintFrame(_PageSink sink, LaidOutBox frame) {
     visual,
     sink.images,
     drawText: sink.drawText,
+    measureChartText: sink.measureChartText,
+    drawChartText: sink.drawChartText,
     nextImageName: sink.nextImageName,
     resolvePicture: sink.resolvePicture,
   );

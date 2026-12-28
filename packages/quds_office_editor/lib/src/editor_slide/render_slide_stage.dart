@@ -253,6 +253,7 @@ class _SlideParagraph {
     required this.prefixLength,
     this.bullet,
     this.bulletOffset,
+    this.raised = const [],
   });
 
   final TextPainter painter;
@@ -263,11 +264,17 @@ class _SlideParagraph {
   final TextPainter? bullet;
   final Offset? bulletOffset;
 
+  /// The letters that stand above or below their line, and how far.
+  final List<(TextPainter, double)> raised;
+
   int get end => start + length;
 
   void dispose() {
     painter.dispose();
     bullet?.dispose();
+    for (final (painter, _) in raised) {
+      painter.dispose();
+    }
   }
 }
 

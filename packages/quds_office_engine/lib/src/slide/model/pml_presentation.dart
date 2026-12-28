@@ -3,6 +3,7 @@ import '../../opc/opc_archive.dart';
 import '../../visual/office_visual.dart';
 import '../../xml/xml_node.dart';
 import '../anim/pml_motion.dart';
+import 'pml_numbering.dart';
 
 /// Class PmlTransform.
 class PmlTransform {
@@ -226,6 +227,7 @@ class PmlTextParagraph {
     this.defaultBold = false,
     this.defaultItalic = false,
     this.bullet,
+    this.numbering,
     this.bulletFont,
     this.bulletColor,
     this.replacementRun,
@@ -256,6 +258,9 @@ class PmlTextParagraph {
   bool defaultBold;
   bool defaultItalic;
   String? bullet;
+
+  /// The kind of number before this paragraph, in place of a [bullet].
+  PmlNumbering? numbering;
   String? bulletFont;
   String? bulletColor;
 
@@ -288,6 +293,7 @@ class PmlTextParagraph {
           spaceAfterLineRatio = source.spaceAfterLineRatio;
         case PmlParagraphProperty.bullet:
           bullet = source.bullet;
+          numbering = source.numbering;
         case PmlParagraphProperty.bulletFont:
           bulletFont = source.bulletFont;
         case PmlParagraphProperty.bulletColor:
@@ -322,6 +328,7 @@ class PmlTextParagraph {
     defaultBold: defaultBold,
     defaultItalic: defaultItalic,
     bullet: bullet,
+    numbering: numbering,
     bulletFont: bulletFont,
     bulletColor: bulletColor,
     definedProperties: definedProperties,
@@ -1457,6 +1464,25 @@ class PmlPresentation {
 
   /// slideHeight API.
   int slideHeight;
+
+  /// What is behind the shapes of [slide]: the decorations of its layout and
+  /// master.
+  List<PmlShape> shapesBehind(PmlSlide slide) {
+    // Resolved decorations already exclude hidden master shapes. Layout
+    // decorations remain visible even when the slide hides its master.
+    if (slide.backgroundShapesResolved || slide.backgroundShapes.isNotEmpty) {
+      if (slide.inheritsMasterBackground && master.hasAuthoredBackground) {
+        // Direct master edits take effect before a native save, without
+        // deleting imported snapshots or overriding local slide/layout fills.
+        return [
+          for (final shape in slide.backgroundShapes)
+            if (!shape.isBackgroundFill) shape,
+        ];
+      }
+      return slide.backgroundShapes;
+    }
+    return slide.showMasterShapes ? master.shapes : const [];
+  }
 
   /// Cascade: slide shape → layout placeholder → master defaults.
   String resolveText(PmlShape shape, PmlSlide slide) {
