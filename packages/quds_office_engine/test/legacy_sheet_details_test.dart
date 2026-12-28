@@ -3,6 +3,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:quds_office_engine/quds_office_engine.dart';
+import 'package:quds_office_engine/src/sheet/legacy/biff_drawings.dart';
 import 'package:quds_office_engine/src/sheet/legacy/biff_formula.dart';
 import 'package:quds_office_engine/src/sheet/legacy/biff_sheet_details.dart';
 import 'package:test/test.dart';
@@ -168,6 +169,86 @@ void main() {
     }
   });
 
+  test('pictures stay, also those within groups', () {
+    final read = LegacySheetReader.readBytes(file('legacy-pictures.xls'));
+    for (final book in [read, saved(read)]) {
+      final sheet = book.firstSheet;
+      final [cropped, left, right] = sheet.drawings;
+      expect(sheet.drawings.map((drawing) => drawing.visual.title), [
+        'Teil 2',
+        'Teil 10',
+        'Teil 11',
+      ]);
+      expect((cropped.col, cropped.row), (1, 2));
+      final crop = cropped.visual.picture;
+      expect((crop.cropLeft, crop.cropRight, crop.cropBottom), (.25, 0, 0));
+      expect(crop.cropTop, closeTo(.5, .001));
+      expect(cropped.twoCellEditAs, 'absolute');
+      expect(cropped.visual.imageBytes!.sublist(1, 4), 'PNG'.codeUnits);
+      // The second takes the lower right quarter of a group of two rows.
+      expect((left.col, left.row, right.col, right.row), (4, 12, 7, 14));
+      expect(left.visual.width, closeTo(2 * right.visual.width, .1));
+      expect(left.visual.height, closeTo(2 * right.visual.height, .3));
+      expect(right.visual.imageBytes!.sublist(0, 2), [0xFF, 0xD8]);
+      expect(book.sheets[1].drawings.single.twoCellEditAs, 'twoCell');
+    }
+  });
+
+  test('packed drawings of Windows are read', () {
+    List<int> u16(int value) => [value & 0xFF, value >> 8 & 0xFF];
+    List<int> u32(int value) => [...u16(value), ...u16(value >> 16)];
+    List<int> part(int id, List<int> data, {int instance = 0}) => [
+      ...u16(instance << 4 | 0x0F),
+      ...u16(id),
+      ...u32(data.length),
+      ...data,
+    ];
+    final emf = Uint8List(108);
+    ByteData.sublistView(emf)
+      ..setUint32(0, 1, Endian.little)
+      ..setUint32(40, 0x464D4520, Endian.little);
+    final packed = RawDeflate.deflate(emf);
+    List<int> blip(int size) => part(0xF01A, instance: 0x3D4, [
+      ...List.filled(16, 0),
+      ...u32(size),
+      ...List.filled(28, 0),
+      ...[0, 0xFE, 0x78, 0x9C],
+      ...packed,
+    ]);
+    List<int> entry(int size) =>
+        part(0xF007, [...List.filled(36, 0), ...blip(size)]);
+    List<int> shape(int picture) => part(0xF004, [
+      ...part(0xF00B, instance: 1, [...u16(0x4104), ...u32(picture)]),
+      ...part(0xF010, [
+        for (final number in [0, 1, 512, 2, 128, 3, 0, 4, 0]) ...u16(number),
+      ]),
+    ]);
+    final sheet = SmlWorksheet(name: 'A', sheetId: 1);
+    BiffDrawings(
+      Uint8List.fromList(
+        part(0xF000, part(0xF001, [...entry(108), ...entry(1 << 30)])),
+      ),
+    ).read(
+      Uint8List.fromList(
+        part(
+          0xF002,
+          // The first shape stands for the sheet. The third picture is too
+          // large, and the fourth is not there.
+          part(0xF003, [
+            ...part(0xF004, const []),
+            for (var picture = 0; picture < 4; picture++) ...shape(picture),
+          ]),
+        ),
+      ),
+      sheet,
+    );
+    final drawing = sheet.drawings.single;
+    expect(drawing.visual.imageBytes, emf);
+    expect((drawing.col, drawing.row), (1, 2));
+    expect(drawing.offsetX, closeTo(sheet.columnWidth(1) / 2, .01));
+    expect(drawing.offsetY, closeTo(sheet.rowHeightAt(2) / 2, .01));
+  });
+
   test('records that LibreOffice does not write are read', () {
     final sheet = SmlWorksheet(name: 'A', sheetId: 1);
     List<int> u16(int value) => [value & 0xFF, value >> 8];
@@ -240,7 +321,12 @@ void main() {
 
   test('damaged files end in the error that says so, or are read', () {
     final random = Random(7);
-    for (final name in ['legacy-details.xls', 'legacy-shared-formula.xls']) {
+    for (final name in [
+      'legacy-details.xls',
+      'legacy-shared-formula.xls',
+      'legacy-pictures.xls',
+      'legacy-rich-text.xls',
+    ]) {
       final original = file(name);
       for (var round = 0; round < 150; round++) {
         final bytes = Uint8List.fromList(original);

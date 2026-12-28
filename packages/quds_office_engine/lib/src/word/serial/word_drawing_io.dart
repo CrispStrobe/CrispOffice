@@ -83,7 +83,7 @@ abstract final class WordDrawingIo {
 
   /// cropToSrc API.
   static int cropToSrc(double fraction) =>
-      (fraction.clamp(0.0, 0.49) * 100000).round();
+      (fraction.clamp(0.0, 0.99) * 100000).round();
 
   /// srcToCrop API.
   static double srcToCrop(String? raw) {
@@ -91,7 +91,7 @@ abstract final class WordDrawingIo {
     if (value == null || value <= 0) {
       return 0;
     }
-    return (value / 100000).clamp(0.0, 0.49);
+    return (value / 100000).clamp(0.0, 0.99);
   }
 
   /// syncVisuals API.

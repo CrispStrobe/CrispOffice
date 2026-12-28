@@ -27,7 +27,7 @@ abstract final class DrawingmlVisualIo {
 
   /// cropToSrc API.
   static int cropToSrc(double fraction) =>
-      (fraction.clamp(0.0, 0.49) * 100000).round();
+      (fraction.clamp(-0.99, 0.99) * 100000).round();
 
   /// srcToCrop API.
   static double srcToCrop(String? raw) {
@@ -135,10 +135,10 @@ abstract final class DrawingmlVisualIo {
 
   /// writeSrcRect API.
   static void writeSrcRect(XmlWriter w, PictureAdjust adj) {
-    if (adj.cropLeft <= 0 &&
-        adj.cropTop <= 0 &&
-        adj.cropRight <= 0 &&
-        adj.cropBottom <= 0) {
+    if (adj.cropLeft == 0 &&
+        adj.cropTop == 0 &&
+        adj.cropRight == 0 &&
+        adj.cropBottom == 0) {
       return;
     }
     w.writeEmptyElement(

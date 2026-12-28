@@ -22,6 +22,7 @@ import '../model/sml_analysis.dart';
 import '../model/sml_workbook.dart';
 import '../shared_strings.dart';
 import '../styles/sml_styles.dart';
+import 'biff_drawings.dart';
 import 'biff_formula.dart';
 import 'biff_sheet_details.dart';
 
@@ -374,6 +375,8 @@ class _BiffWorkbookParser {
             if (reader.remaining > 8) name = _shortString(reader..skip(6));
             _supBooks.last.names.add(name);
           }
+        case 0x00EB: // MSODRAWINGGROUP
+          _drawingGroup.add(_joined(records, recordIndex));
         case 0x00FC: // SST
           _readSst(records, recordIndex);
         case 0x041E: // FORMAT
@@ -587,6 +590,9 @@ class _BiffWorkbookParser {
 
   final Set<int> _filtered = <int>{};
 
+  final BytesBuilder _drawingGroup = BytesBuilder(copy: false);
+  late final BiffDrawings _drawings = BiffDrawings(_drawingGroup.takeBytes());
+
   /// The parts of [formula] between commas, without the braces around it.
   static Iterable<String> _parts(String formula) =>
       formula.replaceAll(RegExp(r'^\(|\)$'), '').split(',');
@@ -665,6 +671,7 @@ class _BiffWorkbookParser {
     final arrays = <(int, int), ({SmlRange range, String formula})>{};
     final members = <(SmlCell, (int, int))>[];
     (int, int)? group;
+    final drawing = BytesBuilder(copy: false);
     final details = BiffSheetDetails(
       sheet,
       (tokens, origin) =>
@@ -709,8 +716,11 @@ class _BiffWorkbookParser {
             );
           }
           details.finish();
+          if (drawing.isNotEmpty) _drawings.read(drawing.takeBytes(), sheet);
           if (details.hasFilter) _filtered.add(sheetId - 1);
           return sheet;
+        case 0x00EC: // MSODRAWING
+          drawing.add(_joined(records, index));
         case 0x002A: // PrintRowCol
           if (reader.remaining >= 2) {
             printSetup().printHeadings = reader.u16() == 1;

@@ -355,13 +355,13 @@ abstract final class OfficePdfVisuals {
       canvas.save();
       canvas.setAlpha(1 - adj.transparency);
     }
-    final double cropLeft = adj.cropLeft.clamp(0.0, 0.9);
-    final double cropTop = adj.cropTop.clamp(0.0, 0.9);
-    final double cropRight = adj.cropRight.clamp(0.0, 0.9);
-    final double cropBottom = adj.cropBottom.clamp(0.0, 0.9);
+    final double cropLeft = adj.cropLeft.clamp(0.0, 0.99);
+    final double cropTop = adj.cropTop.clamp(0.0, 0.99);
+    final double cropRight = adj.cropRight.clamp(0.0, 0.99);
+    final double cropBottom = adj.cropBottom.clamp(0.0, 0.99);
     if (cropLeft > 0 || cropTop > 0 || cropRight > 0 || cropBottom > 0) {
-      final double keepW = (1 - cropLeft - cropRight).clamp(0.1, 1.0);
-      final double keepH = (1 - cropTop - cropBottom).clamp(0.1, 1.0);
+      final double keepW = (1 - cropLeft - cropRight).clamp(0.01, 1.0);
+      final double keepH = (1 - cropTop - cropBottom).clamp(0.01, 1.0);
       final double fullW = w / keepW;
       final double fullH = h / keepH;
       canvas.save();
