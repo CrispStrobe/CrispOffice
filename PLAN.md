@@ -22,8 +22,7 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
 - [ ] **Sheets, as people know them from other programs**
   - Pivot tables have one field for the rows, one for the columns and one for the values. Those from Excel with more fields, filters or groups are kept, but cannot be calculated again here.
   - Bubble and surface charts become simpler kinds in ODS files, and so do charts of prices
-    with volumes, of which only the volumes are drawn here. A series whose own column is
-    hidden stays in its chart.
+    with volumes, of which only the volumes are drawn here.
   - Old `.xls` files lose their charts, shapes, pictures of the kinds WMF, DIB, TIFF and PICT, and formulas with cells of other files (which keep their last value).
 
 ## Vowel points and accents by a model (`packages/crisp_marker`)

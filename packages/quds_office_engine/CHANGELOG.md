@@ -13,6 +13,8 @@ All notable changes to `quds_office_engine` are documented here.
   out cells that were cleared, also in the saved file. Hidden and filtered rows and
   columns have no place in them (`SheetChartData.shown`), unless
   `ChartDisplay.showHidden` is set, as files can say.
+- The names of series follow their cells, and `SheetChartData.shown` leaves out series
+  in hidden columns.
 - The labels of charts have the formats of their cells or axis, so that dates are
   dates, and lines follow changed labels. New charts take a column of dates for
   labels, not for numbers.

@@ -745,6 +745,68 @@ void main() {
     }
   });
 
+  test('names follow their cells, and hidden columns have no series', () {
+    for (final shape in SheetChartShape.values) {
+      final data = book([
+        ['', 'First', 'Second', if (!shape.suits(2)) 'Third'],
+        ['A', 3, 5, if (!shape.suits(2)) 4],
+        ['B', 4, 4, if (!shape.suits(2)) 4],
+        ['C', 2, 1, if (!shape.suits(2)) 1],
+      ]);
+      final sheet = data.firstSheet;
+      final range = shape.suits(2) ? 'A1:C4' : 'A1:D4';
+      final drawing = insert(data, shape: shape, range: range);
+      List<String> names(OfficeVisual visual) => [
+        for (final series in [
+          ...?visual.importedBarChart?.series,
+          ...?visual.importedLineChart?.series,
+          ...?visual.importedRings,
+        ])
+          series.name,
+      ];
+      OfficeVisual shown() => SheetChartData.shown(data, sheet, drawing);
+      if (shape == SheetChartShape.pie) {
+        sheet.setColumnHidden(1, hidden: true);
+        expect(shown().points, isEmpty);
+        expect(drawing.visual.points, hasLength(3));
+        continue;
+      }
+      sheet.cellA1('B1').value = 'Renamed';
+      SheetChartData.refreshWorkbook(data);
+      expect(names(shown()), [
+        'Renamed',
+        'Second',
+        if (!shape.suits(2)) 'Third',
+      ]);
+      expect(names(reopened(data).firstSheet.drawings.single.visual), [
+        'Renamed',
+        'Second',
+        if (!shape.suits(2)) 'Third',
+      ], reason: '$shape');
+      sheet.setColumnHidden(1, hidden: true);
+      expect(names(shown()), [
+        'Second',
+        if (!shape.suits(2)) 'Third',
+      ], reason: '$shape');
+      if (shown().importedBarChart != null) {
+        OfficeBarLayout(shown(), 400, 300);
+      }
+      sheet.setColumnHidden(2, hidden: true);
+      sheet.setColumnHidden(3, hidden: true);
+      expect(names(shown()), isEmpty);
+      if (shown().importedBarChart != null) {
+        final layout = OfficeBarLayout(shown(), 400, 300);
+        expect(layout.dots, isEmpty);
+        expect(
+          layout.lines.length,
+          shape.kind == ChartKind.radar ? anything : 0,
+        );
+      }
+      drawing.visual.chart.showHidden = true;
+      expect(names(shown()), hasLength(shape.suits(2) ? 2 : 3));
+    }
+  });
+
   test('a file can say that its chart shows hidden cells', () {
     final data = book();
     final drawing = insert(data);

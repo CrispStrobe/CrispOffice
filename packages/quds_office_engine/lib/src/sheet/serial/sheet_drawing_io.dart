@@ -444,6 +444,16 @@ abstract final class SheetDrawingIo {
       chart.nativeSeriesIndices,
     );
     final refreshed = chart.series.toList();
+    _refreshNames(
+      workbook,
+      owner,
+      drawing,
+      native,
+      'lineChart',
+      chart.nativeSeriesIndices,
+      refreshed,
+      labelAt,
+    );
     final labels = List.generate(
       refreshed.length,
       (_) => <int, LinkedLinePointLabel>{},
@@ -567,15 +577,28 @@ abstract final class SheetDrawingIo {
     SmlWorksheet owner,
     SmlDrawing drawing,
     double? Function(SmlWorksheet sheet, SmlCellRef cell) valueAt,
+    String Function(SmlWorksheet sheet, SmlCellRef cell, String? format)
+    labelAt,
   ) {
     final rings = drawing.visual.importedRings?.toList();
     final uri = drawing.sourceChartPartUri;
     final part = uri == null ? null : workbook.package?.getPart(uri);
     if (rings == null || part == null) return;
+    final document = XmlDocument.parse(part.readText());
+    _refreshNames(
+      workbook,
+      owner,
+      drawing,
+      document,
+      'doughnutChart',
+      Iterable<int>.generate(rings.length),
+      rings,
+      labelAt,
+    );
     for (final source in _chartSources(
       workbook,
       owner,
-      XmlDocument.parse(part.readText()),
+      document,
       'doughnutChart',
       Iterable<int>.generate(rings.length),
     )) {
@@ -615,6 +638,65 @@ abstract final class SheetDrawingIo {
       );
     }
     drawing.visual.importedRings = rings;
+  }
+
+  /// Gives the [series] the names in their cells, and tells the drawing where
+  /// their values are.
+  static void _refreshNames(
+    SmlWorkbook workbook,
+    SmlWorksheet owner,
+    SmlDrawing drawing,
+    XmlDocument document,
+    String element,
+    Iterable<int> indices,
+    List<ChartSeries> series,
+    String Function(SmlWorksheet sheet, SmlCellRef cell, String? format)
+    labelAt,
+  ) {
+    final lines = element == 'lineChart';
+    drawing.seriesCells.removeWhere((key, _) => key.line == lines);
+    for (final source in _chartSources(
+      workbook,
+      owner,
+      document,
+      element,
+      indices,
+    )) {
+      drawing.seriesCells[(line: lines, index: source.index)] = (
+        sheet: identical(source.sheet, owner) ? null : source.sheet.name,
+        range: source.range,
+      );
+    }
+    final native = document.root
+        ?.firstChild('chart')
+        ?.firstChild('plotArea')
+        ?.firstChild(element)
+        ?.childrenNamed('ser');
+    for (final (index, place) in indices.indexed) {
+      final source = seriesRange(
+        native
+            ?.elementAtOrNull(place)
+            ?.firstChild('tx')
+            ?.firstChild('strRef')
+            ?.firstChild('f')
+            ?.text,
+      );
+      final sheet = source?.sheet == null
+          ? owner
+          : workbook.sheetByName(source!.sheet!);
+      if (source == null || sheet == null) continue;
+      final name = [
+        for (final cell in _cellsOf(source.range))
+          if (!_isBlank(sheet, cell)) labelAt(sheet, cell, null),
+      ].join(' ');
+      final old = series[index];
+      if (name.isEmpty || name == old.name) continue;
+      series[index] = ChartSeries(
+        name: name,
+        color: old.color,
+        points: old.points,
+      );
+    }
   }
 
   /// The points of [series], with those of cells that have a number by now, and
@@ -701,6 +783,16 @@ abstract final class SheetDrawingIo {
     }
 
     final series = chart.series.toList();
+    _refreshNames(
+      workbook,
+      owner,
+      drawing,
+      document,
+      chart.element,
+      Iterable<int>.generate(series.length),
+      series,
+      labelAt,
+    );
     var budget = 65536;
     for (final source in _chartSources(
       workbook,

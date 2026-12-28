@@ -118,7 +118,7 @@ abstract final class SheetChartData {
         labelAt,
       );
     }
-    SheetDrawingIo.refreshNativeRings(book, sheet, drawing, valueAt);
+    SheetDrawingIo.refreshNativeRings(book, sheet, drawing, valueAt, labelAt);
     SheetDrawingIo.refreshNativeLineSeries(
       book,
       sheet,
@@ -199,8 +199,31 @@ abstract final class SheetChartData {
     SmlDrawing drawing, {
     bool Function(int row)? rowHidden,
   }) {
-    final visual = drawing.visual;
+    var visual = drawing.visual;
     if (!visual.isChart || visual.chart.showHidden) return visual;
+    bool hiddenRow(SmlWorksheet source, int row) =>
+        identical(source, sheet) && rowHidden != null
+        ? rowHidden(row)
+        : source.isRowHidden(row) || source.isRowFiltered(row);
+    // Whether none of [cells] is seen, since all are in one column or row.
+    bool gone(SmlChartCells cells) {
+      final name = cells.sheet;
+      final source = name == null ? sheet : book?.sheetByName(name);
+      final range = cells.range;
+      return source != null &&
+          (range.minCol == range.maxCol &&
+                  source.isColumnHidden(range.minCol) ||
+              range.minRow == range.maxRow && hiddenRow(source, range.minRow));
+    }
+
+    Set<int> without(bool lines) => {
+      for (final MapEntry(:key, :value) in drawing.seriesCells.entries)
+        if (key.line == lines && gone(value)) key.index,
+    };
+    final (bars, lines) = (without(false), without(true));
+    if (bars.isNotEmpty || lines.isNotEmpty) {
+      visual = visual.withoutSeries(bars: bars, lines: lines);
+    }
     final (from, to) = (drawing.sourceFromA1, drawing.sourceToA1);
     final cells = from == null || to == null
         ? drawing.pointCells
@@ -213,18 +236,21 @@ abstract final class SheetChartData {
     final source = name == null ? sheet : book?.sheetByName(name);
     if (source == null) return visual;
     final places = <int>{};
+    if (gone(cells) &&
+        visual.importedBarChart == null &&
+        visual.importedLineChart == null &&
+        visual.importedRings == null) {
+      return visual.without({for (var i = 0; i < visual.points.length; i++) i});
+    }
     if (range.minRow == range.maxRow) {
       for (var col = range.minCol; col <= range.maxCol; col++) {
         if (source.isColumnHidden(col)) places.add(col - range.minCol);
       }
     } else {
-      final hidden = identical(source, sheet) && rowHidden != null
-          ? rowHidden
-          : (int row) => source.isRowHidden(row) || source.isRowFiltered(row);
       // No chart has more places than these.
       final last = math.min(range.maxRow, range.minRow + 4095);
       for (var row = range.minRow; row <= last; row++) {
-        if (hidden(row)) places.add(row - range.minRow);
+        if (hiddenRow(source, row)) places.add(row - range.minRow);
       }
     }
     return places.isEmpty ? visual : visual.without(places);

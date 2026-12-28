@@ -1641,6 +1641,34 @@ class OfficeLineChart {
     );
   }
 
+  /// This without the series at [places].
+  OfficeLineChart withoutSeries(Set<int> places) => places.isEmpty
+      ? this
+      : OfficeLineChart(
+          categories: categories,
+          series: _listWithout(series, places),
+          connectGaps: connectGaps,
+          labelFormats: _listWithout(labelFormats, places),
+          labelStyles: _listWithout(labelStyles, places),
+          labelPositions: _listWithout(labelPositions, places),
+          locale: locale,
+          betweenCategories: betweenCategories,
+          labelsAtZero: labelsAtZero,
+          spreadsheetAxis: spreadsheetAxis,
+          minimum: minimum,
+          maximum: maximum,
+          majorUnit: majorUnit,
+          axisFormat: axisFormat,
+          axisLocale: axisLocale,
+          axisLabelSize: axisLabelSize,
+          axisLabelFamily: axisLabelFamily,
+          lineWidths: _listWithout(lineWidths, places),
+          markerSizes: _listWithout(markerSizes, places),
+          smoothSeries: _listWithout(smoothSeries, places),
+          nativeSeriesIndices: _listWithout(nativeSeriesIndices, places),
+          linkedPointLabels: _listWithout(_linkedPointLabels, places),
+        );
+
   /// Trace a line in display coordinates with gaps and authored smoothing.
   void traceSeries(
     int seriesIndex, {
@@ -1896,6 +1924,12 @@ class OfficeLineChart {
   }
 }
 
+/// [list] without what is at [places], for lists that go with the series.
+List<T> _listWithout<T>(List<T> list, Set<int> places) => [
+  for (final (index, item) in list.indexed)
+    if (!places.contains(index)) item,
+];
+
 /// Where the places below [count] go when those of [hidden] are left out.
 Map<int, int> _placesWithout(Set<int> hidden, int count) {
   final next = <int, int>{};
@@ -1995,6 +2029,13 @@ class ChartRadar {
   /// Whether the series are areas and not lines.
   final bool filled;
   final ChartBlanks blanks;
+
+  /// This without the series at [places].
+  ChartRadar withoutSeries(Set<int> places) => ChartRadar(
+    series: _listWithout(series, places),
+    filled: filled,
+    blanks: blanks,
+  );
 }
 
 /// What a chart of prices has beside its series, which are the highest, the
@@ -2019,6 +2060,15 @@ class ChartStock {
   final String? rising;
   final String? falling;
   final double gapWidth;
+
+  /// This without the series at [places].
+  ChartStock withoutSeries(Set<int> places) => ChartStock(
+    series: _listWithout(series, places),
+    range: range,
+    rising: rising,
+    falling: falling,
+    gapWidth: gapWidth,
+  );
 }
 
 /// Native bars or columns with several series and indexed category slots.
@@ -2289,15 +2339,28 @@ class OfficeBarChart {
     );
   }
 
+  /// This without the series at [places].
+  OfficeBarChart withoutSeries(Set<int> places) => places.isEmpty
+      ? this
+      : withSeries(
+          _listWithout(series, places),
+          categories: categories,
+          scatter: scatter?.withSeries(_listWithout(scatter!.series, places)),
+          radar: radar?.withoutSeries(places),
+          stock: stock?.withoutSeries(places),
+        );
+
   /// Copies the chart after refreshing the referenced worksheet values.
   OfficeBarChart withSeries(
     List<ChartSeries> series, {
     required List<String> categories,
     ChartScatter? scatter,
+    ChartRadar? radar,
+    ChartStock? stock,
   }) => OfficeBarChart(
     scatter: scatter ?? this.scatter,
-    radar: radar,
-    stock: stock,
+    radar: radar ?? this.radar,
+    stock: stock ?? this.stock,
     categories: List.unmodifiable(categories),
     series: List.unmodifiable(series),
     gapWidth: gapWidth,
@@ -3564,6 +3627,17 @@ class OfficeVisual {
     importedRings: importedRings,
   );
 
+  /// A chart without some of its [lines] and of its [bars], or what else it has.
+  OfficeVisual withoutSeries({
+    Set<int> bars = const {},
+    Set<int> lines = const {},
+  }) => copy()
+    ..importedLineChart = importedLineChart?.withoutSeries(lines)
+    ..importedBarChart = importedBarChart?.withoutSeries(bars)
+    ..importedRings = importedRings == null
+        ? null
+        : _listWithout(importedRings!, bars);
+
   /// A chart without the categories at [places], which leave no gap.
   OfficeVisual without(Set<int> places) {
     final next = _placesWithout(
@@ -3852,6 +3926,10 @@ class SmlDrawing {
   /// Whether cells of the chart had something in them. Until then it keeps the
   /// values of its file, and from then on it leaves out empty cells.
   bool followsCells = false;
+
+  /// The cells with the values of the series, when the chart was last
+  /// refreshed.
+  final seriesCells = <({bool line, int index}), SmlChartCells>{};
 
   /// The cells with the values of the first series of points, which have no
   /// [sourceFromA1], when the chart was last refreshed.
