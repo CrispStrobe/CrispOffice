@@ -1595,6 +1595,8 @@ class RenderSheetGrid extends RenderBox
   /// The width that shows every text in [col] in one line, or null if it is
   /// empty. In pixels at 100%.
   double? contentWidth(int col) {
+    // Tables may have changed since the last frame.
+    _tableFormats = null;
     final cells = <(SmlCell, String)>[];
     for (final row in sheet.rows.values) {
       final cell = row.cells[col];

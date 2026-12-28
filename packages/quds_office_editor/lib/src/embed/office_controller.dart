@@ -15776,6 +15776,23 @@ class SheetEditorController extends OfficeController {
   /// class and of [SmlStructureError], or was written by the sheet's author.
   void Function(String message, {required bool refused})? onInputProblem;
 
+  /// The width in pixels that shows every text of a column, or null if it is
+  /// empty. The editor that shows this sheet sets it.
+  double? Function(int col)? measureColumn;
+
+  /// Makes the columns of [range] as wide as their texts, but none narrower.
+  void _widenColumns(SmlRange range) {
+    final measure = measureColumn;
+    if (measure == null || _protectionForbids('formatColumns')) return;
+    final widths = <int, double?>{};
+    for (var col = range.minCol; col <= range.maxCol; col++) {
+      if (sheet.columnWidth(col) <= 0) continue;
+      final width = math.min(measure(col) ?? 0, 400.0);
+      if (width > sheet.columnWidth(col)) widths[col] = width;
+    }
+    resizeColumns(widths);
+  }
+
   /// functionSuggestionIndex API.
   var functionSuggestionIndex = 0;
   var _suppressFunctionSuggestions = false;
@@ -20204,10 +20221,13 @@ class SheetEditorController extends OfficeController {
     );
     final at = origin ?? SmlCellRef(source.maxCol + 2, source.minRow);
     if (_refusesPivot(pivot.problem(workbook, sheet, at: at))) return null;
+    commands.beginBatch();
     _commitTables(sheet, () {
       sheet.pivots.add(pivot);
       pivot.refresh(workbook, sheet, at: at);
     });
+    _widenColumns(pivot.range!);
+    commands.endBatch();
     return pivot;
   }
 
@@ -20232,11 +20252,14 @@ class SheetEditorController extends OfficeController {
     if (_refusesOverwrite()) return false;
     final next = change(pivot.copy());
     if (_refusesPivot(next.problem(workbook, sheet))) return false;
+    commands.beginBatch();
     _commitTables(sheet, () {
       pivot
         ..assign(next)
         ..refresh(workbook, sheet);
     });
+    _widenColumns(pivot.range!);
+    commands.endBatch();
     return true;
   }
 
