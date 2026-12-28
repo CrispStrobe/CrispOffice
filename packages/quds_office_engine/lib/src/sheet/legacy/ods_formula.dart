@@ -1,4 +1,5 @@
 import '../formula/formula_functions.dart';
+import '../model/sml_external_book.dart';
 
 /// Formulas of ODS files (OpenFormula). References stand in brackets, arguments
 /// are separated with semicolons, and some functions have other names.
@@ -47,7 +48,8 @@ abstract final class OdsFormula {
     for (final MapEntry(:key, :value) in _renamed.entries) value: key,
   };
 
-  static const _sheet = r"(?:('(?:[^']|'')+'|[\p{L}_][\p{L}\p{N}_.]*)!)?";
+  static const _sheet =
+      r"(?:('(?:[^']|'')+'|(?:\[[0-9]+\])?[\p{L}_][\p{L}\p{N}_.]*)!)?";
   static final _cells = RegExp(
     '$_sheet'
     r'(\$?[A-Za-z]{1,3}\$?[1-9][0-9]*)'
@@ -65,8 +67,12 @@ abstract final class OdsFormula {
   static final _numberText = RegExp(r'\d+(?:\.\d*)?(?:[eE][+-]?\d+)?|\.\d+');
   static final _error = RegExp('#(?:N/A|DIV/0!|NAME\\?|[A-Z_]+[!?]?)');
 
-  /// [formula], as in Excel, in the way of ODS files.
-  static String write(String formula) {
+  /// [formula], as in Excel, in the way of ODS files. The files with a number
+  /// in it are [externals].
+  static String write(
+    String formula, [
+    List<SmlExternalBook> externals = const [],
+  ]) {
     var input = formula.trim();
     if (input.startsWith('of:')) return input;
     if (input.startsWith('=')) input = input.substring(1);
@@ -82,13 +88,13 @@ abstract final class OdsFormula {
         continue;
       }
       if (_cells.matchAsPrefix(input, i) case final match?) {
-        out.write(_reference(match[1], match[2]!, match[3]));
+        out.write(_reference(match[1], match[2]!, match[3], externals));
         i = match.end;
         continue;
       }
       if (_lines.matchAsPrefix(input, i) case final match?
           when _isColumn(match[2]!) == _isColumn(match[3]!)) {
-        out.write(_reference(match[1], match[2]!, match[3]));
+        out.write(_reference(match[1], match[2]!, match[3], externals));
         i = match.end;
         continue;
       }
@@ -133,8 +139,24 @@ abstract final class OdsFormula {
 
   static bool _isColumn(String line) => !RegExp('[0-9]').hasMatch(line);
 
-  static String _reference(String? sheet, String from, String? to) {
+  static final _external = RegExp(r"^'?\[([0-9]+)\](.+?)'?$");
+
+  static String _reference(
+    String? sheet,
+    String from,
+    String? to,
+    List<SmlExternalBook> externals,
+  ) {
     var prefix = '';
+    if (_external.firstMatch(sheet ?? '') case final match?) {
+      final file = externals.elementAtOrNull(int.parse(match[1]!) - 1);
+      if (file != null && file.target.isNotEmpty) {
+        final name = match[2]!;
+        final tab = sheet!.startsWith("'") ? "'$name'" : name;
+        return "['${file.address.replaceAll("'", "''")}'#\$$tab.$from"
+            "${to == null ? '' : ':.$to'}]";
+      }
+    }
     if (sheet != null) {
       final name = sheet.startsWith("'")
           ? sheet
@@ -157,8 +179,8 @@ abstract final class OdsFormula {
   }
 
   /// The formula [raw] of an ODS file as Excel writes it, or null if it is
-  /// empty.
-  static String? read(String raw) {
+  /// empty. [external] tells the number of another file at a URL.
+  static String? read(String raw, {int Function(String url)? external}) {
     final equals = raw.indexOf('=');
     if (equals < 0) throw const FormatException('Invalid ODS formula');
     final formula = raw.substring(equals + 1);
@@ -184,10 +206,10 @@ abstract final class OdsFormula {
         final end = _referenceEnd(formula, i);
         if (end < 0) throw const FormatException('Invalid ODS reference');
         final parts = _referenceParts(formula.substring(i + 1, end));
-        final first = _readReference(parts.first);
+        final first = _readReference(parts.first, external);
         out.write(first);
         for (final part in parts.skip(1)) {
-          final next = _readReference(part);
+          final next = _readReference(part, external);
           final sheet = next.lastIndexOf('!');
           final same =
               sheet >= 0 && first.startsWith(next.substring(0, sheet + 1));
@@ -272,8 +294,23 @@ abstract final class OdsFormula {
     return [text];
   }
 
-  static String _readReference(String raw) {
+  /// The sheet of another file, and a cell on it: `'file:///a.ods'#$Data.A1`.
+  static final _otherFile = RegExp(
+    r"^\$?'((?:[^']|'')+)'#\$?(?:'((?:[^']|'')+)'|([^.']+))\.(.+)$",
+  );
+
+  static String _readReference(
+    String raw, [
+    int Function(String url)? external,
+  ]) {
     var reference = raw.trim();
+    if (external != null) {
+      if (_otherFile.firstMatch(reference) case final match?) {
+        final number = external(match[1]!.replaceAll("''", "'"));
+        final name = match[2]?.replaceAll("''", "'") ?? match[3]!;
+        return '${SmlExternalBook.reference(number, name)}!${match[4]}';
+      }
+    }
     if (reference.startsWith('.')) reference = reference.substring(1);
     final dot = reference.lastIndexOf('.');
     if (dot <= 0) return reference;

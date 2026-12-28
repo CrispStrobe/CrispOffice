@@ -1249,10 +1249,12 @@ class SlideSerializer {
     return package;
   }
 
-  static PmlSlideSource _sourceState(PmlSlide slide, {String? modeledXml}) =>
-      PmlSlideSource(
-        modeledXml:
-            modeledXml ?? slideToXml(slide, preserveBackgroundInheritance: true),
+  static PmlSlideSource _sourceState(
+    PmlSlide slide, {
+    String? modeledXml,
+  }) => PmlSlideSource(
+    modeledXml:
+        modeledXml ?? slideToXml(slide, preserveBackgroundInheritance: true),
     notes: slide.notes,
     shapeOrder: [for (final shape in slide.shapes) (shape.id, shape.groupId)],
     visuals: {

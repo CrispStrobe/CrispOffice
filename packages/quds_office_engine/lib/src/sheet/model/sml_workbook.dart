@@ -12,6 +12,7 @@ import '../shared_strings.dart';
 import '../styles/sml_styles.dart';
 import 'sml_analysis.dart';
 import 'sml_axis_offsets.dart';
+import 'sml_external_book.dart';
 import 'sml_sparkline.dart';
 
 /// Enum SmlCellType.
@@ -2360,6 +2361,9 @@ class SmlWorkbook {
     _packageIsNew = false;
     return isNew;
   }
+
+  /// The other files whose cells formulas use, in the order of their numbers.
+  final externalBooks = <SmlExternalBook>[];
 
   /// Stored external workbook values keyed by link index, lowercase sheet
   /// name, and canonical A1 cell address. The entries come from this package.

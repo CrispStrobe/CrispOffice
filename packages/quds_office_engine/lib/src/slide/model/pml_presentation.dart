@@ -94,6 +94,9 @@ enum PmlShapePreset {
   homePlate,
 }
 
+/// What a line has at one of its ends.
+enum PmlLineEnd { none, triangle, stealth, arrow, diamond, oval }
+
 /// One colour stop in a DrawingML gradient fill.
 class PmlGradientStop {
   PmlGradientStop({required this.position, required this.color});
@@ -629,6 +632,7 @@ class PmlShape {
     this.pathWidth,
     this.pathHeight,
     this.roundedCallout,
+    Map<String, int>? guides,
     this.visual,
     this.isBackgroundPicture = false,
     this.isBackgroundGradient = false,
@@ -656,8 +660,13 @@ class PmlShape {
     List<int>? mediaBytes,
     this.strokeColor = '',
     this.strokeWidth = 1,
+    List<double>? strokeDashes,
+    this.lineStart = PmlLineEnd.none,
+    this.lineEnd = PmlLineEnd.none,
     this.hyperlinkUrl = '',
-  }) : textInsetOverrides = {...?textInsetOverrides},
+  }) : guides = guides ?? {},
+       strokeDashes = strokeDashes ?? [],
+       textInsetOverrides = {...?textInsetOverrides},
        _textScale = _autofitRatio(textScale, 'textScale'),
        _lineSpacingReduction = _autofitRatio(
          lineSpacingReduction,
@@ -736,6 +745,10 @@ class PmlShape {
   int? pathWidth;
   int? pathHeight;
   PmlRoundedCallout? roundedCallout;
+
+  /// How large the corners and tips of a ready-made shape are, by the names
+  /// that the file format has for them.
+  Map<String, int> guides;
 
   /// visual API.
   OfficeVisual? visual;
@@ -974,6 +987,16 @@ class PmlShape {
   /// Outline width in points when [strokeColor] is set.
   double strokeWidth;
 
+  /// Lengths of dashes and spaces after each other, as multiples of the
+  /// [strokeWidth]. Without any, the line has no gaps.
+  List<double> strokeDashes;
+
+  /// What is at the first point of a line.
+  PmlLineEnd lineStart;
+
+  /// What is at the last point of a line.
+  PmlLineEnd lineEnd;
+
   /// External hyperlink URL for the shape (`a:hlinkClick` target).
   String hyperlinkUrl;
 
@@ -1008,6 +1031,7 @@ class PmlShape {
       pathWidth: pathWidth,
       pathHeight: pathHeight,
       roundedCallout: roundedCallout,
+      guides: {...guides},
       visual: visual?.copy(),
       isBackgroundPicture: isBackgroundPicture,
       isBackgroundGradient: isBackgroundGradient,
@@ -1037,6 +1061,9 @@ class PmlShape {
       mediaBytes: <int>[...mediaBytes],
       strokeColor: strokeColor,
       strokeWidth: strokeWidth,
+      strokeDashes: [...strokeDashes],
+      lineStart: lineStart,
+      lineEnd: lineEnd,
       hyperlinkUrl: hyperlinkUrl,
     );
   }

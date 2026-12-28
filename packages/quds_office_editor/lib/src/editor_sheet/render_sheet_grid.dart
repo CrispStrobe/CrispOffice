@@ -14,6 +14,7 @@ import '../embed/office_host_fonts.dart';
 import '../embed/office_theme.dart';
 import '../editor_word/caret_engine.dart';
 import '../editor_word/paint_run_text.dart';
+import '../editor_slide/render_slide_stage.dart' show OfficeShapePainter;
 import '../editor_slide/transform_handles.dart';
 import '../ui_components/office_chrome.dart';
 import '../visual/paint_office_visual.dart';
@@ -1813,6 +1814,7 @@ class RenderSheetGrid extends RenderBox
     }
     _scrollContentScale = scale;
     return _scrollContentSize = SheetScrollExtent.contentSize(
+      shapes: _shapes,
       sheet: sheet,
       selection: selection,
       scale: viewport.scale,
@@ -2379,7 +2381,7 @@ class RenderSheetGrid extends RenderBox
         }
         if (_drawingMove && selectedDrawingIndex != null) {
           onMoveDrawing?.call(
-            details.delta.dx / viewport.scale,
+            (_rtl ? -1 : 1) * details.delta.dx / viewport.scale,
             details.delta.dy / viewport.scale,
           );
           markNeedsPaint();
@@ -3342,11 +3344,33 @@ class RenderSheetGrid extends RenderBox
   }
 
   Rect _drawingRect(SmlDrawing drawing) {
+    return _floatingRect(
+      drawing.col,
+      drawing.row,
+      _columnLeft(drawing.col) + drawing.offsetX,
+      _rowTop(drawing.row) + drawing.offsetY,
+      drawing.visual.width,
+      drawing.visual.height,
+    );
+  }
+
+  /// Where something that begins in a cell is seen. Its [left] side is the
+  /// right one on sheets that go to the left.
+  Rect _floatingRect(
+    int col,
+    int row,
+    double left,
+    double top,
+    double width,
+    double height,
+  ) {
+    final scale = viewport.scale;
+    final x = _headW + left * scale - (col < _fc ? 0 : viewport.origin.dx);
     return Rect.fromLTWH(
-      _colLeft(drawing.col) + drawing.offsetX * viewport.scale,
-      _rowTopY(drawing.row) + drawing.offsetY * viewport.scale,
-      drawing.visual.width * viewport.scale,
-      drawing.visual.height * viewport.scale,
+      _rtl ? size.width - x - width * scale : x,
+      _barH + _headH + top * scale - (row < _fr ? 0 : viewport.origin.dy),
+      width * scale,
+      height * scale,
     );
   }
 
@@ -3379,7 +3403,13 @@ class RenderSheetGrid extends RenderBox
   }
 
   void _paintSheetDrawings(Canvas canvas) {
-    if (sheet.drawings.isEmpty) return;
+    final shapes = _shapes;
+    if (sheet.drawings.isEmpty && shapes.isEmpty) return;
+    final painter = OfficeShapePainter(
+      config,
+      images: _images,
+      onImageReady: super.markNeedsPaint,
+    );
     final panes = _drawingIndices ??= _indexSheetDrawings();
     final selectedIndex = config.allowsSelection ? selectedDrawingIndex : null;
     final selectedPane =
@@ -3389,26 +3419,44 @@ class RenderSheetGrid extends RenderBox
         ? _drawingPane(sheet.drawings[selectedIndex])
         : null;
     void paintPane(Rect clip, _DrawingPane key) {
+      if (clip.width <= 0 || clip.height <= 0) return;
       final pane = panes[key];
-      if (pane == null || clip.width <= 0 || clip.height <= 0) {
-        return;
-      }
+      final own = [
+        for (final shape in shapes)
+          if ((
+                (shape.start?.row ?? _fr) < _fr,
+                (shape.start?.col ?? _fc) < _fc,
+              ) ==
+              key)
+            shape,
+      ];
+      if (pane == null && own.isEmpty) return;
       final scrollY = key.$1 ? 0.0 : viewport.origin.dy;
       final shift = scrollY - _barH - _headH;
       const overscan = PaintOfficeVisual.pictureOverscan;
-      final indices = pane.visible(
-        (clip.top + shift - overscan) / viewport.scale,
-        (clip.bottom + shift + overscan) / viewport.scale,
-      );
+      final indices = pane == null
+          ? <int>[]
+          : pane.visible(
+              (clip.top + shift - overscan) / viewport.scale,
+              (clip.bottom + shift + overscan) / viewport.scale,
+            );
       if (selectedPane == key && !indices.contains(selectedIndex)) {
         indices.add(selectedIndex!);
       }
-      if (indices.isEmpty) return;
+      if (indices.isEmpty && own.isEmpty) return;
       // Worksheet order determines which drawing appears on top.
       indices.sort();
       canvas.save();
       canvas.clipRect(clip);
+      var next = 0;
+      void paintShapes(int below) {
+        for (; next < own.length && own[next].below <= below; next++) {
+          _paintSheetShape(canvas, painter, own[next], clip);
+        }
+      }
+
       for (final i in indices) {
+        paintShapes(i);
         final SmlDrawing drawing = sheet.drawings[i];
         final Rect box = _drawingRect(drawing);
         final selected = selectedIndex == i;
@@ -3442,6 +3490,7 @@ class RenderSheetGrid extends RenderBox
           );
         }
       }
+      paintShapes(sheet.drawings.length + own.length);
       canvas.restore();
     }
 
@@ -3455,6 +3504,46 @@ class RenderSheetGrid extends RenderBox
     if (_fr > 0 && _fc > 0) {
       paintPane(_frozenCornerRect, (true, true));
     }
+  }
+
+  List<SheetShape> get _shapes => switch (workbook) {
+    final book? => SheetShapes.of(book, sheet),
+    _ => const [],
+  };
+
+  void _paintSheetShape(
+    Canvas canvas,
+    OfficeShapePainter painter,
+    SheetShape shape,
+    Rect clip,
+  ) {
+    final place = shape.placeOn(sheet);
+    if (place == null) return;
+    final box = _floatingRect(
+      shape.start?.col ?? _fc,
+      shape.start?.row ?? _fr,
+      place.left,
+      place.top,
+      place.width,
+      place.height,
+    );
+    // Marks, callouts and turned shapes go beyond their box.
+    if (!box.inflate(box.longestSide + 16 * viewport.scale).overlaps(clip)) {
+      return;
+    }
+    // Shapes are in points.
+    final scale = viewport.scale * 96 / 72;
+    canvas
+      ..save()
+      ..translate(box.left, box.top)
+      ..scale(scale);
+    painter.paint(
+      canvas,
+      shape.shape,
+      Offset.zero & box.size / scale,
+      reflect: _rtl,
+    );
+    canvas.restore();
   }
 
   int? _hitDrawingHandle(Offset local) {
@@ -3517,7 +3606,7 @@ class RenderSheetGrid extends RenderBox
       return;
     }
     onResizeDrawing?.call(
-      left: (_contentX(r.left)),
+      left: _contentX(_rtl ? r.right : r.left),
       top: (_contentY(r.top)),
       width: r.width / viewport.scale,
       height: r.height / viewport.scale,

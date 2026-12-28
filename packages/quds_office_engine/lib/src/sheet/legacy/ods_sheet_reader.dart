@@ -9,6 +9,7 @@
 // imported ODS can be edited and saved as `.xlsx`.
 
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import '../../odf/odf_text.dart';
@@ -17,9 +18,12 @@ import '../../visual/office_visual.dart';
 import '../../xml/xml_node.dart';
 import '../../xml/xml_reader.dart';
 import '../formula/formula_array_marks.dart';
+import '../formula/formula_ast.dart' show FormulaErrorValue;
 import '../formula/formula_refs.dart';
 import '../model/sml_analysis.dart';
+import '../model/sml_external_book.dart';
 import '../model/sml_workbook.dart';
+import '../serial/shape_anchor.dart';
 import '../serial/sheet_drawing_io.dart';
 import '../styles/sml_styles.dart';
 import 'ods_cell_style.dart';
@@ -28,14 +32,19 @@ import 'ods_filter.dart';
 import 'ods_formula.dart';
 import 'ods_number_format.dart';
 import 'ods_pivots.dart';
+import 'ods_shapes.dart';
 
 typedef _OdsAnnotation = ({String text, String author});
 typedef _OdsImage = ({
   String name,
 
-  /// A picture, or else the document of a chart.
+  /// A picture, or else the document of a chart or another shape.
   Uint8List? bytes,
   XmlElement? chart,
+  OdsShape? shape,
+
+  /// Its place among all of them, if the file says so.
+  int? order,
   double width,
   double height,
 
@@ -161,8 +170,9 @@ abstract final class OdsSheetReader {
       }
     }
 
+    XmlElement? namedRoot;
     if (zip.contains('styles.xml')) {
-      final named = _readXml(zip, 'styles.xml', budget);
+      final named = namedRoot = _readXml(zip, 'styles.xml', budget);
       if (!_is(named, 'document-styles', _office)) {
         throw const OdsSheetFormatException('Invalid ODF named styles');
       }
@@ -182,7 +192,20 @@ abstract final class OdsSheetReader {
     collectMasters(root);
 
     final book = SmlWorkbook(sheets: <SmlWorksheet>[], styles: SmlStyleSheet());
-    final tables = spreadsheet.childrenNamed('table', namespaceUri: _table);
+    final others = <_OtherCells>[];
+    final tables = [
+      for (final table in spreadsheet.childrenNamed(
+        'table',
+        namespaceUri: _table,
+      ))
+        if (_OtherCells.of(table) case final other?)
+          () {
+            others.add(other);
+            return null;
+          }()
+        else
+          table,
+    ].nonNulls.toList();
     if (tables.isEmpty || tables.length > 128) {
       throw const OdsSheetFormatException('ODS requires 1 to 128 worksheets');
     }
@@ -239,6 +262,9 @@ abstract final class OdsSheetReader {
         : _odfMaxDigitWidthPx;
     final filteredRows = <SmlWorksheet, Set<int>>{};
     final charts = <({SmlWorksheet sheet, SmlCellRef at, _OdsImage image})>[];
+    final shapes = <SmlWorksheet, List<(OdsShape, SmlCellRef?)>>{};
+    final orders = <SmlDrawing, int>{};
+    final shapeReader = OdsShapes(styles, fontFaces, [?namedRoot, root]);
     final sharedValidations = <String, _OdsValidation>{};
     for (final container in spreadsheet.childrenNamed(
       'content-validations',
@@ -393,7 +419,12 @@ abstract final class OdsSheetReader {
             if (_attribute(element, 'value-type', _office) != null ||
                 _attribute(element, 'formula', _table) != null ||
                 element.childElements.isNotEmpty) {
-              final content = _readCellContent(element, zip, budget);
+              final content = _readCellContent(
+                element,
+                zip,
+                budget,
+                shapeReader,
+              );
               if (content.annotation != null) {
                 budget.comments(repeat * rowRepeat);
               }
@@ -410,7 +441,7 @@ abstract final class OdsSheetReader {
                 );
               }
               budget.cells(repeat * rowRepeat);
-              if (cell != null) {
+              if (cell != null || content.images.isNotEmpty) {
                 hasData = true;
                 entries.add((
                   column: from,
@@ -463,7 +494,7 @@ abstract final class OdsSheetReader {
           }
           // Parse values and formulas once, then resolve each column's style.
           // Repetition can cross columns with different default cell styles.
-          final content = _readCellContent(element, zip, budget);
+          final content = _readCellContent(element, zip, budget, shapeReader);
           if (content.annotation != null) budget.comments(repeat * rowRepeat);
           final validationName = _attribute(
             element,
@@ -625,13 +656,19 @@ abstract final class OdsSheetReader {
                 }
                 if (entry.images.isNotEmpty && c == 0 && r == 0) {
                   for (final image in entry.images) {
+                    if (image.shape case final shape?) {
+                      (shapes[sheet] ??= []).add((shape, ref));
+                      continue;
+                    }
                     budget.image(image.bytes?.length ?? 0);
                     if (image.chart != null) {
                       // Its cells may come later.
                       charts.add((sheet: sheet, at: ref, image: image));
                       continue;
                     }
-                    sheet.drawings.add(_picture(image, ref));
+                    final picture = _picture(image, ref);
+                    if (image.order case final order?) orders[picture] = order;
+                    sheet.drawings.add(picture);
                   }
                 }
                 if (entry.colSpan > 1 || entry.rowSpan > 1) {
@@ -678,21 +715,35 @@ abstract final class OdsSheetReader {
         if (areas == null) continue;
         _addValidations(sheet, areas, definition.value, budget);
       }
-      if (table.firstChild('shapes', namespaceUri: _table) case final shapes?) {
+      if (table.firstChild('shapes', namespaceUri: _table) case final list?) {
         // These are placed on the sheet and not in a cell.
-        for (final image in _readImages(shapes, zip, budget)) {
-          final (at, x, y) = _cellAt(sheet, image.x, image.y);
+        for (final image in _readImages(
+          list,
+          zip,
+          budget,
+          shapeReader,
+          inCell: false,
+        )) {
+          if (image.shape case final shape?) {
+            (shapes[sheet] ??= []).add((shape, null));
+            continue;
+          }
+          final (at, x, y) = _cellAt(sheet, image.x, image.y, image.width);
           final placed = (
             name: image.name,
             bytes: image.bytes,
             chart: image.chart,
+            shape: null,
+            order: image.order,
             width: image.width,
             height: image.height,
             x: x,
             y: y,
           );
           if (image.chart == null) {
-            sheet.drawings.add(_picture(placed, at));
+            final picture = _picture(placed, at);
+            if (image.order case final order?) orders[picture] = order;
+            sheet.drawings.add(picture);
           } else {
             charts.add((sheet: sheet, at: at, image: placed));
           }
@@ -708,7 +759,11 @@ abstract final class OdsSheetReader {
             book.sheetByName(rule.listSourceSheet!) == null,
       );
     }
-    _readOdsNamedMetadata(spreadsheet, book);
+    _readOdsNamedMetadata(spreadsheet, book, budget);
+    for (final other in others) {
+      other.read(book, zip, budget);
+    }
+    book.externalBooks.addAll(budget.externals);
     for (final MapEntry(key: sheet, value: rows) in filteredRows.entries) {
       // What the filter does not explain is hidden all the same.
       sheet.hiddenRows.addAll(rows.where((row) => !sheet.isRowFiltered(row)));
@@ -719,7 +774,7 @@ abstract final class OdsSheetReader {
     for (final (:sheet, :at, :image) in charts) {
       final chart = OdsCharts.read(image.chart!, book, _odsRangeAddress);
       if (chart == null) continue;
-      SheetDrawingIo.addNativeChart(
+      final drawing = SheetDrawingIo.addNativeChart(
         book,
         sheet,
         chart.xml,
@@ -731,8 +786,55 @@ abstract final class OdsSheetReader {
         width: image.width,
         height: image.height,
       );
+      if (image.order case final order?) orders[drawing] = order;
+    }
+    for (final sheet in book.sheets) {
+      _stack(book, sheet, shapes[sheet] ?? const [], orders);
     }
     return book;
+  }
+
+  /// Brings the pictures and charts of [sheet] into the order that they lie in,
+  /// and puts the [shapes] between them.
+  static void _stack(
+    SmlWorkbook book,
+    SmlWorksheet sheet,
+    List<(OdsShape, SmlCellRef?)> shapes,
+    Map<SmlDrawing, int> orders,
+  ) {
+    final drawings = sheet.drawings;
+    final known = drawings.every(orders.containsKey);
+    if (known && drawings.length > 1) {
+      final sorted = [...drawings.indexed]
+        ..sort((a, b) {
+          final order = orders[a.$2]!.compareTo(orders[b.$2]!);
+          return order == 0 ? a.$1.compareTo(b.$1) : order;
+        });
+      drawings
+        ..clear()
+        ..addAll([for (final (_, drawing) in sorted) drawing]);
+    }
+    if (shapes.isEmpty) return;
+    final placed = [...shapes.indexed]
+      ..sort((a, b) {
+        final (one, two) = (a.$2.$1.order ?? 1 << 30, b.$2.$1.order ?? 1 << 30);
+        return one == two ? a.$1.compareTo(b.$1) : one.compareTo(two);
+      });
+    SheetDrawingIo.addShapes(book, sheet, [
+      for (final (index, (_, (shape, at))) in placed.indexed)
+        (
+          below: known && shape.order != null
+              ? drawings.where((it) => orders[it]! < shape.order!).length
+              : drawings.length,
+          // Pictures and charts have numbers from two on.
+          anchor: shape.anchor(
+            10000 + index,
+            sheet,
+            at == null ? 0 : sheet.columnLeft(at.col),
+            at == null ? 0 : sheet.rowTop(at.row),
+          ),
+        ),
+    ], ShapeAnchor.namespaces);
   }
 
   static XmlElement _readXml(ZipReader zip, String part, _OdsBudget budget) {
@@ -1304,7 +1406,11 @@ abstract final class OdsSheetReader {
         : '$serial';
   }
 
-  static void _readOdsNamedMetadata(XmlElement spreadsheet, SmlWorkbook book) {
+  static void _readOdsNamedMetadata(
+    XmlElement spreadsheet,
+    SmlWorkbook book,
+    _OdsBudget budget,
+  ) {
     int? localScope(XmlElement element) {
       XmlElement? parent = element.parent;
       while (parent != null) {
@@ -1364,7 +1470,7 @@ abstract final class OdsSheetReader {
         continue;
       }
       try {
-        final translated = _translateFormula('of:=$expression');
+        final translated = _translateFormula('of:=$expression', budget);
         if (translated == null || translated.isEmpty) continue;
         book.formulaNames.add(
           SmlFormulaName(
@@ -1931,6 +2037,7 @@ abstract final class OdsSheetReader {
     XmlElement element,
     ZipReader zip,
     _OdsBudget budget,
+    OdsShapes? shapes,
   ) {
     Object? value;
     final valueType = _attribute(element, 'value-type', _office);
@@ -1978,19 +2085,25 @@ abstract final class OdsSheetReader {
       throw const OdsSheetFormatException('ODS cell text limit');
     }
     if (value is String && value.isEmpty) value = null;
-    final formula = _translateFormula(_attribute(element, 'formula', _table));
+    final formula = _translateFormula(
+      _attribute(element, 'formula', _table),
+      budget,
+    );
     return (
       value: value,
       formula: formula,
       valueType: valueType,
       annotation: _readAnnotation(element),
-      images: _readImages(element, zip, budget),
+      images: _readImages(element, zip, budget, shapes),
       hyperlink: _readHyperlink(element),
     );
   }
 
   static String? _readHyperlink(XmlElement element) {
-    final link = _descendants(element, 'a', _textNs).firstOrNull;
+    final link = element.childElements
+        .where((child) => child.namespaceUri == _textNs)
+        .expand((child) => _descendants(child, 'a', _textNs))
+        .firstOrNull;
     final href = link == null ? null : _attribute(link, 'href', _xlink);
     if (href == null || href.isEmpty) return null;
     if (href.startsWith('#')) {
@@ -2011,9 +2124,13 @@ abstract final class OdsSheetReader {
     SmlWorksheet sheet,
     double x,
     double y,
+    double width,
   ) {
-    // Sheets from right to left may count from the other side.
-    final (left, top) = (x.abs(), y < 0 ? 0.0 : y);
+    // Sheets from right to left count from the other side.
+    final (left, top) = (
+      x < 0 ? math.max(0.0, -x - width / .75) : x,
+      math.max(0.0, y),
+    );
     final (col, row) = (sheet.columnAt(left), sheet.rowAt(top));
     return (
       SmlCellRef(col, row),
@@ -2046,8 +2163,24 @@ abstract final class OdsSheetReader {
     XmlElement element,
     ZipReader zip,
     _OdsBudget budget,
-  ) {
-    final images = <_OdsImage>[];
+    OdsShapes? shapes, {
+    bool inCell = true,
+  }) {
+    final images = <_OdsImage>[
+      for (final shape
+          in shapes?.read(element, inCell: inCell) ?? const <OdsShape>[])
+        (
+          name: '',
+          bytes: null,
+          chart: null,
+          shape: shape,
+          order: shape.order,
+          width: shape.width,
+          height: shape.height,
+          x: shape.x,
+          y: shape.y,
+        ),
+    ];
     String? path(XmlElement? node) {
       if (node == null) return null;
       final href = _attribute(node, 'href', _xlink) ?? '';
@@ -2066,9 +2199,18 @@ abstract final class OdsSheetReader {
         name: _attribute(frame, 'name', _drawing) ?? 'Picture',
         width: _lengthToPoints(_attribute(frame, 'width', _svg)),
         height: _lengthToPoints(_attribute(frame, 'height', _svg)),
-        x: (_lengthToPoints(_attribute(frame, 'x', _svg)) ?? 0) / .75,
-        y: (_lengthToPoints(_attribute(frame, 'y', _svg)) ?? 0) / .75,
+        x: OdsShapes.length(_attribute(frame, 'x', _svg)) ?? 0,
+        y: OdsShapes.length(_attribute(frame, 'y', _svg)) ?? 0,
       );
+      // In a group, it is that of the group.
+      int? order;
+      for (
+        XmlElement? node = frame;
+        order == null && node != null && node.namespaceUri == _drawing;
+        node = node.parent
+      ) {
+        order = int.tryParse(_attribute(node, 'z-index', _drawing) ?? '');
+      }
       try {
         if (object != null && zip.contains('$object/content.xml')) {
           final root = _readXml(zip, '$object/content.xml', budget);
@@ -2078,6 +2220,8 @@ abstract final class OdsSheetReader {
               name: place.name,
               bytes: null,
               chart: root,
+              shape: null,
+              order: order,
               width: place.width ?? 360,
               height: place.height ?? 180,
               x: place.x,
@@ -2095,6 +2239,8 @@ abstract final class OdsSheetReader {
           name: place.name,
           bytes: bytes,
           chart: null,
+          shape: null,
+          order: order,
           width: place.width ?? 120,
           height: place.height ?? 90,
           x: place.x,
@@ -2144,13 +2290,13 @@ abstract final class OdsSheetReader {
     );
   }
 
-  static String? _translateFormula(String? raw) {
+  static String? _translateFormula(String? raw, [_OdsBudget? budget]) {
     if (raw == null || raw.isEmpty) return null;
     if (raw.length > 1024 * 1024) {
       throw const OdsSheetFormatException('ODS formula length limit');
     }
     try {
-      return OdsFormula.read(raw);
+      return OdsFormula.read(raw, external: budget?.external);
     } on FormatException catch (error) {
       throw OdsSheetFormatException(error.message);
     }
@@ -2198,6 +2344,8 @@ abstract final class OdsSheetReader {
       // cells for rejection and decode an annotation's own story separately.
       // Nested hidden stories remain excluded by the shared ODF decoder.
       for (final child in element.childElements) {
+        // Shapes lie over a cell, and have texts of their own.
+        if (child.namespaceUri == _drawing) continue;
         for (final paragraph in readOdfParagraphs(
           child,
           budget,
@@ -2775,7 +2923,132 @@ class _OdsLooks {
 
 /// Bounds are shared across sheets, so short repeated markup cannot expand to
 /// hundreds of millions of cells or unbounded merge/dimension bookkeeping.
+/// The copy that a file has of the cells of another one, in a table of its own
+/// that is no sheet.
+class _OtherCells {
+  _OtherCells(this.url, this.path, this.sheet, this.table);
+
+  final String url;
+
+  /// The file as seen from the one with this table, if that is known.
+  final String? path;
+  final String sheet;
+  final XmlElement table;
+
+  static final _name = RegExp(r"^'((?:[^']|'')+)'#\$?(.+)$");
+
+  /// Those in [table], or null for one that is a sheet.
+  static _OtherCells? of(XmlElement table) {
+    final source = table.firstChild(
+      'table-source',
+      namespaceUri: OdsSheetReader._table,
+    );
+    final name = source == null
+        ? null
+        : _name.firstMatch(
+            OdsSheetReader._attribute(table, 'name', OdsSheetReader._table) ??
+                '',
+          );
+    if (name == null) return null;
+    final href = OdsSheetReader._attribute(
+      source!,
+      'href',
+      OdsSheetReader._xlink,
+    );
+    return _OtherCells(
+      name[1]!.replaceAll("''", "'"),
+      href == null || href.contains(':')
+          ? null
+          : href.startsWith('../')
+          ? href.substring(3)
+          : href,
+      OdsSheetReader._attribute(source, 'table-name', OdsSheetReader._table) ??
+          name[2]!,
+      table,
+    );
+  }
+
+  /// Gives [book] the values.
+  void read(SmlWorkbook book, ZipReader zip, _OdsBudget budget) {
+    final number = budget.externalWithCells(url);
+    final known = budget.externals[number - 1];
+    if (path case final path?
+        when SmlExternalBook(path).address == known.target) {
+      budget.externals[number - 1] = SmlExternalBook(
+        path,
+        sheets: known.sheets,
+      );
+    }
+    final sheets = budget.externals[number - 1].sheets;
+    final key = sheet.toLowerCase();
+    if (!sheets.any((name) => name.toLowerCase() == key)) sheets.add(sheet);
+    var row = 0;
+    for (final line in OdsSheetReader._descendants(
+      table,
+      'table-row',
+      OdsSheetReader._table,
+    )) {
+      final rows = OdsSheetReader._repeat(line, 'number-rows-repeated');
+      var col = 0;
+      for (final cell in line.childElements) {
+        if (cell.localName != 'table-cell' ||
+            cell.namespaceUri != OdsSheetReader._table) {
+          continue;
+        }
+        final cols = OdsSheetReader._repeat(cell, 'number-columns-repeated');
+        final value = OdsSheetReader._readCellContent(
+          cell,
+          zip,
+          budget,
+          null,
+        ).value;
+        if (value != null) {
+          budget.cells(rows * cols);
+          final failed =
+              OdsSheetReader._attribute(
+                cell,
+                'value-type',
+                OdsSheetReader._calcext,
+              ) ==
+              'error';
+          for (var r = row; r < row + rows; r++) {
+            for (var c = col; c < col + cols; c++) {
+              book.externalCellValues[(number, key, SmlCellRef(c, r).a1)] =
+                  failed ? FormulaErrorValue('$value') : value;
+            }
+          }
+        }
+        col += cols;
+      }
+      row += rows;
+    }
+  }
+}
+
 class _OdsBudget {
+  /// The other files whose cells formulas use.
+  final externals = <SmlExternalBook>[];
+
+  /// The number of the file at [url] in formulas.
+  int external(String url) {
+    final known = externals.indexWhere((book) => book.address == url);
+    if (known >= 0) return known + 1;
+    externals.add(SmlExternalBook(url));
+    return externals.length;
+  }
+
+  /// That of the file at [url] whose cells are here. LibreOffice can write
+  /// another folder for them than formulas have.
+  int externalWithCells(String url) {
+    String name(String url) => url.substring(url.lastIndexOf('/') + 1);
+    if (externals.any((book) => book.address == url)) return external(url);
+    final alike = [
+      for (final (index, book) in externals.indexed)
+        if (name(book.target) == name(url)) index + 1,
+    ];
+    return alike.length == 1 ? alike.single : external(url);
+  }
+
   int _cells = 0;
   int _comments = 0;
   int _dimensions = 0;

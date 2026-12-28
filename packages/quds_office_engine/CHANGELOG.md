@@ -4,6 +4,28 @@ All notable changes to `quds_office_engine` are documented here.
 
 ## Unreleased
 
+- Dashed lines of shapes on slides and sheets (`PmlShape.strokeDashes`) are drawn with their
+  gaps in PDF files, and written into PowerPoint and OpenDocument files.
+- `SmlSheets.copy` takes the text boxes, arrows and other shapes of a sheet along.
+- Text boxes, arrows and other shapes of ODS files are read, with their outlines, gradients,
+  texts and places, and those of all sheets are written into ODS files. Before, their
+  texts were taken for that of the cell under them.
+- `SheetShape.moves` tells what a shape does when columns and rows change.
+- ODS files keep what is in the cells under a merged one, also pictures and comments.
+- PDF files of sheets have shapes under and over pictures and charts as on screen, and fills
+  that can be seen through. Pictures and charts are at their exact place, also from right
+  to left, and go on on the next page if there is no room.
+- Corners, tips and notches of ready-made shapes on slides and sheets are as large as the
+  file says (`PmlShape.guides`), and stay so when it is saved. `PresetPaths.ofShape` gives
+  their outline.
+- Text boxes, arrows and other shapes of old `.xls` files are read, with their texts, colors
+  and outlines, and stay when the file is saved.
+- Letters in colors that an `.xls` file defines itself have these colors, and the usual
+  width of its columns is that of the file.
+- Outlines that a slide or sheet draws itself have their curves and arcs, and more ready-made
+  shapes have their own outline: suns, waves, explosions, bent arrows and others.
+- In PDF files, letters of several sizes in a shape stand on one line, Arabic and Hebrew
+  words among others are in their order, and a space of its own between two words stays.
 - Charts of old `.xls` files are read (`BiffCharts`), also those that are a sheet of
   their own, which lie on an empty one here.
 - Charts over whole columns (`$B:$B`) are drawn, and those that say so in numbers
@@ -17,6 +39,17 @@ All notable changes to `quds_office_engine` are documented here.
 - `SheetChartShape.pricesWithVolumes` makes charts of prices over the columns of their volumes.
 - Prices are drawn over the columns of their volumes (`OfficeLineChart.stock`), also in `.xls`
   and ODS files, and a second axis keeps the limits of its file.
+- `SheetShapes.of` reads the text boxes, arrows and other shapes on a sheet, with their
+  place and order, also those in groups. PDF files of sheets have all of them.
+- Stars, braces, clouds, callouts, bent and curved lines, parts of flowcharts and other
+  ready-made shapes of slides have their own outline, not that of a rectangle, and lines
+  have their arrows (`PmlShape.lineStart` and `lineEnd`). In PDF files, too, free outlines
+  keep their size and their holes, and shapes are turned over.
+- Text boxes, arrows and other shapes on a sheet with a chart are no longer lost when it is
+  saved, and all of them move with their cells.
+- Formulas with cells of other files are kept in `.xls` and ODS files, with the values that
+  the file has of these cells, and written to `.xlsx` and ODS files
+  (`SmlWorkbook.externalBooks`). The copies of such cells in ODS files are no sheets any more.
 - `SheetChartShape.bubbles` makes charts with bubbles, of columns with their places and sizes.
 - Bubbles of `.xls` and ODS files keep their sizes, and the points of each series their own
   places (`LinkedChartPoints`). Series of `.xls` files with a gradient have its color.
