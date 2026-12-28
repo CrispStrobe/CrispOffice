@@ -16790,7 +16790,7 @@ class SheetEditorController extends OfficeController {
   /// Puts a chart of the selected cells, or of those around a single selected
   /// one, beside them, with a series for each column or row. Returns false if
   /// there are no numbers in them.
-  bool insertChart(ChartKind kind, {bool horizontal = false, String? title}) {
+  bool insertChart(SheetChartShape shape, {String? title}) {
     if (_refusesObjects()) return true;
     commitPendingEdits();
     var range = selection.range;
@@ -16818,8 +16818,7 @@ class SheetEditorController extends OfficeController {
         workbook,
         sheet,
         range,
-        kind: kind,
-        horizontal: horizontal,
+        shape: shape,
         rowsToo: true,
         title: title,
         col: math.min(range.maxCol + 2, SmlWorksheet.excelColumnCount - 1),
@@ -17027,7 +17026,33 @@ class SheetEditorController extends OfficeController {
   }
 
   /// mutateSelectedDrawing API.
-  void mutateSelectedDrawing(void Function(OfficeVisual visual) edit) {
+  void mutateSelectedDrawing(void Function(OfficeVisual visual) edit) =>
+      _changeDrawing(edit);
+
+  /// Shows the selected chart in another [shape], with all of its series.
+  void changeChartShape(SheetChartShape shape) {
+    final drawing = selectedDrawing;
+    if (drawing == null || SheetChartShape.of(drawing.visual) == shape) return;
+    if (drawing.sourceChartPartUri != null) {
+      _changeDrawing((_) {}, shape: shape);
+      return;
+    }
+    _changeDrawing(
+      (visual) => visual
+        ..chart.ring = shape == SheetChartShape.ring
+        ..kind = switch (shape.kind) {
+          ChartKind.pie || ChartKind.donut => OfficeVisualKind.chartPie,
+          ChartKind.line => OfficeVisualKind.chartLine,
+          _ when shape.horizontal => OfficeVisualKind.chartBar,
+          _ => OfficeVisualKind.chartColumn,
+        },
+    );
+  }
+
+  void _changeDrawing(
+    void Function(OfficeVisual visual) edit, {
+    SheetChartShape? shape,
+  }) {
     final SmlDrawing? drawing = selectedDrawing;
     if (drawing == null || _refusesObjects()) {
       return;
@@ -17036,7 +17061,8 @@ class SheetEditorController extends OfficeController {
     final OfficeVisual before = visual.copy();
     final chart = SheetCharts.source(workbook, drawing);
     edit(visual);
-    final native = SheetDrawingIo.changeNativeChart(workbook, sheet, drawing)
+    final native =
+        SheetDrawingIo.changeNativeChart(workbook, sheet, drawing, shape: shape)
         ? SheetCharts.source(workbook, drawing)
         : null;
     final OfficeVisual after = visual.copy();

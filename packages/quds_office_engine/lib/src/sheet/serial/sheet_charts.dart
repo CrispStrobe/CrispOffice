@@ -12,6 +12,80 @@ import 'sheet_drawing_io.dart';
 /// The native chart behind a drawing, to undo a change of it.
 typedef SheetChartSource = ({String? uri, String? state, Uint8List? bytes});
 
+/// The shapes in which a sheet shows its numbers.
+enum SheetChartShape {
+  columns(ChartKind.bar),
+  stackedColumns(ChartKind.stackedBar),
+  shareColumns(ChartKind.percentStackedBar),
+  bars(ChartKind.bar, horizontal: true),
+  stackedBars(ChartKind.stackedBar, horizontal: true),
+  shareBars(ChartKind.percentStackedBar, horizontal: true),
+  lines(ChartKind.line),
+  areas(ChartKind.area),
+  stackedAreas(ChartKind.stackedArea),
+  pie(ChartKind.pie),
+  ring(ChartKind.donut),
+  points(ChartKind.scatter),
+  joinedPoints(ChartKind.scatter),
+
+  /// Columns, with the last series as a line on an axis of its own.
+  columnsWithLine(ChartKind.bar);
+
+  const SheetChartShape(this.kind, {this.horizontal = false});
+
+  final ChartKind kind;
+  final bool horizontal;
+
+  /// The shape of [visual], or null for what is no chart.
+  static SheetChartShape? of(OfficeVisual visual) {
+    final chart = visual.importedBarChart;
+    final scatter = chart?.scatter;
+    if (scatter != null) {
+      return scatter.series.any((item) => item.line > 0)
+          ? joinedPoints
+          : points;
+    }
+    final stacking = chart?.stacking ?? ChartStacking.none;
+    return switch (visual.kind) {
+      OfficeVisualKind.chartLine => lines,
+      OfficeVisualKind.chartPie => visual.chart.ring ? ring : pie,
+      OfficeVisualKind.chartBar => switch (stacking) {
+        ChartStacking.none => bars,
+        ChartStacking.stacked => stackedBars,
+        ChartStacking.percent => shareBars,
+      },
+      OfficeVisualKind.chartColumn when chart?.areas ?? false =>
+        stacking == ChartStacking.none ? areas : stackedAreas,
+      OfficeVisualKind.chartColumn when visual.importedLineChart != null =>
+        columnsWithLine,
+      OfficeVisualKind.chartColumn => switch (stacking) {
+        ChartStacking.none => columns,
+        ChartStacking.stacked => stackedColumns,
+        ChartStacking.percent => shareColumns,
+      },
+      _ => null,
+    };
+  }
+
+  LinkedSeriesLook _look(
+    int index,
+    int count, {
+    String? color,
+    bool showValue = false,
+    bool showPercent = false,
+  }) {
+    final line = this == columnsWithLine && count > 1 && index == count - 1;
+    return LinkedSeriesLook(
+      color: color,
+      line: line,
+      secondary: line,
+      stroke: this != points,
+      showValue: showValue,
+      showPercent: showPercent && (this == pie || this == ring),
+    );
+  }
+}
+
 /// Charts with all of the series of the cells they show.
 abstract final class SheetCharts {
   /// The most series that a chart takes.
@@ -25,8 +99,7 @@ abstract final class SheetCharts {
     SmlWorkbook book,
     SmlWorksheet sheet,
     SmlRange range, {
-    required ChartKind kind,
-    bool horizontal = false,
+    required SheetChartShape shape,
     bool rowsToo = false,
     String? title,
     ChartDisplay? display,
@@ -60,7 +133,7 @@ abstract final class SheetCharts {
     final (series, places) = across ? (rows, cols) : (cols, rows);
     final labeled =
         series > 1 &&
-        (kind == ChartKind.scatter ||
+        (shape.kind == ChartKind.scatter ||
             !rowsToo ||
             _areLabels([for (var i = 1; i < places; i++) at(0, i)], number));
     final first = labeled ? 1 : 0;
@@ -100,14 +173,17 @@ abstract final class SheetCharts {
       book,
       sheet,
       DrawingmlCharts.linked(
-        kind: kind,
+        kind: shape.kind,
         title: heading,
         series: items,
-        horizontal: horizontal,
+        looks: [
+          for (var i = 0; i < items.length; i++) shape._look(i, items.length),
+        ],
+        horizontal: shape.horizontal,
         display: display,
         categoriesRef: categories == null ? null : address(categories),
         categories: [for (final cell in labels) text(cell)],
-        xValues: kind != ChartKind.scatter
+        xValues: shape.kind != ChartKind.scatter
             ? const []
             : [for (final cell in labels) number(cell)],
       ),
@@ -154,8 +230,14 @@ abstract final class SheetCharts {
   };
 
   /// Changes the native chart [xml] from the look of [before] to that of
-  /// [after]. Returns null where this cannot be done in the chart itself.
-  static String? changed(String xml, OfficeVisual before, OfficeVisual after) {
+  /// [after], or to another [shape]. Returns null where this cannot be done in
+  /// the chart itself.
+  static String? changed(
+    String xml,
+    OfficeVisual before,
+    OfficeVisual after, {
+    SheetChartShape? shape,
+  }) {
     final document = XmlDocument.parse(xml);
     final chart = document.root?.firstChild('chart');
     final plot = chart?.firstChild('plotArea');
@@ -167,18 +249,21 @@ abstract final class SheetCharts {
     final series = [for (final group in groups) ...group.childrenNamed('ser')];
     if (series.isEmpty) return null;
     // A chart with one series has points that can be changed one by one.
-    if (series.length == 1 &&
+    if (shape == null &&
+        series.length == 1 &&
         (before.points.length != after.points.length ||
             before.points.indexed.any(
               (point) => point.$2.color != after.points[point.$1].color,
             ))) {
       return null;
     }
-    if (before.kind != after.kind || after.chart.ring != before.chart.ring) {
+    if (shape != null ||
+        before.kind != after.kind ||
+        after.chart.ring != before.chart.ring) {
       if (groups.any((group) => !_groups.contains(group.localName))) {
         return null;
       }
-      return _rebuilt(plot, groups, after);
+      return _rebuilt(plot, groups, after, shape);
     }
     _change(chart, plot, groups, before, after);
     return document.toXmlString();
@@ -189,16 +274,19 @@ abstract final class SheetCharts {
     XmlElement plot,
     List<XmlElement> groups,
     OfficeVisual visual,
+    SheetChartShape? shape,
   ) {
-    final kind = switch (visual.kind) {
-      OfficeVisualKind.chartColumn ||
-      OfficeVisualKind.chartBar => ChartKind.bar,
-      OfficeVisualKind.chartLine => ChartKind.line,
-      OfficeVisualKind.chartPie =>
-        visual.chart.ring ? ChartKind.donut : ChartKind.pie,
-      _ => null,
-    };
-    if (kind == null) return null;
+    final next =
+        shape ??
+        switch (visual.kind) {
+          OfficeVisualKind.chartColumn => SheetChartShape.columns,
+          OfficeVisualKind.chartBar => SheetChartShape.bars,
+          OfficeVisualKind.chartLine => SheetChartShape.lines,
+          OfficeVisualKind.chartPie =>
+            visual.chart.ring ? SheetChartShape.ring : SheetChartShape.pie,
+          _ => null,
+        };
+    if (next == null) return null;
     XmlElement? cache(XmlElement? data) {
       final source = data?.childElements.firstOrNull;
       return source?.firstChild('numCache') ??
@@ -234,19 +322,31 @@ abstract final class SheetCharts {
     double? limit(String name) => number(
       valueAxis?.firstChild('scaling')?.firstChild(name)?.getAttribute('val'),
     );
+    final round = groups.first.localName.startsWith(RegExp('pie|dough'));
+    // Limits of the sums do not fit shares, and the other way round.
+    final scaled =
+        !round &&
+        (shape == null ||
+            stacking != 'percentStacked' &&
+                stacking != 'stacked' &&
+                const {
+                  ChartKind.bar,
+                  ChartKind.line,
+                  ChartKind.area,
+                }.contains(next.kind));
     return DrawingmlCharts.linked(
-      kind: kind,
+      kind: next.kind,
       title: visual.chart.showTitle ? visual.title : '',
-      horizontal: visual.kind == OfficeVisualKind.chartBar,
-      stacking: stacking == 'stacked' || stacking == 'percentStacked'
+      horizontal: next.horizontal,
+      stacking:
+          shape == null &&
+              (stacking == 'stacked' || stacking == 'percentStacked')
           ? stacking
           : null,
-      display:
-          groups.first.localName == 'pieChart' ||
-              groups.first.localName == 'doughnutChart'
+      display: round
           ? (visual.chart.copy()..showGridlines = true)
           : visual.chart,
-      scale: groups.first.localName == 'pieChart'
+      scale: !scaled
           ? null
           : (
               minimum: limit('min'),
@@ -257,14 +357,15 @@ abstract final class SheetCharts {
             ),
       categoriesRef: labels == null ? null : address(labels) ?? '',
       categories: [for (final text in texts(labels)) text ?? ''],
+      xValues: [for (final text in texts(labels)) number(text)],
       looks: [
         for (final (index, (_, item)) in all.indexed)
-          LinkedSeriesLook(
+          next._look(
+            index,
+            all.length,
             color: _color(item, index, visual),
             showValue: visual.chart.showDataLabels,
-            showPercent:
-                visual.kind == OfficeVisualKind.chartPie &&
-                visual.chart.showPercent,
+            showPercent: visual.chart.showPercent,
           ),
       ],
       series: [

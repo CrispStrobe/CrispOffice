@@ -609,6 +609,13 @@ abstract final class PaintOfficeVisual {
             ..strokeCap = StrokeCap.round,
         );
       }
+      for (final dot in layout.dots) {
+        canvas.drawCircle(
+          Offset(dot.x, dot.y),
+          dot.radius,
+          Paint()..color = _hex(dot.color),
+        );
+      }
       for (final label in layout.labels) {
         final family = label.family ?? fontFamily;
         final width =

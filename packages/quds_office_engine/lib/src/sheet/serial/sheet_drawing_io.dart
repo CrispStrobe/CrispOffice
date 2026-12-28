@@ -628,11 +628,57 @@ abstract final class SheetDrawingIo {
         }
       }
     }
+    ChartScatter? scatter;
+    if (chart.scatter case final old? when old.series.length == native.length) {
+      List<double?> fresh(XmlElement? data, List<double?> before) {
+        final source = seriesRange(
+          data?.childElements.firstOrNull?.firstChild('f')?.text,
+        );
+        final sheet = source?.sheet == null
+            ? owner
+            : workbook.sheetByName(source!.sheet!);
+        if (source == null || sheet == null) return before;
+        final range = source.range;
+        if (range.minCol != range.maxCol && range.minRow != range.maxRow ||
+            range.maxCol - range.minCol + range.maxRow - range.minRow >=
+                _maxChartCategories) {
+          return before;
+        }
+        final values = [for (final cell in range.cells) valueAt(sheet, cell)];
+        return values.every((value) => value == null) ? before : values;
+      }
+
+      scatter = old.withSeries([
+        for (final (index, look) in old.series.indexed)
+          (
+            x: fresh(native[index].firstChild('xVal'), look.x),
+            sizes: fresh(native[index].firstChild('bubbleSize'), look.sizes),
+            line: look.line,
+            smooth: look.smooth,
+            dots: look.dots,
+          ),
+      ]);
+    }
     drawing.visual.importedBarChart = chart.withSeries(
       series,
       categories: categories,
+      scatter: scatter,
     );
   }
+
+  /// The numbers of the points in [data], up to [count].
+  static List<double?> _numbers(XmlElement? data, int count) {
+    final points = _cachePoints(_seriesCache(data));
+    return _numbered([
+      for (var i = 0; i < count; i++) double.tryParse(points[i] ?? ''),
+    ]);
+  }
+
+  /// Points that have no numbers at all, or words, are counted.
+  static List<double?> _numbered(List<double?> values) =>
+      values.any((value) => value != null)
+      ? values
+      : [for (var i = 1; i <= values.length; i++) i.toDouble()];
 
   static void _refreshSecondaryChartCaches(
     SmlWorkbook workbook,
@@ -705,9 +751,10 @@ abstract final class SheetDrawingIo {
     final sharedLabels = chart.firstChild('dLbls');
     for (final (index, nativeIndex) in indices.indexed) {
       if (nativeIndex < 0 || nativeIndex >= native.length) continue;
-      final reference = native[nativeIndex]
-          .firstChild('val')
-          ?.firstChild('numRef');
+      final data =
+          native[nativeIndex].firstChild('val') ??
+          native[nativeIndex].firstChild('yVal');
+      final reference = data?.firstChild('numRef');
       if (reference == null) continue;
       final source = seriesRange(reference.firstChild('f')?.text);
       if (source == null) continue;
@@ -1296,19 +1343,22 @@ abstract final class SheetDrawingIo {
   }
 
   /// Changes the native chart of [drawing] to look as the drawing does now, so
-  /// that it keeps all of its series and what else is only known in the file.
+  /// that it keeps all of its series and what else is only known in the file, or
+  /// gives it another [shape].
   /// Returns false where there is nothing to change, or no way to do it.
   static bool changeNativeChart(
     SmlWorkbook book,
     SmlWorksheet sheet,
-    SmlDrawing drawing,
-  ) {
+    SmlDrawing drawing, {
+    SheetChartShape? shape,
+  }) {
     final uri = drawing.sourceChartPartUri;
     final package = book.package;
     final part = uri == null ? null : package?.getPart(uri);
     if (part == null ||
         !drawing.visual.isChart ||
-        drawing.sourceChartState == chartState(drawing, sheet)) {
+        shape == null &&
+            drawing.sourceChartState == chartState(drawing, sheet)) {
       return false;
     }
     final native = XmlDocument.parse(part.readText());
@@ -1327,7 +1377,12 @@ abstract final class SheetDrawingIo {
           ..offsetX = visual.offsetX
           ..offsetY = visual.offsetY;
     final before = native.toXmlString();
-    final xml = SheetCharts.changed(before, project(before), visual);
+    final xml = SheetCharts.changed(
+      before,
+      project(before),
+      visual,
+      shape: shape,
+    );
     if (xml == null) return false;
     final shared = book.sheets.any(
       (tab) => tab.drawings.any(
@@ -1568,12 +1623,16 @@ abstract final class SheetDrawingIo {
     final plot = chart?.firstChild('plotArea');
     final columns = visual.kind == OfficeVisualKind.chartColumn;
     final area = columns ? plot?.firstChild('areaChart') : null;
-    final bar = plot?.firstChild('barChart') ?? area;
+    final points = columns
+        ? plot?.firstChild('scatterChart') ?? plot?.firstChild('bubbleChart')
+        : null;
+    final bar = plot?.firstChild('barChart') ?? area ?? points;
     final areas = bar != null && bar == area;
+    final scattered = bar != null && bar == points;
     final native = bar?.childrenNamed('ser');
     final over = columns ? plot?.firstChild('lineChart') : null;
     if (native == null || native.isEmpty || native.length > 255) return;
-    if (native.length < 2 && over == null && !areas) {
+    if (native.length < 2 && over == null && !areas && !scattered) {
       _colorSingleSeries(bar!, native.single, visual, themeColors);
       return;
     }
@@ -1598,8 +1657,21 @@ abstract final class SheetDrawingIo {
           all.firstOrNull;
     }
 
-    final categoryAxis = axis(const ['catAx', 'dateAx'], axesOf(bar));
-    final valueAxis = axis(const ['valAx'], axesOf(bar));
+    final categoryAxis = scattered
+        ? plot
+              ?.childrenNamed('valAx')
+              .where((node) => axesOf(bar).contains(_axisId(node)))
+              .firstOrNull
+        : axis(const ['catAx', 'dateAx'], axesOf(bar));
+    final valueAxes = [
+      for (final node in plot?.childrenNamed('valAx') ?? const <XmlElement>[])
+        if (axesOf(bar).contains(_axisId(node))) node,
+    ];
+    // Both axes of points have values. The one below them is named first.
+    final valueAxis = scattered
+        ? valueAxes.elementAtOrNull(1)
+        : axis(const ['valAx'], axesOf(bar));
+    final pointAxis = scattered ? valueAxes.firstOrNull : null;
     final scaling = valueAxis?.firstChild('scaling');
     if (scaling?.firstChild('logBase') != null ||
         scaling?.firstChild('orientation')?.getAttribute('val') == 'maxMin') {
@@ -1607,6 +1679,7 @@ abstract final class SheetDrawingIo {
     }
     final labels = <int, String>{};
     final series = <ChartSeries>[];
+    final looks = <ChartScatterSeries>[];
     final palette = themeColors.length >= 10
         ? themeColors.sublist(4, 10)
         : VisualPalette.fills;
@@ -1614,7 +1687,9 @@ abstract final class SheetDrawingIo {
     var budget = 65536;
     for (final (index, item) in native.indexed) {
       final cat = _seriesCache(item.firstChild('cat'));
-      final val = _seriesCache(item.firstChild('val'));
+      final val = _seriesCache(
+        item.firstChild('val') ?? item.firstChild('yVal'),
+      );
       final values = _cachePoints(val);
       final categories = _cachePoints(cat);
       final colors = _pointColors(item, themeColors);
@@ -1636,9 +1711,35 @@ abstract final class SheetDrawingIo {
         if (i >= count) count = i + 1;
       }
       final tx = item.firstChild('tx');
+      final marker = item.firstChild('marker');
+      final stroke = item.firstChild('spPr')?.firstChild('ln');
       final color =
+          (scattered
+              ? _fillColor(marker?.firstChild('spPr'), themeColors) ??
+                    _fillColor(stroke, themeColors)
+              : null) ??
           _fillColor(item.firstChild('spPr'), themeColors) ??
           palette[index % palette.length];
+      if (scattered) {
+        final bubble = bar.localName == 'bubbleChart';
+        final width = int.tryParse(stroke?.getAttribute('w') ?? '');
+        looks.add((
+          x: _numbers(item.firstChild('xVal'), count),
+          sizes: bubble
+              ? _numbers(item.firstChild('bubbleSize'), count)
+              : const [],
+          line: bubble || stroke?.firstChild('noFill') != null
+              ? 0
+              : (width == null ? 1.5 : width / 12700).clamp(.25, 20).toDouble(),
+          smooth: const {
+            '1',
+            'true',
+          }.contains(item.firstChild('smooth')?.getAttribute('val')),
+          dots:
+              bubble ||
+              marker?.firstChild('symbol')?.getAttribute('val') != 'none',
+        ));
+      }
       series.add(
         ChartSeries(
           name:
@@ -1664,7 +1765,10 @@ abstract final class SheetDrawingIo {
     final hasReferences = native.any(
       (item) =>
           seriesRange(
-            item.firstChild('val')?.firstChild('numRef')?.firstChild('f')?.text,
+            (item.firstChild('val') ?? item.firstChild('yVal'))
+                ?.firstChild('numRef')
+                ?.firstChild('f')
+                ?.text,
           ) !=
           null,
     );
@@ -1712,7 +1816,26 @@ abstract final class SheetDrawingIo {
     visual.chart.titleBold = false;
     _applyTitleStyle(chart?.firstChild('title'), visual.chart);
     _applyLegendStyle(chart, visual.chart);
+    final pointScale = pointAxis?.firstChild('scaling');
+    final pointFormat = pointAxis?.firstChild('numFmt');
     visual.importedBarChart = OfficeBarChart(
+      scatter: !scattered
+          ? null
+          : ChartScatter(
+              element: bar.localName,
+              series: List.unmodifiable(looks),
+              minimum: finite(pointScale?.firstChild('min')),
+              maximum: finite(pointScale?.firstChild('max')),
+              unit: finite(pointAxis?.firstChild('majorUnit')),
+              format:
+                  (pointFormat?.getAttribute('sourceLinked') != '0'
+                      ? _seriesCache(
+                          native.first.firstChild('xVal'),
+                        )?.firstChild('formatCode')?.text
+                      : null) ??
+                  pointFormat?.getAttribute('formatCode') ??
+                  'General',
+            ),
       categories: List.unmodifiable([
         for (var i = 0; i < count; i++) labels[i] ?? '',
       ]),
@@ -1738,7 +1861,8 @@ abstract final class SheetDrawingIo {
           : (valueAxis?.firstChild('numFmt')?.getAttribute('sourceLinked') !=
                         '0'
                     ? _seriesCache(
-                        native.first.firstChild('val'),
+                        native.first.firstChild('val') ??
+                            native.first.firstChild('yVal'),
                       )?.firstChild('formatCode')?.text
                     : null) ??
                 valueAxis?.firstChild('numFmt')?.getAttribute('formatCode') ??

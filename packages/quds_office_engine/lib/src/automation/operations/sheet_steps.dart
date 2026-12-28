@@ -1170,23 +1170,18 @@ const _chartKinds = <String, OfficeVisualKind>{
   'pie': OfficeVisualKind.chartPie,
 };
 
-/// Kinds written as native linked chart parts: DrawingML kind, horizontal
-/// bars, and the closest editable projection for the drawing model.
-const _linkedChartKinds = <String, (ChartKind, bool, OfficeVisualKind)>{
-  'column': (ChartKind.bar, false, OfficeVisualKind.chartColumn),
-  'bar': (ChartKind.bar, true, OfficeVisualKind.chartBar),
-  'line': (ChartKind.line, false, OfficeVisualKind.chartLine),
-  'area': (ChartKind.area, false, OfficeVisualKind.chartLine),
-  'stackedArea': (ChartKind.stackedArea, false, OfficeVisualKind.chartLine),
-  'scatter': (ChartKind.scatter, false, OfficeVisualKind.chartLine),
-  'stackedColumn': (ChartKind.stackedBar, false, OfficeVisualKind.chartColumn),
-  'stackedBar': (ChartKind.stackedBar, true, OfficeVisualKind.chartBar),
-  'percentStackedColumn': (
-    ChartKind.percentStackedBar,
-    false,
-    OfficeVisualKind.chartColumn,
-  ),
-  'doughnut': (ChartKind.donut, false, OfficeVisualKind.chartPie),
+/// Kinds written as native linked charts, with a series for each column.
+const _linkedChartKinds = <String, SheetChartShape>{
+  'column': SheetChartShape.columns,
+  'bar': SheetChartShape.bars,
+  'line': SheetChartShape.lines,
+  'area': SheetChartShape.areas,
+  'stackedArea': SheetChartShape.stackedAreas,
+  'scatter': SheetChartShape.joinedPoints,
+  'stackedColumn': SheetChartShape.stackedColumns,
+  'stackedBar': SheetChartShape.stackedBars,
+  'percentStackedColumn': SheetChartShape.shareColumns,
+  'doughnut': SheetChartShape.ring,
 };
 
 /// Adds a chart linked to sheet data.
@@ -1223,13 +1218,11 @@ void _chart(SmlWorkbook book, SmlWorksheet sheet, StepInput s) {
       !_chartKinds.containsKey(kindName) ||
       (kindName != 'pie' && !horizontal && _cols(range) > 2);
   if (native) {
-    final (chartKind, bars, _) = linkedKind!;
     SheetCharts.insert(
       book,
       sheet,
       range,
-      kind: chartKind,
-      horizontal: bars,
+      shape: linkedKind!,
       title: title,
       col: anchor.col,
       row: anchor.row,

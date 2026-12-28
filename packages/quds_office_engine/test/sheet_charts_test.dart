@@ -25,13 +25,13 @@ void main() {
 
   SmlDrawing insert(
     SmlWorkbook book, {
-    ChartKind kind = ChartKind.bar,
+    SheetChartShape shape = SheetChartShape.columns,
     String range = 'A1:C4',
   }) => SheetCharts.insert(
     book,
     book.firstSheet,
     SmlRange.parse(range),
-    kind: kind,
+    shape: shape,
     rowsToo: true,
     col: 5,
     row: 1,
@@ -167,11 +167,11 @@ void main() {
   });
 
   test('stacks reach the sum, and shares the whole', () {
-    for (final (kind, top) in [
-      (ChartKind.stackedBar, 11.0),
-      (ChartKind.percentStackedBar, 1.0),
+    for (final (shape, top) in [
+      (SheetChartShape.stackedColumns, 11.0),
+      (SheetChartShape.shareColumns, 1.0),
     ]) {
-      final chart = insert(book(), kind: kind).visual.importedBarChart!;
+      final chart = insert(book(), shape: shape).visual.importedBarChart!;
       final ends = chart.spans().map((span) => span.to);
       expect(ends.reduce((a, b) => a > b ? a : b), closeTo(top, 1e-9));
       expect(chart.axisTicks.last, greaterThanOrEqualTo(top));
@@ -185,7 +185,7 @@ void main() {
         ['Bonn', 3, 5],
         ['Cairo', 7, -9],
       ]),
-      kind: ChartKind.stackedArea,
+      shape: SheetChartShape.stackedAreas,
       range: 'A1:C3',
     ).visual.importedBarChart!;
     expect(chart.spans().map((span) => span.to), [3, 7, 8, -2]);
@@ -195,10 +195,13 @@ void main() {
   test('areas, rings and columns with lines are drawn as such', () {
     OfficeBarLayout layout(OfficeVisual visual) =>
         OfficeBarLayout(visual, 400, 300);
-    final area = insert(book(), kind: ChartKind.stackedArea).visual;
+    final area = insert(book(), shape: SheetChartShape.stackedAreas).visual;
     expect(area.importedBarChart!.areas, isTrue);
     expect(layout(area).areas, hasLength(2));
-    expect(insert(book(), kind: ChartKind.donut).visual.chart.ring, isTrue);
+    expect(
+      insert(book(), shape: SheetChartShape.ring).visual.chart.ring,
+      isTrue,
+    );
 
     final data = book();
     final both = SheetDrawingIo.addNativeChart(
@@ -234,6 +237,88 @@ void main() {
     ).visual;
     expect(both.importedBarChart!.linesOnSecondAxis, isTrue);
     expect(layout(both).lines.single.points, hasLength(3));
+  });
+
+  test('every shape is saved, read and made of every other one', () {
+    for (final from in SheetChartShape.values) {
+      final data = book();
+      final drawing = insert(data, shape: from);
+      expect(SheetChartShape.of(drawing.visual), from);
+      final read = reopened(data).firstSheet.drawings.single.visual;
+      expect(SheetChartShape.of(read), from, reason: '$from read');
+      for (final to in SheetChartShape.values) {
+        SheetDrawingIo.changeNativeChart(
+          data,
+          data.firstSheet,
+          drawing,
+          shape: to,
+        );
+        expect(SheetChartShape.of(drawing.visual), to, reason: '$from $to');
+        expect('<c:ser>'.allMatches(partOf(data)), hasLength(2));
+        expect(partOf(data), contains("'My Data'!\$C\$2:\$C\$4"));
+      }
+    }
+  });
+
+  test('points lie at their numbers, and years do not begin at zero', () {
+    final data = book([
+      ['Year', 'a', 'b'],
+      [2019, 3, 5],
+      [2020, 7, 4],
+      [2025, 6, -1],
+    ]);
+    final drawing = insert(data, shape: SheetChartShape.points);
+    OfficeBarLayout layout() => OfficeBarLayout(drawing.visual, 400, 300);
+    final chart = drawing.visual.importedBarChart!;
+    expect(chart.series.map((series) => series.name), ['a', 'b']);
+    expect(chart.scatter!.ticks.first, 2018);
+    expect(chart.scatter!.ticks.last, 2026);
+    expect(chart.axisTicks.first, lessThanOrEqualTo(-1));
+    final dots = layout().dots;
+    expect(dots, hasLength(6));
+    expect(layout().lines, isEmpty);
+    expect((dots[2].x - dots[1].x) / (dots[1].x - dots[0].x), closeTo(5, 1e-6));
+    data.firstSheet.cellA1('A4').value = 2021.0;
+    SheetChartData.refreshWorkbook(data);
+    final moved = layout().dots;
+    expect(
+      (moved[2].x - moved[1].x) / (moved[1].x - moved[0].x),
+      closeTo(1, 1e-6),
+    );
+    SheetDrawingIo.changeNativeChart(
+      data,
+      data.firstSheet,
+      drawing,
+      shape: SheetChartShape.joinedPoints,
+    );
+    expect(layout().lines, hasLength(2));
+  });
+
+  test('bubbles have the area of their numbers, small ones in front', () {
+    String ref(String name, String cells, List<int> values) =>
+        '<c:$name><c:numRef><c:f>Data!$cells</c:f><c:numCache>'
+        '<c:ptCount val="3"/>${[for (final (i, v) in values.indexed) '<c:pt idx="$i"><c:v>$v</c:v></c:pt>'].join()}'
+        '</c:numCache></c:numRef></c:$name>';
+    final data = SmlWorkbook(sheets: [SmlWorksheet(name: 'Data', sheetId: 1)]);
+    final visual = SheetDrawingIo.addNativeChart(
+      data,
+      data.firstSheet,
+      '<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart">'
+      '<c:chart><c:plotArea><c:bubbleChart><c:ser><c:idx val="0"/>'
+      '${ref('xVal', r'$A$1:$A$3', [1, 2, 3])}${ref('yVal', r'$B$1:$B$3', [4, 5, 6])}'
+      '${ref('bubbleSize', r'$C$1:$C$3', [1, 4, 16])}</c:ser>'
+      '<c:axId val="1"/><c:axId val="2"/></c:bubbleChart>'
+      '<c:valAx><c:axId val="1"/></c:valAx><c:valAx><c:axId val="2"/></c:valAx>'
+      '</c:plotArea></c:chart></c:chartSpace>',
+      name: '',
+      col: 4,
+      row: 0,
+    ).visual;
+    final dots = OfficeBarLayout(visual, 400, 300).dots;
+    expect(dots, hasLength(3));
+    expect(dots[0].radius / dots[1].radius, closeTo(2, 1e-6));
+    expect(dots[1].radius / dots[2].radius, closeTo(2, 1e-6));
+    expect(dots[0].x, greaterThan(dots[2].x));
   });
 
   test('files that hold no values for a chart show those of the cells', () {

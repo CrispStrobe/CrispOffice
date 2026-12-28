@@ -5,7 +5,8 @@ All notable changes to `quds_office_editor` are documented here.
 ## Unreleased
 
 - `SheetEditorController.insertChart` makes a chart of the selected cells or of those
-  around a single one, with all of their columns or rows. Changes of a chart keep all
+  around a single one, with all of their columns or rows, and `changeChartShape`
+  shows it in another shape. Changes of a chart keep all
   of its series and can be undone.
 - `insertPivot` returns the pivot table, or null if there is no room, and
   `changePivot`, `refreshPivots` and `removePivot` are new. All can be undone.

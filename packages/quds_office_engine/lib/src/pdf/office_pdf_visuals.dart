@@ -159,6 +159,11 @@ abstract final class OfficePdfVisuals {
             }
             canvas.stroke();
           }
+          for (final dot in layout.dots) {
+            canvas.setFillColor(dot.color);
+            _circle(canvas, x + dot.x, y + dot.y, dot.radius);
+            canvas.fill();
+          }
           for (final label in layout.labels) {
             final advance =
                 measureChartText?.call(
@@ -557,20 +562,8 @@ abstract final class OfficePdfVisuals {
     }
     if (visual.chart.ring) {
       final hole = radius * visual.chart.holeSize.clamp(10, 90) / 100;
-      const quarter = 0.5522847498;
       canvas.setFillColor('FFFFFF');
-      canvas.moveTo(cx + hole, cy);
-      for (var i = 0; i < 4; i++) {
-        final (c, s) = const [(1, 0), (0, 1), (-1, 0), (0, -1)][i];
-        canvas.curveTo(
-          cx + hole * (c - quarter * s),
-          cy + hole * (s + quarter * c),
-          cx + hole * (-s + quarter * c),
-          cy + hole * (c + quarter * s),
-          cx - hole * s,
-          cy + hole * c,
-        );
-      }
+      _circle(canvas, cx, cy, hole);
       canvas.fill();
     }
     final drawLabel = worksheet && visual.chart.showPercent
@@ -611,6 +604,22 @@ abstract final class OfficePdfVisuals {
         visual.chart.legendFamily,
       );
       canvas.restore();
+    }
+  }
+
+  /// The path of a circle.
+  static void _circle(PdfCanvas canvas, double x, double y, double radius) {
+    const quarter = 0.5522847498;
+    canvas.moveTo(x + radius, y);
+    for (final (c, s) in const [(1, 0), (0, 1), (-1, 0), (0, -1)]) {
+      canvas.curveTo(
+        x + radius * (c - quarter * s),
+        y + radius * (s + quarter * c),
+        x + radius * (-s + quarter * c),
+        y + radius * (c + quarter * s),
+        x - radius * s,
+        y + radius * c,
+      );
     }
   }
 

@@ -8656,6 +8656,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                 ? () => _insertSheetChart(OfficeVisualKind.chartLine)
                 : null,
           ),
+          _chartShapes(change: false),
           _cmd(
             Icons.account_tree,
             _t('Process', StudioStrings.de('Process'), 'عملية'),
@@ -8817,6 +8818,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                 ? () => _insertSheetChart(OfficeVisualKind.chartLine)
                 : null,
           ),
+          _chartShapes(change: false),
         ],
       ),
       StudioRibbonGroup(
@@ -12910,13 +12912,101 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     _sheet.addDrawing(SmlDrawing(visual: picture, col: at.col, row: at.row));
   }
 
+  /// The shapes for a new chart, or for the selected one if [change] is set.
+  Widget _chartShapes({required bool change}) {
+    final visual = change ? _sheet.selectedDrawing?.visual : null;
+    final now = visual == null ? null : SheetChartShape.of(visual);
+    return _ribbonMenu(
+      change ? 'chart-shape' : 'chart-shapes',
+      Icons.insert_chart_outlined,
+      change
+          ? _t('Kind', 'Art', 'النوع')
+          : _t('More charts', 'Weitere Diagramme', 'مخططات أخرى'),
+      <StudioCmd>[
+        for (final (shape, icon, label) in [
+          (
+            SheetChartShape.stackedColumns,
+            Icons.stacked_bar_chart,
+            _t('Stacked columns', 'Gestapelte Säulen', 'أعمدة مكدسة'),
+          ),
+          (
+            SheetChartShape.shareColumns,
+            Icons.percent,
+            _t('Columns of 100 %', 'Säulen zu 100 %', 'أعمدة ١٠٠٪'),
+          ),
+          (
+            SheetChartShape.columnsWithLine,
+            Icons.ssid_chart,
+            _t('Columns and line', 'Säulen und Linie', 'أعمدة وخط'),
+          ),
+          (
+            SheetChartShape.stackedBars,
+            Icons.align_horizontal_left,
+            _t('Stacked bars', 'Gestapelte Balken', 'أشرطة مكدسة'),
+          ),
+          (
+            SheetChartShape.shareBars,
+            Icons.percent,
+            _t('Bars of 100 %', 'Balken zu 100 %', 'أشرطة ١٠٠٪'),
+          ),
+          (
+            SheetChartShape.areas,
+            Icons.area_chart,
+            _t('Areas', 'Flächen', 'مساحات'),
+          ),
+          (
+            SheetChartShape.stackedAreas,
+            Icons.area_chart,
+            _t('Stacked areas', 'Gestapelte Flächen', 'مساحات مكدسة'),
+          ),
+          (SheetChartShape.ring, Icons.donut_large, _t('Ring', 'Ring', 'حلقي')),
+          (
+            SheetChartShape.points,
+            Icons.scatter_plot,
+            _t('Points', 'Punkte', 'نقاط'),
+          ),
+          (
+            SheetChartShape.joinedPoints,
+            Icons.polyline,
+            _t('Points with lines', 'Punkte mit Linien', 'نقاط مع خطوط'),
+          ),
+        ])
+          StudioCmd(
+            icon: icon,
+            label: label,
+            accent: _accent,
+            foreground: _officeTheme.chromeText,
+            selected: now == shape,
+            onPressed: _canMutate
+                ? () => change
+                      ? _sheet.changeChartShape(shape)
+                      : _insertSheetShape(shape)
+                : null,
+          ),
+      ],
+    );
+  }
+
+  void _insertSheetShape(SheetChartShape shape) {
+    if (_sheet.insertChart(shape)) return;
+    _toast(
+      _t(
+        'Select cells with numbers for the chart first.',
+        'Wählen Sie zuerst Zellen mit Zahlen für das Diagramm aus.',
+        'حدّد أولًا خلايا فيها أرقام للمخطط.',
+      ),
+    );
+  }
+
   void _insertSheetChart(OfficeVisualKind kind) {
-    final inserted = _sheet.insertChart(switch (kind) {
-      OfficeVisualKind.chartLine => ChartKind.line,
-      OfficeVisualKind.chartPie => ChartKind.pie,
-      _ => ChartKind.bar,
-    }, horizontal: kind == OfficeVisualKind.chartBar);
-    if (inserted) return;
+    final shape = switch (kind) {
+      OfficeVisualKind.chartColumn => SheetChartShape.columns,
+      OfficeVisualKind.chartBar => SheetChartShape.bars,
+      OfficeVisualKind.chartLine => SheetChartShape.lines,
+      OfficeVisualKind.chartPie => SheetChartShape.pie,
+      _ => null,
+    };
+    if (shape != null && _sheet.insertChart(shape)) return;
     final SmlRange range = _sheet.selection.range;
     final bool linked =
         range.start.col != range.end.col || range.start.row != range.end.row;
@@ -15327,6 +15417,14 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     }
   }
 
+  void _setChartKind(OfficeVisualKind kind, SheetChartShape shape) {
+    if (_app == SuiteApp.excel) {
+      _sheet.changeChartShape(shape);
+    } else {
+      _mutateVisual((visual) => visual.kind = kind);
+    }
+  }
+
   void _setPictureWrap(PictureWrap wrap) {
     if (_app == SuiteApp.word) {
       unawaited(_word.applySelectedPictureWrap(wrap));
@@ -15540,42 +15638,47 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
             Icons.bar_chart,
             _t('Column', StudioStrings.de('Column'), 'أعمدة'),
             _canMutate
-                ? () => _mutateVisual(
-                    (OfficeVisual v) => v.kind = OfficeVisualKind.chartColumn,
+                ? () => _setChartKind(
+                    OfficeVisualKind.chartColumn,
+                    SheetChartShape.columns,
                   )
                 : null,
-            selected: visual.kind == OfficeVisualKind.chartColumn,
+            selected: SheetChartShape.of(visual) == SheetChartShape.columns,
           ),
           _cmd(
             Icons.stacked_bar_chart,
             _t('Bar', StudioStrings.de('Bar'), 'شريطي'),
             _canMutate
-                ? () => _mutateVisual(
-                    (OfficeVisual v) => v.kind = OfficeVisualKind.chartBar,
+                ? () => _setChartKind(
+                    OfficeVisualKind.chartBar,
+                    SheetChartShape.bars,
                   )
                 : null,
-            selected: visual.kind == OfficeVisualKind.chartBar,
+            selected: SheetChartShape.of(visual) == SheetChartShape.bars,
           ),
           _cmd(
             Icons.pie_chart,
             _t('Pie', StudioStrings.de('Pie'), 'دائري'),
             _canMutate
-                ? () => _mutateVisual(
-                    (OfficeVisual v) => v.kind = OfficeVisualKind.chartPie,
+                ? () => _setChartKind(
+                    OfficeVisualKind.chartPie,
+                    SheetChartShape.pie,
                   )
                 : null,
-            selected: visual.kind == OfficeVisualKind.chartPie,
+            selected: SheetChartShape.of(visual) == SheetChartShape.pie,
           ),
           _cmd(
             Icons.show_chart,
             _t('Line', StudioStrings.de('Line'), 'خطي'),
             _canMutate
-                ? () => _mutateVisual(
-                    (OfficeVisual v) => v.kind = OfficeVisualKind.chartLine,
+                ? () => _setChartKind(
+                    OfficeVisualKind.chartLine,
+                    SheetChartShape.lines,
                   )
                 : null,
-            selected: visual.kind == OfficeVisualKind.chartLine,
+            selected: SheetChartShape.of(visual) == SheetChartShape.lines,
           ),
+          if (_app == SuiteApp.excel) _chartShapes(change: true),
           _cmd(
             Icons.title,
             _t('Title', StudioStrings.de('Title'), 'عنوان'),
