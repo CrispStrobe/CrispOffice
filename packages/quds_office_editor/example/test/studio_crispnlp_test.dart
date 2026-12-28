@@ -98,6 +98,7 @@ void main() {
         'la',
         'he-biblical',
         'ar-tafsir',
+        'ar-tafsir-encoder',
       ]),
     );
     for (final model in CrispNlpModel.values) {
@@ -108,6 +109,11 @@ void main() {
       );
       if (model == CrispNlpModel.tafsirArabic) {
         expect(model.uri.pathSegments.last, 'ar_v3_tafsir-mixed.gguf');
+        expect(model.sha256, matches(RegExp(r'^[0-9a-f]{64}$')));
+        continue;
+      }
+      if (model == CrispNlpModel.tafsirArabicEncoder) {
+        expect(model.uri.pathSegments.last, 'ar_v3_tafsir-encoder-mixed.gguf');
         expect(model.sha256, matches(RegExp(r'^[0-9a-f]{64}$')));
         continue;
       }
@@ -142,6 +148,10 @@ void main() {
   for (final (chosen, source) in [
     (CrispNlpModel.biblicalHebrew, 'וַיְהִי דְבַר יְהוָה'),
     (CrispNlpModel.tafsirArabic, 'إِذَا جَآءَ نَصْرُ ٱللَّهِ وَٱلْفَتْحُ'),
+    (
+      CrispNlpModel.tafsirArabicEncoder,
+      'إِذَا جَآءَ نَصْرُ ٱللَّهِ وَٱلْفَتْحُ',
+    ),
   ]) {
     testWidgets('Studio can select and analyze ${chosen.label}', (
       tester,

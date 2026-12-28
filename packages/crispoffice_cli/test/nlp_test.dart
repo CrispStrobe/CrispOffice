@@ -37,6 +37,7 @@ void main() {
         'la',
         'he-biblical',
         'ar-tafsir',
+        'ar-tafsir-encoder',
       ]),
     );
     for (final model in CrispNlpModel.values) {
@@ -73,6 +74,28 @@ void main() {
       expect(CrispNlpModel.arabic.filename, isNot(tafsir.filename));
     },
   );
+  test('contextual Qurʾanic Arabic resolves its own pinned model', () async {
+    const encoder = CrispNlpModel.tafsirArabicEncoder;
+    expect(encoder.language, 'ar');
+    expect(encoder.bytes, 13985472);
+    expect(encoder.filename, 'ar_v3_tafsir-encoder-mixed.gguf');
+    expect(
+      encoder.sha256,
+      'bff618aa977b1143dfcd96ae8aca63ac77de66601c3671ed43193ba1febc7cb9',
+    );
+    expect(
+      encoder.uri.toString(),
+      'https://huggingface.co/cstr/CrispNLP-GGUF/resolve/'
+      '37aa8c6bb3e5b745f17bc8a626c0e55a4aced3a6/arabic-tafsir-encoder/'
+      'ar_v3_tafsir-encoder-mixed.gguf',
+    );
+    final earlier = File('${dir.path}/${CrispNlpModel.tafsirArabic.filename}')
+      ..writeAsStringSync('earlier checkpoint');
+    expect(await run(['analyze', '-l', 'ar-tafsir-encoder', '-']), 1);
+    expect(errors.toString(), contains('Missing ${encoder.filename}'));
+    expect(earlier.readAsStringSync(), 'earlier checkpoint');
+    expect(dir.listSync().map((entry) => entry.path), [earlier.path]);
+  });
   test('usage failures leave files untouched', () async {
     expect(await run(['install']), 64);
     expect(await run(['install', '-l', 'fr']), 64);
