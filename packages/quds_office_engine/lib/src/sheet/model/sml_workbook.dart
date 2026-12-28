@@ -416,6 +416,25 @@ class SmlCell {
     hyperlink = source.hyperlink;
   }
 
+  /// Takes the format that [styles] has at [index].
+  void applyNativeStyle(
+    SmlStyleSheet? styles,
+    int index, {
+    required bool explicit,
+  }) {
+    styleIndex = index;
+    hasExplicitStyleIndex = explicit;
+    horizontalAlign = styles?.alignAt(index) ?? SmlHAlign.general;
+    _fillRgb = styles?.fillAt(index) ?? '';
+    hasExplicitFillColorEdit = false;
+    _fontRgb = styles?.fontAt(index) ?? '';
+    hasExplicitFontColorEdit = false;
+    fontBold = styles?.boldAt(index) ?? false;
+    fontSize = styles?.sizeAt(index) ?? 11;
+    fontFamily = styles?.familyAt(index) ?? 'Calibri';
+    locked = styles?.lockedAt(index) ?? true;
+  }
+
   /// hasContent API.
   bool get hasContent {
     if (formula != null && formula!.isNotEmpty) {
@@ -1395,7 +1414,27 @@ class SmlWorksheet {
   SmlRow row(int index) => rows.putIfAbsent(index, () => SmlRow(index));
 
   /// cell API.
-  SmlCell cell(SmlCellRef ref) => row(ref.row).cell(ref.col);
+  SmlCell cell(SmlCellRef ref) {
+    final line = row(ref.row);
+    final old = line.cells[ref.col];
+    if (old != null) return old;
+    final made = line.cell(ref.col);
+    final styles = nativeStyles;
+    if (styles == null) return made;
+    // A file has the format of a whole row or column once, not in its cells.
+    final style =
+        (line.nativeLayout?.customFormat ?? false
+            ? line.nativeLayout?.styleIndex
+            : null) ??
+        int.tryParse(columnProperties[ref.col]?['style'] ?? '');
+    if (style != null && style > 0) {
+      made.applyNativeStyle(styles, style, explicit: true);
+    }
+    return made;
+  }
+
+  /// The formats that rows and columns of an imported file refer to.
+  SmlStyleSheet? nativeStyles;
 
   /// cellA1 API.
   SmlCell cellA1(String a1) => cell(SmlCellRef.parse(a1));
@@ -2181,6 +2220,15 @@ class SmlWorkbook {
 
   /// Whether Excel serial zero denotes January 1, 1904.
   bool uses1904Dates;
+
+  /// The value of [cell] as text in its number format, as files have it.
+  String shownText(SmlCell cell) =>
+      styles?.format(
+        cell.value,
+        cell.styleIndex,
+        uses1904Dates: uses1904Dates,
+      ) ??
+      cell.asString;
 
   /// Runtime calculation locale. Workbook files do not store this choice.
   String? formulaLocale;

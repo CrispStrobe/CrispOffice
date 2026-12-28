@@ -183,17 +183,21 @@ void annotationAndAuthoredDateTests() {
     }
   });
 
-  test('covered cells cannot silently discard annotations', () {
-    expect(
-      () => OdsSheetReader.readBytes(
-        _ods(
-          '<t:table><t:table-row><t:table-cell t:number-columns-spanned="2"/>'
-          '<t:covered-table-cell><o:annotation><x:p>Hidden note</x:p>'
-          '</o:annotation></t:covered-table-cell></t:table-row></t:table>',
-        ),
+  test('what a merged cell hides stays in the file', () {
+    final sheet = OdsSheetReader.readBytes(
+      _ods(
+        '<t:table><t:table-row><t:table-cell t:number-columns-spanned="2"/>'
+        '<t:covered-table-cell o:value-type="float" o:value="4">'
+        '<o:annotation><x:p>Hidden note</x:p></o:annotation>'
+        '</t:covered-table-cell><t:table-cell o:value-type="float" '
+        'o:value="5"/></t:table-row></t:table>',
       ),
-      _invalidOds,
-    );
+    ).firstSheet;
+    expect(sheet.merges.single.a1, 'A1:B1');
+    expect(sheet.cellA1('B1').value, 4);
+    expect(sheet.cellA1('C1').value, 5);
+    expect(sheet.comments.single.text, 'Hidden note');
+    expect(sheet.comments.single.ref.a1, 'B1');
   });
 
   test(
@@ -746,21 +750,18 @@ void main() {
     },
   );
 
-  test(
-    'repeated formulas decline rather than cloning incorrect references',
-    () {
-      expect(
-        () => OdsSheetReader.readBytes(
-          _ods(
-            '<t:table><t:table-row t:number-rows-repeated="2"><t:table-cell '
-            't:formula="of:=[.B1]" o:value-type="float" o:value="3"/>'
-            '</t:table-row></t:table>',
-          ),
-        ),
-        _invalidOds,
-      );
-    },
-  );
+  test('repeated formulas refer to the same cells', () {
+    // The references are written out, so they do not move along.
+    final sheet = OdsSheetReader.readBytes(
+      _ods(
+        '<t:table><t:table-row t:number-rows-repeated="2"><t:table-cell '
+        't:formula="of:=[.B1]" o:value-type="float" o:value="3"/>'
+        '</t:table-row></t:table>',
+      ),
+    ).firstSheet;
+    expect(sheet.cellA1('A1').formula, 'B1');
+    expect(sheet.cellA1('A2').formula, 'B1');
+  });
 
   test('preserves ODF explicit spaces, tabs and paragraph boundaries', () {
     final sheet = OdsSheetReader.readBytes(
@@ -1179,7 +1180,7 @@ void defaultAndTimeTests() {
     expect(
       () => OdsSheetReader.readBytes(
         _ods(
-          '<t:table><t:table-column t:default-cell-style-name="Default" '
+          '<t:table><t:table-column t:default-cell-style-name="Own" '
                   't:number-columns-repeated="4096"/></t:table>' *
               50,
         ),
@@ -2221,7 +2222,7 @@ void metadataTests() {
       ),
     );
     final filter = book.sheets.first.autoFilter!;
-    expect(filter.hiddenValues[0], {'1.0'});
+    expect(filter.hiddenValues[0], {'1'});
     expect(filter.isRowHidden(book.sheets.first, 1), isTrue);
     expect(filter.isRowHidden(book.sheets.first, 2), isFalse);
 
@@ -2230,8 +2231,8 @@ void metadataTests() {
     final sheetXml = utf8.decode(
       archive.findFile('xl/worksheets/sheet1.xml')!.content as List<int>,
     );
-    expect(sheetXml, contains('<filter val="3.0"/>'));
-    expect(sheetXml, contains('<filter val="5.0"/>'));
+    expect(sheetXml, contains('<filter val="3"/>'));
+    expect(sheetXml, contains('<filter val="5"/>'));
   });
 
   test('ODS filter predicates become XLSX filter columns', () async {

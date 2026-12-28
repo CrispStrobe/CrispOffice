@@ -16,10 +16,15 @@ import '../../opc/zip/zip_reader.dart';
 import '../../visual/office_visual.dart';
 import '../../xml/xml_node.dart';
 import '../../xml/xml_reader.dart';
+import '../formula/formula_array_marks.dart';
 import '../formula/formula_refs.dart';
 import '../model/sml_analysis.dart';
 import '../model/sml_workbook.dart';
 import '../styles/sml_styles.dart';
+import 'ods_cell_style.dart';
+import 'ods_filter.dart';
+import 'ods_formula.dart';
+import 'ods_number_format.dart';
 
 typedef _OdsAnnotation = ({String text, String author});
 typedef _OdsImage = ({
@@ -72,6 +77,9 @@ abstract final class OdsSheetReader {
   static const _svg =
       'urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0';
   static const _xlink = 'http://www.w3.org/1999/xlink';
+  static const _config = 'urn:oasis:names:tc:opendocument:xmlns:config:1.0';
+  static const _loext =
+      'urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0';
   static const _calcext =
       'urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0';
 
@@ -103,7 +111,13 @@ abstract final class OdsSheetReader {
     final numberStyles = <String, XmlElement>{};
     final pageLayouts = <String, XmlElement>{};
     final masterPages = <String, XmlElement>{};
+    final fontFaces = <String, String>{};
     void collectStyles(XmlElement styleRoot) {
+      for (final face in _descendants(styleRoot, 'font-face', _style)) {
+        final name = _attribute(face, 'name', _style);
+        final family = _family(_attribute(face, 'font-family', _svg));
+        if (name != null && family != null) fontFaces[name] = family;
+      }
       for (final collection in ['styles', 'automatic-styles']) {
         final parent = styleRoot.firstChild(collection, namespaceUri: _office);
         if (parent == null) continue;
@@ -194,6 +208,24 @@ abstract final class OdsSheetReader {
       book.uses1904Dates = true;
       budget.firstDay = 1462;
     }
+    final looks = _OdsLooks(
+      styles,
+      numberStyles,
+      fontFaces,
+      book.styles!,
+      budget,
+    );
+    // How many pixels wide a digit of the usual font is.
+    final usual = _styleChain(styles, 'table-cell', 'Default');
+    final digitWidth =
+        looks.family(usual) == 'Calibri' &&
+            _lengthToPoints(
+                  _property(usual, 'text-properties', 'font-size', _fo),
+                ) ==
+                11
+        ? 7.0
+        : _odfMaxDigitWidthPx;
+    final filteredRows = <SmlWorksheet, Set<int>>{};
     final sharedValidations = <String, _OdsValidation>{};
     for (final container in spreadsheet.childrenNamed(
       'content-validations',
@@ -216,25 +248,33 @@ abstract final class OdsSheetReader {
         hidden:
             _property(tableStyle, 'table-properties', 'display', _table) ==
             'false',
+        rightToLeft:
+            _property(tableStyle, 'table-properties', 'writing-mode', _style) ==
+            'rl-tb',
         tabColorRgb: _hex(
           _property(tableStyle, 'table-properties', 'tab-color', _table),
         ),
       );
+      if (_attribute(table, 'protected', _table) == 'true') {
+        sheet.protection = _readProtection(table);
+      }
+      final columnWidthPoints =
+          _tailWidth(table, styles) ?? defaultColumnWidthPoints;
       final masterName = _styleAttribute(tableStyle, 'master-page-name');
       final master = masterName == null ? null : masterPages[masterName];
       final layoutName = master == null
           ? null
           : _attribute(master, 'page-layout-name', _style);
       final layout = layoutName == null ? null : pageLayouts[layoutName];
-      if (layout != null) sheet.pageSetup = _odsPageSetup(layout);
+      if (layout != null) sheet.pageSetup = _odsPageSetup(layout, master);
       if (master != null) {
         final headerFooter = _odsHeaderFooter(master);
         if (headerFooter != null) sheet.headerFooter = headerFooter;
       }
       final printRanges = _attribute(table, 'print-ranges', _table);
       if (printRanges != null) {
-        for (final part in printRanges.split(RegExp(r'\s+'))) {
-          final parsed = _odsRangeAddress(part);
+        for (final part in _rangeList.allMatches(printRanges)) {
+          final parsed = _odsRangeAddress(part[0]);
           if (parsed != null && parsed.sheet == sheet.name) {
             sheet.printArea = parsed.range;
             break;
@@ -242,14 +282,15 @@ abstract final class OdsSheetReader {
         }
       }
       sheet.importDefaultColumnWidth(
-        excelWidth: defaultColumnWidthPoints * 96 / 72 / _odfMaxDigitWidthPx,
+        excelWidth: columnWidthPoints * 96 / 72 / digitWidth,
       );
       final columnDefaults = _readColumns(
         table,
         sheet,
         styles,
         budget,
-        defaultColumnWidthPoints,
+        columnWidthPoints,
+        digitWidth,
       );
       final validationDefinitions = <String, _OdsValidation>{
         ...sharedValidations,
@@ -258,6 +299,7 @@ abstract final class OdsSheetReader {
       final validationAreas = <String, List<SmlRange>>{};
       var rowIndex = 0;
       final pendingRowHeights = <({int start, int count, double height})>[];
+      final matrices = <({SmlCellRef ref, int columns, int rows})>[];
       for (final row in _members(table, 'table-row', const {
         'table-row-group',
         'table-rows',
@@ -274,6 +316,19 @@ abstract final class OdsSheetReader {
           for (var r = 0; r < rowRepeat && rowIndex + r < _maxRows; r++) {
             sheet.hiddenRows.add(rowIndex + r);
           }
+        }
+        if (rowVisibility == 'filter') {
+          budget.dimensions(rowRepeat);
+          final rows = filteredRows.putIfAbsent(sheet, () => {});
+          for (var r = 0; r < rowRepeat && rowIndex + r < _maxRows; r++) {
+            rows.add(rowIndex + r);
+          }
+        }
+        if (_isWithin(row, 'table-header-rows')) {
+          sheet.printTitleRows = SmlRange(
+            sheet.printTitleRows?.start ?? SmlCellRef(0, rowIndex),
+            SmlCellRef(0, rowIndex + rowRepeat - 1),
+          );
         }
         var rowOutlineLevel = 0;
         XmlElement? rowAncestor = row.parent;
@@ -304,6 +359,7 @@ abstract final class OdsSheetReader {
                 int colSpan,
                 int rowSpan,
                 SmlCell? cell,
+                bool covered,
                 _OdsAnnotation? annotation,
                 List<_OdsImage> images,
               })
@@ -318,12 +374,42 @@ abstract final class OdsSheetReader {
             continue;
           }
           final repeat = _repeat(element, 'number-columns-repeated');
-          if (element.localName == 'covered-table-cell') {
+          final covered = element.localName == 'covered-table-cell';
+          if (covered) {
+            // What a merged cell hides is still there, and formulas count it.
             if (_attribute(element, 'value-type', _office) != null ||
                 _attribute(element, 'formula', _table) != null ||
-                _text(element).isNotEmpty ||
-                _readAnnotation(element) != null) {
-              throw const OdsSheetFormatException('Covered cell contains data');
+                element.childElements.isNotEmpty) {
+              final content = _readCellContent(element, zip, budget);
+              if (content.annotation != null) {
+                budget.comments(repeat * rowRepeat);
+              }
+              final cell = looks.cell(
+                content,
+                _attribute(element, 'style-name', _table),
+                preserveEmptyStyle: false,
+              );
+              final from = column - pendingCovered;
+              if (from + repeat > _maxColumns ||
+                  rowIndex + rowRepeat > _maxRows) {
+                throw const OdsSheetFormatException(
+                  'ODS data exceeds the supported grid',
+                );
+              }
+              budget.cells(repeat * rowRepeat);
+              if (cell != null) {
+                hasData = true;
+                entries.add((
+                  column: from,
+                  repeat: repeat,
+                  colSpan: 1,
+                  rowSpan: 1,
+                  cell: cell,
+                  covered: true,
+                  annotation: content.annotation,
+                  images: content.images,
+                ));
+              }
             }
             // A spanning origin already reserves its covered columns. Consume
             // explicit placeholders once; additional covered positions still
@@ -340,10 +426,21 @@ abstract final class OdsSheetReader {
           }
           final colSpan = _repeat(element, 'number-columns-spanned');
           final rowSpan = _repeat(element, 'number-rows-spanned');
-          if (_repeat(element, 'number-matrix-columns-spanned') > 1 ||
-              _repeat(element, 'number-matrix-rows-spanned') > 1) {
+          final matrix =
+              _attribute(element, 'number-matrix-columns-spanned', _table) !=
+                      null ||
+                  _attribute(element, 'number-matrix-rows-spanned', _table) !=
+                      null
+              ? (
+                  columns: _repeat(element, 'number-matrix-columns-spanned'),
+                  rows: _repeat(element, 'number-matrix-rows-spanned'),
+                )
+              : null;
+          if (matrix != null &&
+              (column + matrix.columns > _maxColumns ||
+                  rowIndex + matrix.rows > _maxRows)) {
             throw const OdsSheetFormatException(
-              'Matrix formulas are not supported',
+              'ODS data exceeds the supported grid',
             );
           }
           if (element.childrenNamed('table', namespaceUri: _table).isNotEmpty) {
@@ -387,16 +484,25 @@ abstract final class OdsSheetReader {
             columnDefaults,
             budget,
           )) {
-            final cell = _createCell(
+            final cell = looks.cell(
               content,
               run.styleName,
-              book.styles!,
-              styles,
-              numberStyles,
-              budget,
               preserveEmptyStyle:
                   explicitStyle != null && explicitStyle != 'Default',
             );
+            final formula = cell?.formula;
+            if (formula != null) {
+              if (matrix != null) {
+                cell!.arrayMode = (formula: formula, scalar: false);
+                matrices.add((
+                  ref: SmlCellRef(column, rowIndex),
+                  columns: matrix.columns,
+                  rows: matrix.rows,
+                ));
+              } else if (mayTakeOneValue(formula)) {
+                cell!.arrayMode = (formula: formula, scalar: true);
+              }
+            }
             if (cell != null || colSpan > 1 || rowSpan > 1) {
               if (run.column + run.repeat + colSpan - 1 > _maxColumns ||
                   rowIndex + rowRepeat + rowSpan - 1 > _maxRows) {
@@ -408,11 +514,6 @@ abstract final class OdsSheetReader {
                   (repeat > 1 || (rowSpan > 1 && rowRepeat > 1))) {
                 throw const OdsSheetFormatException(
                   'Repeated merged anchors are not supported',
-                );
-              }
-              if (cell?.formula != null && (repeat > 1 || rowRepeat > 1)) {
-                throw const OdsSheetFormatException(
-                  'Repeated formulas are not supported',
                 );
               }
               if (cell != null) {
@@ -442,6 +543,7 @@ abstract final class OdsSheetReader {
                 colSpan: colSpan,
                 rowSpan: rowSpan,
                 cell: cell,
+                covered: false,
                 annotation: content.annotation,
                 images: content.images,
               ));
@@ -486,7 +588,7 @@ abstract final class OdsSheetReader {
             for (final entry in entries) {
               for (var c = 0; c < entry.repeat; c++) {
                 final ref = SmlCellRef(entry.column + c, rowIndex + r);
-                if (sheet.merges.isNotEmpty) {
+                if (sheet.merges.isNotEmpty && !entry.covered) {
                   budget.mergeCoverage(sheet.merges.length);
                   if (sheet.merges.any((merge) => merge.containsRef(ref))) {
                     throw const OdsSheetFormatException(
@@ -549,6 +651,19 @@ abstract final class OdsSheetReader {
         }
         rowIndex += rowRepeat;
       }
+      for (final (:ref, :columns, :rows) in matrices) {
+        final range = SmlRange(
+          ref,
+          SmlCellRef(ref.col + columns - 1, ref.row + rows - 1),
+        );
+        budget.cells(columns * rows);
+        sheet.cell(ref).spillRange = range;
+        for (final child in range.cells) {
+          if (child.col == ref.col && child.row == ref.row) continue;
+          final cell = sheet.cellOrNull(child);
+          if (cell != null && cell.formula == null) cell.spillAnchor = ref;
+        }
+      }
       sheet.conditionalFormats.addAll(
         _readConditionalFormats(table, styles, budget),
       );
@@ -568,6 +683,17 @@ abstract final class OdsSheetReader {
       );
     }
     _readOdsNamedMetadata(spreadsheet, book);
+    for (final MapEntry(key: sheet, value: rows) in filteredRows.entries) {
+      // What the filter does not explain is hidden all the same.
+      sheet.hiddenRows.addAll(
+        rows.where(
+          (row) => !(sheet.autoFilter?.isRowHidden(sheet, row) ?? false),
+        ),
+      );
+    }
+    if (zip.contains('settings.xml')) {
+      _readSettings(_readXml(zip, 'settings.xml', budget), book);
+    }
     return book;
   }
 
@@ -617,6 +743,126 @@ abstract final class OdsSheetReader {
     }
   }
 
+  static bool _isWithin(XmlElement element, String wrapper) {
+    XmlElement? parent = element.parent;
+    while (parent != null && !_is(parent, 'table', _table)) {
+      if (_is(parent, wrapper, _table)) return true;
+      parent = parent.parent;
+    }
+    return false;
+  }
+
+  /// The width of the columns that go on to the end of the sheet, in points.
+  static double? _tailWidth(XmlElement table, Map<String, XmlElement> styles) {
+    XmlElement? last;
+    var count = 0;
+    for (final column in _members(table, 'table-column', const {
+      'table-column-group',
+      'table-columns',
+      'table-header-columns',
+    })) {
+      last = column;
+      count += _repeat(column, 'number-columns-repeated');
+    }
+    if (last == null ||
+        count < 1024 ||
+        _repeat(last, 'number-columns-repeated') < 2) {
+      return null;
+    }
+    final width = _lengthToPoints(
+      _property(
+        _styleChain(
+          styles,
+          'table-column',
+          _attribute(last, 'style-name', _table),
+        ),
+        'table-column-properties',
+        'column-width',
+        _style,
+      ),
+    );
+    return width == null || width <= 0 ? null : width;
+  }
+
+  static SmlSheetProtection _readProtection(XmlElement table) {
+    final key = _attribute(table, 'protection-key', _table) ?? '';
+    final algorithm =
+        _attribute(table, 'protection-key-digest-algorithm', _table) ?? '';
+    final allowed = table.childElements
+        .where(
+          (child) =>
+              child.localName == 'table-protection' &&
+              (child.namespaceUri == _loext || child.namespaceUri == _table),
+        )
+        .firstOrNull;
+    String? right(String name) => allowed == null
+        ? null
+        : _attribute(allowed, name, allowed.namespaceUri);
+    return SmlSheetProtection(
+      nativeAttributes: {
+        if (key.isNotEmpty) ...{
+          'algorithmName': algorithm.isEmpty || algorithm.endsWith('sha1')
+              ? 'SHA-1'
+              : algorithm.endsWith('sha256')
+              ? 'SHA-256'
+              : algorithm,
+          'hashValue': key,
+          'saltValue': '',
+          'spinCount': '0',
+        },
+        for (final (name, own) in OdsCellStyle.selections)
+          if (right(name) == 'false') own: '1',
+        for (final (name, own) in OdsCellStyle.permissions)
+          if (right(name) == 'true') own: '0',
+      },
+    );
+  }
+
+  /// Frozen rows and columns, the zoom and the grid.
+  static void _readSettings(XmlElement root, SmlWorkbook book) {
+    Map<String, String> items(XmlElement element) => {
+      for (final child in element.childElements)
+        if (_is(child, 'config-item', _config))
+          _attribute(child, 'name', _config) ?? '': child.text.trim(),
+    };
+    for (final map in _descendants(root, 'config-item-map-named', _config)) {
+      if (_attribute(map, 'name', _config) != 'Tables') continue;
+      for (final entry in map.childElements) {
+        final name = _attribute(entry, 'name', _config);
+        final sheet = name == null ? null : book.sheetByName(name);
+        if (sheet == null) continue;
+        final values = items(entry);
+        int number(String name) => int.tryParse(values[name] ?? '') ?? 0;
+        // 1 is a window that is split, and 2 one whose first part is frozen.
+        if (number('HorizontalSplitMode') == 2) {
+          sheet.freezeCols = number(
+            'HorizontalSplitPosition',
+          ).clamp(0, _maxColumns);
+        }
+        if (number('VerticalSplitMode') == 2) {
+          sheet.freezeRows = number('VerticalSplitPosition').clamp(0, _maxRows);
+        }
+        if (sheet.freezeCols > 0 || sheet.freezeRows > 0) {
+          sheet.importedFrozenPaneTopLeft = SmlCellRef(
+            number('PositionRight').clamp(sheet.freezeCols, _maxColumns),
+            number('PositionBottom').clamp(sheet.freezeRows, _maxRows),
+          );
+        }
+        final zoom = number('ZoomValue');
+        if (zoom >= 10 && zoom <= 400 && zoom != 100) {
+          sheet.viewZoomPercent = zoom;
+        }
+        if (values['ShowGrid'] == 'false') sheet.viewShowGridlines = false;
+      }
+      final active = map.parent == null
+          ? null
+          : items(map.parent!)['ActiveTable'];
+      final sheet = active == null ? null : book.sheetByName(active);
+      if (sheet != null && book.sheets.length > 1) sheet.viewTabSelected = true;
+      return;
+    }
+  }
+
   static void _copyCell(SmlCell source, SmlCell target) {
     target
       ..type = source.type
@@ -631,8 +877,11 @@ abstract final class OdsSheetReader {
       ..fontRgb = source.fontRgb
       ..hasExplicitFontColorEdit = source.hasExplicitFontColorEdit
       ..fontBold = source.fontBold
+      ..fontItalic = source.fontItalic
       ..fontSize = source.fontSize
       ..fontFamily = source.fontFamily
+      ..locked = source.locked
+      ..arrayMode = source.arrayMode
       ..hyperlink = source.hyperlink;
   }
 
@@ -642,6 +891,7 @@ abstract final class OdsSheetReader {
     Map<String, XmlElement> styles,
     _OdsBudget budget,
     double defaultColumnWidthPoints,
+    double digitWidth,
   ) {
     final defaults = <int, String>{};
     var column = 0;
@@ -680,9 +930,8 @@ abstract final class OdsSheetReader {
       if (width != null && width > 0) {
         // Retain the native Excel character units used by ODF producers so
         // an XLSX round trip does not apply a second pixel conversion.
-        final chars = width * 96 / 72 / _odfMaxDigitWidthPx;
-        final defaultChars =
-            defaultColumnWidthPoints * 96 / 72 / _odfMaxDigitWidthPx;
+        final chars = width * 96 / 72 / digitWidth;
+        final defaultChars = defaultColumnWidthPoints * 96 / 72 / digitWidth;
         if ((chars - defaultChars).abs() > 0.05) {
           budget.dimensions(count);
           for (var i = 0; i < count; i++) {
@@ -699,7 +948,13 @@ abstract final class OdsSheetReader {
           if (outlineLevel > 0) properties['outlineLevel'] = '$outlineLevel';
         }
       }
-      if (cellStyle != null) {
+      if (count > 0 && _isWithin(element, 'table-header-columns')) {
+        sheet.printTitleCols = SmlRange(
+          sheet.printTitleCols?.start ?? SmlCellRef(column, 0),
+          SmlCellRef(end - 1, 0),
+        );
+      }
+      if (cellStyle != null && cellStyle != 'Default') {
         budget.dimensions(count);
         for (var i = 0; i < count; i++) {
           defaults[column + i] = cellStyle;
@@ -1040,7 +1295,9 @@ abstract final class OdsSheetReader {
         }
         continue;
       }
-      if (name.startsWith('Excel_BuiltIn_')) continue;
+      if (name.startsWith('Excel_BuiltIn_') || name.startsWith('_xlnm.')) {
+        continue;
+      }
       final parsed = _odsRangeAddress(address);
       if (parsed == null || book.sheetByName(parsed.sheet) == null) continue;
       book.namedRanges.add(
@@ -1065,7 +1322,9 @@ abstract final class OdsSheetReader {
         _applyOdsPrintTitles(book, expression);
         continue;
       }
-      if (name.startsWith('Excel_BuiltIn_')) continue;
+      if (name.startsWith('Excel_BuiltIn_') || name.startsWith('_xlnm.')) {
+        continue;
+      }
       try {
         final translated = _translateFormula('of:=$expression');
         if (translated == null || translated.isEmpty) continue;
@@ -1086,83 +1345,22 @@ abstract final class OdsSheetReader {
       final target = _attribute(element, 'target-range-address', _table);
       final parsed = _odsRangeAddress(target);
       final sheet = parsed == null ? null : book.sheetByName(parsed.sheet);
-      if (sheet != null && sheet.autoFilter == null) {
-        final filter = SmlAutoFilter(range: parsed!.range);
-        final visibleByField = <int, Set<String>>{};
-        for (final condition in _descendants(
-          element,
-          'filter-condition',
-          _table,
-        )) {
-          final field = int.tryParse(
-            _attribute(condition, 'field-number', _table) ?? '',
-          );
-          final value = _attribute(condition, 'value', _table);
-          final operator = _attribute(condition, 'operator', _table) ?? '=';
-          if (field == null || value == null || field < 0) continue;
-          final column = filter.range.minCol + field;
-          final all = <String>{};
-          for (
-            var row = filter.range.minRow + 1;
-            row <= filter.range.maxRow;
-            row++
-          ) {
-            final text = sheet.cell(SmlCellRef(column, row)).asString;
-            if (text.isNotEmpty) all.add(text);
-          }
-          bool passes(String candidate) {
-            final left = double.tryParse(candidate);
-            final right = double.tryParse(value);
-            final compare = left != null && right != null
-                ? left.compareTo(right)
-                : candidate.compareTo(value);
-            return switch (operator) {
-              '=' => candidate == value,
-              '<>' || '!=' => candidate != value,
-              '<' => compare < 0,
-              '<=' => compare <= 0,
-              '>' => compare > 0,
-              '>=' => compare >= 0,
-              'empty' => candidate.isEmpty,
-              'not-empty' => candidate.isNotEmpty,
-              _ => true,
-            };
-          }
-
-          if (!const {
-            '=',
-            '<>',
-            '!=',
-            '<',
-            '<=',
-            '>',
-            '>=',
-            'empty',
-            'not-empty',
-          }.contains(operator)) {
-            continue;
-          }
-          final visible = all.where(passes).toSet();
-          visibleByField[field] = visibleByField.containsKey(field)
-              ? visibleByField[field]!.intersection(visible)
-              : visible;
-        }
-        for (final entry in visibleByField.entries) {
-          final column = filter.range.minCol + entry.key;
-          final all = <String>{};
-          for (
-            var row = filter.range.minRow + 1;
-            row <= filter.range.maxRow;
-            row++
-          ) {
-            final text = sheet.cell(SmlCellRef(column, row)).asString;
-            if (text.isNotEmpty) all.add(text);
-          }
-          final hidden = all.difference(entry.value);
-          if (hidden.isNotEmpty) filter.hiddenValues[entry.key] = hidden;
-        }
-        sheet.autoFilter = filter;
+      if (sheet == null || sheet.autoFilter != null) continue;
+      final condition = element.firstChild('filter', namespaceUri: _table);
+      // Other ranges only have a name.
+      final name = _attribute(element, 'name', _table) ?? '';
+      if (condition == null &&
+          name.isNotEmpty &&
+          !name.startsWith('__Anonymous') &&
+          _attribute(element, 'display-filter-buttons', _table) != 'true') {
+        continue;
       }
+      sheet.autoFilter = readOdsFilter(
+        condition,
+        sheet,
+        parsed!.range,
+        book.styles,
+      );
     }
   }
 
@@ -1696,7 +1894,10 @@ abstract final class OdsSheetReader {
           _ => throw const OdsSheetFormatException('Invalid ODS boolean'),
         };
       case 'string':
-        value = _attribute(element, 'string-value', _office) ?? _text(element);
+        // The attribute is empty for errors, whose name is only in the text.
+        value = _attribute(element, 'value-type', _calcext) == 'error'
+            ? _text(element)
+            : _attribute(element, 'string-value', _office) ?? _text(element);
       case null:
         value = _text(element);
       default:
@@ -1722,8 +1923,14 @@ abstract final class OdsSheetReader {
     final href = link == null ? null : _attribute(link, 'href', _xlink);
     if (href == null || href.isEmpty) return null;
     if (href.startsWith('#')) {
-      final target = href.substring(1).replaceFirst('.', '!');
-      return target.isEmpty ? null : target;
+      final target = href.substring(1);
+      final dot = target.lastIndexOf('.');
+      return target.isEmpty
+          ? null
+          : dot < 0
+          ? target
+          : '${target.substring(0, dot).replaceFirst(RegExp(r'^\$'), '')}!'
+                '${target.substring(dot + 1)}';
     }
     return href;
   }
@@ -1795,317 +2002,16 @@ abstract final class OdsSheetReader {
     );
   }
 
-  static SmlCell? _createCell(
-    _OdsCellContent content,
-    String? styleName,
-    SmlStyleSheet engineStyles,
-    Map<String, XmlElement> styles,
-    Map<String, XmlElement> numberStyles,
-    _OdsBudget budget, {
-    required bool preserveEmptyStyle,
-  }) {
-    final (:value, :formula, :valueType, :annotation, images: _, :hyperlink) =
-        content;
-    // The named Default style on empty spreadsheet padding is not cell data.
-    if (value == null &&
-        formula == null &&
-        annotation == null &&
-        content.images.isEmpty &&
-        hyperlink == null &&
-        (styleName == null || styleName == 'Default')) {
-      return null;
-    }
-    final style = _styleChain(styles, 'table-cell', styleName);
-    final bold = _isBold(
-      _property(style, 'text-properties', 'font-weight', _fo),
-    );
-    final fontSize = _lengthToPoints(
-      _property(style, 'text-properties', 'font-size', _fo),
-    );
-    final color = _hex(_property(style, 'text-properties', 'color', _fo));
-    final fill = _hex(
-      _property(style, 'table-cell-properties', 'background-color', _fo),
-    );
-    final align = _align(
-      _property(style, 'paragraph-properties', 'text-align', _fo),
-    );
-    final wrap =
-        _property(style, 'table-cell-properties', 'wrap-option', _fo) == 'wrap';
-    final family = _family(
-      _property(style, 'text-properties', 'font-family', _fo),
-    );
-    final numFmt = _numberFormat(
-      _styleAttribute(style, 'data-style-name'),
-      numberStyles,
-      valueType,
-    );
-    // Inherited column/row defaults apply to real cells, but materializing
-    // every cell of a 16k-column padding run would create millions of empty
-    // cells. Only an explicit, non-default cell style can stand alone.
-    final styled =
-        preserveEmptyStyle &&
-        (bold ||
-            fontSize != null ||
-            color != null ||
-            fill != null ||
-            align != SmlHAlign.general ||
-            wrap ||
-            family != null ||
-            numFmt != null);
-
-    if (value == null &&
-        formula == null &&
-        !styled &&
-        annotation == null &&
-        content.images.isEmpty) {
-      return null;
-    }
-
-    final cell = SmlCell(ref: const SmlCellRef(0, 0));
-    if (value != null) {
-      cell.value = value;
-      cell.type = value is bool
-          ? SmlCellType.boolean
-          : value is num
-          ? SmlCellType.number
-          : SmlCellType.string;
-    }
-    if (formula != null) {
-      cell.formula = formula;
-      cell.type = SmlCellType.formula;
-    }
-    if (hyperlink != null) cell.hyperlink = hyperlink;
-    cell
-      ..fontBold = bold
-      ..horizontalAlign = align
-      ..wrapText = wrap;
-    if (fontSize != null) cell.fontSize = fontSize;
-    if (color != null) cell.fontRgb = color;
-    if (fill != null) cell.fillRgb = fill;
-    if (family != null) cell.fontFamily = family;
-    // xfFor searches existing style tables. Count that work before calling it,
-    // as a large set of distinct imported styles otherwise makes this quadratic.
-    budget.styleWork(
-      engineStyles.cellXfsAlign.length +
-          engineStyles.fillRgbs.length +
-          engineStyles.fontFamilies.length +
-          1,
-    );
-    cell.styleIndex = engineStyles.xfFor(
-      align: align,
-      fillRgb: fill ?? '',
-      fillColorExplicit: fill != null,
-      fontRgb: color ?? '',
-      fontColorExplicit: color != null,
-      bold: bold,
-      size: fontSize ?? 11,
-      fontFamily: family ?? '',
-      numFmtCode: numFmt,
-      wrapText: wrap,
-    );
-    cell.hasExplicitStyleIndex = true;
-    return cell;
-  }
-
   static String? _translateFormula(String? raw) {
     if (raw == null || raw.isEmpty) return null;
     if (raw.length > 1024 * 1024) {
       throw const OdsSheetFormatException('ODS formula length limit');
     }
-    final equals = raw.indexOf('=');
-    if (equals < 0) throw const OdsSheetFormatException('Invalid ODS formula');
-    final formula = raw.substring(equals + 1);
-    final result = StringBuffer();
-    var quoted = false;
-    for (var i = 0; i < formula.length; i++) {
-      final char = formula[i];
-      if (char == '"') {
-        result.write(char);
-        if (quoted && i + 1 < formula.length && formula[i + 1] == '"') {
-          result.write(formula[++i]);
-        } else {
-          quoted = !quoted;
-        }
-      } else if (!quoted && char == '[') {
-        final end = formula.indexOf(']', i + 1);
-        if (end < 0) {
-          throw const OdsSheetFormatException('Invalid ODS reference');
-        }
-        result.write(
-          formula.substring(i + 1, end).split(':').map(_odfReference).join(':'),
-        );
-        i = end;
-      } else if (!quoted && char == ';') {
-        result.write(',');
-      } else if (!quoted &&
-          (i == 0 || !_formulaNameCharacter(formula.codeUnitAt(i - 1))) &&
-          (formula.startsWith('COM.MICROSOFT.', i) ||
-              formula.startsWith('ORG.OPENOFFICE.', i))) {
-        i += formula.startsWith('COM.MICROSOFT.', i)
-            ? 'COM.MICROSOFT.'.length - 1
-            : 'ORG.OPENOFFICE.'.length - 1;
-      } else {
-        result.write(char);
-      }
+    try {
+      return OdsFormula.read(raw);
+    } on FormatException catch (error) {
+      throw OdsSheetFormatException(error.message);
     }
-    if (quoted) {
-      throw const OdsSheetFormatException('Unterminated formula string');
-    }
-    final translated = result.toString();
-    return translated.trim().isEmpty ? null : translated;
-  }
-
-  static bool _formulaNameCharacter(int value) =>
-      value == 0x5f ||
-      (value >= 0x30 && value <= 0x39) ||
-      (value >= 0x41 && value <= 0x5a) ||
-      (value >= 0x61 && value <= 0x7a);
-
-  static String _odfReference(String raw) {
-    var reference = raw.trim();
-    if (reference.startsWith('.')) reference = reference.substring(1);
-    final dot = reference.lastIndexOf('.');
-    if (dot <= 0) return reference;
-    var sheet = reference.substring(0, dot).trim();
-    // ODF's absolute sheet marker is separate from the cell's absolute row
-    // and column markers, which remain unchanged in the XLSX reference.
-    if (sheet.startsWith(r'$')) sheet = sheet.substring(1);
-    final cell = reference.substring(dot + 1);
-    final quoted = sheet.startsWith("'") && sheet.endsWith("'");
-    if (quoted) {
-      sheet = sheet.substring(1, sheet.length - 1);
-    }
-    if (sheet.isEmpty) return cell;
-    return quoted || sheet.contains(' ') ? "'$sheet'!$cell" : '$sheet!$cell';
-  }
-
-  static String? _numberFormat(
-    String? name,
-    Map<String, XmlElement> numberStyles,
-    String? valueType,
-  ) {
-    final style = name == null ? null : numberStyles[name];
-    if (style == null) return valueType == 'percentage' ? '0.00%' : null;
-    switch (style.localName) {
-      case 'percentage-style':
-        return '${_zeros(style)}%';
-      case 'currency-style':
-        final symbol = _descendants(
-          style,
-          'currency-symbol',
-          _number,
-        ).map((element) => element.text).firstOrNull;
-        final decimals = _decimals(style);
-        final base = '#,##0${decimals == 0 ? '' : '.${'0' * decimals}'}';
-        if (symbol == r'$') {
-          return r'[$$-409]'
-              '$base'
-              r';[red]-[$$-409]'
-              '$base';
-        }
-        if (symbol == null || symbol.isEmpty) return base;
-        return '"$symbol"$base';
-      case 'date-style':
-        return _dateFormat(style);
-      case 'time-style':
-        return _timeFormat(style);
-      case 'number-style':
-        final decimals = _decimals(style);
-        final grouping = _descendants(
-          style,
-          'number',
-          _number,
-        ).any((element) => _attribute(element, 'grouping', _number) == 'true');
-        final integer = grouping ? '#,##0' : '0';
-        return decimals == 0 ? integer : '$integer.${'0' * decimals}';
-    }
-    return null;
-  }
-
-  /// Keeps the authored component order and literal text of an ODF date style.
-  static String _dateFormat(XmlElement style) {
-    final buffer = StringBuffer();
-    for (final child in style.childElements) {
-      if (child.namespaceUri != _number) continue;
-      final short = _attribute(child, 'style', _number) == 'short';
-      switch (child.localName) {
-        case 'year':
-          buffer.write(short ? 'YY' : 'YYYY');
-        case 'month':
-          final textual = _attribute(child, 'textual', _number);
-          buffer.write(
-            textual == 'true' || textual == '1'
-                ? (short ? 'MMM' : 'MMMM')
-                : (short ? 'M' : 'MM'),
-          );
-        case 'day':
-          buffer.write(short ? 'D' : 'DD');
-        case 'day-of-week':
-          buffer.write(
-            _attribute(child, 'style', _number) == 'long' ? 'DDDD' : 'DDD',
-          );
-        case 'hours':
-          buffer.write(short ? 'H' : 'HH');
-        case 'minutes':
-          buffer.write(short ? 'M' : 'MM');
-        case 'seconds':
-          buffer.write(short ? 'S' : 'SS');
-        case 'am-pm':
-          buffer.write('AM/PM');
-        case 'text':
-          // Each literal character is escaped, including format letters,
-          // quotes, slashes and semicolons; it cannot become an Excel token.
-          // Retain an empty component and any authored spaces exactly.
-          for (final code in child.text.runes) {
-            buffer.write('\\${String.fromCharCode(code)}');
-          }
-      }
-    }
-    return buffer.isEmpty ? 'DD.MM.YYYY' : buffer.toString();
-  }
-
-  static String _timeFormat(XmlElement style) {
-    final hours = _descendants(style, 'hours', _number).firstOrNull;
-    final minutes = _descendants(style, 'minutes', _number).firstOrNull;
-    final seconds = _descendants(style, 'seconds', _number).firstOrNull;
-    final elapsed = switch (_attribute(
-      style,
-      'truncate-on-overflow',
-      _number,
-    )) {
-      'false' || '0' => true,
-      _ => false,
-    };
-    String leading(XmlElement component, String symbol) {
-      final token = _attribute(component, 'style', _number) == 'long'
-          ? symbol * 2
-          : symbol;
-      return elapsed ? '[$token]' : token;
-    }
-
-    if (hours != null) {
-      return '${leading(hours, 'h')}${minutes == null ? '' : ':mm'}'
-          '${seconds == null ? '' : ':ss'}';
-    }
-    if (minutes != null && (seconds != null || elapsed)) {
-      final token = elapsed ? leading(minutes, 'm') : 'mm';
-      return '$token${seconds == null ? '' : ':ss'}';
-    }
-    if (seconds != null) return elapsed ? leading(seconds, 's') : 'ss';
-    return 'h:mm:ss';
-  }
-
-  static String _zeros(XmlElement style) {
-    final decimals = _decimals(style);
-    return decimals == 0 ? '0' : '0.${'0' * decimals}';
-  }
-
-  static int _decimals(XmlElement style) {
-    final number = _descendants(style, 'number', _number).firstOrNull;
-    final value = int.tryParse(
-      number?.getAttribute('decimal-places', namespaceUri: _number) ?? '',
-    );
-    return (value ?? 0).clamp(0, 10);
   }
 
   static double _excelSerial(DateTime value) {
@@ -2262,6 +2168,7 @@ abstract final class OdsSheetReader {
     }
 
     for (final child in master.childElements) {
+      if (_attribute(child, 'display', _style) == 'false') continue;
       if (child.localName == 'header') read(child, header: true);
       if (child.localName == 'footer') read(child, header: false);
     }
@@ -2317,7 +2224,7 @@ abstract final class OdsSheetReader {
     return text.toString().replaceAll(RegExp(r'[ \t]+'), ' ').trim();
   }
 
-  static SmlPageSetup _odsPageSetup(XmlElement layout) {
+  static SmlPageSetup _odsPageSetup(XmlElement layout, XmlElement? master) {
     final setup = SmlPageSetup();
     final properties = layout.firstChild(
       'page-layout-properties',
@@ -2342,21 +2249,60 @@ abstract final class OdsSheetReader {
     setup.marginRightIn = length('margin-right') ?? setup.marginRightIn;
     setup.marginTopIn = length('margin-top') ?? setup.marginTopIn;
     setup.marginBottomIn = length('margin-bottom') ?? setup.marginBottomIn;
+    // The text in the margins has a place of its own within them.
+    double? band(String name) {
+      final box = layout
+          .firstChild('$name-style', namespaceUri: _style)
+          ?.firstChild('header-footer-properties', namespaceUri: _style);
+      if (master == null || box == null) return null;
+      final shown = master.firstChild(name, namespaceUri: _style);
+      if (shown == null || _attribute(shown, 'display', _style) == 'false') {
+        return null;
+      }
+      final points =
+          _lengthToPoints(_attribute(box, 'min-height', _fo)) ??
+          _lengthToPoints(_attribute(box, 'height', _svg));
+      return points == null ? null : points / 72;
+    }
+
+    if (band('header') case final height?) {
+      setup
+        ..headerMarginIn = setup.marginTopIn
+        ..marginTopIn += height;
+    }
+    if (band('footer') case final height?) {
+      setup
+        ..footerMarginIn = setup.marginBottomIn
+        ..marginBottomIn += height;
+    }
+    final centered = properties.getAttribute(
+      'table-centering',
+      namespaceUri: _style,
+    );
+    setup
+      ..centerHorizontally = centered == 'horizontal' || centered == 'both'
+      ..centerVertically = centered == 'vertical' || centered == 'both'
+      ..printAcrossThenDown =
+          properties.getAttribute('print-page-order', namespaceUri: _style) ==
+          'ltr';
     final scale = properties.getAttribute('scale-to', namespaceUri: _style);
     if (scale != null) {
       setup.scale =
           int.tryParse(scale.replaceAll(RegExp(r'[^0-9]'), '')) ?? setup.scale;
     }
-    setup.fitToWidth =
-        int.tryParse(
-          properties.getAttribute('scale-to-X', namespaceUri: _style) ?? '',
-        ) ??
-        setup.fitToWidth;
-    setup.fitToHeight =
-        int.tryParse(
-          properties.getAttribute('scale-to-Y', namespaceUri: _style) ?? '',
-        ) ??
-        setup.fitToHeight;
+    int? pages(String name) =>
+        int.tryParse(properties.getAttribute(name, namespaceUri: _style) ?? '');
+    final across = pages('scale-to-X');
+    final down = pages('scale-to-Y');
+    final total = pages('scale-to-pages');
+    if ((across ?? 0) > 0 || (down ?? 0) > 0) {
+      setup
+        ..fitToPage = true
+        ..fitToWidth = across ?? 0
+        ..fitToHeight = down ?? 0;
+    } else if (total == 1) {
+      setup.fitToPage = true;
+    }
     final firstPage = int.tryParse(
       properties.getAttribute('first-page-number', namespaceUri: _style) ?? '',
     );
@@ -2488,6 +2434,200 @@ abstract final class OdsSheetReader {
       'px' => value * 72 / 96,
       _ => value,
     };
+  }
+}
+
+typedef _OdsLook = ({
+  bool bold,
+  bool italic,
+  double? size,
+  String? color,
+  String? fill,
+  SmlHAlign align,
+  bool wrap,
+  String? family,
+  bool locked,
+  bool visible,
+  int index,
+});
+
+/// The looks of the cells of a file, each of which is worked out once.
+class _OdsLooks {
+  _OdsLooks(
+    this.styles,
+    this.numberStyles,
+    this.fontFaces,
+    this.engine,
+    this.budget,
+  );
+
+  static const _style = OdsSheetReader._style;
+  static const _fo = OdsSheetReader._fo;
+
+  final Map<String, XmlElement> styles;
+  final Map<String, XmlElement> numberStyles;
+  final Map<String, String> fontFaces;
+  final SmlStyleSheet engine;
+  final _OdsBudget budget;
+  final _known = <(String, String?), _OdsLook>{};
+
+  /// The font of the style [chain], the nearest one first.
+  String? family(List<XmlElement> chain) {
+    for (final style in chain) {
+      final text = style.firstChild('text-properties', namespaceUri: _style);
+      final own = OdsSheetReader._family(
+        text?.getAttribute('font-family', namespaceUri: _fo),
+      );
+      if (own != null) return own;
+      final face = text?.getAttribute('font-name', namespaceUri: _style);
+      if (face != null) return fontFaces[face] ?? face;
+    }
+    return null;
+  }
+
+  _OdsLook _look(String name, String? valueType) {
+    final chain = OdsSheetReader._styleChain(styles, 'table-cell', name);
+    String? property(String kind, String name, [String space = _fo]) =>
+        OdsSheetReader._property(chain, kind, name, space);
+    final bold = OdsSheetReader._isBold(
+      property('text-properties', 'font-weight'),
+    );
+    final italic = OdsCellStyle.isItalic(chain);
+    final size = OdsSheetReader._lengthToPoints(
+      property('text-properties', 'font-size'),
+    );
+    final color = OdsSheetReader._hex(property('text-properties', 'color'));
+    final fill = OdsSheetReader._hex(
+      property('table-cell-properties', 'background-color'),
+    );
+    final align =
+        property('table-cell-properties', 'text-align-source', _style) ==
+            'value-type'
+        ? SmlHAlign.general
+        : OdsSheetReader._align(property('paragraph-properties', 'text-align'));
+    final wrap = property('table-cell-properties', 'wrap-option') == 'wrap';
+    final font = family(chain);
+    final formatName = OdsSheetReader._styleAttribute(chain, 'data-style-name');
+    final formatStyle = formatName == null ? null : numberStyles[formatName];
+    final format = formatStyle == null
+        ? switch (valueType) {
+            'percentage' => '0.00%',
+            'date' => 'yyyy-mm-dd',
+            'time' => 'hh:mm:ss',
+            _ => null,
+          }
+        : OdsNumberFormat.read(formatStyle, numberStyles);
+    final borders = OdsCellStyle.borders(chain);
+    final locked = OdsCellStyle.isLocked(chain);
+    // xfFor searches existing style tables. Count that work before calling it,
+    // as a large set of distinct imported styles otherwise makes this quadratic.
+    budget.styleWork(
+      engine.cellXfsAlign.length +
+          engine.fillRgbs.length +
+          engine.fontFamilies.length +
+          1,
+    );
+    final base = engine.xfFor(
+      align: align,
+      fillRgb: fill ?? '',
+      fillColorExplicit: fill != null,
+      fontRgb: color ?? '',
+      fontColorExplicit: color != null,
+      bold: bold,
+      italic: italic,
+      size: size ?? 11,
+      fontFamily: font ?? '',
+      numFmtCode: format == 'General' ? null : format,
+      wrapText: wrap,
+    );
+    return (
+      bold: bold,
+      italic: italic,
+      size: size,
+      color: color,
+      fill: fill,
+      align: align,
+      wrap: wrap,
+      family: font,
+      locked: locked,
+      visible:
+          bold ||
+          size != null ||
+          color != null ||
+          fill != null ||
+          align != SmlHAlign.general ||
+          wrap ||
+          font != null ||
+          format != null ||
+          !locked ||
+          borders.isNotEmpty,
+      index: engine.xfWithDecorations(
+        base,
+        borders: borders,
+        vertical: OdsCellStyle.vertical(chain),
+        underline: OdsCellStyle.underline(chain),
+        strike: OdsCellStyle.isStruck(chain),
+        rotation: OdsCellStyle.rotation(chain),
+        indent: OdsCellStyle.indentation(chain),
+        locked: locked,
+      ),
+    );
+  }
+
+  SmlCell? cell(
+    _OdsCellContent content,
+    String? styleName, {
+    required bool preserveEmptyStyle,
+  }) {
+    final (:value, :formula, :valueType, :annotation, :images, :hyperlink) =
+        content;
+    final blank =
+        value == null &&
+        formula == null &&
+        annotation == null &&
+        images.isEmpty;
+    // The named Default style on empty spreadsheet padding is not cell data.
+    if (blank &&
+        hyperlink == null &&
+        (styleName == null || styleName == 'Default')) {
+      return null;
+    }
+    final look = _known[(styleName ?? 'Default', valueType)] ??= _look(
+      styleName ?? 'Default',
+      valueType,
+    );
+    // Inherited column/row defaults apply to real cells, but materializing
+    // every cell of a 16k-column padding run would create millions of empty
+    // cells. Only an explicit, non-default cell style can stand alone.
+    if (blank && !(preserveEmptyStyle && look.visible)) return null;
+    final cell = SmlCell(ref: const SmlCellRef(0, 0));
+    if (value != null) {
+      cell.value = value;
+      cell.type = value is bool
+          ? SmlCellType.boolean
+          : value is num
+          ? SmlCellType.number
+          : SmlCellType.string;
+    }
+    if (formula != null) {
+      cell.formula = formula;
+      cell.type = SmlCellType.formula;
+    }
+    if (hyperlink != null) cell.hyperlink = hyperlink;
+    cell
+      ..fontBold = look.bold
+      ..horizontalAlign = look.align
+      ..wrapText = look.wrap
+      ..locked = look.locked;
+    if (look.italic) cell.fontItalic = true;
+    if (look.size case final size?) cell.fontSize = size;
+    if (look.color case final color?) cell.fontRgb = color;
+    if (look.fill case final fill?) cell.fillRgb = fill;
+    if (look.family case final family?) cell.fontFamily = family;
+    cell
+      ..styleIndex = look.index
+      ..hasExplicitStyleIndex = true;
+    return cell;
   }
 }
 

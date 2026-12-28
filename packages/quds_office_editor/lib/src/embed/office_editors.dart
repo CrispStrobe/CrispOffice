@@ -2264,7 +2264,7 @@ class _QudsSheetEditorState extends State<QudsSheetEditor> {
     var blank = false;
     for (var r = filter.range.minRow + 1; r <= filter.range.maxRow; r++) {
       final at = sheet.cellOrNull(SmlCellRef(cell.col, r));
-      final value = at?.asString ?? '';
+      final value = SmlAutoFilter.valueOf(at);
       if (value.isEmpty) {
         blank = true;
       } else {

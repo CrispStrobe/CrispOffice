@@ -116,6 +116,10 @@ class SmlStyleSheet {
   var _parsedBorderCount = 0;
   final Map<int, int> _xfBorderIds = {};
   final Map<int, String> _xfVerticals = {};
+  final Map<int, int> _xfRotations = {};
+  final Map<int, int> _xfIndents = {};
+  final Map<int, bool> _xfLocks = {};
+  final List<bool> _locks = [];
   final Map<int, String> _fontUnderlines = {};
   final Map<int, bool> _fontStrikes = {};
   final Map<String, int> _decoratedXfs = {};
@@ -559,8 +563,9 @@ class SmlStyleSheet {
     int? indent(XmlElement? alignment) => alignment == null
         ? null
         : int.tryParse(_attribute(alignment, 'indent') ?? '')?.clamp(0, 250);
+    final baseFormats = entries('cellStyleXfs', 'xf').toList();
     final baseAlignments = [
-      for (final style in entries('cellStyleXfs', 'xf'))
+      for (final style in baseFormats)
         style.firstChild('alignment', namespaceUri: namespace),
     ];
     for (final format in entries('cellXfs', 'xf')) {
@@ -596,6 +601,25 @@ class SmlStyleSheet {
         usesDirect
             ? vertical(alignment)
             : vertical(inherited) ?? vertical(alignment),
+      );
+      bool? locked(XmlElement? format) => switch (format
+          ?.firstChild('protection', namespaceUri: namespace)
+          ?.getAttribute('locked', namespaceUri: '')) {
+        '0' || 'false' => false,
+        null => null,
+        _ => true,
+      };
+      final usesOwn = !const {
+        '0',
+        'false',
+      }.contains(_attribute(format, 'applyProtection'));
+      final ownLock = locked(format);
+      final baseLock =
+          baseId != null && baseId >= 0 && baseId < baseFormats.length
+          ? locked(baseFormats[baseId])
+          : null;
+      sheet._locks.add(
+        (usesOwn ? ownLock ?? baseLock : baseLock ?? ownLock) ?? true,
       );
       sheet._indentations.add(
         (usesDirect
@@ -902,6 +926,7 @@ class SmlStyleSheet {
   int textRotationAt(int styleIndex) {
     var index = styleIndex;
     while (index >= _textRotations.length) {
+      if (_xfRotations[index] case final angle?) return angle;
       final base = _xfBases[index];
       if (base == null) return 0;
       index = base;
@@ -913,11 +938,24 @@ class SmlStyleSheet {
   int indentationAt(int styleIndex) {
     var index = styleIndex;
     while (index >= _indentations.length) {
+      if (_xfIndents[index] case final indent?) return indent;
       final base = _xfBases[index];
       if (base == null) return 0;
       index = base;
     }
     return index < 0 ? 0 : _indentations[index];
+  }
+
+  /// Whether a protected sheet keeps the cells of this style from changing.
+  bool lockedAt(int styleIndex) {
+    var index = styleIndex;
+    while (index >= _locks.length) {
+      if (_xfLocks[index] case final locked?) return locked;
+      final base = _xfBases[index];
+      if (base == null) return true;
+      index = base;
+    }
+    return index < 0 || _locks[index];
   }
 
   /// fillAt API.
@@ -1245,6 +1283,9 @@ class SmlStyleSheet {
           cellXfsAlign[i] == align &&
           _verticalAlignmentNameAt(i) == null &&
           _borderIdAt(i) == 0 &&
+          textRotationAt(i) == 0 &&
+          indentationAt(i) == 0 &&
+          lockedAt(i) &&
           xfFill == fillId &&
           xfFont == fontId &&
           cellXfsWrap[i] == desiredWrap &&
@@ -1267,7 +1308,8 @@ class SmlStyleSheet {
   }
 
   /// Derives a cell xf from [styleIndex] with authored borders, vertical
-  /// alignment, underline (`none`, `single`, `double`) or strikethrough.
+  /// alignment, underline (`none`, `single`, `double`), strikethrough, text
+  /// rotation in degrees, indentation or protection.
   ///
   /// [borders] maps a side of [smlBorderSides] to its new line, or to null to
   /// remove it; unmentioned sides and all other properties are inherited, so
@@ -1279,6 +1321,9 @@ class SmlStyleSheet {
     SmlVAlign? vertical,
     String? underline,
     bool? strike,
+    int? rotation,
+    int? indent,
+    bool? locked,
   }) {
     if (cellXfsAlign.isEmpty) xfFor();
     final base = styleIndex >= 0 && styleIndex < cellXfsAlign.length
@@ -1315,12 +1360,21 @@ class SmlStyleSheet {
       fontId = _decoratedFonts['$baseFont|$desiredUnderline|$desiredStrike'] ??=
           _deriveFont(baseFont, desiredUnderline, desiredStrike);
     }
+    final angle = rotation?.clamp(-90, 90) ?? textRotationAt(base);
+    final desiredIndent = indent?.clamp(0, 250) ?? indentationAt(base);
+    final desiredLock = locked ?? lockedAt(base);
     if (borderId == baseBorder &&
         verticalName == baseVertical &&
+        angle == textRotationAt(base) &&
+        desiredIndent == indentationAt(base) &&
+        desiredLock == lockedAt(base) &&
         fontId == baseFont) {
       return base;
     }
-    return _decoratedXfs['$base|$borderId|$verticalName|$fontId'] ??= () {
+    final key =
+        '$base|$borderId|$verticalName|$fontId|$angle|$desiredIndent|'
+        '$desiredLock';
+    return _decoratedXfs[key] ??= () {
       final index = cellXfsAlign.length;
       while (cellXfsWrap.length < index) {
         cellXfsWrap.add(false);
@@ -1335,6 +1389,9 @@ class SmlStyleSheet {
       if (verticalName != baseVertical) {
         _xfVerticals[index] = verticalName ?? '';
       }
+      _xfRotations[index] = angle;
+      _xfIndents[index] = desiredIndent;
+      _xfLocks[index] = desiredLock;
       return index;
     }();
   }
@@ -1696,26 +1753,37 @@ class SmlStyleSheet {
       }
       final wrap = i < cellXfsWrap.length && cellXfsWrap[i];
       final vertical = _verticalAlignmentNameAt(i);
-      if (align != SmlHAlign.general || wrap || vertical != null) {
+      final angle = textRotationAt(i);
+      final indent = indentationAt(i);
+      final locked = lockedAt(i);
+      if (!locked) buf.write(' applyProtection="1"');
+      final protection = locked ? '' : '<protection locked="0"/>';
+      if (align != SmlHAlign.general ||
+          wrap ||
+          vertical != null ||
+          angle != 0 ||
+          indent != 0) {
         buf.write(' applyAlignment="1">');
         final attrs = <String>[
           if (align != SmlHAlign.general) 'horizontal="${hAlignName(align)}"',
           if (vertical != null) 'vertical="$vertical"',
+          if (angle != 0) 'textRotation="${angle < 0 ? 90 - angle : angle}"',
           if (wrap) 'wrapText="1"',
+          if (indent != 0) 'indent="$indent"',
         ];
-        buf.write('<alignment ${attrs.join(' ')}/></xf>');
+        buf.write('<alignment ${attrs.join(' ')}/>$protection</xf>');
       } else {
-        buf.write('/>');
+        buf.write(locked ? '/>' : '>$protection</xf>');
       }
     }
     buf.write('</cellXfs>');
-    if (_generatedNormalFont != null) {
-      buf.write(
-        '<cellStyles count="1">'
-        '<cellStyle name="Normal" xfId="0" builtinId="0"/>'
-        '</cellStyles>',
-      );
-    }
+    // Without its name, other programs do not take the font of the first format
+    // for that of all cells.
+    buf.write(
+      '<cellStyles count="1">'
+      '<cellStyle name="Normal" xfId="0" builtinId="0"/>'
+      '</cellStyles>',
+    );
     if (dxfs.isNotEmpty) {
       buf.write('<dxfs count="${dxfs.length}">');
       for (final dxf in dxfs) {
@@ -1976,6 +2044,31 @@ class SmlStyleSheet {
                 _setAttribute(alignment, 'vertical', authoredVertical);
               }
             }
+            final angle = textRotationAt(i);
+            final indent = indentationAt(i);
+            if (angle != textRotationAt(base) ||
+                indent != indentationAt(base)) {
+              _setAttribute(template, 'applyAlignment', '1');
+              final alignment = _formatChild(template, 'alignment');
+              if (angle != textRotationAt(base)) {
+                _setAttribute(
+                  alignment,
+                  'textRotation',
+                  '${angle < 0 ? 90 - angle : angle}',
+                );
+              }
+              if (indent != indentationAt(base)) {
+                _setAttribute(alignment, 'indent', '$indent');
+              }
+            }
+            if (lockedAt(i) != lockedAt(base)) {
+              _setAttribute(template, 'applyProtection', '1');
+              _setAttribute(
+                _formatChild(template, 'protection'),
+                'locked',
+                lockedAt(i) ? '1' : '0',
+              );
+            }
           }
           entry = template;
         }
@@ -1986,6 +2079,27 @@ class SmlStyleSheet {
     }
     _orderFonts(result);
     return result.toXmlString();
+  }
+
+  /// The `alignment` or `protection` of a cell format, made in its place if it
+  /// has none.
+  static XmlElement _formatChild(XmlElement format, String name) {
+    final namespace = format.namespaceUri;
+    final old = format.firstChild(name, namespaceUri: namespace);
+    if (old != null) return old;
+    final made = _generatedCopy(
+      XmlElement(localName: name, namespaceUri: namespace),
+      namespace,
+    )..parent = format;
+    final after = format.children.indexWhere(
+      (node) =>
+          node is XmlElement &&
+          node.namespaceUri == namespace &&
+          (node.localName == 'extLst' ||
+              name == 'alignment' && node.localName == 'protection'),
+    );
+    format.children.insert(after < 0 ? format.children.length : after, made);
+    return made;
   }
 
   // XmlElement's convenience accessor also matches foreign attributes unless

@@ -9,6 +9,23 @@ All notable changes to `quds_office_engine` are documented here.
   gave a wrong number. Operators and the functions of one value do so too, and
   `=A1:A4*2` fills four cells. Formulas from files of older programs keep taking
   the cell beside them, as `SmlCell.arrayMode` tells.
+- ODS files keep borders, italics, underlines, strikethrough, vertical alignment,
+  rotation, indentation, unlocked cells, the rights and the password of protected
+  sheets, frozen rows, zoom, the direction of a sheet, column groups, page headers
+  with their heights, the pages to fit on, formulas that fill several cells, and
+  number formats with conditions, fractions and exponents. Fonts, sizes and bold
+  type reach Hebrew and Arabic letters, which have properties of their own there.
+- ODS formulas have the names and the grammar of OpenFormula: `LOG10(` was taken
+  for a cell, and array constants, `A:A`, `STDEV.S` and sheet names in other
+  scripts were not understood by LibreOffice.
+- ODS filters keep their values, and LibreOffice can apply them again.
+- XLSX files keep which cells are unlocked, as well as rotation and indentation
+  that were set here. New cells of a file take the format of their row or column.
+- A filter takes a number as one value, whether it was typed as 2 or calculated as
+  2.0, and Excel files have its values as the cells show them, which Excel needs
+  to apply the filter again. Add `SmlAutoFilter.valueOf` and `visibleTexts`, and
+  `SmlWorkbook.shownText`.
+- `LOG10(1000)` is 3, not 2.9999999999999996, which `INT` made 2.
 - `SUMPRODUCT` keeps the places of blank cells and texts. `CHOOSE({1,2},…)`,
   `INDEX` with several numbers, `ROW(A1:A9)`, and `SUBTOTAL` of an `OFFSET` for
   each row give several values.

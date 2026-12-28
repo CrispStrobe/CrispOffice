@@ -502,9 +502,9 @@ abstract final class FormulaFunctions {
       case 'LN':
         return _ln(_n1(vals) ?? 0);
       case 'LOG':
-        return _ln(_n1(vals) ?? 0) / _ln(_n(vals, 1) ?? 10);
+        return _log(_n1(vals) ?? 0, _n(vals, 1) ?? 10);
       case 'LOG10':
-        return _ln(_n1(vals) ?? 0) / _ln(10);
+        return _log(_n1(vals) ?? 0, 10);
       case 'SIGN':
         final double? s = _n1(vals);
         return s == null ? 0 : (s > 0 ? 1 : (s < 0 ? -1 : 0));
@@ -2283,6 +2283,15 @@ abstract final class FormulaFunctions {
       g = 0.5 * (g + x / g);
     }
     return g;
+  }
+
+  /// The logarithm to a base, exact for its powers: that of 1000 to the base 10
+  /// is 3, not 2.9999999999999996.
+  static double _log(double x, double base) {
+    final value = _ln(x) / _ln(base);
+    if (!value.isFinite) return value;
+    final whole = value.roundToDouble();
+    return whole != value && math.pow(base, whole) == x ? whole : value;
   }
 
   static double _ln(double x) => x.isFinite && x > 0 ? math.log(x) : double.nan;
