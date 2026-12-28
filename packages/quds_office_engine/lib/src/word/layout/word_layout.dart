@@ -515,11 +515,17 @@ class LaidOutBox {
     this.isNoteContent = false,
     this.isRepeatedTableHeader = false,
     this.isParagraphAnchoredPicture = false,
+    this.framePlace,
     this.pictureHorizontalOffsetOrigin,
     this.pictureColumnOffset,
     double? pictureDocxHorizontalOffset,
   }) : pictureDocxHorizontalOffset =
            pictureDocxHorizontalOffset ?? pictureColumnOffset;
+
+  /// The space that [frame] takes in its paragraph, with its distances.
+  final OfficeVisual? framePlace;
+
+  OfficeVisual? get _floating => framePlace ?? (frame == null ? visual : null);
 
   /// Owned by a body paragraph, with placement resolved from its text flow.
   final bool isParagraphAnchoredPicture;
@@ -1211,6 +1217,12 @@ class _Flow {
   int? earlierTableBreakRow;
   bool balancedColumns = false;
 
+  /// Frames whose paragraph has a place on this page, and their boxes. Their
+  /// content gets into them before the page is made.
+  final waitingFrames =
+      <WmlFrame, ({LaidOutBox box, int paragraphIndex})>{};
+  void Function(_Flow flow)? fillFrames;
+
   /// Resume the first paragraph on the current page if it began earlier.
   _ColumnContinuation? columnContinuation;
 
@@ -1261,6 +1273,7 @@ class _Flow {
   /// flushPage API.
   void flushPage() {
     if (columnLimit != null) throw const _ColumnTrialOverflow();
+    if (waitingFrames.isNotEmpty) fillFrames?.call(this);
     pages.add(_make());
     current.clear();
     currentFrames.clear();
@@ -1463,7 +1476,10 @@ class WordLayoutEngine {
   WordNoteNumbering? _inheritedNoteNumbering;
   // Temporary tall-row shaping records absolute frame anchors without moving
   // their page coordinates into the row's local coordinate system.
-  Map<WmlFrame, ({double y, int paragraphIndex})>? _deferredContainedFrames;
+  Map<WmlFrame, _ContainedFrame>? _deferredContainedFrames;
+
+  /// The last paragraph of a cell or a frame, which the next frames belong to.
+  _ContainedHost? _containedHost;
   int _containedMeasureDepth = 0;
   Map<WmlVisual, double>? _deferredContainedVisuals;
   ({
@@ -1665,8 +1681,8 @@ class WordLayoutEngine {
       // Explicitly positioned pictures do not extend the body flow.
       if (!frame.isNoteContent &&
           frame.kind != LaidOutBoxKind.columnSep &&
-          frame.visual?.picture.verticalReference == null &&
-          frame.visual?.picture.followsAnchorLine != true) {
+          frame._floating?.picture.verticalReference == null &&
+          frame._floating?.picture.followsAnchorLine != true) {
         bottom = math.max(bottom, frame.y + frame.height);
       }
     }
@@ -2146,6 +2162,9 @@ class WordLayoutEngine {
     }
     _contentFitGrids.clear();
     _layoutDoc = document;
+    _hostedFrames.clear();
+    _filledFrames.clear();
+    _cellFrames.clear();
     _footnotesById.clear();
     for (final note in document.footnotes) {
       _footnotesById.putIfAbsent(note.id, () => note);
@@ -2374,7 +2393,14 @@ class WordLayoutEngine {
         if (prior is! WmlParagraph || !prior.properties.keepWithNext) break;
         start--;
       }
-      final int suffix = q > 0 ? q - 1 : 0;
+      // Frames and the paragraph that they belong to are placed together.
+      while (start > 0 && _isHosted(now, start)) {
+        start--;
+      }
+      int suffix = q > 0 ? q - 1 : 0;
+      while (suffix > 0 && _isHosted(now, n - suffix)) {
+        suffix--;
+      }
       dirtyBlocks.addAll(now.sublist(start, n - suffix));
       if (firstSection < 0) {
         if (m == 0 || start >= m) return null;
@@ -2758,9 +2784,11 @@ class WordLayoutEngine {
       adjacentParagraph = cp.adjacentParagraph;
       _recorder?.begin(section, sectionIndex, prefix: resume.prefix);
     }
+    flow.fillFrames = _fillFrames;
     final List<WmlBlock> blocks = WordTree.visibleBlocks(
       section.blocks,
     ).toList();
+    if (!fitsNarrowPages) _hostedFrames.addAll(WordTree.hostedFrames(blocks));
     final canBalance =
         _hasColumnBalancing(section) &&
         blocks.every(
@@ -2790,7 +2818,9 @@ class WordLayoutEngine {
       List<LaidOutLine>? translation;
       final _Recorder? recorder = _recorder;
       if (recorder != null) {
-        if (recorder.converge(
+        // The place of a hosted frame is known from its paragraph on.
+        if (!_isHosted(blocks, bi) &&
+            recorder.converge(
           sectionIndex,
           bi,
           flow,
@@ -2946,7 +2976,7 @@ class WordLayoutEngine {
           adjacentParagraph = null;
           _placeFlowVisual(block.visual, flow);
         case WmlFrame():
-          adjacentParagraph = null;
+          if (!_isHosted(blocks, bi)) adjacentParagraph = null;
           paragraphIndex = _layoutFrame(block, section, flow, paragraphIndex);
         case WmlEquation():
           adjacentParagraph = null;
@@ -3223,7 +3253,8 @@ class WordLayoutEngine {
             )
             ..pageIndex = source.pageIndex
             ..columnTop = top
-            ..y = top;
+            ..y = top
+            ..fillFrames = _fillFrames;
       trial.currentFrames.addAll(prefixWrap);
       try {
         _AdjacentWordParagraph? previous;
@@ -3241,7 +3272,7 @@ class WordLayoutEngine {
             } else {
               _placeFlowVisual((block as WmlVisual).visual, trial);
             }
-            previous = null;
+            if (!_isHosted(blocks, index)) previous = null;
             continue;
           }
           final opensPage =
@@ -3947,6 +3978,7 @@ class WordLayoutEngine {
             !(allowBreak &&
                 flow != null &&
                 (paragraph.inlines.whereType<WmlBreak>().take(2).length > 1 ||
+                    _hostedFrames[paragraph] != null ||
                     paragraph.inlines.whereType<WmlRun>().any(
                       (run) => run.paragraphAnchoredPicture != null,
                     ))))) {
@@ -4064,6 +4096,17 @@ class WordLayoutEngine {
           );
         }
         offset += inline.text.length;
+      }
+    }
+    final ownFrames = allowBreak && flow != null
+        ? _hostedFrames[paragraph]
+        : null;
+    final frameOf = Map<OfficeVisual, WmlFrame>.identity();
+    if (ownFrames != null) {
+      for (final frame in ownFrames) {
+        final place = _placeholderOf(frame);
+        frameOf[place] = frame;
+        (paragraphPictures ??= []).add(place);
       }
     }
     final flowBreaks = inlineFlowBreaks ?? const <_InlineFlowBreak>[];
@@ -5458,7 +5501,18 @@ class WordLayoutEngine {
             pictureColumn = column;
             tentativePictures = [
               for (final picture in anchoredPictures)
-                _paragraphPictureBox(picture, flow, cursorY, indent: indent),
+                if (frameOf[picture] case final frame?)
+                  _hostedFrameBox(
+                    frame,
+                    _paragraphPictureBox(
+                      picture,
+                      flow,
+                      cursorY,
+                      indent: indent,
+                    ),
+                  )
+                else
+                  _paragraphPictureBox(picture, flow, cursorY, indent: indent),
             ];
           }
         }
@@ -5664,7 +5718,7 @@ class WordLayoutEngine {
               tentativePictures.any(
                 (box) =>
                     _excludesWordText(box) &&
-                    box.visual?.picture.hasFixedVerticalReference != true &&
+                    box._floating?.picture.hasFixedVerticalReference != true &&
                     box.y + box.height > bodyBottom(idx),
               ) ||
               (_minimumNotes(noteIds, section, idx) > 0 &&
@@ -5737,6 +5791,15 @@ class WordLayoutEngine {
       }
       if (tentativePictures.isNotEmpty) {
         currentFrames.addAll(tentativePictures);
+        if (ownFrames != null) {
+          var index = paragraphIndex + 1;
+          for (final box in tentativePictures) {
+            final frame = box.frame;
+            if (frame == null) continue;
+            flow!.waitingFrames[frame] = (box: box, paragraphIndex: index);
+            index += WordTree.paragraphs(frame.blocks).length;
+          }
+        }
         tentativePictures = const [];
       }
       final x0 = wrapBreaker == null
@@ -6893,6 +6956,7 @@ class WordLayoutEngine {
           final cellTop = rowStartY + spacing.top + cellInsets.top;
           final cellX = x + leftSpacing + cellInsets.left;
           final cellPictures = _CellPictureFlow();
+          _collectCellFrames(cell.blocks);
           var cellY = cellTop;
           if (sliceStart && hiddenCells.contains(c)) {
             cellY += _estimateCellBlockHeight(
@@ -7357,6 +7421,7 @@ class WordLayoutEngine {
       );
       var cellY = cellInsets.top;
       final cellPictures = _CellPictureFlow();
+      _collectCellFrames(cell.blocks);
       final blocks = hiddenCells.contains(c)
           ? [_continuationPlaceholder(cell)]
           : WordTree.visibleBlocks(cell.blocks).toList();
@@ -7751,17 +7816,134 @@ class WordLayoutEngine {
     WmlSection section,
     _Flow flow,
     int paragraphIndex,
-  ) => fitsNarrowPages && WordTree.paragraphs(frame.blocks).isNotEmpty
-      ? _layoutFrameInFlow(frame, section, flow, paragraphIndex)
-      : _layoutFrameContents(
+  ) {
+    if (fitsNarrowPages && WordTree.paragraphs(frame.blocks).isNotEmpty) {
+      return _layoutFrameInFlow(frame, section, flow, paragraphIndex);
+    }
+    LaidOutBox? box;
+    if (!fitsNarrowPages && frame.place != null) {
+      if (flow.waitingFrames.containsKey(frame)) {
+        _fillFrames(flow, only: frame);
+      }
+      if (_filledFrames.contains(frame)) {
+        return paragraphIndex + WordTree.paragraphs(frame.blocks).length;
+      }
+      // Its paragraph is gone.
+      box = _hostedFrameBox(
+        frame,
+        _paragraphPictureBox(
+          _placeholderOf(frame),
+          flow,
+          flow.y,
+          indent: const WmlIndent(),
+        ),
+      );
+      flow.currentFrames.add(box);
+    }
+    return _layoutFrameContents(
+      frame,
+      section,
+      flow.pages,
+      flow.current,
+      flow.currentFrames,
+      flow.pageIndex,
+      paragraphIndex,
+      placed: box,
+    );
+  }
+
+  /// Frames that belong to a paragraph of the flow.
+  final _hostedFrames = Map<WmlParagraph, List<WmlFrame>>.identity();
+  final _filledFrames = Set<WmlFrame>.identity();
+
+  /// Frames that belong to a paragraph of a cell.
+  final _cellFrames = Map<WmlParagraph, List<WmlFrame>>.identity();
+
+  void _collectCellFrames(List<WmlBlock> blocks) {
+    if (blocks.any((block) => block is WmlFrame)) {
+      _cellFrames.addAll(WordTree.hostedFrames(blocks));
+    }
+  }
+
+  static bool _isHosted(List<WmlBlock> blocks, int index) {
+    final block = blocks[index];
+    if (block is! WmlFrame || block.place == null) return false;
+    do {
+      index--;
+    } while (index >= 0 && blocks[index] is WmlFrame);
+    return index >= 0 && blocks[index] is WmlParagraph;
+  }
+
+  /// The space of [frame]. A place at a line or a character, which are not
+  /// known, is one at its paragraph.
+  static OfficeVisual _placeholderOf(WmlFrame frame) {
+    final visual = frame.placeholder!;
+    final picture = visual.picture;
+    if (picture.verticalReference == PictureVerticalReference.line) {
+      picture.verticalReference = PictureVerticalReference.paragraph;
+    }
+    if (picture.horizontalReference == PictureHorizontalReference.character) {
+      picture.horizontalReference = PictureHorizontalReference.column;
+    }
+    return visual;
+  }
+
+  /// The box of a [frame] that belongs to a paragraph of a cell or a frame.
+  LaidOutBox? _containedFrameBox(
+    WmlFrame frame,
+    _ContainedHost? host,
+    WmlSection section,
+    int pageIndex,
+  ) => host == null || frame.place == null
+      ? null
+      : _hostedFrameBox(
           frame,
-          section,
-          flow.pages,
-          flow.current,
-          flow.currentFrames,
-          flow.pageIndex,
-          paragraphIndex,
+          _placedPictureBox(
+            _placeholderOf(frame),
+            (
+              section: section,
+              originX: host.x,
+              colWidth: host.width,
+              pageIndex: pageIndex,
+            ),
+            host.y,
+            indent: const WmlIndent(),
+          ),
         );
+
+  LaidOutBox _hostedFrameBox(WmlFrame frame, LaidOutBox space) => LaidOutBox(
+    x: space.x,
+    y: space.y,
+    width: space.width,
+    height: space.height,
+    fillColor: frame.fillColor,
+    strokeColor: frame.strokeColor ?? '00000000',
+    kind: LaidOutBoxKind.frame,
+    frame: frame,
+    framePlace: space.visual,
+    isParagraphAnchoredPicture: true,
+    pictureHorizontalOffsetOrigin: space.pictureHorizontalOffsetOrigin,
+  );
+
+  void _fillFrames(_Flow flow, {WmlFrame? only}) {
+    final waiting = only == null
+        ? Map.of(flow.waitingFrames)
+        : {only: flow.waitingFrames[only]!};
+    for (final MapEntry(key: frame, :value) in waiting.entries) {
+      flow.waitingFrames.remove(frame);
+      _filledFrames.add(frame);
+      _layoutFrameContents(
+        frame,
+        flow.section,
+        flow.pages,
+        flow.current,
+        flow.currentFrames,
+        flow.pageIndex,
+        value.paragraphIndex,
+        placed: value.box,
+      );
+    }
+  }
 
   /// A text box between the paragraphs, as high as its text: at its authored
   /// place it would cover them, where the lines are wrapped otherwise.
@@ -7806,12 +7988,16 @@ class WordLayoutEngine {
     int pageIndex,
     int paragraphIndex, {
     double? top,
+    LaidOutBox? placed,
   }) {
-    final width = fitsNarrowPages
-        ? math.min(frame.width, section.contentWidth)
-        : frame.width;
-    final double x = _insidePage(frame.pageX(section), width, section);
-    final double y = top ?? frame.pageY(section);
+    final width =
+        placed?.width ??
+        (fitsNarrowPages
+            ? math.min(frame.width, section.contentWidth)
+            : frame.width);
+    final double x =
+        placed?.x ?? _insidePage(frame.pageX(section), width, section);
+    final double y = placed?.y ?? top ?? frame.pageY(section);
     final boxAt = frames.length;
     LaidOutBox box(double height) => LaidOutBox(
       x: x,
@@ -7823,7 +8009,7 @@ class WordLayoutEngine {
       kind: LaidOutBoxKind.frame,
       frame: frame,
     );
-    frames.add(box(frame.height));
+    if (placed == null) frames.add(box(frame.height));
     var cursorY = y + frame.insetTop;
     var para = paragraphIndex;
     final double innerX = x + frame.insetLeft;
@@ -8052,6 +8238,29 @@ class WordLayoutEngine {
   LaidOutBox _paragraphPictureBox(
     OfficeVisual picture,
     _Flow flow,
+    double y, {
+    double? paragraphY,
+    double? characterX,
+    required WmlIndent indent,
+  }) => _placedPictureBox(
+    picture,
+    (
+      section: flow.section,
+      originX: flow.originX,
+      colWidth: flow.colWidth,
+      pageIndex: flow.pageIndex,
+    ),
+    y,
+    paragraphY: paragraphY,
+    characterX: characterX,
+    indent: indent,
+  );
+
+  /// The box of a picture that is placed from the paragraph at [y] of a column
+  /// or a cell.
+  LaidOutBox _placedPictureBox(
+    OfficeVisual picture,
+    ({WmlSection section, double originX, double colWidth, int pageIndex}) flow,
     double y, {
     double? paragraphY,
     double? characterX,

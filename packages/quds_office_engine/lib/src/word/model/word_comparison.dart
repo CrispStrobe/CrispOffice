@@ -1177,6 +1177,13 @@ class _Collector {
             'Width': block.width,
             'Height': block.height,
             'Anchor': block.anchor.name,
+            if (block.place case final place?)
+              'Place': [
+                place.horizontalReference?.name,
+                place.horizontalAlignment?.name,
+                place.verticalReference?.name,
+                place.verticalAlignment?.name,
+              ].nonNulls.join(' '),
             'Wrap': block.wrap.name,
             'Fill': block.fillColor,
             'Stroke': block.strokeColor,

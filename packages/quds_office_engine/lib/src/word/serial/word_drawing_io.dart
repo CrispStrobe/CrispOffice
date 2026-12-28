@@ -19,6 +19,7 @@ import '../../xml/xml_reader.dart';
 import '../../xml/xml_writer.dart';
 import '../model/wml_document.dart';
 import '../properties/wml_properties.dart';
+import 'word_frame_io.dart';
 import 'word_object_io.dart';
 
 /// Word inline pictures (`w:drawing` / `wp:inline` / `pic:pic`).
@@ -347,6 +348,19 @@ abstract final class WordDrawingIo {
     w.writeEndElement(); // wp:inline or wp:anchor
     w.writeEndElement(); // w:drawing
   }
+
+  /// The start and the place of a `wp:anchor` or `wp:inline` with the place of
+  /// [visual]. The element stays open.
+  static void writePlace(
+    XmlWriter w,
+    OfficeVisual visual, {
+    required int cx,
+    required int cy,
+  }) => _writeAnchorOrInline(w, visual: visual, cx: cx, cy: cy);
+
+  /// writeWrap API.
+  static void writeWrap(XmlWriter w, PictureAdjust picture) =>
+      _writeWrap(w, picture);
 
   static void _writeAnchorOrInline(
     XmlWriter w, {
@@ -1040,12 +1054,22 @@ abstract final class WordDrawingIo {
     }
     if (sawShape) {
       return WmlFrame(
-        x: offsetX,
-        y: offsetY,
+        x: horizontalAlignment == null ? offsetX : 0,
+        y: verticalAlignment == null ? offsetY : 0,
         width: cx > 0 ? emuToPoints(cx) : 200,
         height: cy > 0 ? emuToPoints(cy) : 120,
         anchor: frameAnchor,
-        wrap: frameWrap,
+        wrap: wrap == PictureWrap.inline ? WmlFrameWrap.topBottom : frameWrap,
+        place: simplePosition
+            ? null
+            : WordFrameIo.placeFrom(
+                adj,
+                horizontal: horizontalReference,
+                vertical: verticalReference,
+                horizontalAlignment: horizontalAlignment,
+                verticalAlignment: verticalAlignment,
+                blocks: frameBlocks,
+              ),
         fillColor: fill,
         strokeColor: stroke,
         insetLeft: frameInsets['lIns']!,

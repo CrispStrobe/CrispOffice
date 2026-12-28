@@ -536,6 +536,13 @@ void _configureFrame(WmlFrame f, StepInput s) {
   final stroke = s.has('stroke')
       ? (s.values['stroke'] == null ? null : s.color('stroke'))
       : f.strokeColor;
+  if (s.has('anchor')) {
+    f.place = null;
+  } else if (f.place case final place?) {
+    f.place = place.copy()
+      ..horizontalAlignment = s.has('x') ? null : place.horizontalAlignment
+      ..verticalAlignment = s.has('y') ? null : place.verticalAlignment;
+  }
   f
     ..x = x
     ..y = y

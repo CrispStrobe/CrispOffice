@@ -1,7 +1,9 @@
+import '../../visual/office_visual.dart';
 import '../../xml/namespaces.dart';
 import '../../xml/xml_node.dart';
 import '../../xml/xml_reader.dart';
 import '../../xml/xml_writer.dart';
+import '../layout/word_covered_text.dart';
 import '../model/wml_document.dart';
 import '../properties/wml_properties.dart';
 import 'word_drawing_io.dart';
@@ -21,16 +23,6 @@ abstract final class WordFrameIo {
     writeParagraphProperties,
     required int docPrId,
   }) {
-    final int cx = WordDrawingIo.sizeToEmu(frame.width);
-    final int cy = WordDrawingIo.sizeToEmu(frame.height);
-    final int ox = WordDrawingIo.offsetToEmu(frame.x);
-    final int oy = WordDrawingIo.offsetToEmu(frame.y);
-    final String relative = frame.anchor == WmlFrameAnchor.margin
-        ? 'margin'
-        : 'page';
-    final bool behind = frame.blocks.every(_isBlankBlock);
-    final String fill = _hex(frame.fillColor);
-    final String stroke = _hex(frame.strokeColor);
     w.writeStartElement('p', prefix: 'w');
     final host = frame.anchorParagraphProperties;
     if (host != null && writeParagraphProperties != null) {
@@ -54,6 +46,27 @@ abstract final class WordFrameIo {
       );
       w.writeEndElement();
     }
+    writeRun(w, frame, writeBlock: writeBlock, docPrId: docPrId);
+    w.writeEndElement();
+  }
+
+  /// The run of a [frame], for the paragraph that it belongs to.
+  static void writeRun(
+    XmlWriter w,
+    WmlFrame frame, {
+    required void Function(XmlWriter w, WmlBlock block) writeBlock,
+    required int docPrId,
+  }) {
+    final int cx = WordDrawingIo.sizeToEmu(frame.width);
+    final int cy = WordDrawingIo.sizeToEmu(frame.height);
+    final int ox = WordDrawingIo.offsetToEmu(frame.x);
+    final int oy = WordDrawingIo.offsetToEmu(frame.y);
+    final String relative = frame.anchor == WmlFrameAnchor.margin
+        ? 'margin'
+        : 'page';
+    final bool behind = frame.isBehindText;
+    final String fill = _hex(frame.fillColor);
+    final String stroke = _hex(frame.strokeColor);
     w.writeStartElement('r', prefix: 'w');
     w.writeStartElement('AlternateContent', prefix: 'mc');
     w.writeStartElement('Choice', prefix: 'mc');
@@ -82,7 +95,6 @@ abstract final class WordFrameIo {
       behind: behind,
       writeBlock: writeBlock,
     );
-    w.writeEndElement();
     w.writeEndElement();
     w.writeEndElement();
     w.writeEndElement();
@@ -197,21 +209,68 @@ abstract final class WordFrameIo {
     );
   }
 
-  static void _writeDrawing(
+  /// A frame in the line is one that text goes above and below of, until it is
+  /// moved or gets another wrapping.
+  static OfficeVisual _placeOf(WmlFrame frame, OfficeVisual place) {
+    if (frame.place!.wrap == PictureWrap.inline &&
+        frame.wrap == WmlFrameWrap.topBottom &&
+        frame.x == 0 &&
+        frame.y == 0) {
+      place.picture.wrap = PictureWrap.inline;
+    }
+    return place;
+  }
+
+  /// The place that the frame of a file has, or null if its anchor, offsets
+  /// and wrapping say all of it.
+  static PictureAdjust? placeFrom(
+    PictureAdjust picture, {
+    required String? horizontal,
+    required String? vertical,
+    required PictureHorizontalAlignment? horizontalAlignment,
+    required PictureVerticalAlignment? verticalAlignment,
+    required List<WmlBlock> blocks,
+  }) {
+    final wrap = picture.wrap;
+    if (wrap != PictureWrap.inline &&
+        horizontalAlignment == null &&
+        verticalAlignment == null &&
+        horizontal == vertical &&
+        (horizontal == 'page' || horizontal == 'margin') &&
+        (wrap == PictureWrap.behind) == blocks.every(_isBlankBlock) &&
+        wrap != PictureWrap.tight &&
+        wrap != PictureWrap.through &&
+        picture.wrapSide == PictureWrapSide.bothSides &&
+        picture.wrapDistT == 0 &&
+        picture.wrapDistB == 0 &&
+        picture.wrapDistL == 0 &&
+        picture.wrapDistR == 0) {
+      return null;
+    }
+    return picture.copy()
+      ..horizontalReference =
+          PictureHorizontalReference.values.asNameMap()[horizontal] ??
+          PictureHorizontalReference.column
+      ..verticalReference = switch (vertical) {
+        'topMargin' ||
+        'insideMargin' ||
+        'outsideMargin' => PictureVerticalReference.page,
+        'bottomMargin' => PictureVerticalReference.margin,
+        _ =>
+          PictureVerticalReference.values.asNameMap()[vertical] ??
+              PictureVerticalReference.paragraph,
+      }
+      ..horizontalAlignment = horizontalAlignment
+      ..verticalAlignment = verticalAlignment;
+  }
+
+  static void _writePagePlace(
     XmlWriter w, {
-    required WmlFrame frame,
-    required int cx,
-    required int cy,
     required int ox,
     required int oy,
     required String relative,
     required bool behind,
-    required String fill,
-    required String stroke,
-    required int docPrId,
-    required void Function(XmlWriter w, WmlBlock block) writeBlock,
   }) {
-    w.writeStartElement('drawing', prefix: 'w');
     w.writeStartElement('anchor', prefix: 'wp');
     w.writeAttribute('distT', '0');
     w.writeAttribute('distB', '0');
@@ -240,6 +299,29 @@ abstract final class WordFrameIo {
     w.writeText('$oy');
     w.writeEndElement();
     w.writeEndElement();
+  }
+
+  static void _writeDrawing(
+    XmlWriter w, {
+    required WmlFrame frame,
+    required int cx,
+    required int cy,
+    required int ox,
+    required int oy,
+    required String relative,
+    required bool behind,
+    required String fill,
+    required String stroke,
+    required int docPrId,
+    required void Function(XmlWriter w, WmlBlock block) writeBlock,
+  }) {
+    w.writeStartElement('drawing', prefix: 'w');
+    final place = frame.placeholder;
+    if (place != null) {
+      WordDrawingIo.writePlace(w, _placeOf(frame, place), cx: cx, cy: cy);
+    } else {
+      _writePagePlace(w, ox: ox, oy: oy, relative: relative, behind: behind);
+    }
     w.writeEmptyElement(
       'extent',
       prefix: 'wp',
@@ -250,7 +332,9 @@ abstract final class WordFrameIo {
       prefix: 'wp',
       attributes: <String, String>{'l': '0', 't': '0', 'r': '0', 'b': '0'},
     );
-    if (frame.wrap == WmlFrameWrap.square) {
+    if (place != null) {
+      WordDrawingIo.writeWrap(w, _placeOf(frame, place).picture);
+    } else if (frame.wrap == WmlFrameWrap.square) {
       w.writeEmptyElement(
         'wrapSquare',
         prefix: 'wp',
@@ -341,11 +425,13 @@ abstract final class WordFrameIo {
     w.writeStartElement('rect', prefix: 'v');
     w.writeAttribute(
       'style',
-      'position:absolute;left:${left}pt;top:${top}pt;'
-          'width:${width}pt;height:${height}pt;z-index:${behind ? -1 : 251659264};'
-          'mso-position-horizontal-relative:$relative;'
-          'mso-position-vertical-relative:$relative;'
-          'mso-wrap-style:${frame.wrap == WmlFrameWrap.square ? 'square' : 'none'}',
+      frame.place == null
+          ? 'position:absolute;left:${left}pt;top:${top}pt;'
+                'width:${width}pt;height:${height}pt;z-index:${behind ? -1 : 251659264};'
+                'mso-position-horizontal-relative:$relative;'
+                'mso-position-vertical-relative:$relative;'
+                'mso-wrap-style:${frame.wrap == WmlFrameWrap.square ? 'square' : 'none'}'
+          : _vmlPlace(_placeOf(frame, frame.placeholder!), behind),
     );
     if (fill.isEmpty) {
       w.writeAttribute('filled', 'f');
@@ -367,12 +453,17 @@ abstract final class WordFrameIo {
         w.writeAttribute('strokeweight', '${_fmt(emu / 12700)}pt');
       }
     }
-    if (frame.wrap == WmlFrameWrap.topBottom) {
+    final wrapType = switch (frame.wrap) {
+      WmlFrameWrap.topBottom => 'topAndBottom',
+      WmlFrameWrap.square when frame.place != null => 'square',
+      _ => null,
+    };
+    if (wrapType != null) {
       w.writeEmptyElement(
         'wrap',
         prefix: 'w10',
         namespaceUri: 'urn:schemas-microsoft-com:office:word',
-        attributes: {'type': 'topAndBottom'},
+        attributes: {'type': wrapType},
       );
     }
     if (_writesTextBox(frame)) {
@@ -391,6 +482,45 @@ abstract final class WordFrameIo {
     w.writeEndElement();
   }
 
+  static String _vmlPlace(OfficeVisual place, bool behind) {
+    final size = 'width:${_fmt(place.width)}pt;height:${_fmt(place.height)}pt';
+    final picture = place.picture;
+    if (picture.wrap == PictureWrap.inline) return size;
+    final horizontal = switch (picture.horizontalReference) {
+      PictureHorizontalReference.page => 'page',
+      PictureHorizontalReference.margin => 'margin',
+      PictureHorizontalReference.leftMargin => 'left-margin-area',
+      PictureHorizontalReference.rightMargin => 'right-margin-area',
+      PictureHorizontalReference.insideMargin => 'inner-margin-area',
+      PictureHorizontalReference.outsideMargin => 'outer-margin-area',
+      PictureHorizontalReference.character => 'char',
+      _ => 'text',
+    };
+    final vertical = switch (picture.verticalReference) {
+      PictureVerticalReference.page => 'page',
+      PictureVerticalReference.margin => 'margin',
+      PictureVerticalReference.line => 'line',
+      _ => 'text',
+    };
+    return [
+      'position:absolute',
+      'margin-left:${_fmt(place.offsetX)}pt',
+      'margin-top:${_fmt(place.offsetY)}pt',
+      size,
+      'z-index:${behind ? -1 : 251659264}',
+      if (picture.horizontalAlignment case final alignment?)
+        'mso-position-horizontal:${alignment.name}',
+      'mso-position-horizontal-relative:$horizontal',
+      if (picture.verticalAlignment case final alignment?)
+        'mso-position-vertical:${alignment.name}',
+      'mso-position-vertical-relative:$vertical',
+      'mso-wrap-distance-left:${_fmt(picture.wrapDistL)}pt',
+      'mso-wrap-distance-top:${_fmt(picture.wrapDistT)}pt',
+      'mso-wrap-distance-right:${_fmt(picture.wrapDistR)}pt',
+      'mso-wrap-distance-bottom:${_fmt(picture.wrapDistB)}pt',
+    ].join(';');
+  }
+
   /// A shape imported without a text box stays without one until content
   /// is added to it.
   static bool _writesTextBox(WmlFrame frame) =>
@@ -401,17 +531,17 @@ abstract final class WordFrameIo {
     WmlFrame frame,
     void Function(XmlWriter w, WmlBlock block) writeBlock,
   ) {
-    var wrote = false;
-    for (final WmlBlock child in frame.blocks) {
-      if (_isBlankBlock(child)) {
-        continue;
-      }
-      writeBlock(w, child);
-      wrote = true;
-    }
-    if (!wrote) {
+    if (frame.blocks.every(_isBlankBlock)) {
       w.writeStartElement('p', prefix: 'w');
       w.writeEndElement();
+      return;
+    }
+    for (final child in frame.blocks) {
+      writeBlock(w, child);
+    }
+    // A box ends with a paragraph.
+    if (frame.blocks.last is! WmlParagraph) {
+      w.writeEmptyElement('p', prefix: 'w');
     }
   }
 

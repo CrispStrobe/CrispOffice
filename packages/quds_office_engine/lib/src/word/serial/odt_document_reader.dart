@@ -7,7 +7,8 @@ import '../../odf/odf_zotero.dart';
 import '../../opc/office_package_parts.dart';
 import '../../opc/opc_archive.dart';
 import '../../opc/zip/zip_reader.dart';
-import '../../visual/office_visual.dart' show PictureWrap;
+import '../../visual/office_visual.dart'
+    show PictureVerticalReference, PictureWrap;
 import '../../xml/namespaces.dart';
 import '../../xml/xml_node.dart';
 import '../model/wml_document.dart';
@@ -526,9 +527,15 @@ final class _OdtReader {
             ? children.single
             : null;
         if (frame?.firstChild('text-box', namespaceUri: odfDrawingNamespace) !=
-            null) {
+                null &&
+            styles
+                    .textFrameProperties(
+                      _attr(frame!, 'style-name', odfDrawingNamespace),
+                    )
+                    .place ==
+                null) {
           _validateDedicatedDrawingHost(node);
-          result.add(_textFrame(frame!));
+          result.add(_textFrame(frame));
         } else if (frame != null &&
             _attr(frame, 'anchor-type', odfTextNamespace) == 'paragraph' &&
             frame.firstChild('image', namespaceUri: odfDrawingNamespace) !=
@@ -551,6 +558,8 @@ final class _OdtReader {
               containingListStyle: inheritedListStyle,
             ),
           );
+          result.addAll(_hostedFrames);
+          _hostedFrames.clear();
         }
       } else if (_is(node, odfTableNamespace, 'table')) {
         result.add(_table(node, inNote: inNote, depth: tableDepth + 1));
@@ -675,6 +684,9 @@ final class _OdtReader {
         styles.paragraphRunProperties(hostStyle).fontSizeHalfPoints == 2;
   }
 
+  /// The text boxes with a place in the paragraph that is being read.
+  final _hostedFrames = <WmlFrame>[];
+
   WmlFrame _textFrame(XmlElement frame) {
     _attributes(frame, {
       odfTextNamespace: {'anchor-type'},
@@ -683,7 +695,10 @@ final class _OdtReader {
     });
     _structuralText(frame);
     final children = frame.childElements.take(2).toList();
-    if (_attr(frame, 'anchor-type', odfTextNamespace) != 'paragraph' ||
+    if (!{
+          'paragraph',
+          'char',
+        }.contains(_attr(frame, 'anchor-type', odfTextNamespace)) ||
         children.length != 1 ||
         !_is(children.single, odfDrawingNamespace, 'text-box')) {
       _unsupported(frame);
@@ -701,6 +716,11 @@ final class _OdtReader {
     final graphic = styles.textFrameProperties(
       _attr(frame, 'style-name', odfDrawingNamespace),
     );
+    final place = graphic.place;
+    if (_attr(frame, 'anchor-type', odfTextNamespace) == 'char' &&
+        place?.followsAnchorLine != true) {
+      _unsupported(frame);
+    }
     final box = children.single;
     _attributes(box, {});
     _structuralText(box);
@@ -730,9 +750,16 @@ final class _OdtReader {
     _drawingPaths.add(path);
     _drawingPaths.add(paths[box]!);
     drawingOrders.add(sourceOrder[path]!);
+    final y = place?.verticalAlignment != null
+        ? 0.0
+        : dimension('y', offset: true);
     return WmlFrame(
-      x: dimension('x', offset: true),
-      y: dimension('y', offset: true),
+      x: place?.horizontalAlignment != null ? 0 : dimension('x', offset: true),
+      y: place?.verticalReference == PictureVerticalReference.line && y != 0
+          ? -y
+          : y,
+      place: place,
+      strokeColor: graphic.border,
       width: dimension('width'),
       height: dimension('height'),
       anchor: graphic.anchor,
@@ -846,6 +873,16 @@ final class _OdtReader {
         continue;
       }
       if (node is! XmlElement) continue;
+      if (_is(node, odfDrawingNamespace, 'frame') &&
+          allowParagraphPictures &&
+          buffer.length == 0 &&
+          node.firstChild('text-box', namespaceUri: odfDrawingNamespace) !=
+              null) {
+        final frame = _textFrame(node);
+        if (frame.place == null) _unsupported(node);
+        _hostedFrames.add(frame);
+        continue;
+      }
       if (_is(node, odfDrawingNamespace, 'frame')) {
         final anchor = _attr(node, 'anchor-type', odfTextNamespace);
         final chart = images.readChart(node);

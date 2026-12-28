@@ -139,6 +139,7 @@ export 'src/visual/office_metafile.dart';
 export 'src/visual/office_visual.dart';
 export 'src/visual/png_bytes.dart';
 export 'src/visual/sheet_chart_data.dart';
+export 'src/word/layout/word_covered_text.dart';
 export 'src/word/layout/word_layout.dart';
 export 'src/word/layout/word_window_view.dart';
 export 'src/word/legacy/legacy_word_conversion.dart';

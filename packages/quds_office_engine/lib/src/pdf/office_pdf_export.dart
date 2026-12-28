@@ -37,6 +37,7 @@ import '../visual/drawingml_visual_io.dart';
 import '../visual/office_emf_bitmap.dart';
 import '../visual/office_visual.dart';
 import '../visual/sheet_chart_data.dart';
+import '../word/layout/word_covered_text.dart';
 import '../word/layout/word_layout.dart';
 import '../word/math/omml_layout.dart';
 import '../word/model/wml_document.dart';
@@ -1112,6 +1113,7 @@ abstract final class OfficePdfExport {
             for (final paragraph in WordTree.paragraphs(frame.blocks))
               paragraph: frame,
     };
+    final covered = WordCoveredText(page);
     for (final line in page.lines) {
       final owner = frameOwners[line.sourceParagraph];
       final clips = fixedCells.where((cell) {
@@ -1122,9 +1124,16 @@ abstract final class OfficePdfExport {
             (owner == null ||
                 WordTree.descendants(owner.blocks).contains(cell.table));
       });
-      final clipped = clips.isNotEmpty;
+      final covers = covered.of(line);
+      final clipped = clips.isNotEmpty || covers.isNotEmpty;
       if (clipped) {
         sink.canvas.save();
+        for (final box in covers) {
+          sink.canvas
+            ..rect(0, 0, page.width, page.height)
+            ..rect(box.x, box.y, box.width, box.height)
+            ..clip(evenOdd: true);
+        }
         for (final cell in clips) {
           sink.canvas.clipRect(cell.x, cell.y, cell.width, cell.height);
         }

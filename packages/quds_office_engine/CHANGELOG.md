@@ -4,6 +4,12 @@ All notable changes to `quds_office_engine` are documented here.
 
 ## Unreleased
 
+- Text boxes beside a paragraph (`WmlFrame.place`) stand where Word puts them: from a column, a
+  margin, a line or the paragraph, aligned, in front of or behind the text, and in table cells. They
+  move with their paragraph and are saved inside of it, in Word and OpenDocument files. Before, they
+  were put at a place of the page, and their paragraph got lost if it had no text.
+- Text behind a filled text box is hidden by it (`WordCoveredText`), and text in table cells flows
+  around the boxes there.
 - Word documents keep their embedded objects, as equations and tables of other programs are. Before,
   a saved file had only a broken link of them, and other programs did not open it. They are pictures
   now (`OfficeVisual.object`), seen on pages and in PDF and OpenDocument files, that can be resized,

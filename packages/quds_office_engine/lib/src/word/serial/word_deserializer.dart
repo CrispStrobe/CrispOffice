@@ -806,7 +806,9 @@ class WordDeserializer {
               inline is WmlContentControlBoundary ||
               inline is WmlFieldBoundary,
         ) &&
-        (_pendingVisuals.isNotEmpty || _pendingFrames.isNotEmpty);
+        (_pendingVisuals.isNotEmpty || _pendingFrames.isNotEmpty) &&
+        // A frame with a place in the text needs its paragraph.
+        !_pendingFrames.any((frame) => frame.place != null);
     if (!mathOnly && !drawingHost) {
       blocks.add(paragraph);
     }

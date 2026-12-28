@@ -1468,7 +1468,8 @@ class WordEditorController extends OfficeController {
 
   /// pictureCropMode API.
   var pictureCropMode = false;
-  ({double x, double y, double width, double height})? _frameSnap;
+  ({double x, double y, double width, double height, PictureAdjust? place})?
+  _frameSnap;
   ({
     double width,
     double height,
@@ -2319,7 +2320,7 @@ class WordEditorController extends OfficeController {
         slot?.parent ?? document.sections.first.blocks;
     final int at = slot == null
         ? parent.length
-        : (slot.index + 1).clamp(0, parent.length);
+        : WordTree.indexAfter(parent, slot.index);
     commands.commit(
       _CallbackCommand(
         executeFn: () {
@@ -2358,7 +2359,7 @@ class WordEditorController extends OfficeController {
         slot?.parent ?? document.sections.first.blocks;
     final int index = slot == null
         ? 0
-        : (slot.index + 1).clamp(0, parent.length);
+        : WordTree.indexAfter(parent, slot.index);
     commands.commit(
       _CallbackCommand(
         executeFn: () {
@@ -6355,7 +6356,9 @@ class WordEditorController extends OfficeController {
     final ({List<WmlBlock> parent, int index})? slot = _topLevelInsertSlot();
     final List<WmlBlock> parent =
         slot?.parent ?? document.sections.first.blocks;
-    final int at = slot == null ? parent.length : slot.index + 1;
+    final int at = slot == null
+        ? parent.length
+        : WordTree.indexAfter(parent, slot.index);
     commands.commit(
       _CallbackCommand(
         executeFn: () {
@@ -6445,7 +6448,7 @@ class WordEditorController extends OfficeController {
       throw UnsupportedError('This paragraph has no editable block owner.');
     }
     final List<WmlBlock> parent = slot.parent;
-    final int at = slot.index + 1;
+    final int at = WordTree.indexAfter(parent, slot.index);
     final List<WmlInline> before = _cloneInlines(para);
     final WmlRevisionSnapshot revisions = WordRevisions.capture(document);
     final split = WmlClone.splitInlines(para, index);
@@ -6495,7 +6498,9 @@ class WordEditorController extends OfficeController {
       ),
     );
     _refreshListLabels();
-    caret.paragraphIndex++;
+    // The text boxes between the two halves have paragraphs of their own.
+    caret.paragraphIndex +=
+        1 + WordTree.paragraphs(parent.getRange(slot.index + 1, at)).length;
     caret.logicalIndex = 0;
     caret.collapseSelection();
   }
@@ -6565,7 +6570,10 @@ class WordEditorController extends OfficeController {
     commands.commit(
       _CallbackCommand(
         executeFn: () {
-          slot.parent.insertAll(slot.index + 1, blocks);
+          slot.parent.insertAll(
+            WordTree.indexAfter(slot.parent, slot.index),
+            blocks,
+          );
           selectedVisual = blocks.first;
         },
         undoFn: () {
@@ -6668,7 +6676,7 @@ class WordEditorController extends OfficeController {
       return;
     }
     final List<WmlBlock> parent = slot.parent;
-    final int index = slot.index;
+    final int index = WordTree.indexAfter(parent, slot.index) - 1;
     final WmlVisual block = WmlVisual(visual: visual.copy());
     commands.commit(
       _CallbackCommand(
@@ -7782,6 +7790,24 @@ class WordEditorController extends OfficeController {
         }
       }
     }
+    // The text boxes of a paragraph whose beginning stays do so too.
+    final keptFrames = Set<WmlBlock>.identity();
+    final keptParagraphs = Set<WmlParagraph>.identity();
+    if (startIdx > 0 && !remove.contains(startIdentity)) {
+      final slot = WordTree.locate(document, startIdentity);
+      if (slot != null) {
+        keptFrames.addAll(
+          slot.parent
+              .getRange(
+                slot.index + 1,
+                WordTree.indexAfter(slot.parent, slot.index),
+              )
+              .where((block) => block is WmlFrame && block.place != null),
+        );
+        keptParagraphs.addAll(WordTree.paragraphs(keptFrames));
+        remove.removeWhere(keptFrames.contains);
+      }
+    }
     // Bookmark endpoints in removed paragraphs: a range wholly inside the
     // deletion goes, one cut by it is clamped to the deletion point (Word).
     final List<WmlBookmarkBoundary> removedMarkers =
@@ -7822,7 +7848,7 @@ class WordEditorController extends OfficeController {
           final List<WmlParagraph> live = document.paragraphs.toList();
           for (int p = startPara; p <= endPara; p++) {
             final WmlParagraph para = paras[p];
-            if (!live.contains(para)) {
+            if (!live.contains(para) || keptParagraphs.contains(para)) {
               continue;
             }
             final int from = p == startPara ? startIdx : 0;
@@ -7855,8 +7881,14 @@ class WordEditorController extends OfficeController {
               (WmlSection section) => identical(section.blocks, mergeParent),
             );
             if (topLevel &&
-                mergeParent.indexOf(dropPara) ==
-                    mergeParent.indexOf(keepPara) + 1) {
+                !keptParagraphs.contains(dropPara) &&
+                mergeParent.indexOf(keepPara) < mergeParent.indexOf(dropPara) &&
+                mergeParent
+                    .getRange(
+                      mergeParent.indexOf(keepPara) + 1,
+                      mergeParent.indexOf(dropPara),
+                    )
+                    .every(keptFrames.contains)) {
               WordRevisions.joinParagraphs(document, keepPara, dropPara);
               // Removed bookmark endpoints whose partner survives in the
               // appended tail must land before that tail, not at the end of
@@ -8524,7 +8556,9 @@ class WordEditorController extends OfficeController {
       return false;
     }
     final int currentIndex = caret.paragraphIndex.clamp(0, paras.length - 1);
-    final int otherIndex = backward ? currentIndex - 1 : currentIndex + 1;
+    final int otherIndex =
+        _neighborPastFrames(paras, currentIndex, backward: backward) ??
+        (backward ? currentIndex - 1 : currentIndex + 1);
     if (otherIndex < 0 || otherIndex >= paras.length) {
       return false;
     }
@@ -8559,7 +8593,11 @@ class WordEditorController extends OfficeController {
       return false;
     }
     final int dropAt = parent.indexOf(drop);
-    final bool canMerge = dropAt > 0 && identical(parent[dropAt - 1], keep);
+    final int keepAt = parent.indexOf(keep);
+    final bool canMerge =
+        keepAt >= 0 &&
+        keepAt < dropAt &&
+        parent.getRange(keepAt + 1, dropAt).every((block) => block is WmlFrame);
     if (!canMerge) {
       if (_deleteObjectBetweenParagraphs(keep, drop, backward: backward)) {
         return true;
@@ -8623,6 +8661,32 @@ class WordEditorController extends OfficeController {
     _refreshListLabels();
     relayout(localEdit: true);
     return true;
+  }
+
+  /// The paragraph before or after the one at [index], if only text boxes,
+  /// which are no part of the text, stand between them.
+  int? _neighborPastFrames(
+    List<WmlParagraph> paragraphs,
+    int index, {
+    required bool backward,
+  }) {
+    if (isEditingComment || isEditingHeaderFooter) return null;
+    final slot = WordTree.locate(document, paragraphs[index]);
+    if (slot == null) return null;
+    final step = backward ? -1 : 1;
+    var at = slot.index + step;
+    while (at >= 0 && at < slot.parent.length && slot.parent[at] is WmlFrame) {
+      at += step;
+    }
+    if (at == slot.index + step || at < 0 || at >= slot.parent.length) {
+      return null;
+    }
+    final neighbor = slot.parent[at];
+    if (neighbor is! WmlParagraph) return null;
+    final result = paragraphs.indexWhere(
+      (paragraph) => identical(paragraph, neighbor),
+    );
+    return result < 0 ? null : result;
   }
 
   bool _deleteObjectBetweenParagraphs(
@@ -8952,7 +9016,7 @@ class WordEditorController extends OfficeController {
     final WmlSection current = sectionAtCaret;
     final ({List<WmlBlock> parent, int index})? slot = _topLevelInsertSlot();
     final int splitAt = slot != null && identical(slot.parent, current.blocks)
-        ? slot.index + 1
+        ? WordTree.indexAfter(slot.parent, slot.index)
         : current.blocks.length;
     final List<WmlBlock> moved = splitAt < current.blocks.length
         ? current.blocks.sublist(splitAt)
@@ -9499,7 +9563,9 @@ class WordEditorController extends OfficeController {
     final ({List<WmlBlock> parent, int index})? slot = _topLevelInsertSlot();
     final List<WmlBlock> parent =
         slot?.parent ?? document.sections.first.blocks;
-    final int index = slot == null ? parent.length : slot.index + 1;
+    final int index = slot == null
+        ? parent.length
+        : WordTree.indexAfter(parent, slot.index);
     final WmlFrame frame = WmlFrame(
       x: x,
       y: y,
@@ -9545,7 +9611,40 @@ class WordEditorController extends OfficeController {
       y: frame.y,
       width: frame.width,
       height: frame.height,
+      place: frame.place,
     );
+  }
+
+  /// Turns the alignment of a text box that is moved into its distance from
+  /// where the alignment counts from.
+  void _releaseFrameAlignment(WmlFrame frame) {
+    final place = frame.place;
+    if (place == null ||
+        (place.horizontalAlignment == null &&
+            place.verticalAlignment == null)) {
+      return;
+    }
+    ({double x, double y})? position() {
+      for (final page in laidOut.pages) {
+        for (final box in page.frames) {
+          if (identical(box.frame, frame)) return (x: box.x, y: box.y);
+        }
+      }
+      return null;
+    }
+
+    final before = position();
+    // The snapshot keeps the place with its alignment.
+    frame.place = place.copy()
+      ..horizontalAlignment = null
+      ..verticalAlignment = null;
+    if (place.horizontalAlignment != null) frame.x = 0;
+    if (place.verticalAlignment != null) frame.y = 0;
+    relayout();
+    final origin = position();
+    if (before == null || origin == null) return;
+    if (place.horizontalAlignment != null) frame.x = before.x - origin.x;
+    if (place.verticalAlignment != null) frame.y = before.y - origin.y;
   }
 
   /// previewFrameMove API.
@@ -9554,8 +9653,11 @@ class WordEditorController extends OfficeController {
     if (frame == null || !config.allowsMutation) {
       return;
     }
-    frame.x = (frame.x + dx).clamp(-80, 2000);
-    frame.y = (frame.y + dy).clamp(-80, 2400);
+    _releaseFrameAlignment(frame);
+    // A place in the text can be before its paragraph.
+    final least = frame.place == null ? -80.0 : -2400.0;
+    frame.x = (frame.x + dx).clamp(least, 2000);
+    frame.y = (frame.y + dy).clamp(least, 2400);
     relayout();
     notifyListeners();
   }
@@ -9575,8 +9677,7 @@ class WordEditorController extends OfficeController {
   /// commitFrameTransform API.
   void commitFrameTransform() {
     final WmlFrame? frame = selectedFrame;
-    final ({double x, double y, double width, double height})? snap =
-        _frameSnap;
+    final snap = _frameSnap;
     _frameSnap = null;
     if (frame == null || snap == null || !config.allowsMutation) {
       return;
@@ -9585,10 +9686,12 @@ class WordEditorController extends OfficeController {
     final double y = frame.y;
     final double width = frame.width;
     final double height = frame.height;
+    final place = frame.place;
     if (x == snap.x &&
         y == snap.y &&
         width == snap.width &&
-        height == snap.height) {
+        height == snap.height &&
+        identical(place, snap.place)) {
       return;
     }
     commands.commit(
@@ -9598,14 +9701,16 @@ class WordEditorController extends OfficeController {
             ..x = x
             ..y = y
             ..width = width
-            ..height = height;
+            ..height = height
+            ..place = place;
         },
         undoFn: () {
           frame
             ..x = snap.x
             ..y = snap.y
             ..width = snap.width
-            ..height = snap.height;
+            ..height = snap.height
+            ..place = snap.place;
         },
       ),
     );
@@ -9859,7 +9964,7 @@ class WordEditorController extends OfficeController {
       return;
     }
     final List<WmlBlock> parent = slot.parent;
-    final int index = slot.index;
+    final int index = WordTree.indexAfter(parent, slot.index) - 1;
     final WmlEquation block = WmlEquation(math: math.copy());
     commands.commit(
       _CallbackCommand(
@@ -10565,7 +10670,10 @@ class WordEditorController extends OfficeController {
           insertedLength: 0,
         );
         paragraph.inlines.removeAt(index);
-        paragraphSlot.parent.insert(paragraphSlot.index + 1, picture);
+        paragraphSlot.parent.insert(
+          WordTree.indexAfter(paragraphSlot.parent, paragraphSlot.index),
+          picture,
+        );
         caret.paragraphIndex = inlineHost.index;
         caret.logicalIndex = inlineHost.offset;
         caret.collapseSelection();
@@ -11389,7 +11497,7 @@ class WordEditorController extends OfficeController {
         slot?.parent ?? document.sections.first.blocks;
     final int at = slot == null
         ? parent.length
-        : (slot.index + 1).clamp(0, parent.length);
+        : WordTree.indexAfter(parent, slot.index);
     commands.commit(
       _CallbackCommand(
         executeFn: () {

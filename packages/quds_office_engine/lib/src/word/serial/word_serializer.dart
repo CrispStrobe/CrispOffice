@@ -72,6 +72,11 @@ class WordSerializer {
   String _activePartUri = '/word/document.xml';
   final Set<int> _openComments = <int>{};
 
+  /// The frames that are written inside of a paragraph.
+  final _framesOf = Map<WmlParagraph, List<WmlFrame>>.identity();
+  final _framesWithin = Set<WmlFrame>.identity();
+  Map<OfficeVisual, String> _frameImageIds = const {};
+
   /// The comments that go on in the paragraph after this one.
   final _commentsAfter = Map<WmlParagraph, List<int>>.identity();
   Map<WmlSection, _HeaderFooterIds> _headerFooterIds =
@@ -169,7 +174,10 @@ class WordSerializer {
     _docPrId = 1;
     _openComments.clear();
     _commentsAfter.clear();
+    _framesOf.clear();
+    _framesWithin.clear();
     for (final section in document.sections) {
+      _joinFrames(section.blocks);
       _joinComments(section.blocks);
     }
     _paragraphRevisions.clear();
@@ -293,6 +301,7 @@ class WordSerializer {
     w.writeNamespace('v', OfficeNamespaces.v);
     w.writeNamespace('wps', OfficeNamespaces.wps);
     w.writeAttribute('mc:Ignorable', 'wps');
+    _frameImageIds = imageIds;
     w.writeStartElement('body', prefix: 'w');
     final List<({WmlSection section, _ColumnSlice slice, bool last})> writes =
         <({WmlSection section, _ColumnSlice slice, bool last})>[];
@@ -313,9 +322,13 @@ class WordSerializer {
       final WmlSectionBreakKind savedBreak = item.section.breakKind;
       item.section.columnCount = item.slice.columnCount;
       item.section.breakKind = item.slice.breakKind;
-      for (int b = 0; b < item.slice.blocks.length; b++) {
-        final WmlBlock block = item.slice.blocks[b];
-        final bool lastBlock = b == item.slice.blocks.length - 1;
+      final blocks = [
+        for (final block in item.slice.blocks)
+          if (!_framesWithin.contains(block)) block,
+      ];
+      for (int b = 0; b < blocks.length; b++) {
+        final WmlBlock block = blocks[b];
+        final bool lastBlock = b == blocks.length - 1;
         if (!item.last && lastBlock && block is WmlParagraph) {
           _writeParagraph(w, block, sectionBreak: item.section);
         } else if (!item.last &&
@@ -330,8 +343,7 @@ class WordSerializer {
       }
       if (item.last) {
         _writeSectPr(w, item.section);
-      } else if (item.slice.blocks.isEmpty ||
-          !_writesTrailingSectionBreak(item.slice.blocks.last)) {
+      } else if (blocks.isEmpty || !_writesTrailingSectionBreak(blocks.last)) {
         _writeParagraph(w, WmlParagraph(), sectionBreak: item.section);
       }
       item.section.columnCount = savedCols;
@@ -394,7 +406,7 @@ class WordSerializer {
           keepWithFollowingRow: keepTableWithNext,
         );
       case WmlFrame():
-        _writeFrame(w, block, imageIds);
+        if (!_framesWithin.contains(block)) _writeFrame(w, block, imageIds);
       case WmlVisual():
         final String? rId = imageIds[block.visual];
         final object = WordObjectIo.contentOf(block.visual, _package!);
@@ -575,6 +587,15 @@ class WordSerializer {
     return _commentsAfter[paragraph] ?? const <int>[];
   }
 
+  void _joinFrames(List<WmlBlock> blocks) {
+    final frames = WordTree.hostedFrames(blocks);
+    _framesOf.addAll(frames);
+    frames.values.forEach(_framesWithin.addAll);
+    for (final block in blocks) {
+      WordTree.childLists(block).forEach(_joinFrames);
+    }
+  }
+
   /// Finds the comments that have text in neighbors among [blocks]. Empty
   /// paragraphs between them belong to it.
   void _joinComments(List<WmlBlock> blocks) {
@@ -582,8 +603,10 @@ class WordSerializer {
     var between = <WmlParagraph>[];
     for (final block in blocks) {
       if (block is! WmlParagraph) {
-        last = null;
-        between = [];
+        if (!_framesWithin.contains(block)) {
+          last = null;
+          between = [];
+        }
         WordTree.childLists(block).forEach(_joinComments);
         continue;
       }
@@ -884,6 +907,14 @@ class WordSerializer {
           'w:id': _generatedBookmarkIds[bookmark]!,
           'w:name': bookmark,
         },
+      );
+    }
+    for (final frame in _framesOf[paragraph] ?? const <WmlFrame>[]) {
+      WordFrameIo.writeRun(
+        w,
+        frame,
+        writeBlock: (inner, child) => _writeBlock(inner, child, _frameImageIds),
+        docPrId: _docPrId++,
       );
     }
     final String? field = paragraph.properties.fieldInstruction;

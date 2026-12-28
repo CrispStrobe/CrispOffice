@@ -847,6 +847,7 @@ class WmlFrame extends WmlBlock {
     this.sourceLinePropertiesXml,
     this.importedStrokeColor,
     this.anchorParagraphProperties,
+    this.place,
     this.hasTextBox = true,
     List<WmlBlock>? blocks,
   }) : blocks = blocks ?? <WmlBlock>[];
@@ -870,6 +871,45 @@ class WmlFrame extends WmlBlock {
 
   /// anchor API.
   WmlFrameAnchor anchor;
+
+  /// What [x] and [y] are measured from, or the alignment that stands for
+  /// them, if [anchor] can't say it: most text boxes keep a place beside the
+  /// text. Such a frame belongs to the paragraph before it, moves with it, and
+  /// is saved inside of it. Its horizontal and vertical references are set.
+  PictureAdjust? place;
+
+  /// Puts the frame at a place of the page, without a [place] in the text.
+  void toPage(double x, double y) {
+    place = null;
+    anchor = WmlFrameAnchor.page;
+    this.x = x;
+    this.y = y;
+  }
+
+  /// A picture that takes the space of the frame, with [place].
+  OfficeVisual? get placeholder {
+    final place = this.place;
+    if (place == null) return null;
+    return OfficeVisual(
+      kind: OfficeVisualKind.picture,
+      width: width,
+      height: height,
+      offsetX: x,
+      offsetY: y,
+      picture: place.copy()
+        ..wrap = switch (wrap) {
+          WmlFrameWrap.none =>
+            place.wrap == PictureWrap.behind
+                ? PictureWrap.behind
+                : PictureWrap.inFront,
+          WmlFrameWrap.square =>
+            place.wrap == PictureWrap.tight || place.wrap == PictureWrap.through
+                ? place.wrap
+                : PictureWrap.square,
+          WmlFrameWrap.topBottom => PictureWrap.topAndBottom,
+        },
+    );
+  }
 
   /// wrap API.
   WmlFrameWrap wrap;
@@ -920,11 +960,23 @@ class WmlFrame extends WmlBlock {
 
   /// pageX API.
   double pageX(WmlSection section) =>
-      anchor == WmlFrameAnchor.margin ? section.margins.left + x : x;
+      switch (place?.horizontalReference) {
+        PictureHorizontalReference.page => false,
+        null => anchor == WmlFrameAnchor.margin,
+        _ => true,
+      }
+      ? section.margins.left + x
+      : x;
 
   /// pageY API.
   double pageY(WmlSection section) =>
-      anchor == WmlFrameAnchor.margin ? section.margins.bodyTopInset + y : y;
+      switch (place?.verticalReference) {
+        PictureVerticalReference.page => false,
+        null => anchor == WmlFrameAnchor.margin,
+        _ => true,
+      }
+      ? section.margins.bodyTopInset + y
+      : y;
 }
 
 /// Class WmlEquation.

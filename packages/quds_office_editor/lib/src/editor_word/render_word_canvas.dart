@@ -2102,7 +2102,7 @@ class RenderWordCanvas extends RenderBox
       cellX: cell?.x,
       cellWidth: cell?.width,
       cellInsets: cellInsets,
-      frameX: frame?.pageX(section),
+      frameX: _frameLeftOn(frame, pageIndex) ?? frame?.pageX(section),
       frameWidth: frame?.width,
       frameInsetLeft: frame?.insetLeft ?? LaidOutLine.framePad,
       frameInsetRight: frame?.insetRight ?? LaidOutLine.framePad,
@@ -2113,6 +2113,16 @@ class RenderWordCanvas extends RenderBox
       columnSpace: section.columnSpace,
       preferFrame: selectedOnPage != null,
     );
+  }
+
+  double? _frameLeftOn(WmlFrame? frame, int pageIndex) {
+    if (frame == null || pageIndex < 0 || pageIndex >= laidOut.pages.length) {
+      return null;
+    }
+    for (final box in laidOut.pages[pageIndex].frames) {
+      if (identical(box.frame, frame)) return box.x;
+    }
+    return null;
   }
 
   WmlFrame? _frameOnPage(WmlFrame? frame, int pageIndex) {
@@ -5957,15 +5967,24 @@ class RenderWordCanvas extends RenderBox
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
     canvas.clipRect(Rect.fromLTWH(0, 0, page.width, page.height));
+    final covered = WordCoveredText(page);
     for (final LaidOutLine line in page.lines) {
       final LaidOutBox? cell = _cellForLine(
         page,
         line,
         containingFrame: frameOwners[line.paragraphIndex],
       );
+      final covers = covered.of(line);
+      final clipped = cell != null || covers.isNotEmpty;
+      if (clipped) canvas.save();
       if (cell != null) {
-        canvas.save();
         canvas.clipRect(Rect.fromLTWH(cell.x, cell.y, cell.width, cell.height));
+      }
+      for (final box in covers) {
+        canvas.clipRect(
+          Rect.fromLTWH(box.x, box.y, box.width, box.height),
+          clipOp: ui.ClipOp.difference,
+        );
       }
       if (hasRevisions && line.glyphs.isNotEmpty && line.paragraphIndex >= 0) {
         if (revisions[line.paragraphIndex] case final changes?) {
@@ -5980,7 +5999,7 @@ class RenderWordCanvas extends RenderBox
         paintProofing: false,
       );
       if (config.showFormattingMarks) _paintFormattingMarks(canvas, page, line);
-      if (cell != null) canvas.restore();
+      if (clipped) canvas.restore();
     }
     final pictures = _CachedPageText(
       inkState,

@@ -4,6 +4,8 @@ All notable changes to `quds_office_editor` are documented here.
 
 ## Unreleased
 
+- Text boxes of Word documents stand beside their paragraph and move with it while you write. Enter,
+  Backspace and Delete keep them with their paragraph, and boxes can be moved from their place.
 - Equations and tables of other programs in Word documents are seen, and are still there after
   saving. Pictures of old Word documents are seen, too.
 - Several pictures in a paragraph, Chinese and Japanese text and very long words go on in the next
