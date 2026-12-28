@@ -3609,4 +3609,8 @@ class SmlDrawing {
   /// charts retain all series/title references and native chart metadata.
   String? sourceChartPartUri;
   String? sourceChartState;
+
+  /// Whether cells of the chart had something in them. Until then it keeps the
+  /// values of its file, and from then on it leaves out empty cells.
+  bool followsCells = false;
 }

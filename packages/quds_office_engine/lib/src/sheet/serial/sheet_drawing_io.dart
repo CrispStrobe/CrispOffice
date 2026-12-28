@@ -299,6 +299,7 @@ abstract final class SheetDrawingIo {
               'lineChart',
               chart.nativeSeriesIndices,
               chart.series,
+              followsCells: drawing.followsCells,
               all: visual.importedBarChart != null,
             );
           }
@@ -310,6 +311,7 @@ abstract final class SheetDrawingIo {
               'doughnutChart',
               Iterable<int>.generate(rings.length),
               rings,
+              followsCells: drawing.followsCells,
             );
           }
           if (visual.importedBarChart case final chart?) {
@@ -320,6 +322,7 @@ abstract final class SheetDrawingIo {
               chart.element,
               Iterable<int>.generate(chart.series.length),
               chart.series,
+              followsCells: drawing.followsCells,
             );
           }
         }
@@ -444,6 +447,12 @@ abstract final class SheetDrawingIo {
       (_) => <int, LinkedLinePointLabel>{},
     );
     final styles = workbook.styles;
+    final zeros =
+        native.root
+            ?.firstChild('chart')
+            ?.firstChild('dispBlanksAs')
+            ?.getAttribute('val') ==
+        'zero';
     for (final source in sources) {
       final original = refreshed[source.index];
       final range = source.range;
@@ -475,7 +484,17 @@ abstract final class SheetDrawingIo {
       final count = vertical
           ? range.maxRow - range.minRow + 1
           : range.maxCol - range.minCol + 1;
-      final points = original.points
+      final now = usesCurrentRange
+          ? _withNewNumbers(
+              drawing,
+              source.sheet,
+              range,
+              original,
+              valueAt,
+              zeros: zeros,
+            )
+          : original.points;
+      final points = now
           .map((point) {
             final index = point.x!.toInt();
             if (index < 0 || index >= count) return point;
@@ -570,10 +589,73 @@ abstract final class SheetDrawingIo {
       rings[source.index] = ChartSeries(
         name: ring.name,
         color: ring.color,
-        points: List.unmodifiable(ring.points.map(fresh)),
+        points: List.unmodifiable(
+          _withNewNumbers(
+            drawing,
+            source.sheet,
+            range,
+            ring,
+            valueAt,
+          ).map(fresh),
+        ),
       );
     }
     drawing.visual.importedRings = rings;
+  }
+
+  /// The points of [series], with those of cells that have a number by now, and
+  /// without those of cells that are empty by now.
+  static List<ChartPoint> _withNewNumbers(
+    SmlDrawing drawing,
+    SmlWorksheet sheet,
+    SmlRange range,
+    ChartSeries series,
+    double? Function(SmlWorksheet sheet, SmlCellRef cell) valueAt, {
+    bool zeros = false,
+  }) {
+    final cells = _cellsOf(range);
+    if (cells.isEmpty) return series.points;
+    drawing.followsCells =
+        drawing.followsCells || cells.any((ref) => !_isBlank(sheet, ref));
+    if (!drawing.followsCells) return series.points;
+    final known = {for (final point in series.points) point.x!.toInt(): point};
+    final points = <ChartPoint>[
+      // What the file says of places outside of the range.
+      for (final MapEntry(key: index, value: point) in known.entries)
+        if (index >= cells.length) point,
+    ];
+    for (final (index, ref) in cells.indexed) {
+      final blank = _isBlank(sheet, ref);
+      if (blank && !zeros) continue;
+      if (known[index] case final point?) {
+        points.add(blank ? point.copyWith(value: 0) : point);
+        continue;
+      }
+      final value = blank ? 0.0 : valueAt(sheet, ref);
+      if (value == null || !value.isFinite) continue;
+      points.add(
+        ChartPoint(
+          label: '',
+          value: value,
+          x: index.toDouble(),
+          color: series.color ?? VisualPalette.fills.first,
+        ),
+      );
+    }
+    points.sort((a, b) => a.x!.compareTo(b.x!));
+    return points;
+  }
+
+  /// The cells of a row or a column, or none if there are too many.
+  static List<SmlCellRef> _cellsOf(SmlRange range) =>
+      range.maxCol - range.minCol + range.maxRow - range.minRow >=
+          _maxChartCategories
+      ? const []
+      : range.cells.toList();
+
+  static bool _isBlank(SmlWorksheet sheet, SmlCellRef ref) {
+    final cell = sheet.cellOrNull(ref);
+    return cell == null || cell.value == null && (cell.formula ?? '').isEmpty;
   }
 
   /// Refreshes the plotted series from their original worksheet references.
@@ -649,7 +731,14 @@ abstract final class SheetDrawingIo {
           if (read(index, null) case final point?) points.add(point);
         }
       } else {
-        for (final point in original.points) {
+        final now = _withNewNumbers(
+          drawing,
+          source.sheet,
+          range,
+          original,
+          valueAt,
+        );
+        for (final point in now) {
           points.add(read(point.x!.toInt(), point)!);
         }
       }
@@ -746,9 +835,9 @@ abstract final class SheetDrawingIo {
     String chartElement,
     Iterable<int> indices,
     List<ChartSeries> series, {
+    required bool followsCells,
     bool all = false,
   }) {
-    if (!all && !indices.any((index) => index > 0)) return;
     final native = XmlDocument.parse(part.readText());
     var changed = false;
     for (final source in _chartSources(
@@ -758,13 +847,17 @@ abstract final class SheetDrawingIo {
       chartElement,
       indices,
     )) {
-      if (source.nativeIndex == 0 && !all) continue;
       final cache = source.reference.firstChild('numCache');
       if (cache == null) continue;
       final values = {
         for (final point in series[source.index].points)
           point.x!.toInt(): point.value,
       };
+      if (followsCells &&
+          _refillCache(cache, source.sheet, source.range, values)) {
+        changed = true;
+      }
+      if (source.nativeIndex == 0 && !all) continue;
       // Keep native cache shape, formatting, and the original XML spelling
       // of values that compare equal.
       for (final point in cache.childrenNamed('pt')) {
@@ -781,6 +874,53 @@ abstract final class SheetDrawingIo {
       }
     }
     if (changed) part.writeText(native.toXmlString());
+  }
+
+  /// Adds the points of [values] that [cache] lacks, and removes those of cells
+  /// that are empty by now.
+  static bool _refillCache(
+    XmlElement cache,
+    SmlWorksheet sheet,
+    SmlRange range,
+    Map<int, double> values,
+  ) {
+    final cells = _cellsOf(range);
+    int? place(XmlElement point) =>
+        int.tryParse(point.getAttribute('idx') ?? '');
+    final before = cache.children.length;
+    cache.children.removeWhere((node) {
+      if (node is! XmlElement || node.localName != 'pt') return false;
+      final index = place(node);
+      return index != null &&
+          index >= 0 &&
+          index < cells.length &&
+          _isBlank(sheet, cells[index]);
+    });
+    var changed = cache.children.length != before;
+    final known = cache.childrenNamed('pt').map(place).toSet();
+    for (final MapEntry(key: index, :value) in values.entries) {
+      if (index >= cells.length ||
+          _isBlank(sheet, cells[index]) ||
+          !known.add(index)) {
+        continue;
+      }
+      final after = cache.children.lastIndexWhere(
+        (node) =>
+            node is XmlElement &&
+            (const {'formatCode', 'ptCount'}.contains(node.localName) ||
+                node.localName == 'pt' && (place(node) ?? 0) < index),
+      );
+      final point = XmlElement(localName: 'pt', prefix: cache.prefix)
+        ..setAttribute('idx', '$index')
+        ..addChild(
+          XmlElement(localName: 'v', prefix: cache.prefix)
+            ..addText(value.toString()),
+        )
+        ..parent = cache;
+      cache.children.insert(after + 1, point);
+      changed = true;
+    }
+    return changed;
   }
 
   static Iterable<
@@ -2150,7 +2290,18 @@ abstract final class SheetDrawingIo {
           );
         }
       }
-      if (samples.isEmpty) continue;
+      // Its cells can still get numbers.
+      if (samples.isEmpty &&
+          seriesRange(
+                item
+                    .firstChild('val')
+                    ?.firstChild('numRef')
+                    ?.firstChild('f')
+                    ?.text,
+              ) ==
+              null) {
+        continue;
+      }
       nativeSeriesIndices.add(nativeIndex);
       // Excel smooths a series with no setting of its own, even when the
       // chart-level flag is off.

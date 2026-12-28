@@ -398,6 +398,132 @@ void main() {
     expect(layout().bars, hasLength(7 + 2));
   });
 
+  test('charts take in new numbers and leave out cleared cells', () {
+    for (final shape in SheetChartShape.values) {
+      if (shape == SheetChartShape.pie) continue;
+      final data = book([
+        ['', 'First', 'Second'],
+        [1, 3, 5],
+        [2, null, 4],
+        [3, 2, null],
+        [4, 6, 9],
+      ]);
+      final sheet = data.firstSheet;
+      final drawing = insert(data, shape: shape, range: 'A1:C5');
+      List<List<(int, double)>> points(SmlDrawing drawing) {
+        final visual = drawing.visual;
+        return [
+          for (final series in [
+            ...?visual.importedBarChart?.series,
+            ...?visual.importedLineChart?.series,
+            ...?visual.importedRings,
+          ])
+            [
+              for (final point in series.points)
+                (point.x!.toInt(), point.value),
+            ],
+        ];
+      }
+
+      List<List<(int, double)>> after(void Function() change) {
+        change();
+        SheetChartData.refreshWorkbook(data);
+        final now = points(drawing);
+        expect(OfficePdfExport.workbook(data), isNotEmpty);
+        expect(
+          points(reopened(data).firstSheet.drawings.single),
+          now,
+          reason: '$shape',
+        );
+        // What the file says is the same, for programs that do not calculate.
+        final plot = XmlDocument.parse(
+          partOf(data),
+        ).root!.firstChild('chart')!.firstChild('plotArea')!;
+        expect(
+          [
+            for (final group in plot.childElements)
+              for (final item in group.childrenNamed('ser'))
+                [
+                  for (final point
+                      in (item.firstChild('val') ?? item.firstChild('yVal'))!
+                          .firstChild('numRef')!
+                          .firstChild('numCache')!
+                          .childrenNamed('pt'))
+                    (
+                      int.parse(point.getAttribute('idx')!),
+                      double.parse(point.firstChild('v')!.text),
+                    ),
+                ],
+          ],
+          now,
+          reason: '$shape',
+        );
+        return now;
+      }
+
+      expect(points(drawing), [
+        [(0, 3), (2, 2), (3, 6)],
+        [(0, 5), (1, 4), (3, 9)],
+      ], reason: '$shape');
+      expect(
+        after(() {
+          sheet.cellA1('B3')
+            ..value = 7.0
+            ..type = SmlCellType.number;
+          sheet.cellA1('C4').formula = 'B4*4';
+          sheet.cellA1('C2').value = null;
+        }),
+        [
+          [(0, 3), (1, 7), (2, 2), (3, 6)],
+          [(1, 4), (2, 8), (3, 9)],
+        ],
+        reason: '$shape',
+      );
+      expect(
+        after(() {
+          for (var row = 2; row < 6; row++) {
+            sheet.cellA1('C$row')
+              ..value = null
+              ..formula = null;
+          }
+          sheet.cellA1('B2').value = null;
+        }),
+        [
+          [(1, 7), (2, 2), (3, 6)],
+          <(int, double)>[],
+        ],
+        reason: '$shape',
+      );
+    }
+  });
+
+  test('empty cells count as zero in lines whose file says so', () {
+    final data = book([
+      ['', 'First', 'Second'],
+      ['A', 3, 5],
+      ['B', 4, 4],
+      ['C', 2, 1],
+    ]);
+    final drawing = insert(data, shape: SheetChartShape.lines, range: 'A1:C4');
+    final part = data.package!.getPart(drawing.sourceChartPartUri!)!;
+    part.writeText(part.readText().replaceFirst('val="gap"', 'val="zero"'));
+    data.firstSheet.cellA1('B3').value = null;
+    data.firstSheet.cellA1('C3').value = null;
+    SheetChartData.refreshWorkbook(data);
+    for (final each in [drawing, reopened(data).firstSheet.drawings.single]) {
+      expect(
+        each.visual.importedLineChart!.series.map(
+          (series) => series.points.map((point) => point.value).toList(),
+        ),
+        [
+          [3, 0, 2],
+          [5, 0, 1],
+        ],
+      );
+    }
+    expect(partOf(data), isNot(contains('idx="1"><c:v>0')));
+  });
+
   test('a radar chart joins or fills what is missing as its file says', () {
     final data = book([
       ['', 'Marks'],

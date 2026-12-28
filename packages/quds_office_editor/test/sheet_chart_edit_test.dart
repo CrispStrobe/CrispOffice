@@ -80,6 +80,38 @@ void main() {
     expect(saved(), line);
   });
 
+  test('a chart follows cells that are cleared, filled and brought back', () {
+    final controller = sales();
+    controller.selection.selectCell(const SmlCellRef(0, 0));
+    controller.insertChart(SheetChartShape.lines);
+    List<double> bread() => [
+      for (final point
+          in controller
+              .sheet
+              .drawings
+              .single
+              .visual
+              .importedLineChart!
+              .series
+              .first
+              .points)
+        point.value,
+    ];
+    expect(bread(), [3, 7, 2]);
+    controller
+      ..moveSelectionTo(const SmlCellRef(1, 2))
+      ..clearSelectedCells();
+    expect(bread(), [3, 2]);
+    controller
+      ..beginCellEdit(initial: '5', replace: true)
+      ..commitCellEdit();
+    expect(bread(), [3, 5, 2]);
+    controller
+      ..undo()
+      ..undo();
+    expect(bread(), [3, 7, 2]);
+  });
+
   test('a chart takes another shape, and its own again', () {
     final controller = sales();
     controller.selection.selectCell(const SmlCellRef(0, 0));

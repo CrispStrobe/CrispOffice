@@ -6,6 +6,8 @@ All notable changes to `quds_office_engine` are documented here.
 
 - `ChartRadar` draws radar charts with lines, points or areas, in PDF files, too, and
   `SheetChartShape.radar` and `filledRadar` make them. ODS files keep filled ones.
+- Charts with several series take in numbers of cells that were empty before, and leave
+  out cells that were cleared, also in the saved file.
 - `OfficeBarChart` and `OfficeBarLayout` draw columns with several series, stacks,
   shares (`ChartStacking`), areas, and lines over columns, in PDF files, too, and
   pies with a hole (`ChartDisplay.ring`). Charts whose file holds no values take
