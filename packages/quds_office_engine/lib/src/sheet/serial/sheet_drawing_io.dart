@@ -2553,6 +2553,7 @@ abstract final class SheetDrawingIo {
           dots: symbol == null
               ? marked == '1' || marked == 'true'
               : symbol != 'none',
+          smooth: _smooth(item),
         ));
       }
       if (around) {
@@ -2562,6 +2563,7 @@ abstract final class SheetDrawingIo {
               ? 0
               : (width == null ? 1.5 : width / 12700).clamp(.25, 20).toDouble(),
           dots: symbol == null ? radarStyle == 'marker' : symbol != 'none',
+          smooth: false,
         ));
       }
       if (priced) rounds.add(_priceLook(item));
@@ -2818,6 +2820,13 @@ abstract final class SheetDrawingIo {
     }
   }
 
+  /// Whether the line of the series [item] is a curve. Excel smooths one with
+  /// no setting of its own, even when the chart-level flag is off.
+  static bool _smooth(XmlElement item) => !const {
+    '0',
+    'false',
+  }.contains(item.firstChild('smooth')?.getAttribute('val'));
+
   /// How the series [item] of a chart of prices is drawn.
   static ChartRadarSeries _priceLook(XmlElement item) {
     final stroke = item.firstChild('spPr')?.firstChild('ln');
@@ -2831,6 +2840,7 @@ abstract final class SheetDrawingIo {
           ? 0
           : (width == null ? 1.5 : width / 12700).clamp(.25, 20).toDouble(),
       dots: symbol != null && symbol != 'none',
+      smooth: false,
     );
   }
 
@@ -2972,10 +2982,7 @@ abstract final class SheetDrawingIo {
       }
       nativeSeriesIndices.add(nativeIndex);
       looks.add(_priceLook(item));
-      // Excel smooths a series with no setting of its own, even when the
-      // chart-level flag is off.
-      final smooth = item.firstChild('smooth')?.getAttribute('val');
-      smoothSeries.add(smooth == null || smooth == '1' || smooth == 'true');
+      smoothSeries.add(_smooth(item));
       final strokeWidth = int.tryParse(stroke?.getAttribute('w') ?? '');
       lineWidths.add(
         strokeWidth != null && strokeWidth >= 0 && strokeWidth <= 254000

@@ -2115,7 +2115,7 @@ enum ChartBlanks { gap, zero, span }
 
 /// How one series around a middle is drawn: the width of its line, or 0 for
 /// none, and whether its points are shown.
-typedef ChartRadarSeries = ({double line, bool dots});
+typedef ChartRadarSeries = ({double line, bool dots, bool smooth});
 
 /// What a chart with its categories around a middle has beside its series.
 class ChartRadar {
@@ -3157,7 +3157,7 @@ class OfficeBarLayout {
           return;
         }
         lines.add((
-          points: points,
+          points: looks[index].smooth ? _curve(points) : points,
           color: chart.series[index].color ?? VisualPalette.fills.first,
           width: looks[index].line,
         ));

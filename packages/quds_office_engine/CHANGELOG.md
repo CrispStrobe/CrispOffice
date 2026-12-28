@@ -9,6 +9,7 @@ All notable changes to `quds_office_engine` are documented here.
   white ground, also in ODP files.
 - Charts with one series on slides and in documents have axes, grid lines and a legend, as those
   with more, and a color for each point if the file wants that.
+- Curved lines of charts are curves on slides, in documents and in stacked charts of sheets, too.
 - Charts in ODP and ODT files keep the colors of the theme of their deck or document.
 - OpenDocument texts have charts, too: they are saved as real charts, which LibreOffice can edit,
   and shown when a file is opened. Before, charts were lost in ODT files, and files with a chart

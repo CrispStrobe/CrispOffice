@@ -165,6 +165,23 @@ void main() {
     expect(colors.first.color, isNot(colors.last.color));
   });
 
+  test('lines are curves if the file wants that', () {
+    int corners(String smooth) {
+      final series = _series(0, 'Share', [1, 3, 2]);
+      final visual = _opened(
+        _chart('lineChart', [
+          series.replaceFirst('</c:ser>', '$smooth</c:ser>'),
+        ], more: '<c:grouping val="standard"/>'),
+      ).visual!;
+      return OfficeBarLayout(visual, 400, 300).lines.single.points.length;
+    }
+
+    expect(corners('<c:smooth val="0"/>'), 3);
+    expect(corners('<c:smooth val="1"/>'), greaterThan(20));
+    // As in PowerPoint.
+    expect(corners(''), greaterThan(20));
+  });
+
   test('a file that is saved again keeps its native chart', () {
     final xml = _chart('barChart', [
       _series(0, 'Old', [1, 2]),
