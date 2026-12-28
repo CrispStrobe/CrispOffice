@@ -12,6 +12,8 @@ All notable changes to `quds_office_engine` are documented here.
   `SheetChartShape.stackedLines` makes them.
 - Lines over columns can be stacked (`OfficeLineChart.stacking`) and smooth, and categories
   without names are counted.
+- The title of a chart follows its cell until it is changed (`ChartDisplay.linkedTitle`), and
+  negative slices of pies and rings are drawn, as large as positive ones.
 - `ChartStock` draws charts of prices with lines from the lowest to the highest and
   boxes from the first to the last one; `SheetChartShape.prices` makes them, also in
   ODS files.

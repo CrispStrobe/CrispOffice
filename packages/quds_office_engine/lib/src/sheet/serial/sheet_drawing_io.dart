@@ -1575,6 +1575,18 @@ abstract final class SheetDrawingIo {
     final refs = DrawingmlVisualIo.chartSeriesRefs(xml);
     final values = seriesRange(refs.values);
     final labels = seriesRange(refs.categories);
+    final title = seriesRange(
+      XmlDocument.parse(xml).root
+          ?.firstChild('chart')
+          ?.firstChild('title')
+          ?.firstChild('tx')
+          ?.firstChild('strRef')
+          ?.firstChild('f')
+          ?.text,
+    );
+    if (title != null) {
+      visual.chart.linkedTitle = (cells: title, title: visual.title);
+    }
     return (
       visual,
       values,

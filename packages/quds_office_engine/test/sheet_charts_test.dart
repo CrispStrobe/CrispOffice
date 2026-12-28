@@ -27,12 +27,14 @@ void main() {
     SmlWorkbook book, {
     SheetChartShape shape = SheetChartShape.columns,
     String range = 'A1:C4',
+    String? title,
   }) => SheetCharts.insert(
     book,
     book.firstSheet,
     SmlRange.parse(range),
     shape: shape,
     rowsToo: true,
+    title: title,
     col: 5,
     row: 1,
   );
@@ -547,6 +549,65 @@ void main() {
     );
     final visual = reopened(data).firstSheet.drawings.single.visual;
     expect(visual.importedBarChart!.categories, ['1', '2']);
+  });
+
+  test('a title in a cell is followed until it is changed', () {
+    final data = book([
+      ['Sales', 'First', 'Second'],
+      ['A', 3, 5],
+      ['B', 4, 4],
+    ]);
+    for (final shape in [
+      SheetChartShape.columns,
+      SheetChartShape.lines,
+      SheetChartShape.pie,
+    ]) {
+      data.firstSheet.drawings.clear();
+      data.firstSheet.cell(const SmlCellRef(0, 0)).value = 'Sales';
+      final drawing = insert(
+        data,
+        shape: shape,
+        range: 'A1:C3',
+        title: 'Sales',
+      );
+      final part = data.package!.getPart(drawing.sourceChartPartUri!)!;
+      part.writeText(
+        part.readText().replaceFirst(
+          RegExp('<c:title>.*?</c:title>', dotAll: true),
+          '<c:title><c:tx><c:strRef><c:f>Sheet1!\$A\$1</c:f>'
+                  '<c:strCache><c:ptCount val="1"/><c:pt idx="0"><c:v>Sales</c:v>'
+                  '</c:pt></c:strCache></c:strRef></c:tx></c:title>'
+              .replaceFirst('Sheet1', data.firstSheet.name),
+        ),
+      );
+      final read = reopened(data);
+      final sheet = read.firstSheet;
+      final linked = sheet.drawings.single;
+      String title() => SheetChartData.shown(read, sheet, linked).title;
+      expect(title(), 'Sales', reason: '$shape');
+      sheet.cell(const SmlCellRef(0, 0)).value = 'Orders';
+      expect(title(), 'Orders', reason: '$shape');
+      linked.visual.title = 'My own';
+      expect(title(), 'My own', reason: '$shape');
+    }
+  });
+
+  test('negative slices are as large as positive ones', () {
+    final data = book([
+      ['', 'First'],
+      ['A', 3],
+      ['B', -3],
+      ['C', 6],
+    ]);
+    final drawing = insert(data, shape: SheetChartShape.pie, range: 'A1:B4');
+    drawing.visual.chart
+      ..showPercent = false
+      ..showDataLabels = true;
+    final slices = OfficePieLayout(drawing.visual, 300, 200).slices;
+    expect(slices, hasLength(3));
+    expect(slices[1].sweep, closeTo(slices[0].sweep, 1e-9));
+    expect(slices[2].sweep, closeTo(2 * slices[0].sweep, 1e-9));
+    expect(slices[1].label, '-3');
   });
 
   test('prices can lie in rows, too', () {
