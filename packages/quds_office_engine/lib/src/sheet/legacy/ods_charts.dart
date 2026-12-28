@@ -132,7 +132,7 @@ abstract final class OdsCharts {
       if (place.sheet == 'local-table') return local?.cells(place.range);
       final tab = book.sheetByName(place.sheet);
       if (tab == null) return null;
-      final values = _values(book, tab, place.range);
+      final values = valuesOf(book, tab, place.range);
       return (
         address:
             "'${tab.name.replaceAll("'", "''")}'!${_absolute(place.range)}",
@@ -373,7 +373,7 @@ abstract final class OdsCharts {
   }
 
   /// The values of [range] as far as [sheet] is used.
-  static ({List<String> texts, List<double?> numbers}) _values(
+  static ({List<String> texts, List<double?> numbers}) valuesOf(
     SmlWorkbook book,
     SmlWorksheet sheet,
     SmlRange range,
@@ -579,7 +579,7 @@ class _OdsChartWriter {
       if (tab != null) {
         final name = "'${tab.name.replaceAll("'", "''")}'";
         final range = place.range;
-        final values = OdsCharts._values(book, tab, range);
+        final values = OdsCharts.valuesOf(book, tab, range);
         return (
           address: '$name.${range.start.a1}:$name.${range.end.a1}',
           texts: values.texts,

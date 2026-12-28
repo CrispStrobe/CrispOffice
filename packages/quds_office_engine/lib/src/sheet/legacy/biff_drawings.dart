@@ -11,6 +11,20 @@ import 'biff_formula.dart';
 /// A part of an old Office drawing, which can have others within it.
 typedef _Part = ({int id, int instance, Uint8List data});
 
+/// Where a chart lies on its sheet, and which of the objects it is there.
+typedef BiffChartPlace = ({
+  int object,
+  int at,
+  int col,
+  int row,
+  double x,
+  double y,
+  double width,
+  double height,
+  SmlDrawingMarker? end,
+  String? moves,
+});
+
 /// The pictures of a BIFF8 file. Drawings of other kinds are left out.
 class BiffDrawings {
   /// [group] is the data of all MSODRAWINGGROUP records.
@@ -33,15 +47,28 @@ class BiffDrawings {
   int _inflated = 0;
 
   /// Puts the pictures of [drawing], which is the data of all MSODRAWING
-  /// records of [sheet], on the sheet.
-  void read(Uint8List drawing, SmlWorksheet sheet) {
+  /// records of [sheet], on the sheet, and tells where its [charts] are, which
+  /// are the numbers of their objects.
+  List<BiffChartPlace> read(
+    Uint8List drawing,
+    SmlWorksheet sheet, {
+    Set<int> charts = const {},
+  }) {
+    _objects = 0;
+    _charts = charts;
+    final places = _places = [];
     for (final part in _parts(drawing)) {
       if (part.id != 0xF002) continue;
       for (final group in _parts(part.data)) {
         if (group.id == 0xF003) _group(group.data, sheet, null, 0);
       }
     }
+    return places;
   }
+
+  int _objects = 0;
+  Set<int> _charts = const {};
+  List<BiffChartPlace> _places = [];
 
   void _group(
     Uint8List data,
@@ -57,6 +84,7 @@ class BiffDrawings {
         _group(part.data, sheet, inner, depth + 1);
       } else if (part.id == 0xF004) {
         final shape = _Shape(part.data);
+        if (shape.hasObject) shape.object = _objects++;
         final place = switch (shape.child) {
           final child? when outer != null => _within(child, outer),
           _ => shape.placeOn(sheet),
@@ -100,10 +128,25 @@ class BiffDrawings {
     bool markers = false,
   }) {
     if (place == null || place.width <= 0 || place.height <= 0) return;
-    final bytes = _picture(shape.picture);
-    if (bytes == null) return;
     final (left, top) = (math.max(0.0, place.left), math.max(0.0, place.top));
     final (col, row) = (sheet.columnAt(left), sheet.rowAt(top));
+    if (_charts.contains(shape.object)) {
+      _places.add((
+        object: shape.object,
+        at: sheet.drawings.length,
+        col: col,
+        row: row,
+        x: left - sheet.columnLeft(col),
+        y: top - sheet.rowTop(row),
+        width: place.width * 0.75,
+        height: place.height * 0.75,
+        end: markers ? shape.endOn(sheet) : null,
+        moves: markers ? shape.moves : null,
+      ));
+      return;
+    }
+    final bytes = _picture(shape.picture);
+    if (bytes == null) return;
     double crop(int property) =>
         ((shape.numbers[property] ?? 0).toSigned(32) / 65536).clamp(0, 0.99);
     sheet.drawings.add(
@@ -223,6 +266,8 @@ class _Shape {
           child = rectangle();
         case 0xF010 when bytes.remaining >= 18:
           _anchor = [for (var i = 0; i < 9; i++) bytes.u16()];
+        case 0xF011:
+          hasObject = true;
         case 0xF00B when bytes.remaining >= part.instance * 6:
           _properties(bytes, part.instance);
       }
@@ -234,6 +279,10 @@ class _Shape {
 
   /// The place within a group.
   math.Rectangle<double>? child;
+
+  /// Whether an OBJ record belongs to this shape, and which one.
+  bool hasObject = false;
+  int object = -1;
 
   List<int>? _anchor;
   final Map<int, int> numbers = {};

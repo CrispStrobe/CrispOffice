@@ -476,7 +476,8 @@ abstract final class SheetDrawingIo {
           !first ||
           (source.sheet.name == (drawing.sourceSheetName ?? owner.name) &&
               range.start.a1 == drawing.sourceFromA1 &&
-              range.end.a1 == drawing.sourceToA1);
+              (range.end.a1 == drawing.sourceToA1 ||
+                  source.whole.end.a1 == drawing.sourceToA1));
       final linkLabels =
           styles != null &&
           chart.labelFormats.elementAtOrNull(source.index) != null &&
@@ -879,7 +880,7 @@ abstract final class SheetDrawingIo {
             ? owner
             : workbook.sheetByName(source!.sheet!);
         if (source == null || sheet == null) return before;
-        final range = source.range;
+        final range = SheetChartData.usedPart(sheet, source.range);
         if (range.minCol != range.maxCol && range.minRow != range.maxRow ||
             range.maxCol - range.minCol + range.maxRow - range.minRow >=
                 _maxChartCategories) {
@@ -932,11 +933,9 @@ abstract final class SheetDrawingIo {
     final sheet = source.sheet == null
         ? owner
         : workbook.sheetByName(source.sheet!);
-    final range = source.range;
-    if (sheet == null ||
-        range.minCol != range.maxCol && range.minRow != range.maxRow) {
-      return;
-    }
+    if (sheet == null) return;
+    final range = SheetChartData.usedPart(sheet, source.range);
+    if (range.minCol != range.maxCol && range.minRow != range.maxRow) return;
     final format = _categoryFormat(plot);
     final cells = _cellsOf(range);
     if (cells.length > categories.length) {
@@ -1095,6 +1094,7 @@ abstract final class SheetDrawingIo {
       int nativeIndex,
       SmlWorksheet sheet,
       SmlRange range,
+      SmlRange whole,
       XmlElement reference,
       XmlElement? seriesLabels,
       XmlElement? sharedLabels,
@@ -1135,7 +1135,8 @@ abstract final class SheetDrawingIo {
           index: index,
           nativeIndex: nativeIndex,
           sheet: sheet,
-          range: range,
+          range: SheetChartData.usedPart(sheet, range),
+          whole: range,
           reference: reference,
           seriesLabels: native[nativeIndex].firstChild('dLbls'),
           sharedLabels: sharedLabels,
@@ -1677,6 +1678,8 @@ abstract final class SheetDrawingIo {
     double offsetY = 0,
     double width = 360,
     double height = 180,
+    SmlDrawingMarker? endMarker,
+    String? twoCellEditAs,
   }) {
     final package = book.ensurePackage();
     final (visual, values, labels) = _projectChart(
@@ -1700,6 +1703,8 @@ abstract final class SheetDrawingIo {
       labelsFromA1: labels?.range.start.a1,
       labelsToA1: labels?.range.end.a1,
       sourceChartPartUri: uri,
+      importedEndMarker: endMarker,
+      twoCellEditAs: twoCellEditAs,
     );
     SheetChartData.refreshDrawing(book, sheet, drawing);
     drawing.sourceChartState = chartState(drawing, sheet);
@@ -1976,7 +1981,7 @@ abstract final class SheetDrawingIo {
     ];
   }
 
-  static const _maxChartCategories = 16384;
+  static const _maxChartCategories = SheetChartData.maxPoints;
 
   static Map<int, String> _cachePoints(XmlElement? cache) {
     final result = <int, String>{};
@@ -2980,6 +2985,20 @@ abstract final class SheetDrawingIo {
     }
     final String a1 = formula.substring(bang + 1).replaceAll(r'$', '');
     try {
+      // Whole columns or rows.
+      if (RegExp(r'^([A-Z]{1,3}):([A-Z]{1,3})$').firstMatch(a1)
+          case final all?) {
+        return (
+          sheet: sheet,
+          range: SmlRange.parse(
+            '${all[1]}1:${all[2]}${SmlWorksheet.excelRowCount}',
+          ),
+        );
+      }
+      if (RegExp(r'^([0-9]{1,7}):([0-9]{1,7})$').firstMatch(a1)
+          case final all?) {
+        return (sheet: sheet, range: SmlRange.parse('A${all[1]}:XFD${all[2]}'));
+      }
       return (sheet: sheet, range: SmlRange.parse(a1));
     } on FormatException {
       return null;

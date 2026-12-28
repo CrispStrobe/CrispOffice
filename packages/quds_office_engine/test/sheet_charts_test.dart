@@ -339,6 +339,79 @@ void main() {
     }
   });
 
+  test('formats below a chart can have quotation marks', () {
+    final data = book([
+      ['Day', 'First', 'Second'],
+      [46027, 3, 5],
+      [46034, 4, 4],
+    ]);
+    final styles = data.styles = SmlStyleSheet();
+    for (final row in [2, 3]) {
+      data.firstSheet.cellA1('A$row').styleIndex = styles.xfFor(
+        numFmtCode: 'd". <&> "mmm',
+      );
+    }
+    final drawing = insert(data, range: 'A1:C3');
+    for (final book in [data, reopened(data)]) {
+      expect(
+        book.firstSheet.drawings.single.visual.importedBarChart!.categories,
+        ['5. <&> Jan', '12. <&> Jan'],
+      );
+    }
+    // Points lie at their dates.
+    SheetDrawingIo.changeNativeChart(
+      data,
+      data.firstSheet,
+      drawing,
+      shape: SheetChartShape.points,
+    );
+    expect(
+      OfficeBarLayout(drawing.visual, 600, 300).labels.map((e) => e.text),
+      contains('6. <&> Jan'),
+    );
+  });
+
+  test('whole columns end with what is in use', () {
+    for (final shape in SheetChartShape.values) {
+      final many = shape.suits(2) ? 2 : 3;
+      final data = book([
+        ['', 'First', 'Second', if (many > 2) 'Third'],
+        ['A', 3, 5, if (many > 2) 4],
+        ['B', 4, 4, if (many > 2) 4],
+      ]);
+      insert(data, shape: shape, range: many > 2 ? 'A1:D3' : 'A1:C3');
+      final part = data.package!.getPart(
+        data.firstSheet.drawings.single.sourceChartPartUri!,
+      )!;
+      final original = part.readText();
+      for (final whole in [true, false]) {
+        part.writeText(
+          original.replaceAllMapped(
+            RegExp(r'\$([A-D])\$2:\$[A-D]\$3'),
+            (match) => whole
+                ? '\$${match[1]}:\$${match[1]}'
+                : '\$${match[1]}\$2:\$${match[1]}\$1048576',
+          ),
+        );
+        final read = reopened(data);
+        final sheet = read.firstSheet;
+        final visual = sheet.drawings.single.visual;
+        final series = [
+          ...?visual.importedBarChart?.series,
+          ...?visual.importedLineChart?.series,
+          ...?visual.importedRings,
+        ];
+        if (shape != SheetChartShape.pie) {
+          expect(series, hasLength(many), reason: '$shape $whole');
+          expect(series.first.points.last.value, 4, reason: '$shape $whole');
+        }
+        expect(visual.points.length, lessThan(4));
+        // No cells are made only to look at them.
+        expect(sheet.allCells.length, lessThan(100));
+      }
+    }
+  });
+
   test('prices can lie in rows, too', () {
     final data = book([
       ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'],
