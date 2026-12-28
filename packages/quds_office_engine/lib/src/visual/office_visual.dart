@@ -558,7 +558,31 @@ class ChartDisplay {
     this.rtl = false,
     this.view3d = false,
     this.showHidden = false,
+    this.ground,
+    this.ink,
   });
+
+  /// The color behind a chart that has no frame and no color of its own, as
+  /// those on slides. Null for one with a white ground and a frame.
+  String? ground;
+
+  /// The color of the letters, or null for dark ones.
+  String? ink;
+
+  /// The color of grid lines that have none of their own.
+  String get gridColor => gridColorFor(ink);
+
+  /// Those among letters of the color [ink] are darker if these are light.
+  static String gridColorFor(String? ink) {
+    final rgb = int.tryParse(ink ?? '', radix: 16);
+    return rgb != null && (rgb >> 8 & 255) > 150 ? '7F7F7F' : 'D9D9D9';
+  }
+
+  /// The color that letters have which would be of the dark [color].
+  String inkFor(String color) =>
+      const {'000000', '222222', '333333', '595959'}.contains(color)
+      ? ink ?? color
+      : color;
 
   /// Whether a chart of a sheet shows the cells of hidden rows and columns.
   bool showHidden;
@@ -683,6 +707,8 @@ class ChartDisplay {
     rtl: rtl,
     view3d: view3d,
     showHidden: showHidden,
+    ground: ground,
+    ink: ink,
   );
 }
 
@@ -877,7 +903,9 @@ class OfficePieLayout {
         family: chart.legendFamily,
         measure: measure,
         vertical: side,
-        keyWidth: nativeBottom ? 13 : 14,
+        keyWidth: nativeBottom
+            ? 13
+            : math.max(14, (chart.legendSize ?? 8) * 1.2),
         spreadsheetBottom: nativeBottom,
         singleRowGap: nativeBottom ? chart.legendSize ?? 8 : 0,
       );
@@ -886,13 +914,20 @@ class OfficePieLayout {
       final above = chart.legendPos == ChartLegendPos.top;
       final onLeft = chart.legendPos == ChartLegendPos.left;
       final singleRow = grid.height == grid.rowHeight;
+      // One beside the pie takes the width of its texts.
+      final sideWidth = grid.entries.fold(
+        0.0,
+        (most, entry) => math.max(most, entry.x + entry.width),
+      );
       final legendX = side && !onLeft
-          ? right - available * .35
+          ? right - sideWidth
           : nativeBottom
           ? width * .05 + .35 * legendSize
           : left;
-      final legendY = above || side
+      final legendY = above || chart.legendPos == ChartLegendPos.topRight
           ? top
+          : side
+          ? (top + bottom - grid.height) / 2
           : bottom - grid.height - (nativeBottom && singleRow ? 1.5 : 0);
       if (nativeBottom) {
         legendKeySize = legendSize * .55;
@@ -901,7 +936,11 @@ class OfficePieLayout {
         legendTextX = legendSize * .786;
         legendBaseline = grid.rowHeight / 2 + legendSize * .48;
       } else {
-        legendKeySize = math.min(6.0, legendSize * .7);
+        legendKeySize = math.max(
+          math.min(6.0, legendSize * .7),
+          legendSize * .55,
+        );
+        legendTextX = math.max(10, legendSize);
         legendKeyY = (grid.rowHeight - legendKeySize) / 2;
         legendBaseline = legendSize + 1;
       }
@@ -915,9 +954,9 @@ class OfficePieLayout {
       }
       if (side) {
         if (onLeft) {
-          left += available * .35 + 6;
+          left += sideWidth + 6;
         } else {
-          right -= available * .35 + 6;
+          right -= sideWidth + 6;
         }
       } else if (nativeBottom) {
         // The pie fits within its plot after the title, legend and room for
@@ -2076,7 +2115,7 @@ enum ChartBlanks { gap, zero, span }
 
 /// How one series around a middle is drawn: the width of its line, or 0 for
 /// none, and whether its points are shown.
-typedef ChartRadarSeries = ({double line, bool dots});
+typedef ChartRadarSeries = ({double line, bool dots, bool smooth});
 
 /// What a chart with its categories around a middle has beside its series.
 class ChartRadar {
@@ -2497,14 +2536,19 @@ class OfficeBarLayout {
     double widthOf(String text, double size, String family) =>
         measure?.call(text, size, false, family) ??
         text.runes.length * size * .5;
+    // Bars that stand on one another are listed as they follow, and others
+    // from the top to the bottom.
+    final listed = chart.stacking == ChartStacking.none
+        ? chart.series.reversed.toList()
+        : chart.series;
     final legend = OfficeChartLegend(
-      [for (final series in chart.series.reversed) series.name],
+      [for (final series in listed) series.name],
       width: width - 12,
       maxHeight: display.showLegend ? height * .2 : 0,
       size: legendSize,
       family: legendFamily,
       measure: measure,
-      keyWidth: 9,
+      keyWidth: math.max(9, legendSize * .9),
       singleRowGap: 13,
     );
     final legendHeight = legend.entries.isEmpty
@@ -2644,7 +2688,7 @@ class OfficeBarLayout {
       }
     }
     for (final entry in legend.entries) {
-      final series = chart.series[seriesCount - 1 - entry.index];
+      final series = listed[entry.index];
       final x = entry.x + 6;
       final keySize = legend.fontSize * .55;
       final y = height - legendHeight + entry.y + legend.rowHeight / 2 - 5;
@@ -2657,7 +2701,7 @@ class OfficeBarLayout {
       ));
       labels.add((
         text: series.name,
-        x: x + 9,
+        x: x + math.max(9, legend.fontSize * .9),
         y: y,
         size: legend.fontSize,
         alignment: 0,
@@ -2750,7 +2794,7 @@ class OfficeBarLayout {
         size: size,
         family: legendFamily,
         measure: measure,
-        keyWidth: 12,
+        keyWidth: math.max(12, size * 1.2),
         vertical: beside,
         singleRowGap: beside ? 0 : 10,
       );
@@ -2789,7 +2833,7 @@ class OfficeBarLayout {
         }
         labels.add((
           text: name,
-          x: x + entry.x + 11,
+          x: x + entry.x + math.max(11, legend.fontSize * 1.1),
           y: middle,
           size: legend.fontSize,
           alignment: 0,
@@ -3113,7 +3157,7 @@ class OfficeBarLayout {
           return;
         }
         lines.add((
-          points: points,
+          points: looks[index].smooth ? _curve(points) : points,
           color: chart.series[index].color ?? VisualPalette.fills.first,
           width: looks[index].line,
         ));
@@ -3628,6 +3672,28 @@ class OfficeBarLayout {
   final labels = <_BarLabel>[];
 }
 
+/// A native chart as it was in the file, and how it was shown.
+class OfficeChartSource {
+  const OfficeChartSource({
+    required this.uri,
+    required this.xml,
+    required this.look,
+    this.colors = const [],
+    this.family,
+  });
+
+  /// The part with the chart, and what was in it.
+  final String uri;
+  final String xml;
+
+  /// The chart before anything was changed.
+  final OfficeVisual look;
+
+  /// The colors and the typeface of the theme.
+  final List<String> colors;
+  final String? family;
+}
+
 /// An editable visual and its optional native chart projection.
 class OfficeVisual {
   /// OfficeVisual API.
@@ -3645,6 +3711,7 @@ class OfficeVisual {
     this.importedLineChart,
     this.importedBarChart,
     this.importedRings,
+    this.source,
   }) : points = points ?? <ChartPoint>[],
        picture = picture ?? PictureAdjust(),
        chart = chart ?? ChartDisplay();
@@ -3666,6 +3733,9 @@ class OfficeVisual {
 
   /// The rings of a chart with several, from the inner to the outer one.
   List<ChartSeries>? importedRings;
+
+  /// The chart of the file that this one was read from.
+  OfficeChartSource? source;
 
   /// Offset of a title line from the top of the chart frame.
   double chartTitleLineTop(int index, double size) {
@@ -3791,6 +3861,7 @@ class OfficeVisual {
     importedLineChart: importedLineChart,
     importedBarChart: importedBarChart,
     importedRings: importedRings,
+    source: source,
   );
 
   /// A chart without some of its [lines] and of its [bars], or what else it has.
@@ -3845,6 +3916,7 @@ class OfficeVisual {
     importedLineChart = source.importedLineChart;
     importedBarChart = source.importedBarChart;
     importedRings = source.importedRings;
+    this.source = source.source;
   }
 
   /// addSamplePoint API.

@@ -4,10 +4,12 @@ import '../../builders/drawingml_charts.dart';
 import '../../builders/office_markup.dart';
 import '../../visual/office_visual.dart';
 import '../../visual/sheet_chart_data.dart';
+import '../../xml/namespaces.dart';
 import '../../xml/xml_node.dart';
 import '../model/sml_workbook.dart';
 import '../serial/sheet_drawing_io.dart';
 import '../styles/sml_styles.dart';
+import 'ods_sheet_reader.dart';
 
 /// The cells of a chart in an ODS file, or its own values in place of them.
 typedef _Cells = ({String? address, List<String> texts, List<double?> numbers});
@@ -45,7 +47,72 @@ abstract final class OdsCharts {
     SmlDrawing drawing,
   ) {
     final source = SheetDrawingIo.chartXml(book, sheet, drawing);
-    final root = XmlDocument.parse(source.xml).root;
+    return _write(
+      source.xml,
+      book: book,
+      sheet: sheet,
+      width: drawing.visual.width,
+      height: drawing.visual.height,
+      // An own chart without a title gets a stand-in from the XLSX writer.
+      titled: source.native || drawing.visual.title.isNotEmpty,
+    );
+  }
+
+  /// The document for the native chart [xml] of a slide or a document, which
+  /// has its values in itself.
+  static String? writeAlone(
+    String xml, {
+    required double width,
+    required double height,
+    bool titled = true,
+    bool framed = false,
+    String? ink,
+  }) => _write(
+    xml,
+    width: width,
+    height: height,
+    titled: titled,
+    framed: framed,
+    ink: ink,
+  )?.xml;
+
+  /// The chart in the document [root] of a text, with its own values.
+  static ({String xml, String title, bool framed})? readAlone(XmlElement root) {
+    final chart = read(root, SmlWorkbook(), OdsSheetReader.rangeAddress);
+    if (chart == null) return null;
+    final name = root
+        .firstChild('body', namespaceUri: _office)
+        ?.firstChild('chart', namespaceUri: _office)
+        ?.firstChild('chart', namespaceUri: _chart)
+        ?.getAttribute('style-name', namespaceUri: _chart);
+    var framed = true;
+    for (final style
+        in root
+                .firstChild('automatic-styles', namespaceUri: _office)
+                ?.childrenNamed('style', namespaceUri: _style) ??
+            const <XmlElement>[]) {
+      if (style.getAttribute('name', namespaceUri: _style) == name &&
+          style
+                  .firstChild('graphic-properties', namespaceUri: _style)
+                  ?.getAttribute('stroke', namespaceUri: _drawing) ==
+              'none') {
+        framed = false;
+      }
+    }
+    return (xml: chart.xml, title: chart.title, framed: framed);
+  }
+
+  static ({String xml, String ranges})? _write(
+    String xml, {
+    required double width,
+    required double height,
+    required bool titled,
+    bool framed = true,
+    String? ink,
+    SmlWorkbook? book,
+    SmlWorksheet? sheet,
+  }) {
+    final root = XmlDocument.parse(xml).root;
     final chart = root?.firstChild('chart');
     final plot = chart?.firstChild('plotArea');
     if (chart == null || plot == null) return null;
@@ -67,10 +134,11 @@ abstract final class OdsCharts {
       chart,
       plot,
       groups,
-      width: drawing.visual.width,
-      height: drawing.visual.height,
-      // An own chart without a title gets a stand-in from the XLSX writer.
-      titled: source.native || drawing.visual.title.isNotEmpty,
+      width: width,
+      height: height,
+      titled: titled,
+      framed: framed,
+      ink: ink,
     ).write();
   }
 
@@ -330,16 +398,15 @@ abstract final class OdsCharts {
       gapWidth: (number(valueAxis, 'gap-width') ?? 100).round().clamp(0, 500),
       firstSliceAng: (90 - angle).round() % 360,
     );
-    final size = RegExp(r'^([\d.]+)pt$')
-        .firstMatch(
-          property(
-                chart.firstChild('title', namespaceUri: _chart),
-                'font-size',
-                'text',
-              ) ??
-              '',
-        )
-        ?.group(1);
+    double? sizeOf(XmlElement? node) {
+      final text = property(node, 'font-size', 'text') ?? '';
+      final points = RegExp(r'^([\d.]+)pt$').firstMatch(text)?[1];
+      return points == null
+          ? null
+          : (double.tryParse(points) ?? 10).clamp(1, 200).toDouble();
+    }
+
+    final size = sizeOf(chart.firstChild('title', namespaceUri: _chart));
     final labelCells = SheetDrawingIo.seriesRange(labels?.address);
     final labelSheet = book.sheetByName(labelCells?.sheet ?? '');
     final xml = DrawingmlCharts.linked(
@@ -356,9 +423,7 @@ abstract final class OdsCharts {
       looks: looks,
       points: scatter ? places : const [],
       display: display,
-      titleSize: size == null
-          ? null
-          : (double.tryParse(size) ?? 14).clamp(6, 72).toDouble(),
+      titleSize: size?.clamp(6, 72).toDouble(),
       filled: class_ == 'filled-radar',
       prices: prices,
       stacking: scatter || pie || kind == ChartKind.radar
@@ -384,7 +449,74 @@ abstract final class OdsCharts {
         unit: number(secondAxis, 'interval-major'),
       ),
     );
-    return (xml: xml, title: heading);
+    final sizes = (
+      legend: sizeOf(legend),
+      categories: sizeOf(categoryAxis),
+      values: sizeOf(valueAxis),
+      second: sizeOf(secondAxis),
+    );
+    return (xml: _withSizes(xml, sizes), title: heading);
+  }
+
+  /// The native chart [xml] with letters of these [sizes] in points.
+  static String _withSizes(
+    String xml,
+    ({double? legend, double? categories, double? values, double? second})
+    sizes,
+  ) {
+    if (sizes == (legend: null, categories: null, values: null, second: null)) {
+      return xml;
+    }
+    final document = XmlDocument.parse(xml);
+    final chart = document.root?.firstChild('chart');
+    void write(XmlElement? node, double? points) {
+      if (node == null || points == null) return;
+      final text = XmlDocument.parse(
+        '<txPr xmlns:a="${OfficeNamespaces.a}"><a:bodyPr/><a:lstStyle/>'
+        '<a:p><a:pPr><a:defRPr sz="${(points * 100).round()}"/></a:pPr>'
+        '<a:endParaRPr/></a:p></txPr>',
+      ).root!.copy()..prefix = node.prefix;
+      final old = node.firstChild('txPr');
+      if (old != null) {
+        old
+            .firstChild('p')
+            ?.firstChild('pPr')
+            ?.firstChild('defRPr')
+            ?.setAttribute('sz', '${(points * 100).round()}');
+        return;
+      }
+      final next = node.children.indexWhere(
+        (child) =>
+            child is XmlElement &&
+            const {'crossAx', 'extLst'}.contains(child.localName),
+      );
+      node.children.insert(
+        next < 0 ? node.children.length : next,
+        text..parent = node,
+      );
+    }
+
+    write(chart?.firstChild('legend'), sizes.legend);
+    final axes = [
+      for (final node
+          in chart?.firstChild('plotArea')?.childElements ??
+              const <XmlElement>[])
+        if (node.localName.endsWith('Ax')) node,
+    ];
+    final values = [
+      for (final node in axes)
+        if (node.localName == 'valAx') node,
+    ];
+    // Both axes of points are axes of values.
+    final categories = axes.where((node) => node.localName != 'valAx');
+    write(
+      categories.firstOrNull ?? (values.length > 1 ? values.first : null),
+      sizes.categories,
+    );
+    if (categories.isEmpty && values.length > 1) values.removeAt(0);
+    write(values.firstOrNull, sizes.values);
+    if (values.length > 1) write(values[1], sizes.second);
+    return document.toXmlString();
   }
 
   static String? _unquoted(String? text) =>
@@ -512,16 +644,22 @@ class _OdsChartWriter {
     required this.width,
     required this.height,
     required this.titled,
+    required this.framed,
+    this.ink,
   });
 
-  final SmlWorkbook book;
-  final SmlWorksheet sheet;
+  final SmlWorkbook? book;
+  final SmlWorksheet? sheet;
   final XmlElement chart;
   final XmlElement plot;
   final List<XmlElement> groups;
   final double width;
   final double height;
   final bool titled;
+  final bool framed;
+
+  /// The color of letters that have none of their own.
+  final String? ink;
 
   final _styles = <String, String>{};
   static String _escape(String text) =>
@@ -582,7 +720,7 @@ class _OdsChartWriter {
 
   /// The color of the theme that a series without one of its own has.
   String _accent(int index) {
-    final own = book.styles?.themeColors ?? const <String>[];
+    final own = book?.styles?.themeColors ?? const <String>[];
     final theme = own.length < 10 ? SmlStyleSheet().themeColors : own;
     return '#${theme[4 + index % 6].toLowerCase()}';
   }
@@ -606,8 +744,8 @@ class _OdsChartWriter {
     if (source == null) return null;
     final place = SheetDrawingIo.seriesRange(source.firstChild('f')?.text);
     if (place != null) {
-      final tab = place.sheet == null ? sheet : book.sheetByName(place.sheet!);
-      if (tab != null) {
+      final tab = place.sheet == null ? sheet : book?.sheetByName(place.sheet!);
+      if (book case final book? when tab != null) {
         final name = "'${tab.name.replaceAll("'", "''")}'";
         final range = place.range;
         final values = OdsCharts.valuesOf(book, tab, range);
@@ -703,7 +841,7 @@ class _OdsChartWriter {
         '</chart:title>';
   }
 
-  static Map<String, String?> _font({
+  Map<String, String?> _font({
     String? size,
     String? bold,
     String? color,
@@ -712,7 +850,7 @@ class _OdsChartWriter {
     final points = (double.tryParse(size ?? '') ?? fallback * 100) / 100;
     final weight = bold == '1' || bold == 'true' ? 'bold' : null;
     return {
-      'fo:color': color,
+      'fo:color': color ?? (ink == null ? null : '#${ink!.toLowerCase()}'),
       for (final script in [
         'fo:font-size',
         'style:font-size-asian',
@@ -906,6 +1044,8 @@ class _OdsChartWriter {
                 'draw:fill': 'solid',
                 'draw:fill-color': fill,
               },
+        if (_defaults(labels)?.getAttribute('sz') case final size?)
+          'text': _font(size: size, color: _color(_defaults(labels))),
       });
       final literal = _linked && place.title.isEmpty
           ? ' loext:label-string="${_escape('"${name.texts.firstOrNull ?? ''}"')}"'
@@ -983,16 +1123,18 @@ class _OdsChartWriter {
             _ => 'end',
           }}" chart:style-name="${_styleName({
             'graphic': {'draw:stroke': 'none', 'draw:fill': 'none'},
-            'text': _font(size: _defaults(legend)?.getAttribute('sz')),
+            'text': _font(size: _defaults(legend)?.getAttribute('sz'), color: _color(_defaults(legend))),
           })}"/>';
     final title = titled ? _title(chart.firstChild('title')) : '';
     final frame = _styleName({
-      'graphic': {
-        'draw:stroke': 'solid',
-        'svg:stroke-color': '#d9d9d9',
-        'draw:fill': 'solid',
-        'draw:fill-color': '#ffffff',
-      },
+      'graphic': framed
+          ? {
+              'draw:stroke': 'solid',
+              'svg:stroke-color': '#d9d9d9',
+              'draw:fill': 'solid',
+              'draw:fill-color': '#ffffff',
+            }
+          : {'draw:stroke': 'none', 'draw:fill': 'none'},
     });
     String size(double points) =>
         '${(points / 72 * 2.54).toStringAsFixed(3)}cm';
@@ -1064,7 +1206,10 @@ class _OdsChartWriter {
         'svg:stroke-color':
             _color(axis?.firstChild('spPr')?.firstChild('ln')) ?? '#878787',
       },
-      'text': _font(size: _defaults(axis)?.getAttribute('sz')),
+      'text': _font(
+        size: _defaults(axis)?.getAttribute('sz'),
+        color: _color(_defaults(axis)),
+      ),
     });
     final grid = [
       for (final (kind, tag) in [
@@ -1073,7 +1218,7 @@ class _OdsChartWriter {
       ])
         if (axis?.firstChild(tag) case final lines? when !hidden)
           '<chart:grid chart:style-name="${_styleName({
-            'graphic': {'svg:stroke-color': _color(lines.firstChild('spPr')?.firstChild('ln')) ?? '#d9d9d9'},
+            'graphic': {'svg:stroke-color': _color(lines.firstChild('spPr')?.firstChild('ln')) ?? '#${ChartDisplay.gridColorFor(ink).toLowerCase()}'},
           })}" chart:class="$kind"/>',
     ].join();
     return '<chart:axis chart:dimension="$dimension" chart:name="$name" '

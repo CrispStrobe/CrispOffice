@@ -4,6 +4,13 @@ All notable changes to `quds_office_editor` are documented here.
 
 ## Unreleased
 
+- Raised and lowered letters on slides, as in x² and H₂O, stand above and below their line on the
+  screen, too.
+- Letters of charts on dark slides are light.
+- Charts in documents and on slides show all of their series, points and rings, with axes and
+  legends, as those on sheets do, and keep them when they are changed.
+- Slides show the numbers of their lists, and bullets of symbol fonts that are not there as
+  letters of others.
 - Dashed lines of shapes are drawn with their gaps.
 - Copies of a sheet have its text boxes, arrows and other shapes.
 - Corners, tips and notches of ready-made shapes are as large as the file says.

@@ -10386,47 +10386,16 @@ class WordEditorController extends OfficeController {
     if (visual == null || !config.allowsMutation) {
       return;
     }
-    final OfficeVisual before = visual.visual;
-    final OfficeVisualKind prevKind = before.kind;
-    final String prevTitle = before.title;
-    final List<ChartPoint> prevPoints = List<ChartPoint>.from(before.points);
-    final double prevW = before.width;
-    final double prevH = before.height;
-    commands.commit(
-      _CallbackCommand(
-        executeFn: () {
-          if (title != null) {
-            before.title = title;
-          }
-          if (kind != null) {
-            before.kind = kind;
-          }
-          if (points != null) {
-            before.points
-              ..clear()
-              ..addAll(points);
-          }
-          if (width != null) {
-            before.width = width;
-          }
-          if (height != null) {
-            before.height = height;
-          }
-        },
-        undoFn: () {
-          before
-            ..kind = prevKind
-            ..title = prevTitle
-            ..width = prevW
-            ..height = prevH;
-          before.points
-            ..clear()
-            ..addAll(prevPoints);
-        },
-      ),
-    );
-    relayout();
-    notifyListeners();
+    mutateSelectedVisual((edited) {
+      edited
+        ..title = title ?? edited.title
+        ..kind = kind ?? edited.kind
+        ..width = width ?? edited.width
+        ..height = height ?? edited.height;
+      if (points != null) edited.points = [...points];
+      // One that had no title so far shows it from now on.
+      if (title != null && title.isNotEmpty) edited.chart.showTitle = true;
+    });
   }
 
   /// Whether this picture has pixels that can be traced in the editor.
@@ -10734,6 +10703,7 @@ class WordEditorController extends OfficeController {
     final OfficeVisual visual = wrap.visual;
     final OfficeVisual before = visual.copy();
     edit(visual);
+    if (visual.isChart) NativeCharts.refresh(visual);
     final crop = WordPictureOutline.cropOf(visual.picture);
     if (crop != WordPictureOutline.cropOf(before.picture)) {
       visual.picture.wrapOutline = WordPictureOutline.recrop(
@@ -22090,6 +22060,7 @@ class SlideEditorController extends OfficeController {
     }
     final OfficeVisual before = visual.copy();
     edit(visual);
+    if (visual.isChart) NativeCharts.refresh(visual);
     final OfficeVisual after = visual.copy();
     commands.commit(
       _CallbackCommand(

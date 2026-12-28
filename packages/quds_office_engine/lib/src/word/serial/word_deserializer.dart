@@ -1514,7 +1514,8 @@ class WordDeserializer {
             WmlRun(text: '', inlineVisual: paragraphPicture),
           );
         } else if (_pendingVisuals.length == pendingBefore + 1 &&
-            _pendingVisuals.last.visual.kind == OfficeVisualKind.picture &&
+            (_pendingVisuals.last.visual.kind == OfficeVisualKind.picture ||
+                _pendingVisuals.last.visual.isChart) &&
             !_pendingVisuals.last.visual.isDiagram &&
             _pendingVisuals.last.visual.picture.wrap == PictureWrap.inline) {
           // An inline picture stays in its line of text (settled in

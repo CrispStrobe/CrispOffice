@@ -4,6 +4,42 @@ All notable changes to `quds_office_engine` are documented here.
 
 ## Unreleased
 
+- Letters of charts on slides and in documents have the color of the file, and one that can be
+  read on the slide if it has none. Charts on dark slides lie on the slide itself, without a
+  white ground, also in ODP files.
+- Charts with one series on slides and in documents have axes, grid lines and a legend, as those
+  with more, and a color for each point if the file wants that.
+- Curved lines of charts are curves on slides, in documents and in stacked charts of sheets, too.
+- Damaged PDF files with a negative or an enormous stream length no longer stop the reader.
+- Charts in ODP and ODT files keep the colors of the theme of their deck or document.
+- OpenDocument texts have charts, too: they are saved as real charts, which LibreOffice can edit,
+  and shown when a file is opened. Before, charts were lost in ODT files, and files with a chart
+  could not be opened.
+- ODT files from the LibreOffice of Ubuntu and Debian can be opened. They were refused because of
+  the way that these name their version.
+- A chart within a line of text stays there in Word files, with the alignment of its paragraph.
+  It was moved below the paragraph when a file was opened, and saved as a broken picture when it
+  came from elsewhere.
+- Charts of ODS files keep the size of the letters at their axes and in their legend.
+- Documents keep their charts when they are saved. Before, a chart lost all series but the
+  first one, its colors and its workbook, even if nothing was changed. `NativeCharts` reads the
+  charts of documents and slides with all series, puts changes of titles, legends, axes,
+  labels, points and kinds into the chart of the file, and leaves the rest as it is.
+- Charts on slides are read as those on sheets are: with all of their series, points, rings,
+  areas, axes and titles, and with the letters of the chart as a whole. Before, only the first
+  series was there. They have no frame and lie on the slide.
+- OpenDocument presentations have real charts in place of tables of numbers, and shapes with
+  their outlines, gradients, dashes, arrows and flips, in place of boxes. Texts keep their runs,
+  gaps, insets and lists, and backgrounds and logos of layouts are on master pages. Hidden
+  slides stay hidden.
+- Legends of charts make room for large letters, and one beside a pie is as wide as its texts.
+- PDF files of slides have the bullets and numbers of lists, right margins, indents of first
+  lines, underlined, struck and raised letters, and titles in the middle of their box if the
+  layout says so. The letters of slide tables and charts are in the embedded fonts, too.
+- `PmlNumbering` reads the numbers of lists on slides, among them Arabic, Hebrew, Chinese and
+  circled ones, and tells what is before each paragraph.
+- PDF files without an embedded font show umlauts, accents, dashes and bullets, also in notes
+  on their pages. Before, these letters were left out.
 - Dashed lines of shapes on slides and sheets (`PmlShape.strokeDashes`) are drawn with their
   gaps in PDF files, and written into PowerPoint and OpenDocument files.
 - `SmlSheets.copy` takes the text boxes, arrows and other shapes of a sheet along.

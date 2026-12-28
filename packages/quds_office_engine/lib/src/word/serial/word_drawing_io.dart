@@ -3,13 +3,12 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 
-import '../../builders/drawingml_charts.dart';
 import '../../builders/image_fit.dart';
-import '../../builders/office_markup.dart';
 import '../../opc/content_types.dart';
 import '../../opc/opc_archive.dart';
 import '../../opc/package_part.dart';
 import '../../opc/relationships.dart';
+import '../../sheet/serial/native_charts.dart';
 import '../../visual/drawingml_visual_io.dart';
 import '../../visual/office_visual.dart';
 import '../../visual/png_bytes.dart';
@@ -107,13 +106,20 @@ abstract final class WordDrawingIo {
     final Map<OfficeVisual, String> ids = <OfficeVisual, String>{};
     for (final OfficeVisual visual in visuals) {
       if (visual.isChart) {
-        final String uri = _storePayload(
-          package,
-          '/word/charts/${mediaPrefix == 'image' ? '' : mediaPrefix}chart$chartIndex.xml',
-          OfficeContentTypes.drawingChart,
-          Uint8List.fromList(utf8.encode(_chartXml(visual))),
-        );
-        chartIndex++;
+        final chart = NativeCharts.chartXml(visual, rtl: false);
+        final String uri = chart.native
+            ? NativeCharts.store(
+                package,
+                visual,
+                chart.xml,
+                folder: '/word/charts',
+              )
+            : _storePayload(
+                package,
+                '/word/charts/${mediaPrefix == 'image' ? '' : mediaPrefix}chart${chartIndex++}.xml',
+                OfficeContentTypes.drawingChart,
+                Uint8List.fromList(utf8.encode(chart.xml)),
+              );
         final String target = OpcUris.relativize(partUri, uri);
         PackageRelationship? found;
         for (final PackageRelationship rel in rels.items) {
@@ -140,40 +146,6 @@ abstract final class WordDrawingIo {
       ids[e.key.visual] = e.value;
     }
     return ids;
-  }
-
-  static String _chartXml(OfficeVisual visual) {
-    final String title = visual.title.isEmpty ? 'Chart' : visual.title;
-    final List<ChartPoint> points = visual.points.isEmpty
-        ? OfficeVisual.sampleSeries()
-        : visual.points;
-    return switch (visual.kind) {
-      OfficeVisualKind.chartPie => DrawingmlCharts.pie(
-        title: title,
-        series: points,
-        rtl: false,
-        display: visual.chart,
-      ),
-      OfficeVisualKind.chartLine => DrawingmlCharts.line(
-        title: title,
-        series: <ChartSeries>[ChartSeries(name: title, points: points)],
-        rtl: false,
-        display: visual.chart,
-      ),
-      OfficeVisualKind.chartBar => DrawingmlCharts.bar(
-        title: title,
-        series: points,
-        rtl: false,
-        display: visual.chart,
-      ),
-      _ => DrawingmlCharts.bar(
-        title: title,
-        series: points,
-        rtl: false,
-        horizontal: false,
-        display: visual.chart,
-      ),
-    };
   }
 
   /// syncMedia API.
@@ -292,6 +264,17 @@ abstract final class WordDrawingIo {
     double? paragraphMarginOffset,
     double? docxHorizontalOffset,
   }) {
+    if (visual.isChart) {
+      _writeChartDrawing(
+        w,
+        relationshipId: relationshipId,
+        visual: visual,
+        docPrId: docPrId,
+        paragraphLeftIndent: paragraphLeftIndent,
+        docxHorizontalOffset: docxHorizontalOffset ?? paragraphMarginOffset,
+      );
+      return;
+    }
     final int cx = sizeToEmu(visual.width);
     final int cy = sizeToEmu(visual.height);
     final PictureAdjust adj = visual.picture;
@@ -602,13 +585,38 @@ abstract final class WordDrawingIo {
     required OfficeVisual visual,
     required int docPrId,
   }) {
+    w.writeStartElement('p', prefix: 'w');
+    w.writeStartElement('r', prefix: 'w');
+    _writeChartDrawing(
+      w,
+      relationshipId: relationshipId,
+      visual: visual,
+      docPrId: docPrId,
+    );
+    w.writeEndElement(); // w:r
+    w.writeEndElement(); // w:p
+  }
+
+  static void _writeChartDrawing(
+    XmlWriter w, {
+    required String relationshipId,
+    required OfficeVisual visual,
+    required int docPrId,
+    double paragraphLeftIndent = 0,
+    double? docxHorizontalOffset,
+  }) {
     final int cx = sizeToEmu(visual.width);
     final int cy = sizeToEmu(visual.height);
     final String name = visual.title.isEmpty ? 'Chart' : visual.title;
-    w.writeStartElement('p', prefix: 'w');
-    w.writeStartElement('r', prefix: 'w');
     w.writeStartElement('drawing', prefix: 'w');
-    _writeAnchorOrInline(w, visual: visual, cx: cx, cy: cy);
+    _writeAnchorOrInline(
+      w,
+      visual: visual,
+      paragraphLeftIndent: paragraphLeftIndent,
+      docxHorizontalOffset: docxHorizontalOffset,
+      cx: cx,
+      cy: cy,
+    );
     w.writeEmptyElement(
       'extent',
       prefix: 'wp',
@@ -640,8 +648,6 @@ abstract final class WordDrawingIo {
     w.writeEndElement(); // a:graphic
     w.writeEndElement(); // wp:inline or wp:anchor
     w.writeEndElement(); // w:drawing
-    w.writeEndElement(); // w:r
-    w.writeEndElement(); // w:p
   }
 
   /// read API.
@@ -1128,12 +1134,20 @@ abstract final class WordDrawingIo {
     if (part == null) {
       return null;
     }
-    return DrawingmlVisualIo.parseChart(
-      part.readText(),
+    final theme = package.getPart('/word/theme/theme1.xml')?.readText();
+    final visual = NativeCharts.read(
+      package,
+      part.uri,
       name: name,
       width: cx > 0 ? emuToPoints(cx) : 360,
       height: cy > 0 ? emuToPoints(cy) : 180,
+      themeColors: NativeCharts.themeColors(theme),
     );
+    if (NativeCharts.isFrameless(visual)) visual.chart.ground = 'FFFFFF';
+    // Light letters are for a ground that is not shown.
+    final ink = NativeCharts.inkOf(visual);
+    if (ink != null && !NativeCharts.isLight(ink)) visual.chart.ink = ink;
+    return visual;
   }
 
   static String _elementText(XmlPullReader reader) {
