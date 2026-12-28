@@ -4,6 +4,11 @@ All notable changes to `quds_office_engine` are documented here.
 
 ## Unreleased
 
+- `readTypedCell` reads what is typed into a cell as it is written in a region:
+  `1.234,5`, `50 %`, `12 €`, `28.12.2026`. `3-4`, `1/2` and `1.2.3` stay text, and
+  so does a number with an apostrophe before it. `writeTypedCell` gives the text
+  for editing. `FormulaEvaluator.applyInput` uses it where the workbook has a
+  `formulaLocale`.
 - Add `SmlCell.copy`, `assign` and `assignFormat`. Sorting keeps the parts of a
   text that have a format of their own.
 - `SmlAnalysis.removeDuplicates` keeps the first of equal rows and moves the

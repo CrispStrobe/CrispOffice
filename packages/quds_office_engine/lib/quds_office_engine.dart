@@ -89,6 +89,7 @@ export 'src/sheet/formula/formula_eval.dart';
 export 'src/sheet/formula/formula_functions.dart';
 export 'src/sheet/formula/formula_guide.dart';
 export 'src/sheet/formula/formula_refs.dart';
+export 'src/sheet/formula/typed_cell_input.dart';
 export 'src/sheet/legacy/legacy_sheet_reader.dart';
 export 'src/sheet/legacy/ods_sheet_reader.dart';
 export 'src/sheet/legacy/ods_sheet_writer.dart';

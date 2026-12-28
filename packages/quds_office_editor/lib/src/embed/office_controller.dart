@@ -15830,10 +15830,21 @@ class SheetEditorController extends OfficeController {
     return _editableCellText(sheet.cell(activeCell));
   }
 
-  static String _editableCellText(SmlCell cell) {
+  /// The formula of [cell], or its value as someone would type it here.
+  String _editableCellText(SmlCell cell) {
     final formula = cell.formula;
-    if (formula == null || formula.isEmpty) return cell.asString;
-    return formula.startsWith('=') ? formula : '=$formula';
+    if (formula != null && formula.isNotEmpty) {
+      return formula.startsWith('=') ? formula : '=$formula';
+    }
+    final format = workbook.styles?.numberFormatCodeAt(cell.styleIndex);
+    final value = cell.value;
+    if (format == '@' && value is String) return value;
+    return writeTypedCell(
+      value,
+      locale: workbook.formulaLocale ?? Intl.getCurrentLocale(),
+      format: format ?? 'General',
+      uses1904Dates: workbook.uses1904Dates,
+    );
   }
 
   /// cellDisplayText API.
@@ -17966,10 +17977,7 @@ class SheetEditorController extends OfficeController {
       notifyListeners();
       return;
     }
-    final Object? prevValue = cell.value;
-    final String? prevFormula = cell.formula;
-    final SmlCellType prevType = cell.type;
-    final previousWrap = cell.wrapText;
+    final before = cell.copy();
     commands.commit(
       _CallbackCommand(
         executeFn: () {
@@ -17977,10 +17985,7 @@ class SheetEditorController extends OfficeController {
           if (cell.formula == null && text.contains('\n')) cell.wrapText = true;
         },
         undoFn: () {
-          cell.value = prevValue;
-          cell.formula = prevFormula;
-          cell.type = prevType;
-          cell.wrapText = previousWrap;
+          cell.assign(before);
         },
       ),
     );
@@ -17999,7 +18004,20 @@ class SheetEditorController extends OfficeController {
     if (target.protection?.enabled == true && cell.locked) {
       return 'The sheet is protected.';
     }
-    return SmlAnalysis.validateInput(target, cell.ref, text);
+    if (text.trimLeft().startsWith('=')) {
+      return SmlAnalysis.validateInput(target, cell.ref, text);
+    }
+    // Rules are written with a point, whatever the region.
+    final value = readTypedCell(
+      text,
+      locale: workbook.formulaLocale ?? Intl.getCurrentLocale(),
+      uses1904Dates: workbook.uses1904Dates,
+    ).value;
+    final read = SmlAnalysis.validateInput(target, cell.ref, '${value ?? ''}');
+    // Lists and dates may name the text itself.
+    return read == null
+        ? null
+        : SmlAnalysis.validateInput(target, cell.ref, text);
   }
 
   @override

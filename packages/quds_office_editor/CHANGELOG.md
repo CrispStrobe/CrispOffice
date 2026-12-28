@@ -4,6 +4,9 @@ All notable changes to `quds_office_editor` are documented here.
 
 ## Unreleased
 
+- Numbers, percentages, amounts, dates and times can be typed and pasted into
+  sheets as they are shown in the region. In German, `1,5` was text before. The
+  formula bar shows them in the same way.
 - Copied sheet cells keep their format, and their formulas point at the cells
   beside the new place. Before, they stayed as they were. Cut formulas keep their
   references. Other programs get the values as they are shown, not the formulas.

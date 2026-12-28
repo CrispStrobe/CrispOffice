@@ -243,6 +243,60 @@ void main() {
     );
   });
 
+  test('German numbers and dates are typed and edited as they are shown', () {
+    final c = SheetEditorController(
+      workbook: SmlWorkbook(),
+      formulaLocale: 'de_DE',
+    );
+    addTearDown(c.dispose);
+    void type(String text) {
+      c.beginCellEdit(initial: text, replace: true);
+      c.commitCellEdit();
+    }
+
+    type('1,5');
+    expect(_value(c, 'A1'), 1.5);
+    expect(c.formulaBarText, '1,5');
+    type('2,5');
+    expect(c.formulaBarText, '2,5');
+    c.undo();
+    expect(c.formulaBarText, '1,5');
+    _select(c, 'A2');
+    type('28.12.2026');
+    expect(c.formulaBarText, '28.12.2026');
+    expect(c.cellDisplayText(c.sheet.cellA1('A2')), '28.12.26');
+    c.undo();
+    expect(_value(c, 'A2'), isNull);
+    expect(c.sheet.cellA1('A2').styleIndex, 0);
+    c.redo();
+    expect(c.formulaBarText, '28.12.2026');
+  });
+
+  test('rules for cells know the numbers of the region', () {
+    final c = SheetEditorController(
+      workbook: SmlWorkbook(),
+      formulaLocale: 'de_DE',
+    );
+    addTearDown(c.dispose);
+    c.sheet.validations.add(
+      SmlDataValidation(
+        range: SmlRange.parse('A1:A1'),
+        kind: SmlValidationKind.decimal,
+        formula1: '1',
+        formula2: '2',
+      ),
+    );
+    c
+      ..beginCellEdit(initial: '1,5', replace: true)
+      ..commitCellEdit();
+    expect(_value(c, 'A1'), 1.5);
+    c
+      ..beginCellEdit(initial: '2,5', replace: true)
+      ..commitCellEdit();
+    expect(_value(c, 'A1'), 1.5);
+    expect(c.lastValidationError, isNotNull);
+  });
+
   test('the system clipboard gets text', () async {
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
