@@ -11,6 +11,7 @@
 // closed because the CFB stream is not readable without the key.
 
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import '../../opc/ole/bounded_cfb_reader.dart';
@@ -19,6 +20,7 @@ import '../formula/formula_array_marks.dart';
 import '../formula/formula_eval.dart';
 import '../model/sml_analysis.dart';
 import '../model/sml_workbook.dart';
+import '../shared_strings.dart';
 import '../styles/sml_styles.dart';
 import 'biff_formula.dart';
 import 'biff_sheet_details.dart';
@@ -637,7 +639,8 @@ class _BiffWorkbookParser {
       sheetId: sheetId,
       hidden: bound.hidden,
     )
-      ..importedDefaultRowHeightPx = _defaultRowHeightPx;
+      ..importedDefaultRowHeightPx = _defaultRowHeightPx
+      ..nativeStyles = styles;
     if (bound.position <= 0 || bound.position >= bytes.length) {
       return sheet;
     }
@@ -771,7 +774,7 @@ class _BiffWorkbookParser {
             xf,
             styles,
             styleCache,
-          );
+          ).sourceRichString = _rich(index);
         case 0x0204: // LABEL
           final row = reader.u16();
           final col = reader.u16();
@@ -894,6 +897,22 @@ class _BiffWorkbookParser {
           reader.u16(); // first column
           reader.u16(); // last column
           final height = reader.u16() / 20;
+          if (reader.remaining >= 8) {
+            reader.u32();
+            // The look of cells that are not in the file.
+            final own = reader.u16() & 0x80 != 0;
+            final style = own
+                ? _ownStyle(reader.u16() & 0x0FFF, styles, styleCache)
+                : null;
+            if (style != null) {
+              sheet.row(row).nativeLayout = (
+                styleIndex: style,
+                customFormat: true,
+                thickTop: false,
+                thickBottom: false,
+              );
+            }
+          }
           final px = SmlWorksheet.rowHeightFromExcel(height);
           final baseline = sheet.importedDefaultRowHeightPx;
           // ROW records are written for every used row; only non-default
@@ -913,7 +932,7 @@ class _BiffWorkbookParser {
           final first = reader.u16();
           final last = reader.u16();
           final width = reader.u16() / 256.0;
-          reader.u16(); // xf
+          final xf = reader.u16();
           reader.u16(); // flags
           // A COLINFO covering the whole sheet is the default width; keeping
           // it would turn every untouched column into an explicit width.
@@ -923,6 +942,11 @@ class _BiffWorkbookParser {
           if (width > 0 && !broad) {
             for (var col = first; col <= last && col < 1024; col++) {
               sheet.importColumnWidth(col, width);
+            }
+          }
+          if (_ownStyle(xf, styles, styleCache) case final style?) {
+            for (var col = first; col <= last && col < 256; col++) {
+              (sheet.columnProperties[col] ??= {})['style'] = '$style';
             }
           }
         case 0x04BC: // SHRFMLA, after the first formula of its cells
@@ -1083,6 +1107,52 @@ class _BiffWorkbookParser {
     _applyStyle(cell, xfIndex, styles, styleCache);
   }
 
+  /// The look of a whole row or column, unless it is that of the workbook.
+  int? _ownStyle(int xfIndex, SmlStyleSheet styles, Map<int, int> styleCache) {
+    const normal = 15;
+    if (xfIndex == normal || math.max(xfIndex, normal) >= _xfs.length) {
+      return null;
+    }
+    final style = _styleIndex(xfIndex, styles, styleCache);
+    return style == _styleIndex(normal, styles, styleCache) ? null : style;
+  }
+
+  int _styleIndex(
+    int xfIndex,
+    SmlStyleSheet styles,
+    Map<int, int> styleCache,
+  ) => styleCache.putIfAbsent(xfIndex, () {
+    final xf = _xfs[xfIndex];
+    final font = _fontAt(xf.fontIndex);
+    final code = _formatCode(xf.formatIndex);
+    final fill = _fillRgb(xf);
+    final align = _align(xf);
+    final look = xf.look;
+    final base = styles.xfFor(
+      align: align,
+      fillRgb: fill,
+      fillColorExplicit: fill.isNotEmpty,
+      fontRgb: font?.color ?? '',
+      fontColorExplicit: (font?.color ?? '').isNotEmpty,
+      bold: font?.bold ?? false,
+      size: font?.size ?? 11,
+      fontFamily: font?.family ?? 'Calibri',
+      numFmtCode: code,
+      wrapText: look.wrap,
+      italic: font?.italic ?? false,
+    );
+    return styles.xfWithDecorations(
+      base,
+      borders: look.borders(_paletteColor),
+      vertical: look.vertical,
+      underline: font?.underline ?? '',
+      strike: font?.strike ?? false,
+      rotation: look.rotation,
+      indent: look.indent,
+      locked: look.locked,
+    );
+  });
+
   void _applyStyle(
     SmlCell cell,
     int xfIndex,
@@ -1090,38 +1160,7 @@ class _BiffWorkbookParser {
     Map<int, int> styleCache,
   ) {
     if (xfIndex < 0 || xfIndex >= _xfs.length) return;
-    final engineIndex = styleCache.putIfAbsent(xfIndex, () {
-      final xf = _xfs[xfIndex];
-      final font = _fontAt(xf.fontIndex);
-      final code = _formatCode(xf.formatIndex);
-      final fill = _fillRgb(xf);
-      final align = _align(xf);
-      final look = xf.look;
-      final base = styles.xfFor(
-        align: align,
-        fillRgb: fill,
-        fillColorExplicit: fill.isNotEmpty,
-        fontRgb: font?.color ?? '',
-        fontColorExplicit: (font?.color ?? '').isNotEmpty,
-        bold: font?.bold ?? false,
-        size: font?.size ?? 11,
-        fontFamily: font?.family ?? 'Calibri',
-        numFmtCode: code,
-        wrapText: look.wrap,
-        italic: font?.italic ?? false,
-      );
-      return styles.xfWithDecorations(
-        base,
-        borders: look.borders(_paletteColor),
-        vertical: look.vertical,
-        underline: font?.underline ?? '',
-        strike: font?.strike ?? false,
-        rotation: look.rotation,
-        indent: look.indent,
-        locked: look.locked,
-      );
-    });
-    cell.styleIndex = engineIndex;
+    cell.styleIndex = _styleIndex(xfIndex, styles, styleCache);
     cell.hasExplicitStyleIndex = true;
     final xf = _xfs[xfIndex];
     final font = _fontAt(xf.fontIndex);
@@ -1142,6 +1181,46 @@ class _BiffWorkbookParser {
       ..wrapText = xf.look.wrap
       ..locked = xf.look.locked;
   }
+
+  /// The parts of the text with this number that have fonts of their own.
+  SmlRichString? _rich(int index) {
+    final runs = _runs[index];
+    if (runs == null) return null;
+    return _richStrings.putIfAbsent(index, () {
+      final text = _strings[index];
+      final parts = <SmlRichStringPart>[];
+      var start = 0;
+      _BiffFont? font;
+      for (final (place, number) in [...runs, (text.length, -1)]) {
+        final end = place.clamp(start, text.length);
+        if (end > start) {
+          parts.add((
+            text: text.substring(start, end),
+            font: font == null
+                ? null
+                : (
+                    family: font.family,
+                    size: font.size,
+                    bold: font.bold,
+                    italic: font.italic,
+                    strike: font.strike,
+                    underline: font.underline,
+                    rgb: font.color,
+                    position: font.position,
+                  ),
+          ));
+        }
+        start = end;
+        if (number >= 0) font = _fontAt(number);
+      }
+      return parts.every((part) => part.font == null)
+          ? null
+          : SmlRichString.of(parts);
+    });
+  }
+
+  final Map<int, List<(int, int)>> _runs = <int, List<(int, int)>>{};
+  final Map<int, SmlRichString?> _richStrings = <int, SmlRichString?>{};
 
   String? _paletteColor(int index) {
     final override = _paletteOverride[index];
@@ -1180,7 +1259,9 @@ class _BiffWorkbookParser {
       reader.u32(); // total refs
       final unique = reader.u32();
       for (var i = 0; i < unique; i++) {
-        _strings.add(reader.string());
+        final (text, runs) = reader.string();
+        _strings.add(text);
+        if (runs.isNotEmpty) _runs[i] = runs;
       }
     } on FormatException {
       // Keep the strings decoded so far; LABEL records still carry text.
@@ -1332,6 +1413,7 @@ class _BiffFont {
     required this.italic,
     required this.underline,
     required this.strike,
+    required this.position,
   });
 
   final double size;
@@ -1341,6 +1423,7 @@ class _BiffFont {
   final bool strike;
   final String color;
   final String family;
+  final SmlRunVerticalPosition position;
 
   static _BiffFont parse(
     Uint8List data,
@@ -1351,7 +1434,7 @@ class _BiffFont {
     final attributes = reader.u16();
     final colorIndex = reader.u16();
     final weight = reader.u16();
-    reader.u16(); // escapement
+    final escapement = reader.u16();
     final underline = reader.u8();
     reader.u8(); // family
     reader.u8(); // charset
@@ -1378,6 +1461,11 @@ class _BiffFont {
       strike: (attributes & 0x08) != 0,
       color: rgb ?? '',
       family: name.isEmpty ? 'Calibri' : name,
+      position: switch (escapement) {
+        1 => SmlRunVerticalPosition.superscript,
+        2 => SmlRunVerticalPosition.subscript,
+        _ => SmlRunVerticalPosition.baseline,
+      },
     );
   }
 }
@@ -1455,7 +1543,8 @@ class _SstReader {
 
   int _u16Across() => _byteAcross() | (_byteAcross() << 8);
 
-  String string() {
+  /// A text, and the numbers of the fonts from places in it on.
+  (String, List<(int, int)>) string() {
     final count = _u16Across();
     final flags = _byteAcross();
     final high = (flags & 0x01) != 0;
@@ -1474,15 +1563,13 @@ class _SstReader {
       }
       codes.add(wide ? _reader.u16() : _reader.u8());
     }
-    if (runs > 0) {
-      for (var i = 0; i < runs * 4; i++) {
-        _byteAcross();
-      }
-    }
+    final fonts = [
+      for (var i = 0; i < runs; i++) (_u16Across(), _u16Across()),
+    ];
     for (var i = 0; i < extLength; i++) {
       _byteAcross();
     }
-    return String.fromCharCodes(codes);
+    return (String.fromCharCodes(codes), fonts);
   }
 
   int _u32Across() {

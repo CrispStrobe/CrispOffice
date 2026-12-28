@@ -136,6 +136,38 @@ void main() {
     });
   }
 
+  test('texts keep their fonts, and rows and columns their looks', () {
+    final read = LegacySheetReader.readBytes(file('legacy-rich-text.xls'));
+    for (final book in [read, saved(read)]) {
+      final sheet = book.firstSheet;
+      final [start, two, o, hebrew] = sheet.cellA1('A1').richString!.runs;
+      expect(
+        (start.text, start.family, start.size),
+        ('Wasser: H', 'Calibri', 11),
+      );
+      expect(
+        (two.text, two.verticalPosition),
+        ('2', SmlRunVerticalPosition.subscript),
+      );
+      expect((o.text, o.family, o.size, o.rgb), ('O ', 'Arial', 14, 'FF0000'));
+      expect((o.bold, o.italic), (true, true));
+      expect(
+        (hebrew.text, hebrew.family, hebrew.underline),
+        ('שלום  x', 'Times New Roman', 'double'),
+      );
+      expect(sheet.cellA1('A2').richString, isNull);
+      expect(sheet.cellA1('A3').richString!.runs.map((run) => run.text), [
+        'All bold first',
+        ' rest',
+      ]);
+      // None of these cells is in the file.
+      expect(sheet.cellA1('C9').fillRgb, 'FFFF00');
+      expect(sheet.cellA1('D9').fontBold, isTrue);
+      expect(sheet.cellA1('H6').fillRgb, '00FF00');
+      expect(sheet.cellA1('E9').fillRgb, isEmpty);
+    }
+  });
+
   test('records that LibreOffice does not write are read', () {
     final sheet = SmlWorksheet(name: 'A', sheetId: 1);
     List<int> u16(int value) => [value & 0xFF, value >> 8];
