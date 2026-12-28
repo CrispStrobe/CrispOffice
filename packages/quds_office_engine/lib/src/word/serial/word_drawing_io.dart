@@ -21,6 +21,7 @@ import '../model/wml_document.dart';
 import '../properties/wml_properties.dart';
 import 'word_frame_io.dart';
 import 'word_object_io.dart';
+import 'word_shape_io.dart';
 
 /// Word inline pictures (`w:drawing` / `wp:inline` / `pic:pic`).
 abstract final class WordDrawingIo {
@@ -715,6 +716,9 @@ abstract final class WordDrawingIo {
     String? stroke;
     final List<WmlBlock> frameBlocks = <WmlBlock>[];
     var sawTextBox = false;
+    XmlElement? shapeProperties;
+    XmlElement? shapeStyle;
+    var connector = false;
     final PictureAdjust adj = PictureAdjust();
     if (!reader.isEmptyElement) {
       final int depth = reader.depth;
@@ -737,8 +741,31 @@ abstract final class WordDrawingIo {
         }
         if (reader.localName == 'txbx' || reader.localName == 'txbxContent') {
           sawTextBox = true;
+          embed = null;
         }
-        if (reader.localName == 'txbxContent' && readBlockContent != null) {
+        if (reader.localName == 'cNvCnPr') connector = true;
+        if (reader.localName == 'spPr' &&
+            reader.namespaceUri == OfficeNamespaces.wps) {
+          shapeProperties = XmlDocument.readElement(reader);
+          final line = shapeProperties.firstChild('ln');
+          frameLineProperties = line == null
+              ? ''
+              : XmlDocument(root: line).toXmlString(declaration: false);
+          if (!sawTextBox) {
+            // A form filled with a picture is that picture, if it has no text.
+            embed = shapeProperties
+                .firstChild('blipFill')
+                ?.firstChild('blip')
+                ?.getAttribute('embed', namespaceUri: OfficeNamespaces.r);
+          }
+          final size = shapeProperties.firstChild('xfrm')?.firstChild('ext');
+          cx = int.tryParse(size?.getAttribute('cx') ?? '') ?? cx;
+          cy = int.tryParse(size?.getAttribute('cy') ?? '') ?? cy;
+        } else if (reader.localName == 'style' &&
+            reader.namespaceUri == OfficeNamespaces.wps) {
+          shapeStyle = XmlDocument.readElement(reader);
+        } else if (reader.localName == 'txbxContent' &&
+            readBlockContent != null) {
           frameBlocks.addAll(readBlockContent(reader));
         } else if (reader.localName == 'bodyPr' &&
             reader.namespaceUri == OfficeNamespaces.wps) {
@@ -844,18 +871,6 @@ abstract final class WordDrawingIo {
           adj.shadow = true;
         } else if (reader.localName == 'solidFill') {
           inSolidFill = true;
-        } else if (reader.localName == 'ln' &&
-            reader.namespaceUri == OfficeNamespaces.a &&
-            sawShape) {
-          final source = XmlDocument.readElement(reader);
-          frameLineProperties = XmlDocument(
-            root: source,
-          ).toXmlString(declaration: false);
-          stroke = source
-              .firstChild('solidFill')
-              ?.firstChild('srgbClr')
-              ?.getAttribute('val')
-              ?.toUpperCase();
         } else if (reader.localName == 'ln') {
           inLine = true;
           final int? wEmu = int.tryParse(reader.getAttribute('w') ?? '');
@@ -1053,7 +1068,21 @@ abstract final class WordDrawingIo {
       }
     }
     if (sawShape) {
+      final shape = shapeProperties == null
+          ? null
+          : WordShapeIo.read(
+              shapeProperties,
+              shapeStyle,
+              package,
+              docUri,
+              connector: connector,
+              name: documentName,
+              description: documentDescription,
+            );
+      fill = shape?.fill;
+      stroke = shape?.stroke;
       return WmlFrame(
+        shape: shape,
         x: horizontalAlignment == null ? offsetX : 0,
         y: verticalAlignment == null ? offsetY : 0,
         width: cx > 0 ? emuToPoints(cx) : 200,

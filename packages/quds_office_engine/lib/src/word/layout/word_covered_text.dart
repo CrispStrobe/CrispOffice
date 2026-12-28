@@ -1,5 +1,6 @@
 import '../../visual/office_visual.dart' show PictureWrap;
 import '../model/wml_document.dart';
+import '../model/wml_shape.dart';
 import '../model/word_tree.dart';
 import '../properties/wml_properties.dart';
 import 'word_layout.dart';
@@ -17,7 +18,8 @@ final class WordCoveredText {
       final order = _order++;
       if (frame.wrap == WmlFrameWrap.none &&
           !frame.isBehindText &&
-          box.fillColor?.isNotEmpty == true) {
+          box.fillColor?.isNotEmpty == true &&
+          (frame.drawn?.fillOpacity ?? 1) == 1) {
         _boxes.add((order: order, box: box));
       }
       _frames.add((order: order, frame: frame));
@@ -35,6 +37,26 @@ final class WordCoveredText {
   final _frames = <({int order, WmlFrame frame})>[];
   final _owners = Map<WmlParagraph, int>.identity();
   int _order = 0;
+
+  /// The outline of what [box] hides, as polygons.
+  static List<List<(double, double)>> outlineOf(LaidOutBox box) =>
+      switch (box.frame?.drawn) {
+        null => [
+          [
+            (box.x, box.y),
+            (box.x + box.width, box.y),
+            (box.x + box.width, box.y + box.height),
+            (box.x, box.y + box.height),
+          ],
+        ],
+        final shape => WmlShape.outline(
+          shape,
+          box.x,
+          box.y,
+          box.width,
+          box.height,
+        ),
+      };
 
   /// Whether no text of the page can be hidden.
   bool get isEmpty => _boxes.isEmpty;

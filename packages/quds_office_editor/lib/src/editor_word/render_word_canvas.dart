@@ -17,6 +17,7 @@ import '../proofing/word_proofing_findings.dart';
 import '../ui_components/office_chrome.dart';
 import '../visual/paint_office_visual.dart';
 import '../visual/paint_drawing_line.dart';
+import '../editor_slide/render_slide_stage.dart' show OfficeShapePainter;
 import '../editor_slide/transform_handles.dart';
 import 'caret_engine.dart';
 import 'office_ruler.dart';
@@ -5486,7 +5487,16 @@ class RenderWordCanvas extends RenderBox
       final Rect rect = Rect.fromLTWH(box.x, box.y, box.width, box.height);
       if (box.kind == LaidOutBoxKind.frame ||
           box.kind == LaidOutBoxKind.columnSep) {
-        if (box.fillColor != null && box.fillColor!.isNotEmpty) {
+        final drawn = box.kind == LaidOutBoxKind.frame
+            ? box.frame?.drawn
+            : null;
+        if (drawn != null) {
+          OfficeShapePainter(
+            config,
+            images: _images,
+            onImageReady: super.markNeedsPaint,
+          ).paint(canvas, drawn, rect);
+        } else if (box.fillColor != null && box.fillColor!.isNotEmpty) {
           final paint = Paint()..color = _colorFromHex(box.fillColor!);
           final dash = box.columnSeparatorDash;
           if (dash.isEmpty) {
@@ -5515,7 +5525,9 @@ class RenderWordCanvas extends RenderBox
         }
         final bool frameSelected =
             box.frame != null && identical(box.frame, selectedFrame);
-        if (box.strokeColor.isNotEmpty && box.strokeColor != '00000000') {
+        if (drawn == null &&
+            box.strokeColor.isNotEmpty &&
+            box.strokeColor != '00000000') {
           if (box.frame != null) {
             PaintDrawingLine.rectangle(
               canvas,
@@ -5981,10 +5993,13 @@ class RenderWordCanvas extends RenderBox
         canvas.clipRect(Rect.fromLTWH(cell.x, cell.y, cell.width, cell.height));
       }
       for (final box in covers) {
-        canvas.clipRect(
-          Rect.fromLTWH(box.x, box.y, box.width, box.height),
-          clipOp: ui.ClipOp.difference,
-        );
+        final around = Path()
+          ..fillType = PathFillType.evenOdd
+          ..addRect(Rect.fromLTWH(0, 0, page.width, page.height));
+        for (final part in WordCoveredText.outlineOf(box)) {
+          around.addPolygon([for (final (x, y) in part) Offset(x, y)], true);
+        }
+        canvas.clipPath(around);
       }
       if (hasRevisions && line.glyphs.isNotEmpty && line.paragraphIndex >= 0) {
         if (revisions[line.paragraphIndex] case final changes?) {

@@ -944,6 +944,16 @@ abstract final class OfficePdfExport {
         ..restore();
       return;
     }
+    if (frame.kind == LaidOutBoxKind.frame && frame.frame?.drawn != null) {
+      _paintDrawnShape(
+        sink,
+        frame.frame!.drawn!,
+        (left: frame.x, top: frame.y, width: frame.width, height: frame.height),
+        1,
+        reflect: false,
+      );
+      return;
+    }
     if (frame.fillColor != null && frame.fillColor!.isNotEmpty) {
       sink.canvas.fillRect(
         frame.x,
@@ -1129,10 +1139,15 @@ abstract final class OfficePdfExport {
       if (clipped) {
         sink.canvas.save();
         for (final box in covers) {
-          sink.canvas
-            ..rect(0, 0, page.width, page.height)
-            ..rect(box.x, box.y, box.width, box.height)
-            ..clip(evenOdd: true);
+          sink.canvas.rect(0, 0, page.width, page.height);
+          for (final part in WordCoveredText.outlineOf(box)) {
+            sink.canvas.moveTo(part.first.$1, part.first.$2);
+            for (final (x, y) in part.skip(1)) {
+              sink.canvas.lineTo(x, y);
+            }
+            sink.canvas.closePath();
+          }
+          sink.canvas.clip(evenOdd: true);
         }
         for (final cell in clips) {
           sink.canvas.clipRect(cell.x, cell.y, cell.width, cell.height);

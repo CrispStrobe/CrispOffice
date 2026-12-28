@@ -4,10 +4,12 @@ import '../../office/office_document_properties.dart';
 import '../../opc/ole/embedded_part.dart';
 import '../../opc/opc_archive.dart';
 import '../../opc/relationships.dart';
+import '../../slide/model/pml_presentation.dart' show PmlShape;
 import '../../visual/drawing_line_style.dart';
 import '../../visual/office_visual.dart';
 import '../math/omml_document.dart';
 import '../properties/wml_properties.dart';
+import 'wml_shape.dart';
 import 'word_notes.dart';
 import 'word_revision.dart';
 import 'word_styles.dart';
@@ -848,6 +850,7 @@ class WmlFrame extends WmlBlock {
     this.importedStrokeColor,
     this.anchorParagraphProperties,
     this.place,
+    this.shape,
     this.hasTextBox = true,
     List<WmlBlock>? blocks,
   }) : blocks = blocks ?? <WmlBlock>[];
@@ -946,10 +949,72 @@ class WmlFrame extends WmlBlock {
       _cachedLineXml = sourceLinePropertiesXml;
       _cachedLineStyle = DrawingLineStyle.fromXml(
         sourceLinePropertiesXml,
-        fallbackWidth: sourceLinePropertiesXml == null ? 1 : 0.8,
+        fallbackWidth: sourceLinePropertiesXml == null
+            ? 1
+            : shape?.look.strokeWidth ?? 0.8,
       );
     }
     return _cachedLineStyle!;
+  }
+
+  /// What an imported frame looks like, if it is not one of this editor.
+  WmlShape? shape;
+
+  (WmlShape, String?, String?)? _drawnFor;
+  PmlShape? _drawn;
+
+  /// What is to be drawn in place of a box with [fillColor] and [strokeColor],
+  /// or null if the frame is no more than that. It has no text and no place.
+  PmlShape? get drawn {
+    final shape = this.shape;
+    if (shape == null || shape.isPlain) return null;
+    final state = (shape, fillColor, strokeColor);
+    if (_drawn == null || _drawnFor != state) {
+      _drawnFor = state;
+      final look = _drawn = shape.look.copy();
+      if (fillColor != shape.fill) {
+        look
+          ..fillColor = fillColor ?? ''
+          ..fillOpacity = 1
+          ..gradient = null;
+      }
+      if (strokeColor != shape.stroke) look.strokeColor = strokeColor ?? '';
+    }
+    return _drawn;
+  }
+
+  /// Where the text stands if it does not fill the height of the frame.
+  WmlCellVerticalAlignment get textAlignment {
+    final source = sourceBodyPropertiesXml;
+    if (source == null) return WmlCellVerticalAlignment.top;
+    if (!identical(source, _alignmentSource)) {
+      _alignmentSource = source;
+      _alignment = switch (_anchorOf.firstMatch(source)?[1]) {
+        'ctr' => WmlCellVerticalAlignment.center,
+        'b' => WmlCellVerticalAlignment.bottom,
+        _ => WmlCellVerticalAlignment.top,
+      };
+    }
+    return _alignment;
+  }
+
+  static final _anchorOf = RegExp(r'^[^>]*\sanchor="(\w+)"');
+  String? _alignmentSource;
+  WmlCellVerticalAlignment _alignment = WmlCellVerticalAlignment.top;
+
+  /// The space between the edges of the frame and its text, on which a form
+  /// with corners outside of its outline takes some more.
+  ({double left, double top, double right, double bottom}) textSpace(
+    double width,
+    double height,
+  ) {
+    final form = shape?.textSpace(width, height);
+    return (
+      left: insetLeft + (form?.left ?? 0),
+      top: insetTop + (form?.top ?? 0),
+      right: insetRight + (form?.right ?? 0),
+      bottom: insetBottom + (form?.bottom ?? 0),
+    );
   }
 
   /// Original anchor host paragraph properties, including an omitted pPr.

@@ -1,3 +1,4 @@
+import '../../slide/model/pml_presentation.dart' show PmlShapePreset;
 import '../../visual/office_visual.dart';
 import '../../xml/namespaces.dart';
 import '../../xml/xml_node.dart';
@@ -8,6 +9,7 @@ import '../model/wml_document.dart';
 import '../properties/wml_properties.dart';
 import 'word_drawing_io.dart';
 import 'word_property_io.dart';
+import 'word_shape_io.dart';
 
 /// WordprocessingShape + VML fallback for [WmlFrame].
 ///
@@ -21,6 +23,7 @@ abstract final class WordFrameIo {
     required void Function(XmlWriter w, WmlBlock block) writeBlock,
     void Function(XmlWriter w, WmlParagraphProps properties)?
     writeParagraphProperties,
+    void Function(XmlWriter w, WmlOpaqueBlock source)? writeSource,
     required int docPrId,
   }) {
     w.writeStartElement('p', prefix: 'w');
@@ -46,7 +49,13 @@ abstract final class WordFrameIo {
       );
       w.writeEndElement();
     }
-    writeRun(w, frame, writeBlock: writeBlock, docPrId: docPrId);
+    writeRun(
+      w,
+      frame,
+      writeBlock: writeBlock,
+      writeSource: writeSource,
+      docPrId: docPrId,
+    );
     w.writeEndElement();
   }
 
@@ -55,6 +64,7 @@ abstract final class WordFrameIo {
     XmlWriter w,
     WmlFrame frame, {
     required void Function(XmlWriter w, WmlBlock block) writeBlock,
+    void Function(XmlWriter w, WmlOpaqueBlock source)? writeSource,
     required int docPrId,
   }) {
     final int cx = WordDrawingIo.sizeToEmu(frame.width);
@@ -84,6 +94,7 @@ abstract final class WordFrameIo {
       stroke: stroke,
       docPrId: docPrId,
       writeBlock: writeBlock,
+      writeSource: writeSource,
     );
     w.writeEndElement();
     w.writeStartElement('Fallback', prefix: 'mc');
@@ -314,7 +325,9 @@ abstract final class WordFrameIo {
     required String stroke,
     required int docPrId,
     required void Function(XmlWriter w, WmlBlock block) writeBlock,
+    required void Function(XmlWriter w, WmlOpaqueBlock source)? writeSource,
   }) {
+    final shape = writeSource == null ? null : frame.shape;
     w.writeStartElement('drawing', prefix: 'w');
     final place = frame.placeholder;
     if (place != null) {
@@ -347,7 +360,10 @@ abstract final class WordFrameIo {
     }
     w.writeStartElement('docPr', prefix: 'wp');
     w.writeAttribute('id', '$docPrId');
-    w.writeAttribute('name', 'Frame $docPrId');
+    w.writeAttribute('name', shape?.name ?? 'Frame $docPrId');
+    if (shape?.description case final description?) {
+      w.writeAttribute('descr', description);
+    }
     w.writeEndElement();
     w.writeStartElement('cNvGraphicFramePr', prefix: 'wp');
     w.writeEmptyElement('graphicFrameLocks', prefix: 'a');
@@ -356,6 +372,53 @@ abstract final class WordFrameIo {
     w.writeStartElement('graphicData', prefix: 'a');
     w.writeAttribute('uri', OfficeNamespaces.wps);
     w.writeStartElement('wsp', prefix: 'wps');
+    if (shape != null) {
+      if (shape.connector) {
+        w.writeEmptyElement('cNvCnPr', prefix: 'wps');
+      } else {
+        w.writeEmptyElement(
+          'cNvSpPr',
+          prefix: 'wps',
+          attributes: {if (frame.hasTextBox && shape.isPlain) 'txBox': '1'},
+        );
+      }
+      WordShapeIo.write(
+        w,
+        frame,
+        cx: cx,
+        cy: cy,
+        fill: fill,
+        stroke: stroke,
+        writeLine: (line) => _writeLineProperties(line, frame, stroke),
+        writeSource: writeSource!,
+      );
+    } else {
+      _writeShape(w, frame, cx: cx, cy: cy, fill: fill, stroke: stroke);
+    }
+    if (_writesTextBox(frame)) {
+      w.writeStartElement('txbx', prefix: 'wps');
+      w.writeStartElement('txbxContent', prefix: 'w');
+      _writeContent(w, frame, writeBlock);
+      w.writeEndElement();
+      w.writeEndElement();
+    }
+    _writeBodyProperties(w, frame);
+    w.writeEndElement();
+    w.writeEndElement();
+    w.writeEndElement();
+    w.writeEndElement();
+    w.writeEndElement();
+  }
+
+  /// A box with these colors.
+  static void _writeShape(
+    XmlWriter w,
+    WmlFrame frame, {
+    required int cx,
+    required int cy,
+    required String fill,
+    required String stroke,
+  }) {
     w.writeEmptyElement(
       'cNvSpPr',
       prefix: 'wps',
@@ -391,19 +454,6 @@ abstract final class WordFrameIo {
     }
     _writeLineProperties(w, frame, stroke);
     w.writeEndElement();
-    if (_writesTextBox(frame)) {
-      w.writeStartElement('txbx', prefix: 'wps');
-      w.writeStartElement('txbxContent', prefix: 'w');
-      _writeContent(w, frame, writeBlock);
-      w.writeEndElement();
-      w.writeEndElement();
-    }
-    _writeBodyProperties(w, frame);
-    w.writeEndElement();
-    w.writeEndElement();
-    w.writeEndElement();
-    w.writeEndElement();
-    w.writeEndElement();
   }
 
   static void _writeVml(
@@ -422,7 +472,14 @@ abstract final class WordFrameIo {
         ? 'margin'
         : 'page';
     w.writeStartElement('pict', prefix: 'w');
-    w.writeStartElement('rect', prefix: 'v');
+    // The forms that old programs have, too. A line leads between corners.
+    final form = switch (frame.drawn?.preset) {
+      PmlShapePreset.ellipse => 'oval',
+      PmlShapePreset.roundRect => 'roundrect',
+      PmlShapePreset.connector => 'line',
+      _ => 'rect',
+    };
+    w.writeStartElement(form, prefix: 'v');
     w.writeAttribute(
       'style',
       frame.place == null
@@ -433,6 +490,14 @@ abstract final class WordFrameIo {
                 'mso-wrap-style:${frame.wrap == WmlFrameWrap.square ? 'square' : 'none'}'
           : _vmlPlace(_placeOf(frame, frame.placeholder!), behind),
     );
+    if (form == 'line') {
+      final flipH = frame.drawn!.transform.flipH;
+      final flipV = frame.drawn!.transform.flipV;
+      final (left, right) = flipH ? (frame.width, 0.0) : (0.0, frame.width);
+      final (top, bottom) = flipV ? (frame.height, 0.0) : (0.0, frame.height);
+      w.writeAttribute('from', '${_fmt(left)}pt,${_fmt(top)}pt');
+      w.writeAttribute('to', '${_fmt(right)}pt,${_fmt(bottom)}pt');
+    }
     if (fill.isEmpty) {
       w.writeAttribute('filled', 'f');
     } else {

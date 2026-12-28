@@ -914,6 +914,7 @@ class WordSerializer {
         w,
         frame,
         writeBlock: (inner, child) => _writeBlock(inner, child, _frameImageIds),
+        writeSource: _writeFrameSource,
         docPrId: _docPrId++,
       );
     }
@@ -2197,8 +2198,23 @@ class WordSerializer {
       writeBlock: (XmlWriter inner, WmlBlock child) {
         _writeBlock(inner, child, imageIds);
       },
+      writeSource: _writeFrameSource,
       docPrId: _docPrId++,
     );
+  }
+
+  /// The form of a frame, with the pictures that fill it. A document that
+  /// lacks them gets it without them.
+  void _writeFrameSource(XmlWriter w, WmlOpaqueBlock source) {
+    if (WordOpaqueIo.fits(source, _package!)) {
+      WordOpaqueIo.write(w, source, _package!, _activePartUri);
+      return;
+    }
+    final properties = XmlDocument.parse(source.xml).root!;
+    properties.children.removeWhere(
+      (child) => child is XmlElement && child.localName == 'blipFill',
+    );
+    properties.writeTo(w);
   }
 
   void _writeSectPr(XmlWriter writer, WmlSection section) {

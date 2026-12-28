@@ -8010,13 +8010,13 @@ class WordLayoutEngine {
       frame: frame,
     );
     if (placed == null) frames.add(box(frame.height));
-    var cursorY = y + frame.insetTop;
+    final space = frame.textSpace(width, placed?.height ?? frame.height);
+    final firstLine = lines.length;
+    final firstBox = frames.length;
+    var cursorY = y + space.top;
     var para = paragraphIndex;
-    final double innerX = x + frame.insetLeft;
-    final double innerW = math.max(
-      1,
-      width - frame.insetLeft - frame.insetRight,
-    );
+    final double innerX = x + space.left;
+    final double innerW = math.max(1, width - space.left - space.right);
     for (final block in WordTree.visibleBlocks(frame.blocks)) {
       final laid = _layoutContainedBlock(
         this,
@@ -8034,7 +8034,31 @@ class WordLayoutEngine {
       cursorY = laid.y;
       para = laid.nextParagraphIndex;
     }
-    if (top != null) frames[boxAt] = box(cursorY + frame.insetBottom - y);
+    if (top != null) {
+      frames[boxAt] = box(cursorY + space.bottom - y);
+      return para;
+    }
+    final alignment = frame.textAlignment;
+    final left = y + (placed?.height ?? frame.height) - space.bottom - cursorY;
+    if (alignment != WmlCellVerticalAlignment.top && left > 0) {
+      final dy = alignment == WmlCellVerticalAlignment.center ? left / 2 : left;
+      for (final line in lines.skip(firstLine)) {
+        line._y += dy;
+        for (final glyph in line.glyphs) {
+          glyph._y += dy;
+        }
+      }
+      for (final inner in frames.skip(firstBox)) {
+        inner.y += dy;
+        if (inner.tableRowGeometry case final row?) {
+          inner.tableRowGeometry = (
+            row: row.row,
+            y: row.y + dy,
+            height: row.height,
+          );
+        }
+      }
+    }
     return para;
   }
 

@@ -4,6 +4,10 @@ All notable changes to `quds_office_engine` are documented here.
 
 ## Unreleased
 
+- Shapes of Word documents (`WmlFrame.shape`) are seen with their form, their lines and the colors of
+  the theme, and keep them: ellipses, triangles, stars, lines with arrows and others were saved as
+  rectangles without a color. Text stands within the form, at its top, middle or bottom, in the color
+  of the shape. Their names and descriptions are kept.
 - Text boxes beside a paragraph (`WmlFrame.place`) stand where Word puts them: from a column, a
   margin, a line or the paragraph, aligned, in front of or behind the text, and in table cells. They
   move with their paragraph and are saved inside of it, in Word and OpenDocument files. Before, they

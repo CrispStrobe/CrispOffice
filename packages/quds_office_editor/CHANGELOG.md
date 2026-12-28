@@ -4,6 +4,8 @@ All notable changes to `quds_office_editor` are documented here.
 
 ## Unreleased
 
+- Shapes in Word documents, as ellipses, arrows and stars, are seen on the screen. Before, they were
+  missing.
 - Text boxes of Word documents stand beside their paragraph and move with it while you write. Enter,
   Backspace and Delete keep them with their paragraph, and boxes can be moved from their place.
 - Equations and tables of other programs in Word documents are seen, and are still there after
