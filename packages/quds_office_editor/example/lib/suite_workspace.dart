@@ -3843,6 +3843,48 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     commands: commands,
   );
 
+  StudioCommandMenu _wordCaseMenu() {
+    final label = _t('Change case', 'Groß- und Kleinschreibung', 'حالة الأحرف');
+    return _ribbonMenu('word-case', Icons.text_format, label, <StudioCmd>[
+      for (final (kind, icon, name) in [
+        (
+          OfficeTextCase.sentence,
+          Icons.short_text,
+          _t('Sentence case', 'Satzanfang groß', 'حرف كبير في أول الجملة'),
+        ),
+        (
+          OfficeTextCase.lower,
+          Icons.arrow_downward,
+          _t('lowercase', 'kleinbuchstaben', 'أحرف صغيرة'),
+        ),
+        (
+          OfficeTextCase.upper,
+          Icons.arrow_upward,
+          _t('UPPERCASE', 'GROSSBUCHSTABEN', 'أحرف كبيرة'),
+        ),
+        (
+          OfficeTextCase.words,
+          Icons.title,
+          _t(
+            'Capitalize Each Word',
+            'Jedes Wort Groß',
+            'حرف كبير في أول كل كلمة',
+          ),
+        ),
+      ])
+        StudioCmd(
+          key: ValueKey('word-case-${kind.name}'),
+          icon: icon,
+          label: name,
+          accent: _accent,
+          foreground: _officeTheme.chromeText,
+          onPressed: _wordFullFormat && _word.canChangeTextCase
+              ? () => _word.setTextCase(kind)
+              : null,
+        ),
+    ]);
+  }
+
   Future<void> _openPageLayout({bool showColumns = false}) async {
     if (!_canMutate ||
         _app != SuiteApp.word ||
@@ -5833,6 +5875,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                 : null,
             selected: _word.activeRunProps.vertAlign == WmlVertAlign.subscript,
           ),
+          _wordCaseMenu(),
           _icon(
             Icons.format_color_text,
             _t('Text color', StudioStrings.de('Text color'), 'لون النص'),

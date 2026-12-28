@@ -37,6 +37,10 @@ class OfficeFindOptions {
   /// Syriac must be the same. Otherwise a letter is also found with more marks
   /// than [query] has: `שלום` finds `שָׁלוֹם`, `שָׁלוֹם` does not find `שלום`.
   /// Accents on Latin letters always count.
+  ///
+  /// It also tells typographic signs from those of a keyboard. Otherwise `don't`
+  /// finds `don’t`, and a space or hyphen one that does not break. A query
+  /// without letters and digits always finds its own signs only.
   final bool matchMarks;
 
   /// Whether [matchMarks] makes a difference for [query].
@@ -592,9 +596,30 @@ final class _FindMatcher {
   _FindMatcher(this.options);
 
   final OfficeFindOptions options;
-  late final _needle = options.matchCase
-      ? options.query
-      : options.query.toLowerCase();
+
+  /// Whether typographic signs count as those of a keyboard.
+  late final bool _plainSigns =
+      !options.matchMarks &&
+      _sign.hasMatch(withPlainSigns(options.query)) &&
+      _wordAfter.hasMatch(options.query);
+  static final _sign = RegExp('[\'" -]');
+
+  late final String _query = _plain(options.query);
+
+  String _plain(String text) => _plainSigns ? withPlainSigns(text) : text;
+
+  /// Small letters that keep their places. İ would become two characters.
+  static String _lower(String text) {
+    final lower = text.toLowerCase();
+    if (lower.length == text.length) return lower;
+    return [
+      for (final rune in text.runes)
+        if (String.fromCharCode(rune) case final sign)
+          sign.toLowerCase().length == sign.length ? sign.toLowerCase() : sign,
+    ].join();
+  }
+
+  late final _needle = options.matchCase ? _query : _lower(_query);
   late final _pattern =
       options.wildcards || options.matchPrefix || options.matchSuffix
       ? _compilePattern()
@@ -609,7 +634,7 @@ final class _FindMatcher {
 
   FoldedText? _foldQuery() {
     if (options.matchMarks || !options.hasOptionalMarks) return null;
-    final folded = FoldedText(options.query, ignoreCase: !options.matchCase);
+    final folded = FoldedText(_query, ignoreCase: !options.matchCase);
     // A pattern cannot tell which letters its marks belong to.
     final exact =
         folded.hasMarks &&
@@ -619,7 +644,7 @@ final class _FindMatcher {
 
   Iterable<(int, int)> _foldedSpans(String text, FoldedText query) sync* {
     if (!hasOptionalMarks(text)) return;
-    final folded = FoldedText(text, ignoreCase: !options.matchCase);
+    final folded = FoldedText(_plain(text), ignoreCase: !options.matchCase);
     if (_pattern case final pattern?) {
       for (final match in pattern.allMatches(folded.letters)) {
         if (match.end == match.start) continue;
@@ -650,12 +675,13 @@ final class _FindMatcher {
     }
     final pattern = _pattern;
     if (pattern != null) {
-      for (final match in pattern.allMatches(text)) {
+      for (final match in pattern.allMatches(_plain(text))) {
         yield (match.start, match.end);
       }
       return;
     }
-    final haystack = options.matchCase ? text : text.toLowerCase();
+    final plain = _plain(text);
+    final haystack = options.matchCase ? plain : _lower(plain);
     final limit = haystack.length - _needle.length;
     var from = 0;
     while (from <= limit) {
@@ -668,7 +694,7 @@ final class _FindMatcher {
   }
 
   RegExp _compilePattern() {
-    final query = _folded?.letters ?? options.query;
+    final query = _folded?.letters ?? _query;
     final body = options.wildcards
         ? _wildcardPattern(query)
         : RegExp.escape(query);
@@ -704,14 +730,16 @@ final class _FindMatcher {
   bool contains(String text) {
     if (_folded != null) return spans(text).isNotEmpty;
     final pattern = _pattern;
-    if (pattern != null) return pattern.hasMatch(text);
+    if (pattern != null) return pattern.hasMatch(_plain(text));
     if (options.wholeWord) return spans(text).isNotEmpty;
-    final haystack = options.matchCase ? text : text.toLowerCase();
+    final plain = _plain(text);
+    final haystack = options.matchCase ? plain : _lower(plain);
     return haystack.contains(_needle);
   }
 
   String replaceAll(String text) {
     if (_folded == null &&
+        !_plainSigns &&
         !options.matchCase &&
         !options.wholeWord &&
         !options.wildcards &&
