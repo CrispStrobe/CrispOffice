@@ -186,6 +186,10 @@ void _readExternalCellValues(
       ?.firstChild('externalReferences', namespaceUri: x)
       ?.childrenNamed('externalReference', namespaceUri: x);
   if (references == null) return;
+  // Each reference has its number, even if nothing is known of its file.
+  book.externalBooks
+    ..clear()
+    ..addAll([for (final _ in references) SmlExternalBook('')]);
   for (final (index, reference) in references.indexed) {
     final id = reference.getAttribute('id', namespaceUri: OfficeNamespaces.r);
     final link = id == null ? null : relationships.byId(id);
@@ -208,6 +212,20 @@ void _readExternalCellValues(
     final names = externalBook
         ?.firstChild('sheetNames', namespaceUri: x)
         ?.childrenNamed('sheetName', namespaceUri: x);
+    final targetId = externalBook?.getAttribute(
+      'id',
+      namespaceUri: OfficeNamespaces.r,
+    );
+    final target = targetId == null
+        ? null
+        : package.relationshipsFor(part.uri).byId(targetId)?.target;
+    book.externalBooks[index] = SmlExternalBook(
+      target ?? '',
+      sheets: [
+        for (final name in names ?? const <XmlElement>[])
+          name.getAttribute('val') ?? '',
+      ],
+    );
     final data = externalBook?.firstChild('sheetDataSet', namespaceUri: x);
     if (names == null || data == null) continue;
     for (final sheet in data.childrenNamed('sheetData', namespaceUri: x)) {
@@ -241,6 +259,118 @@ void _readExternalCellValues(
       }
     }
   }
+}
+
+/// Writes what [book] knows of other files, and returns the relationships of
+/// the new parts. Packages that have such parts keep them.
+List<String> _writeExternalBooks(
+  SmlWorkbook book,
+  OpcPackage package,
+  RelationshipCollection relationships,
+) {
+  if (book.externalBooks.isEmpty) return const [];
+  final source = package.getPart('/xl/workbook.xml')?.readText() ?? '';
+  if (source.contains('externalReferences')) return const [];
+  const r = OfficeNamespaces.r;
+  final ids = <String>[];
+  for (final (index, external) in book.externalBooks.indexed) {
+    final values = <String, List<(SmlCellRef, Object)>>{};
+    for (final MapEntry(key: (number, sheet, address), :value)
+        in book.externalCellValues.entries) {
+      if (number != index + 1) continue;
+      (values[sheet] ??= []).add((SmlCellRef.parse(address), value));
+    }
+    final w = XmlWriter()
+      ..writeStartDocument()
+      ..writeStartElement('externalLink')
+      ..writeAttribute('xmlns', OfficeNamespaces.x)
+      ..writeStartElement('externalBook')
+      ..writeNamespace('r', r)
+      ..writeAttribute('r:id', 'rId1');
+    if (external.sheets.isNotEmpty) {
+      w.writeStartElement('sheetNames');
+      for (final name in external.sheets) {
+        w.writeEmptyElement('sheetName', attributes: {'val': name});
+      }
+      w
+        ..writeEndElement()
+        ..writeStartElement('sheetDataSet');
+      for (final (sheet, name) in external.sheets.indexed) {
+        final cells = values[name.toLowerCase()] ?? const [];
+        w
+          ..writeStartElement('sheetData')
+          ..writeAttribute('sheetId', '$sheet');
+        final rows = <int, List<(SmlCellRef, Object)>>{};
+        for (final cell in cells) {
+          (rows[cell.$1.row] ??= []).add(cell);
+        }
+        for (final row in rows.keys.toList()..sort()) {
+          w
+            ..writeStartElement('row')
+            ..writeAttribute('r', '${row + 1}');
+          for (final (ref, value)
+              in rows[row]!..sort((a, b) => a.$1.col.compareTo(b.$1.col))) {
+            w
+              ..writeStartElement('cell')
+              ..writeAttribute('r', ref.a1);
+            final type = switch (value) {
+              bool() => 'b',
+              FormulaErrorValue() => 'e',
+              num() => null,
+              _ => 'str',
+            };
+            if (type != null) w.writeAttribute('t', type);
+            w
+              ..writeStartElement('v')
+              ..writeText(switch (value) {
+                final bool value => value ? '1' : '0',
+                final double value
+                    when value == value.roundToDouble() && value.abs() < 1e15 =>
+                  '${value.toInt()}',
+                _ => '$value',
+              })
+              ..writeEndElement()
+              ..writeEndElement();
+          }
+          w.writeEndElement();
+        }
+        w.writeEndElement();
+      }
+      w.writeEndElement();
+    }
+    w
+      ..writeEndElement()
+      ..writeEndElement();
+    var number = index + 1;
+    while (package.getPart('/xl/externalLinks/externalLink$number.xml') !=
+        null) {
+      number++;
+    }
+    final uri = '/xl/externalLinks/externalLink$number.xml';
+    package.createPart(
+      uri,
+      'application/vnd.openxmlformats-officedocument.spreadsheetml'
+      '.externalLink+xml',
+      utf8.encode(w.toXml()),
+    );
+    package
+        .relationshipsFor(uri)
+        .add(
+          type: '$r/externalLinkPath',
+          target: external.target.isEmpty ? 'unknown.xlsx' : external.target,
+          id: 'rId1',
+          targetMode: RelationshipTargetMode.external,
+        );
+    ids.add(
+      relationships
+          .add(
+            type: '$r/externalLink',
+            target: 'externalLinks/externalLink$number.xml',
+          )
+          .id,
+    );
+  }
+  return ids;
 }
 
 String _preserveSheetParts(

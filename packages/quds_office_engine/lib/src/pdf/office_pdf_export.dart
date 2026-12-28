@@ -25,10 +25,13 @@ import '../sheet/serial/sheet_print_controls.dart';
 import '../sheet/serial/sheet_print_pictures.dart';
 import '../sheet/serial/sheet_print_shapes.dart';
 import '../sheet/serial/sheet_serial.dart';
+import '../sheet/serial/sheet_shapes.dart';
 import '../sheet/shared_strings.dart';
 import '../sheet/styles/sml_styles.dart';
 import '../slide/model/pml_presentation.dart';
 import '../slide/serial/slide_serial.dart';
+import '../slide/shapes/line_ends.dart';
+import '../slide/shapes/preset_paths.dart';
 import '../visual/drawingml_visual_io.dart';
 import '../visual/office_emf_bitmap.dart';
 import '../visual/office_visual.dart';
@@ -286,13 +289,20 @@ abstract final class OfficePdfExport {
     final Set<int> cps = <int>{0x2b, 0x2d, 0x2e, 0x2c};
     final printShapesBySheet = <SmlWorksheet, List<SheetPrintShape>>{};
     for (final sheet in printSheets) {
-      final printShapes = SheetPrintShape.read(
-        sheet.sourceDrawingAttachment?.part,
-        book.styles?.themeColors ?? const [],
-        themeFonts: book.styles?.themeFontFamilies ?? const {},
+      final printShapes = SheetPrintShape.withAll(
+        SheetPrintShape.read(
+          sheet.sourceDrawingAttachment?.part,
+          book.styles?.themeColors ?? const [],
+          themeFonts: book.styles?.themeFontFamilies ?? const {},
+        ),
+        SheetShapes.of(book, sheet),
+        sheet,
       );
       printShapesBySheet[sheet] = printShapes;
       for (final shape in printShapes) {
+        if (shape.drawn case final drawn?) {
+          _collectShaped(drawn.shape.text, cps);
+        }
         final textbox = shape.textbox;
         if (textbox == null) continue;
         for (final paragraph in textbox.paragraphs) {
@@ -634,8 +644,6 @@ typedef _WorksheetPrintPlan = ({
 });
 
 enum _ColumnPrintRowPitch { standard, arial, fallback }
-
-enum _ArrowDirection { down, up, left, right }
 
 class _RichSegment {
   _RichSegment({

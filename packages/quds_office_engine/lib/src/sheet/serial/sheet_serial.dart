@@ -21,6 +21,7 @@ import '../formula/formula_refs.dart';
 import '../formula/formula_tables.dart';
 import '../model/sml_analysis.dart';
 import '../model/sml_conditional_format.dart';
+import '../model/sml_external_book.dart';
 import '../model/sml_sparkline.dart';
 import '../model/sml_tables.dart';
 import '../model/sml_workbook.dart';
@@ -1964,13 +1965,15 @@ class SheetSerializer {
     ).write(package, rels, book.sheets.expand((sheet) => sheet.allCells));
     final List<String> sheetIds = [];
     final Set<String> used = {};
+    final taken = {for (final sheet in book.sheets) ?sheet.sourcePartUri};
     for (int i = 0; i < book.sheets.length; i++) {
       String? uri =
           book.sheets[i].sourcePartUri ??
-          (fresh ? '/xl/worksheets/sheet${i + 1}.xml' : null);
+          (fresh && taken.isEmpty ? '/xl/worksheets/sheet${i + 1}.xml' : null);
       if (uri == null || used.contains(uri)) {
         var n = 1;
-        while (package.getPart('/xl/worksheets/sheet$n.xml') != null) {
+        while (taken.contains('/xl/worksheets/sheet$n.xml') ||
+            package.getPart('/xl/worksheets/sheet$n.xml') != null) {
           n++;
         }
         uri = '/xl/worksheets/sheet$n.xml';
@@ -2046,7 +2049,14 @@ class SheetSerializer {
     _writePivotCaches(book, package);
     package
         .getPart('/xl/workbook.xml')!
-        .writeText(_workbookXml(book, package, sheetIds));
+        .writeText(
+          _workbookXml(
+            book,
+            package,
+            sheetIds,
+            _writeExternalBooks(book, package, rels),
+          ),
+        );
     _writeTableParts(book, package);
     _dropPrivateExtras(package);
     book.package = package;
@@ -2554,6 +2564,7 @@ class SheetSerializer {
     SmlWorkbook book,
     OpcPackage package,
     List<String> sheetIds,
+    List<String> externalIds,
   ) {
     // Excel keeps the range of a filter in a hidden name as well, and other
     // programs look for the filter there.
@@ -2603,6 +2614,13 @@ class SheetSerializer {
       w.writeEndElement();
     }
     w.writeEndElement();
+    if (externalIds.isNotEmpty) {
+      w.writeStartElement('externalReferences');
+      for (final id in externalIds) {
+        w.writeEmptyElement('externalReference', attributes: {'r:id': id});
+      }
+      w.writeEndElement();
+    }
     if (!preserveNames &&
         (book.definedNames.isNotEmpty ||
             filters.isNotEmpty ||
@@ -2745,7 +2763,11 @@ class SheetSerializer {
       sheetUri,
     );
     final preserveOpaqueDrawing =
-        sourceXml != null && drawingId != null && sheet.drawings.isEmpty;
+        sourceXml != null &&
+        // Shapes of old files get their drawing before the sheet is written.
+        sourceXml.contains(RegExp(r'<(?:[\w.-]+:)?drawing\s')) &&
+        drawingId != null &&
+        sheet.drawings.isEmpty;
     final filter = sheet.autoFilter;
     final preserveFilter =
         sourceXml != null && filter?.retainsNativeSettings == true;
@@ -2773,6 +2795,7 @@ class SheetSerializer {
     w.writeAttribute('xmlns', OfficeNamespaces.x);
     if (printerSettingsId != null ||
         sheet.drawings.isNotEmpty ||
+        drawingId != null ||
         (tableIds?.isNotEmpty ?? false)) {
       w.writeNamespace('r', OfficeNamespaces.r);
     }

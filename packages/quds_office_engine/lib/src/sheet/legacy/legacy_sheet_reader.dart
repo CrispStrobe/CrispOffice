@@ -17,15 +17,19 @@ import 'dart:typed_data';
 import '../../opc/ole/bounded_cfb_reader.dart';
 import '../../opc/ole/cfbf_reader.dart';
 import '../formula/formula_array_marks.dart';
+import '../formula/formula_ast.dart' show FormulaErrorValue;
 import '../formula/formula_eval.dart';
 import '../model/sml_analysis.dart';
+import '../model/sml_external_book.dart';
 import '../model/sml_workbook.dart';
+import '../serial/shape_anchor.dart';
 import '../serial/sheet_drawing_io.dart';
 import '../shared_strings.dart';
 import '../styles/sml_styles.dart';
 import 'biff_charts.dart';
 import 'biff_drawings.dart';
 import 'biff_formula.dart';
+import 'biff_shapes.dart';
 import 'biff_sheet_details.dart';
 
 /// Thrown when a legacy workbook cannot be read safely.
@@ -333,6 +337,7 @@ class _BiffWorkbookParser {
 
   SmlWorkbook parse() {
     final records = _records(0, bytes.length);
+    final fonts = <Uint8List>[];
     for (var recordIndex = 0; recordIndex < records.length; recordIndex++) {
       final record = records[recordIndex];
       switch (record.id) {
@@ -407,9 +412,22 @@ class _BiffWorkbookParser {
         case 0x01AE: // SUPBOOK
           final reader = _Reader(record.data);
           if (reader.remaining >= 2) {
-            reader.u16(); // number of sheets
+            final count = reader.u16();
             final kind = reader.remaining >= 2 ? reader.u16() : 0;
-            _supBooks.add(_SupBook(own: kind == 0x0401, addIn: kind == 0x3A01));
+            final other = _SupBook(own: kind == 0x0401, addIn: kind == 0x3A01);
+            _supBooks.add(other);
+            if (!other.own && !other.addIn) {
+              _readOtherFile(_joined(records, recordIndex), count, other);
+            }
+          }
+        case 0x0059: // XCT
+          final reader = _Reader(record.data);
+          if (reader.remaining >= 4 && _supBooks.isNotEmpty) {
+            _supBooks.last.tab = (reader..skip(2)).u16();
+          }
+        case 0x005A: // CRN
+          if (_supBooks.lastOrNull case final other? when other.target != null) {
+            _readOtherCells(_joined(records, recordIndex), other);
           }
         case 0x0017: // EXTERNSHEET
           final reader = _Reader(_joined(records, recordIndex));
@@ -424,13 +442,15 @@ class _BiffWorkbookParser {
             }
           }
         case 0x0031: // FONT
-          _fonts.add(
-            _BiffFont.parse(record.data, _paletteColor),
-          );
+          fonts.add(record.data);
         case 0x000A: // EOF
           break;
       }
     }
+    // The colors that their numbers stand for come after the fonts.
+    _fonts.addAll([
+      for (final data in fonts) _BiffFont.parse(data, _paletteColor),
+    ]);
     if (!_sawGlobals && _sheets.isEmpty) {
       throw const LegacySheetFormatException('Missing BIFF workbook globals');
     }
@@ -455,6 +475,18 @@ class _BiffWorkbookParser {
       ),
       uses1904Dates: _uses1904Dates,
     );
+    for (final other in _supBooks) {
+      if (other.target case final target?) {
+        book.externalBooks.add(SmlExternalBook(target, sheets: other.sheets));
+        other.number = book.externalBooks.length;
+        other.values.forEach((cell, value) {
+          final (tab, address) = cell;
+          final sheet = other.sheets.elementAtOrNull(tab)?.toLowerCase();
+          if (sheet == null) return;
+          book.externalCellValues[(other.number, sheet, address)] = value;
+        });
+      }
+    }
     _collectNames();
     final styles = book.styles!;
     final styleCache = <int, int>{};
@@ -491,6 +523,94 @@ class _BiffWorkbookParser {
     ]);
   }
 
+  /// The place and the [count] sheets of another file whose cells are used.
+  void _readOtherFile(Uint8List data, int count, _SupBook other) {
+    try {
+      final reader = _Reader(data)..skip(2);
+      final target = _otherTarget(_unicodeString(reader));
+      if (target == null) return;
+      for (var i = 0; i < count && reader.remaining >= 3; i++) {
+        other.sheets.add(_unicodeString(reader));
+      }
+      other.target = target;
+    } on FormatException {
+      // Its formulas keep their values.
+    }
+  }
+
+  /// A path of BIFF, whose parts are divided by characters with a meaning, as
+  /// a URL. Null for what is no file, such as the cells of other programs.
+  static String? _otherTarget(String path) {
+    if (path.trim().isEmpty) return null;
+    final encoded = path.startsWith('\x01');
+    if (!encoded && path.contains('\x03')) return null;
+    final units = path.runes.skip(encoded ? 1 : 0).toList();
+    final target = StringBuffer();
+    final plain = StringBuffer();
+    void close() {
+      final text = '$plain';
+      plain.clear();
+      target.write(
+        text.contains('://') ? Uri.encodeFull(text) : Uri.encodeComponent(text),
+      );
+    }
+
+    for (var i = 0; i < units.length; i++) {
+      final unit = units[i];
+      if (unit > 8) {
+        plain.writeCharCode(unit);
+        continue;
+      }
+      close();
+      switch (unit) {
+        case 1 when i + 1 < units.length:
+          final volume = String.fromCharCode(units[++i]);
+          target.write(volume == '@' ? 'file://' : 'file:///$volume:/');
+        case 2 || 3:
+          target.write('/');
+        case 4:
+          target.write('../');
+        case 5:
+          // The length of a long name comes before it.
+          i++;
+      }
+    }
+    close();
+    return target.isEmpty ? null : '$target';
+  }
+
+  /// The values that the file keeps of the cells in a row of another one.
+  static void _readOtherCells(Uint8List data, _SupBook other) {
+    try {
+      final reader = _Reader(data);
+      final last = reader.u8();
+      final first = reader.u8();
+      final row = reader.u16();
+      for (var col = first; col <= last && reader.remaining > 0; col++) {
+        final Object? value;
+        switch (reader.u8()) {
+          case 0x01:
+            value = reader.f64();
+          case 0x02:
+            value = _unicodeString(reader);
+          case 0x04:
+            value = reader.u8() != 0;
+            reader.skip(7);
+          case 0x10:
+            value = FormulaErrorValue(BiffFormula.errorText(reader.u8()));
+            reader.skip(7);
+          default:
+            value = null;
+            reader.skip(8);
+        }
+        if (value == null || value is double && !value.isFinite) continue;
+        other.values[(other.tab, SmlCellRef(col, row).a1)] = value;
+      }
+    } on FormatException {
+      // The rest of the row is not known.
+    }
+  }
+
   /// Makes the sheets and names known that formulas have by their numbers.
   void _collectNames() {
     for (final entry in _externSheets) {
@@ -505,6 +625,14 @@ class _BiffWorkbookParser {
         name = BiffNames.quoted(
           _sheets[entry.first].name,
           _sheets[entry.last].name,
+        );
+      } else if (_supBooks.elementAtOrNull(entry.supBook) case final other?
+          when other.target != null &&
+              entry.first == entry.last &&
+              entry.first < other.sheets.length) {
+        name = SmlExternalBook.reference(
+          other.number,
+          other.sheets[entry.first],
         );
       }
       _formulaNames.sheets.add(name);
@@ -568,7 +696,7 @@ class _BiffWorkbookParser {
       final area = areas.length == 1 && !formula.contains(RegExp('[(,]'))
           ? areas.single
           : null;
-      if (area != null && area.sheet.isNotEmpty) {
+      if (area != null && book.sheetByName(area.sheet) != null) {
         book.namedRanges.add(
           SmlNamedRange(
             name: name.name,
@@ -605,9 +733,14 @@ class _BiffWorkbookParser {
       bytes[position + 6] == 0x20 &&
       bytes[position + 7] == 0;
 
-  /// Puts the charts among the pictures, now that all cells are known.
+  final _shapes =
+      <SmlWorksheet, List<({int drawings, int charts, String anchor})>>{};
+
+  /// Puts the charts among the pictures, now that all cells are known, and then
+  /// the shapes among both.
   void _addCharts(SmlWorkbook book) {
     final before = <SmlWorksheet, int>{};
+    final shown = <SmlWorksheet, List<bool>>{};
     for (final (:sheet, :place, :records) in _charts) {
       final chart = BiffCharts.read(
         records.map((record) => (id: record.id, data: record.data)),
@@ -615,6 +748,7 @@ class _BiffWorkbookParser {
         _formulaNames,
         _paletteColor,
       );
+      (shown[sheet] ??= []).add(chart != null);
       if (chart == null) continue;
       final drawing = SheetDrawingIo.addNativeChart(
         book,
@@ -634,6 +768,17 @@ class _BiffWorkbookParser {
       sheet.drawings
         ..removeLast()
         ..insert(place.at + added - 1, drawing);
+    }
+    for (final MapEntry(key: sheet, value: shapes) in _shapes.entries) {
+      SheetDrawingIo.addShapes(book, sheet, [
+        for (final (:drawings, :charts, :anchor) in shapes)
+          (
+            below:
+                drawings +
+                (shown[sheet] ?? const []).take(charts).where((it) => it).length,
+            anchor: anchor,
+          ),
+      ], ShapeAnchor.namespaces);
     }
   }
 
@@ -739,7 +884,7 @@ class _BiffWorkbookParser {
     final members = <(SmlCell, (int, int))>[];
     (int, int)? group;
     final drawing = BytesBuilder(copy: false);
-    var objects = 0;
+    final objects = <BiffObject>[];
     final charts = <int, List<_Record>>{};
     final details = BiffSheetDetails(
       sheet,
@@ -786,11 +931,16 @@ class _BiffWorkbookParser {
           }
           details.finish();
           if (drawing.isNotEmpty) {
+            final shapes = <({int drawings, int charts, String anchor})>[];
             final places = _drawings.read(
               drawing.takeBytes(),
               sheet,
               charts: charts.keys.toSet(),
+              objects: objects,
+              color: _paletteColor,
+              shapes: shapes,
             );
+            if (shapes.isNotEmpty) _shapes[sheet] = shapes;
             for (final place in places) {
               _charts.add((
                 sheet: sheet,
@@ -803,8 +953,12 @@ class _BiffWorkbookParser {
           return sheet;
         case 0x005D: // OBJ, which the records of a chart can follow
           final chart = record.offset + 4 + record.data.length;
-          if (_isChart(chart)) charts[objects] = _records(chart, bytes.length);
-          objects++;
+          if (_isChart(chart)) charts[objects.length] = _records(chart, bytes.length);
+          objects.add(BiffObject(record.data));
+        case 0x01B6 when objects.isNotEmpty: // TXO, the text of an object
+          objects.last.readText(record.data, [
+            for (var i = index + 1; i < next; i++) records[i].data,
+          ], _textFont);
         case 0x00EC: // MSODRAWING
           drawing.add(_joined(records, index));
         case 0x002A: // PrintRowCol
@@ -1030,11 +1184,12 @@ class _BiffWorkbookParser {
           final width = reader.u16() / 256.0;
           final xf = reader.u16();
           reader.u16(); // flags
-          // A COLINFO covering the whole sheet is the default width; keeping
-          // it would turn every untouched column into an explicit width.
           // A record spanning dozens of columns is the sheet default, not an
           // explicit width for each column in the span.
           final broad = (last - first) >= 32;
+          if (width > 0 && broad) {
+            sheet.importDefaultColumnWidth(excelWidth: width);
+          }
           if (width > 0 && !broad) {
             for (var col = first; col <= last && col < 1024; col++) {
               sheet.importColumnWidth(col, width);
@@ -1279,6 +1434,8 @@ class _BiffWorkbookParser {
   }
 
   /// The parts of the text with this number that have fonts of their own.
+  BiffTextFont? _textFont(int number) => _fontAt(number)?.ofText;
+
   SmlRichString? _rich(int index) {
     final runs = _runs[index];
     if (runs == null) return null;
@@ -1292,18 +1449,7 @@ class _BiffWorkbookParser {
         if (end > start) {
           parts.add((
             text: text.substring(start, end),
-            font: font == null
-                ? null
-                : (
-                    family: font.family,
-                    size: font.size,
-                    bold: font.bold,
-                    italic: font.italic,
-                    strike: font.strike,
-                    underline: font.underline,
-                    rgb: font.color,
-                    position: font.position,
-                  ),
+            font: font?.ofText,
           ));
         }
         start = end;
@@ -1445,6 +1591,16 @@ class _SupBook {
   final bool own;
   final bool addIn;
   final List<String> names = <String>[];
+
+  /// The other file that this is, its number in formulas, its sheets, and the
+  /// values of its cells by the numbers of their sheets.
+  String? target;
+  int number = 0;
+  final sheets = <String>[];
+  final values = <(int, String), Object>{};
+
+  /// The sheet whose cells come next.
+  int tab = 0;
 }
 
 /// A name with its formula, and the number of the sheet that it is for.
@@ -1520,6 +1676,17 @@ class _BiffFont {
   final String color;
   final String family;
   final SmlRunVerticalPosition position;
+
+  BiffTextFont get ofText => (
+    family: family,
+    size: size,
+    bold: bold,
+    italic: italic,
+    strike: strike,
+    underline: underline,
+    rgb: color,
+    position: position,
+  );
 
   static _BiffFont parse(
     Uint8List data,

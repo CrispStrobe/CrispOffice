@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import '../../odf/odf_text.dart';
 import '../../opc/zip/zip_writer.dart';
+import '../../visual/drawing_line_style.dart';
 import '../../xml/xml_writer.dart';
 import '../anim/pml_motion.dart';
 import '../model/pml_presentation.dart';
@@ -39,7 +40,7 @@ abstract final class OdpPresentationWriter {
     content.writeEndElement();
     content.writeEndElement();
 
-    final styles = _stylesXml(presentation);
+    final styles = _stylesXml(presentation, layout.dashes);
     final manifest = _manifestXml(layout.media);
     final meta = _metaXml(presentation);
     final zip = ZipWriter();
@@ -454,13 +455,19 @@ abstract final class OdpPresentationWriter {
     }
   }
 
-  static String _stylesXml(PmlPresentation presentation) {
+  static String _stylesXml(
+    PmlPresentation presentation,
+    Map<String, String> dashes,
+  ) {
     final w = XmlWriter();
     w.writeStartDocument();
     w.writeStartElement('document-styles', prefix: 'office');
     _namespaces(w);
     w.writeAttribute('office:version', '1.3');
     w.writeStartElement('styles', prefix: 'office');
+    for (final MapEntry(key: look, value: name) in dashes.entries) {
+      w.writeRaw('<draw:stroke-dash draw:name="$name" $look/>');
+    }
     w.writeStartElement('default-style', prefix: 'style');
     w.writeAttribute('style:family', 'drawing-page');
     w.writeEndElement();
@@ -613,6 +620,9 @@ class _OdpLayout {
   final Map<String, String> _columns = <String, String>{};
   final Map<String, String> _rows = <String, String>{};
   final List<String> _buffers = <String>[];
+
+  /// Names of the dashes of lines, by what they look like.
+  final Map<String, String> dashes = {};
   int tableCount = 0;
 
   String addMedia(Uint8List bytes) {
@@ -749,7 +759,7 @@ class _OdpLayout {
 
   String graphicStyle(PmlShape shape) {
     final key =
-        '${shape.fillColor}|${shape.strokeColor}|${shape.strokeWidth}|${shape.preset.name}';
+        '${shape.fillColor}|${shape.strokeColor}|${shape.strokeWidth}|${shape.strokeDashes}|${shape.preset.name}';
     return _graphics.putIfAbsent(key, () {
       final name = 'gr${_graphics.length + 1}';
       final buffer = StringBuffer(
@@ -764,7 +774,16 @@ class _OdpLayout {
         buffer.write(' draw:fill="none"');
       }
       if (shape.strokeColor.isNotEmpty) {
-        buffer.write(' draw:stroke="solid"');
+        final look = DrawingLineStyle.openDocumentDashes(shape.strokeDashes);
+        if (look == null) {
+          buffer.write(' draw:stroke="solid"');
+        } else {
+          final name = dashes.putIfAbsent(
+            look,
+            () => 'Dash_20_${dashes.length + 1}',
+          );
+          buffer.write(' draw:stroke="dash" draw:stroke-dash="$name"');
+        }
         buffer.write(' svg:stroke-color="#${shape.strokeColor.toLowerCase()}"');
         buffer.write(
           ' svg:stroke-width="${shape.strokeWidth.toStringAsFixed(2)}pt"',

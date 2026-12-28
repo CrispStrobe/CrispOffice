@@ -375,7 +375,8 @@ _WorksheetPrintPlan _planWorksheetPrint(
       }
     }
     for (final drawing in sheet.drawings) {
-      if (nativeOneCellPicture(drawing)) {
+      final end = drawing.twoCellEnd;
+      if (end == null) {
         final x = sheet.columnLeft(drawing.col) + drawing.offsetX;
         final y = sheet.rowTop(drawing.row) + drawing.offsetY;
         include(
@@ -386,16 +387,11 @@ _WorksheetPrintPlan _planWorksheetPrint(
         );
         continue;
       }
-      final end = drawing.twoCellEnd;
       include(
         drawing.col,
         drawing.row,
-        end == null
-            ? drawing.col + 4
-            : math.max(drawing.col, end.col - (end.colEmu == 0 ? 1 : 0)),
-        end == null
-            ? drawing.row + 8
-            : math.max(drawing.row, end.row - (end.rowEmu == 0 ? 1 : 0)),
+        math.max(drawing.col, end.col - (end.colEmu == 0 ? 1 : 0)),
+        math.max(drawing.row, end.row - (end.rowEmu == 0 ? 1 : 0)),
       );
     }
     for (final shape in printShapes) {
@@ -4507,10 +4503,7 @@ _WorksheetPrintPlan _planWorksheetPrint(
   final rowOffsets = <double>[0];
   if (printControls.isNotEmpty ||
       printShapes.isNotEmpty ||
-      sheet.drawings.any(
-        (drawing) =>
-            drawing.twoCellEnd != null || nativeOneCellPicture(drawing),
-      )) {
+      sheet.drawings.isNotEmpty) {
     for (final height in rowPts) {
       rowOffsets.add(rowOffsets.last + height);
     }
@@ -4574,6 +4567,9 @@ _WorksheetPrintPlan _planWorksheetPrint(
     return markerY(end, collapseHiddenInset: true);
   }
 
+  final shapesUnder = {
+    for (final shape in SheetShapes.of(book, sheet)) shape.anchor: shape.below,
+  };
   final shapeFrames = printShapes.map((shape) {
     final left = markerX(shape.start);
     final right = markerX(shape.end);
@@ -4597,7 +4593,6 @@ _WorksheetPrintPlan _planWorksheetPrint(
   final picturesWithProjectedStart = <SmlDrawing>{};
   for (final drawing in sheet.drawings) {
     final end = drawing.twoCellEnd;
-    if (end == null && !nativeOneCellPicture(drawing)) continue;
     final projectChart = projectScaledChartAnchors && drawing.visual.isChart;
     final x =
         markerPosition(drawing.col, minCol, columnOffsets, sheet.columnLeft) +
@@ -8882,7 +8877,139 @@ _WorksheetPrintPlan _planWorksheetPrint(
         paintCellBorders(bandStartAbs, bandEndAbs, bodyY, differential: true);
       }
 
-      for (final SmlDrawing drawing in sheet.drawings) {
+      void paintPrintShapes(
+        int firstRow,
+        int lastRow,
+        double yOffset,
+        int? drawing,
+      ) {
+        // Excel's drawing layer starts at the snapped page margin, one
+        // point before the inner cell-grid origin in an unscaled print.
+        final nativeOrigin =
+            useGridOrigin &&
+            !rtl &&
+            scale == 1 &&
+            !setup.centerHorizontally &&
+            !setup.centerVertically &&
+            options.marginOverride == null;
+        final nearEdge = nativeOrigin ? gridLeft - 1 : gridLeft;
+        final bandTop = nativeOrigin ? yOffset.floorToDouble() : yOffset;
+        final firstOffset = rowOffsets[firstRow - minRow];
+        final bandBottom = math.min(
+          pageH - bottom,
+          bandTop + rowOffsets[lastRow - minRow + 1] - firstOffset,
+        );
+        final clipLeft = nativeOrigin ? printedLeft - 1 : printedLeft;
+        // A wide column may extend the cell grid to the printer's
+        // imageable edge. Worksheet shapes still stop at the print margin.
+        final clipRight = oversizedNativeBand
+            ? math.min(
+                printedLeft + printedWidth,
+                (pageW - right).roundToDouble(),
+              )
+            : printedLeft + printedWidth;
+        if (clipRight <= clipLeft || bandBottom <= bandTop) return;
+        final halfStroke = scale / 2;
+        for (final frame in shapeFrames) {
+          final under = shapesUnder[frame.shape.anchor];
+          if (drawing == null
+              ? (under ?? sheet.drawings.length) < sheet.drawings.length
+              : under != drawing) {
+            continue;
+          }
+          final width = frame.right - frame.left;
+          final height = frame.bottom - frame.top;
+          final line =
+              frame.shape.preset == SheetPrintShapePreset.line ||
+              frame.shape.drawn != null;
+          if (width < 0 ||
+              height < 0 ||
+              (line ? width == 0 && height == 0 : width == 0 || height == 0)) {
+            continue;
+          }
+          final x = rtl
+              ? gridRight + bandOffset - frame.right
+              : nearEdge + frame.left - bandOffset;
+          final y = bandTop + frame.top - firstOffset;
+          // Keep the entire stroke, even when a connector has a
+          // zero-height anchor or a brace crosses a page boundary.
+          if (x + width + halfStroke <= clipLeft ||
+              x - halfStroke >= clipRight ||
+              y + height + halfStroke <= bandTop ||
+              y - halfStroke >= bandBottom) {
+            continue;
+          }
+          sink.canvas.save();
+          sink.canvas.clipRect(
+            clipLeft,
+            bandTop,
+            clipRight - clipLeft,
+            // Tips and thick lines at the end of the sheet go beyond it.
+            (frame.shape.drawn != null && lastRow == maxRow
+                    ? pageH - bottom
+                    : bandBottom) -
+                bandTop,
+          );
+          if (frame.shape.picture case final picture?) {
+            OfficePdfVisuals.paint(
+              sink.canvas,
+              x,
+              y,
+              width,
+              height,
+              picture,
+              sink.images,
+              drawText: sink.drawText,
+              nextImageName: sink.nextImageName,
+              resolvePicture: sink.resolvePicture,
+            );
+          } else if (frame.shape.drawn case final drawn?) {
+            final box = drawn.box(x, y, width, height);
+            if (box != null) {
+              _paintDrawnShape(sink, drawn.shape, box, scale, reflect: rtl);
+            }
+          } else if (frame.shape.textbox case final textbox?) {
+            _paintSheetTextbox(
+              sink,
+              textbox,
+              x,
+              y,
+              width,
+              height,
+              scale,
+              grouped: frame.shape.groupFrame != null,
+              pageTop: bandTop,
+              pageBottom: bandBottom,
+              pageLeft: clipLeft,
+              pageRight: clipRight,
+            );
+          } else {
+            _paintSheetShape(
+              sink.canvas,
+              frame.shape,
+              x,
+              y,
+              width,
+              height,
+              scale: scale,
+              reflect: rtl,
+            );
+          }
+          sink.canvas.restore();
+        }
+      }
+
+      // Those right under a picture or chart, or else those above all.
+      void paintShapesUnder(int? drawing) {
+        if (shapeFrames.isEmpty) return;
+        if (repeatsTitles) {
+          paintPrintShapes(titleR0, titleR1, gridY + headingH, drawing);
+        }
+        paintPrintShapes(bandStartAbs, bandEndAbs, bodyY, drawing);
+      }
+
+      for (final (index, drawing) in sheet.drawings.indexed) {
+        paintShapesUnder(index);
         final native = nativeDrawings[drawing];
         if (native != null) {
           // These native charts use the drawing margin before the inner
@@ -9082,109 +9209,7 @@ _WorksheetPrintPlan _planWorksheetPrint(
         );
         sink.canvas.restore();
       }
-      void paintPrintShapes(int firstRow, int lastRow, double yOffset) {
-        if (shapeFrames.isEmpty) return;
-        // Excel's drawing layer starts at the snapped page margin, one
-        // point before the inner cell-grid origin in an unscaled print.
-        final nativeOrigin =
-            useGridOrigin &&
-            !rtl &&
-            scale == 1 &&
-            !setup.centerHorizontally &&
-            !setup.centerVertically &&
-            options.marginOverride == null;
-        final nearEdge = nativeOrigin ? gridLeft - 1 : gridLeft;
-        final bandTop = nativeOrigin ? yOffset.floorToDouble() : yOffset;
-        final firstOffset = rowOffsets[firstRow - minRow];
-        final bandBottom = math.min(
-          pageH - bottom,
-          bandTop + rowOffsets[lastRow - minRow + 1] - firstOffset,
-        );
-        final clipLeft = nativeOrigin ? printedLeft - 1 : printedLeft;
-        // A wide column may extend the cell grid to the printer's
-        // imageable edge. Worksheet shapes still stop at the print margin.
-        final clipRight = oversizedNativeBand
-            ? math.min(
-                printedLeft + printedWidth,
-                (pageW - right).roundToDouble(),
-              )
-            : printedLeft + printedWidth;
-        if (clipRight <= clipLeft || bandBottom <= bandTop) return;
-        final halfStroke = scale / 2;
-        for (final frame in shapeFrames) {
-          final width = frame.right - frame.left;
-          final height = frame.bottom - frame.top;
-          final line = frame.shape.preset == SheetPrintShapePreset.line;
-          if (width < 0 ||
-              height < 0 ||
-              (line ? width == 0 && height == 0 : width == 0 || height == 0)) {
-            continue;
-          }
-          final x = rtl
-              ? gridRight + bandOffset - frame.right
-              : nearEdge + frame.left - bandOffset;
-          final y = bandTop + frame.top - firstOffset;
-          // Keep the entire stroke, even when a connector has a
-          // zero-height anchor or a brace crosses a page boundary.
-          if (x + width + halfStroke <= clipLeft ||
-              x - halfStroke >= clipRight ||
-              y + height + halfStroke <= bandTop ||
-              y - halfStroke >= bandBottom) {
-            continue;
-          }
-          sink.canvas.save();
-          sink.canvas.clipRect(
-            clipLeft,
-            bandTop,
-            clipRight - clipLeft,
-            bandBottom - bandTop,
-          );
-          if (frame.shape.picture case final picture?) {
-            OfficePdfVisuals.paint(
-              sink.canvas,
-              x,
-              y,
-              width,
-              height,
-              picture,
-              sink.images,
-              drawText: sink.drawText,
-              nextImageName: sink.nextImageName,
-              resolvePicture: sink.resolvePicture,
-            );
-          } else if (frame.shape.textbox case final textbox?) {
-            _paintSheetTextbox(
-              sink,
-              textbox,
-              x,
-              y,
-              width,
-              height,
-              scale,
-              grouped: frame.shape.groupFrame != null,
-              pageTop: bandTop,
-              pageBottom: bandBottom,
-              pageLeft: clipLeft,
-              pageRight: clipRight,
-            );
-          } else {
-            _paintSheetShape(
-              sink.canvas,
-              frame.shape,
-              x,
-              y,
-              width,
-              height,
-              scale: scale,
-              reflect: rtl,
-            );
-          }
-          sink.canvas.restore();
-        }
-      }
-
-      if (repeatsTitles) paintPrintShapes(titleR0, titleR1, gridY + headingH);
-      paintPrintShapes(bandStartAbs, bandEndAbs, bodyY);
+      paintShapesUnder(null);
 
       void paintControls(int firstRow, int lastRow, double yOffset) {
         if (controlFrames.isEmpty) return;
@@ -9734,6 +9759,37 @@ void _paintGroupedSheetText(
       );
     }
   }
+}
+
+/// Draws a shape of a sheet as those of slides are.
+void _paintDrawnShape(
+  _PageSink sink,
+  PmlShape shape,
+  ({double left, double top, double width, double height}) box,
+  double scale, {
+  required bool reflect,
+}) {
+  int units(double points) => (points * 12700).round();
+  final transform = shape.transform;
+  final shown = shape.copy()
+    ..transform = PmlTransform(
+      x: units(box.left),
+      y: units(box.top),
+      cx: units(box.width / scale),
+      cy: units(box.height / scale),
+      rot: transform.rot,
+      // Lines lead from cell to cell.
+      flipH:
+          transform.flipH !=
+          (reflect && shape.preset == PmlShapePreset.connector),
+      flipV: transform.flipV,
+    );
+  final deck = PmlPresentation();
+  sink.canvas
+    ..save()
+    ..scaleAround(box.left, box.top, scale, scale);
+  _paintShape(sink, deck, PmlSlide(id: 1), shown);
+  sink.canvas.restore();
 }
 
 void _paintSheetShape(

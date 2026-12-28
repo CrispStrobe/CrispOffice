@@ -389,6 +389,13 @@ class XmlDocument {
   }
 
   static bool _preservesSpace(List<XmlElement> stack) {
+    // A text of a drawing can be the space between two words.
+    if (stack.last case XmlElement(
+      localName: 't',
+      namespaceUri: OfficeNamespaces.a,
+    )) {
+      return true;
+    }
     for (final XmlElement element in stack.reversed) {
       for (final XmlAttribute attribute in element.attributes) {
         if (attribute.namespaceUri != OfficeNamespaces.xml ||

@@ -20,7 +20,11 @@ abstract final class SheetScrollExtent {
   static const int padRows = 8;
 
   /// lastCol API.
-  static int lastCol(SmlWorksheet sheet, SelectionMatrix selection) {
+  static int lastCol(
+    SmlWorksheet sheet,
+    SelectionMatrix selection, {
+    List<SheetShape> shapes = const [],
+  }) {
     var last = 0;
     var any = false;
     for (final SmlCell cell in sheet.allCells) {
@@ -43,6 +47,9 @@ abstract final class SheetScrollExtent {
           drawing.visual.width;
       last = math.max(last, sheet.columnAt(right));
     }
+    for (final shape in shapes) {
+      last = math.max(last, shape.markersOn(sheet).end.col);
+    }
     last = math.max(last, sheet.freezeCols);
     final int padded = any || last > 0 ? last + padCols : minCols - 1;
     return padded.clamp(minCols - 1, SmlWorksheet.excelColumnCount - 1);
@@ -53,6 +60,7 @@ abstract final class SheetScrollExtent {
     SmlWorksheet sheet,
     SelectionMatrix selection, {
     SmlAxisOffsets? rowOffsets,
+    List<SheetShape> shapes = const [],
   }) {
     var last = 0;
     var any = false;
@@ -79,6 +87,9 @@ abstract final class SheetScrollExtent {
         last = math.max(last, offsets.indexAt(bottom));
       }
     }
+    for (final shape in shapes) {
+      last = math.max(last, shape.markersOn(sheet).end.row);
+    }
     last = math.max(last, sheet.freezeRows);
     final int padded = any || last > 0 ? last + padRows : minRows - 1;
     return padded.clamp(minRows - 1, SmlWorksheet.excelRowCount - 1);
@@ -93,10 +104,12 @@ abstract final class SheetScrollExtent {
     required double headH,
     required double barH,
     double scrollBar = 12,
+    List<SheetShape> shapes = const [],
   }) {
-    final int cols = lastCol(sheet, selection) + 1;
+    final int cols = lastCol(sheet, selection, shapes: shapes) + 1;
     final offsets = sheet.rowOffsets();
-    final int rows = lastRow(sheet, selection, rowOffsets: offsets) + 1;
+    final int rows =
+        lastRow(sheet, selection, rowOffsets: offsets, shapes: shapes) + 1;
     return Size(
       headW + sheet.columnLeft(cols) * scale + scrollBar,
       barH + headH + offsets.offset(rows) * scale + scrollBar,
