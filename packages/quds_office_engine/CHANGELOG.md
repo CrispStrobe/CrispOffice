@@ -14,6 +14,8 @@ All notable changes to `quds_office_engine` are documented here.
   without names are counted.
 - The title of a chart follows its cell until it is changed (`ChartDisplay.linkedTitle`), and
   negative slices of pies and rings are drawn, as large as positive ones.
+- Prices are drawn over the columns of their volumes (`OfficeLineChart.stock`), also in `.xls`
+  and ODS files, and a second axis keeps the limits of its file.
 - `ChartStock` draws charts of prices with lines from the lowest to the highest and
   boxes from the first to the last one; `SheetChartShape.prices` makes them, also in
   ODS files.

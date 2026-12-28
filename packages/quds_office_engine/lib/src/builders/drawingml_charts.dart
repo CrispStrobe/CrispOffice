@@ -108,6 +108,7 @@ abstract final class DrawingmlCharts {
     double? titleSize,
     bool filled = false,
     bool prices = false,
+    ChartAxisScale? secondScale,
     String? categoryFormat,
   }) {
     const supported = {
@@ -177,6 +178,13 @@ abstract final class DrawingmlCharts {
     const plain = LinkedSeriesLook();
     LinkedSeriesLook lookOf(int index) =>
         index < looks.length ? looks[index] : plain;
+    // Prices can lie over columns with their volumes.
+    bool isPrice(LinkedSeriesLook look) =>
+        prices && (kind == ChartKind.line || look.line);
+    final priceCount = [
+      for (var s = 0; s < series.length; s++)
+        if (isPrice(lookOf(s))) s,
+    ].length;
     // Series that are drawn alike, on the same axes, are in one group.
     final groups = <(bool, bool), StringBuffer>{};
     for (var s = 0; s < series.length; s++) {
@@ -199,9 +207,9 @@ abstract final class DrawingmlCharts {
         '${nameRef == null ? '<c:v>${escape(item.name)}</c:v>' : strRef(nameRef, [item.name])}'
         '</c:tx>',
       );
-      if (prices) {
+      if (isPrice(look)) {
         // Without boxes the last price needs a mark.
-        final mark = s == series.length - 1 && series.length < 4;
+        final mark = s == series.length - 1 && priceCount < 4;
         serXml
           ..write('<c:spPr><a:ln w="28575"><a:noFill/></a:ln></c:spPr>')
           ..write(
@@ -301,7 +309,7 @@ abstract final class DrawingmlCharts {
       bool second = false,
     }) {
       final value = tag == 'valAx' && (id != '500000001' || second);
-      final limits = value && !second ? scale : null;
+      final limits = !value ? null : (second ? secondScale : scale);
       final lines =
           tag == 'valAx' &&
           !second &&
@@ -337,9 +345,9 @@ abstract final class DrawingmlCharts {
           '<c:axId val="50000000${second ? 4 : 2}"/>';
       final edge = '<a:ln w="9525">${fill('404040')}<a:round/></a:ln></c:spPr>';
       plot.write(switch (kind) {
-        _ when prices =>
+        _ when prices && (asLine || kind == ChartKind.line) =>
           '<c:stockChart>$serXml<c:hiLowLines><c:spPr>$edge</c:hiLowLines>'
-              '${series.length < 4 ? '' : '<c:upDownBars><c:gapWidth val="150"/>'
+              '${priceCount < 4 ? '' : '<c:upDownBars><c:gapWidth val="150"/>'
                         '<c:upBars><c:spPr>${fill('FFFFFF')}$edge</c:upBars>'
                         '<c:downBars><c:spPr>${fill('404040')}$edge</c:downBars>'
                         '</c:upDownBars>'}'

@@ -296,7 +296,7 @@ abstract final class SheetDrawingIo {
               workbook,
               sheet,
               part,
-              'lineChart',
+              chart.element,
               chart.nativeSeriesIndices,
               chart.series,
               followsCells: drawing.followsCells,
@@ -440,7 +440,7 @@ abstract final class SheetDrawingIo {
       workbook,
       owner,
       native,
-      'lineChart',
+      chart.element,
       chart.nativeSeriesIndices,
     );
     final refreshed = chart.series.toList();
@@ -449,7 +449,7 @@ abstract final class SheetDrawingIo {
       owner,
       drawing,
       native,
-      'lineChart',
+      chart.element,
       chart.nativeSeriesIndices,
       refreshed,
       labelAt,
@@ -553,7 +553,7 @@ abstract final class SheetDrawingIo {
       workbook,
       owner,
       native,
-      'lineChart',
+      chart.element,
       categories,
       labelAt,
     );
@@ -654,8 +654,7 @@ abstract final class SheetDrawingIo {
     String Function(SmlWorksheet sheet, SmlCellRef cell, String? format)
     labelAt,
   ) {
-    final lines =
-        element == 'lineChart' && drawing.visual.importedLineChart != null;
+    final lines = element == drawing.visual.importedLineChart?.element;
     drawing.seriesCells.removeWhere((key, _) => key.line == lines);
     for (final source in _chartSources(
       workbook,
@@ -2063,7 +2062,10 @@ abstract final class SheetDrawingIo {
     final areas = bar != null && bar == area;
     final scattered = bar != null && bar == points;
     final native = bar?.childrenNamed('ser');
-    final over = columns ? plot?.firstChild('lineChart') : null;
+    final over = columns
+        ? plot?.firstChild('lineChart') ??
+              (bar?.localName == 'barChart' ? prices : null)
+        : null;
     if (native == null || native.isEmpty || native.length > 255) return;
     if (native.length < 2 &&
         over == null &&
@@ -2183,15 +2185,7 @@ abstract final class SheetDrawingIo {
           dots: symbol == null ? radarStyle == 'marker' : symbol != 'none',
         ));
       }
-      if (priced) {
-        final symbol = marker?.firstChild('symbol')?.getAttribute('val');
-        rounds.add((
-          line: stroke?.firstChild('solidFill') == null
-              ? 0
-              : (width == null ? 1.5 : width / 12700).clamp(.25, 20).toDouble(),
-          dots: symbol != null && symbol != 'none',
-        ));
-      }
+      if (priced) rounds.add(_priceLook(item));
       if (scattered) {
         final bubble = bar.localName == 'bubbleChart';
         looks.add((
@@ -2289,24 +2283,9 @@ abstract final class SheetDrawingIo {
     _applyLegendStyle(chart, visual.chart);
     final pointScale = pointAxis?.firstChild('scaling');
     final pointFormat = pointAxis?.firstChild('numFmt');
-    final boxes = prices?.firstChild('upDownBars');
-    String? boxColor(String name, String standard) => boxes == null
-        ? null
-        : _fillColor(boxes.firstChild(name)?.firstChild('spPr'), themeColors) ??
-              standard;
     visual.importedBarChart = OfficeBarChart(
       stackedLines: stacks == null ? null : List.unmodifiable(rounds),
-      stock: !priced
-          ? null
-          : ChartStock(
-              series: List.unmodifiable(rounds),
-              range: prices?.firstChild('hiLowLines') != null,
-              rising: boxColor('upBars', 'FFFFFF'),
-              falling: boxColor('downBars', '404040'),
-              gapWidth:
-                  (finite(boxes?.firstChild('gapWidth')) ?? 150).clamp(0, 500) /
-                  100,
-            ),
+      stock: priced ? _stock(prices!, rounds, themeColors) : null,
       radar: !around
           ? null
           : ChartRadar(
@@ -2458,6 +2437,45 @@ abstract final class SheetDrawingIo {
     }
   }
 
+  /// How the series [item] of a chart of prices is drawn.
+  static ChartRadarSeries _priceLook(XmlElement item) {
+    final stroke = item.firstChild('spPr')?.firstChild('ln');
+    final width = int.tryParse(stroke?.getAttribute('w') ?? '');
+    final symbol = item
+        .firstChild('marker')
+        ?.firstChild('symbol')
+        ?.getAttribute('val');
+    return (
+      line: stroke?.firstChild('solidFill') == null
+          ? 0
+          : (width == null ? 1.5 : width / 12700).clamp(.25, 20).toDouble(),
+      dots: symbol != null && symbol != 'none',
+    );
+  }
+
+  /// The lines and boxes of the native chart [prices].
+  static ChartStock _stock(
+    XmlElement prices,
+    List<ChartRadarSeries> series,
+    List<String> themeColors,
+  ) {
+    final boxes = prices.firstChild('upDownBars');
+    String? color(String name, String standard) => boxes == null
+        ? null
+        : _fillColor(boxes.firstChild(name)?.firstChild('spPr'), themeColors) ??
+              standard;
+    final gap = double.tryParse(
+      boxes?.firstChild('gapWidth')?.getAttribute('val') ?? '',
+    );
+    return ChartStock(
+      series: List.unmodifiable(series),
+      range: prices.firstChild('hiLowLines') != null,
+      rising: color('upBars', 'FFFFFF'),
+      falling: color('downBars', '404040'),
+      gapWidth: (gap != null && gap.isFinite ? gap : 150).clamp(0, 500) / 100,
+    );
+  }
+
   static void _projectLineChart(
     String xml,
     OfficeVisual visual,
@@ -2466,7 +2484,13 @@ abstract final class SheetDrawingIo {
   ) {
     final chart = XmlDocument.parse(xml).root?.firstChild('chart');
     final plot = chart?.firstChild('plotArea');
-    final line = plot?.firstChild('lineChart');
+    // Prices can lie over the columns of their volumes, as lines do.
+    final line =
+        plot?.firstChild('lineChart') ??
+        (visual.importedBarChart == null
+            ? null
+            : plot?.firstChild('stockChart'));
+    final looks = <ChartRadarSeries>[];
     if (chart == null || plot == null || line == null) return;
     final grouping = line.firstChild('grouping')?.getAttribute('val');
     final stacking = switch (grouping) {
@@ -2566,6 +2590,7 @@ abstract final class SheetDrawingIo {
         continue;
       }
       nativeSeriesIndices.add(nativeIndex);
+      looks.add(_priceLook(item));
       // Excel smooths a series with no setting of its own, even when the
       // chart-level flag is off.
       final smooth = item.firstChild('smooth')?.getAttribute('val');
@@ -2653,7 +2678,15 @@ abstract final class SheetDrawingIo {
 
     _applyTitleStyle(chart.firstChild('title'), visual.chart);
     _applyLegendStyle(chart, visual.chart);
-    final axis = plot.firstChild('valAx');
+    final own = [
+      for (final node in line.childrenNamed('axId')) node.getAttribute('val'),
+    ];
+    final axis =
+        plot
+            .childrenNamed('valAx')
+            .where((node) => own.contains(_axisId(node)))
+            .firstOrNull ??
+        plot.firstChild('valAx');
     final categoryAxis = plot.firstChild('catAx');
     final scaling = axis?.firstChild('scaling');
     final axisLabels = axis
@@ -2705,6 +2738,9 @@ abstract final class SheetDrawingIo {
             chart.parent?.firstChild('lang')?.getAttribute('val') ?? 'en_US',
         connectGaps: blanks == 'span',
         stacking: stacking,
+        stock: line.localName == 'stockChart'
+            ? _stock(line, looks, themeColors)
+            : null,
         betweenCategories:
             axis?.firstChild('crossBetween')?.getAttribute('val') == 'between',
         labelsAtZero:

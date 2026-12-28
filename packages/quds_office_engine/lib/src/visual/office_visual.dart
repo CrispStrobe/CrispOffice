@@ -1459,6 +1459,7 @@ class OfficeLineChart {
     required List<ChartSeries> series,
     required this.connectGaps,
     this.stacking = ChartStacking.none,
+    this.stock,
     List<String?> labelFormats = const [],
     List<LinePointLabelStyle> labelStyles = const [],
     List<LineLabelPosition> labelPositions = const [],
@@ -1499,6 +1500,12 @@ class OfficeLineChart {
 
   /// Whether each line lies on the ones before.
   final ChartStacking stacking;
+
+  /// Set if the series are prices, which lie over their volumes.
+  final ChartStock? stock;
+
+  /// Name of the native chart group that holds the series.
+  String get element => stock == null ? 'lineChart' : 'stockChart';
 
   /// Whether a line spans empty cells.
   final bool connectGaps;
@@ -1596,6 +1603,7 @@ class OfficeLineChart {
     series: series,
     connectGaps: connectGaps,
     stacking: stacking,
+    stock: stock,
     labelFormats: labelFormats,
     labelStyles: labelStyles,
     labelPositions: labelPositions,
@@ -1628,6 +1636,7 @@ class OfficeLineChart {
       series: [for (final item in series) _seriesAt(item, next)],
       connectGaps: connectGaps,
       stacking: stacking,
+      stock: stock,
       labelFormats: labelFormats,
       labelStyles: labelStyles,
       labelPositions: labelPositions,
@@ -1664,6 +1673,7 @@ class OfficeLineChart {
           series: _listWithout(series, places),
           connectGaps: connectGaps,
           stacking: stacking,
+          stock: stock?.withoutSeries(places),
           labelFormats: _listWithout(labelFormats, places),
           labelStyles: _listWithout(labelStyles, places),
           labelPositions: _listWithout(labelPositions, places),
@@ -2764,7 +2774,9 @@ class OfficeBarLayout {
         final middle = y + entry.y + legend.rowHeight / 2;
         final line =
             entry.index >= chart.series.length || chart.stackedLines != null;
-        final price = chart.stock?.series.elementAtOrNull(entry.index);
+        final price = entry.index < chart.series.length
+            ? chart.stock?.series[entry.index]
+            : over?.stock?.series[entry.index - chart.series.length];
         // Prices are the ends of lines and boxes and have no color.
         if (price == null || price.dots || price.line > 0) {
           bars.add((
@@ -2813,16 +2825,27 @@ class OfficeBarLayout {
             targetIntervals: 6,
           )
         : chart.axisTicks;
-    final second = over != null && chart.linesOnSecondAxis
-        ? OfficeLineChart._chartValueTicks(
+    final second = over == null || !chart.linesOnSecondAxis
+        ? const <double>[]
+        : over.stock != null
+        ? OfficeBarChart._pointTicks(
+            [
+              for (final item in over.series)
+                for (final point in item.points) point.value,
+            ],
+            over.minimum,
+            over.maximum,
+            over.majorUnit,
+            roomy: true,
+          )
+        : OfficeLineChart._chartValueTicks(
             over.limits,
-            null,
-            null,
-            null,
+            over.minimum,
+            over.maximum,
+            over.majorUnit,
             false,
             targetIntervals: 6,
-          )
-        : const <double>[];
+          );
     final showAxes = display.showAxes;
     final axisLabels = showAxes
         ? chart.axisLabels(ticks, localeOverride: locale)
@@ -3078,7 +3101,7 @@ class OfficeBarLayout {
       }
     }
     if (chart.stock case final stock?) {
-      _prices(chart, stock, slot, center, y, mirrored: mirrored);
+      _prices(chart.series, stock, slot, center, y, mirrored: mirrored);
     }
     if (chart.stackedLines case final looks?) {
       final ends = <int, List<({double x, double y})>>{};
@@ -3174,7 +3197,18 @@ class OfficeBarLayout {
     }
     if (over != null) {
       final scale = second.isEmpty ? ticks : second;
+      if (over.stock case final stock?) {
+        _prices(
+          over.series,
+          stock,
+          slot,
+          center,
+          (value) => place(value, scale),
+          mirrored: mirrored,
+        );
+      }
       for (final (index, series) in over.series.indexed) {
+        if (over.stock != null) break;
         var points = <({double x, double y})>[];
         void finish() {
           if (points.isEmpty) return;
@@ -3242,7 +3276,7 @@ class OfficeBarLayout {
   /// Lines from the highest to the lowest price, and boxes from the first to
   /// the last one.
   void _prices(
-    OfficeBarChart chart,
+    List<ChartSeries> all,
     ChartStock stock,
     double slot,
     double Function(int index) center,
@@ -3251,12 +3285,10 @@ class OfficeBarLayout {
   }) {
     const black = '404040';
     final prices = <int, List<double?>>{};
-    for (final (index, series) in chart.series.indexed) {
+    for (final (index, series) in all.indexed) {
       for (final point in series.points) {
-        (prices[point.x!.toInt()] ??= List.filled(
-          chart.series.length,
-          null,
-        ))[index] = point.value;
+        (prices[point.x!.toInt()] ??= List.filled(all.length, null))[index] =
+            point.value;
       }
     }
     final wide = slot / (1 + stock.gapWidth);
@@ -3268,9 +3300,9 @@ class OfficeBarLayout {
           height: math.max(.75, (to - from).abs()),
           color: color,
         ));
-    for (final MapEntry(key: index, value: all) in prices.entries) {
+    for (final MapEntry(key: index, value: values) in prices.entries) {
       final middle = center(index);
-      final known = all.nonNulls;
+      final known = values.nonNulls;
       if (stock.range) {
         box(
           middle - .5,
@@ -3280,7 +3312,7 @@ class OfficeBarLayout {
           black,
         );
       }
-      final (first, last) = (all.first, all.last);
+      final (first, last) = (values.first, values.last);
       if (stock.rising == null) {
         // Without a point of its own the last price is a short line.
         if (last != null && !stock.series.last.dots) {
@@ -3303,7 +3335,7 @@ class OfficeBarLayout {
         );
       }
     }
-    for (final (index, series) in chart.series.indexed) {
+    for (final (index, series) in all.indexed) {
       final look = stock.series[index];
       final points = [
         for (final point in series.points)
