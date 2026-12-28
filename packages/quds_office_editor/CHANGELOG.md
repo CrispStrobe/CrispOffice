@@ -4,6 +4,16 @@ All notable changes to `quds_office_editor` are documented here.
 
 ## Unreleased
 
+- The arrow of a sheet filter opens a menu to sort, search and choose values,
+  also with Alt+Down. Before, a click hid all values but the first. The arrow of
+  a cell with a list shows its items.
+- Rows that a filter hides leave no gap, the arrow keys pass over them, and
+  copying, clearing and formatting leave them alone.
+- Sorting or filtering with one selected cell takes the table around it. Before,
+  it did nothing. `removeDuplicatesInSelection` and the filter can be undone, and
+  sorting keeps italics and links.
+- Backspace takes the last point or accent of a letter, and whole emoji, also in
+  sheet cells and slides, where it left half a character.
 - Typing `geht's` in German gives `geht’s`, not `geht‘s`. French, Italian of
   Switzerland, Greek, Russian, Persian, Polish and more get the quotation marks
   of their language, and Hebrew abbreviations a geresh or gershayim: `צה״ל`.

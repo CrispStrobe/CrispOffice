@@ -4,6 +4,15 @@ All notable changes to `quds_office_engine` are documented here.
 
 ## Unreleased
 
+- `SmlAnalysis.removeDuplicates` keeps the first of equal rows and moves the
+  others up. `region` finds the block of cells around a cell. `sort` takes the
+  formulas along with their rows.
+- `SmlAutoFilter.hideValues` also changes filters that came from an XLSX file.
+  `uniqueValues` has numbers first, then text in the order of a dictionary.
+- Hidden and filtered rows take no room: `rowTop` and `rowAt` agree with
+  `rowHeightAt`. `SmlWorksheet.rowOffsets` gives the places of all rows at once.
+- `GraphemeClusters.after`, `before` and `backspace` find whole characters.
+  `backspace` takes only the last mark of a letter, but the whole of an emoji.
 - `OfficeFind` finds typographic quotation marks, apostrophes, spaces and hyphens
   with those of a keyboard, and the other way round: `don't` finds `don’t`. A
   query without letters finds its own signs only. Add `withPlainSigns`.

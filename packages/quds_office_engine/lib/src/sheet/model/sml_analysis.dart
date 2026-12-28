@@ -1,4 +1,5 @@
 import '../../office/office_collation.dart';
+import '../formula/formula_refs.dart';
 import 'sml_conditional_format.dart';
 import 'sml_workbook.dart';
 
@@ -501,9 +502,56 @@ class SmlAutoFilter {
 
   /// Records visibility in an XLSX file. Excel saves a single hidden bit for a
   /// row, so the criteria are needed to distinguish filtering from manual hiding.
-  void recordImportedVisibility(Set<int> filteredRows, {required bool opaque}) {
+  /// [allowed] has the visible values of the columns with a list, in small
+  /// letters.
+  void recordImportedVisibility(
+    Set<int> filteredRows, {
+    required bool opaque,
+    Map<int, Set<String>> allowed = const {},
+  }) {
     _importedFilteredRows.addAll(filteredRows);
     _hasOpaqueImportedCriteria = opaque;
+    _importedAllowed.addAll(allowed);
+  }
+
+  final _importedAllowed = <int, Set<String>>{};
+
+  /// The values of a column that the filter hides, those of a native filter
+  /// included. A blank cell has the value ''.
+  Set<String> hiddenIn(SmlWorksheet sheet, int relativeCol) {
+    if (!retainsNativeSettings) return {...?hiddenValues[relativeCol]};
+    final allowed = _importedAllowed[relativeCol];
+    if (allowed == null) return {};
+    return {
+      for (final value in [...uniqueValues(sheet, relativeCol), ''])
+        if (!allowed.contains(value.toLowerCase())) value,
+    };
+  }
+
+  /// Whether the filter has a list of values for a column.
+  bool filters(int relativeCol) => retainsNativeSettings
+      ? _importedAllowed.containsKey(relativeCol)
+      : hiddenValues[relativeCol]?.isNotEmpty ?? false;
+
+  /// Hides the rows with [values] in a column, and shows its others. The lists
+  /// of a native filter become editable, and its other criteria, which nobody
+  /// can edit here, end. Rows that it hid are shown if nothing else hides them.
+  void hideValues(SmlWorksheet sheet, int relativeCol, Set<String> values) {
+    if (retainsNativeSettings) {
+      final columns = {
+        for (final column in _importedAllowed.keys)
+          column: hiddenIn(sheet, column),
+      };
+      sheet.hiddenRows.removeAll(
+        _hasOpaqueImportedCriteria
+            ? sheet.hiddenRows
+                  .where((row) => row > range.minRow && row <= range.maxRow)
+                  .toList()
+            : _importedFilteredRows,
+      );
+      hiddenValues.addAll(columns);
+    }
+    hiddenValues[relativeCol] = {...values};
   }
 
   /// Whether a row is filtered. Null means native criteria and manual hiding
@@ -555,7 +603,8 @@ class SmlAutoFilter {
     return false;
   }
 
-  /// uniqueValues API.
+  /// The values of a column below the header, numbers first and texts in the
+  /// order of a dictionary, without blank ones.
   List<String> uniqueValues(SmlWorksheet sheet, int relativeCol) {
     final int col = range.minCol + relativeCol;
     final Set<String> values = <String>{};
@@ -565,8 +614,7 @@ class SmlAutoFilter {
         values.add(text);
       }
     }
-    final List<String> list = values.toList()..sort();
-    return list;
+    return values.toList()..sort(SmlAnalysis.compareValues);
   }
 }
 
@@ -584,6 +632,15 @@ class SmlSortKey {
 
 /// Sort / filter / validate / paint helpers.
 abstract final class SmlAnalysis {
+  /// Numbers come before texts, and texts are in the order of a dictionary.
+  static int compareValues(String left, String right) =>
+      switch ((double.tryParse(left), double.tryParse(right))) {
+        (final double ln, final double rn) => ln.compareTo(rn),
+        (double(), null) => -1,
+        (null, double()) => 1,
+        _ => compareOfficeText(left, right),
+      };
+
   /// sort API.
   /// The first row of [range] is a header that stays in place unless
   /// [hasHeader] is false.
@@ -609,15 +666,7 @@ abstract final class SmlAnalysis {
           if (left.isEmpty && right.isEmpty) continue;
           return left.isEmpty ? 1 : -1;
         }
-        final double? ln = double.tryParse(left);
-        final double? rn = double.tryParse(right);
-        final int cmp = switch ((ln, rn)) {
-          (final double ln, final double rn) => ln.compareTo(rn),
-          // Numbers come before texts.
-          (double(), null) => -1,
-          (null, double()) => 1,
-          _ => compareOfficeText(left, right),
-        };
+        final int cmp = compareValues(left, right);
         if (cmp != 0) {
           return key.ascending ? cmp : -cmp;
         }
@@ -625,22 +674,40 @@ abstract final class SmlAnalysis {
       // Equal rows keep their order, which List.sort alone does not ensure.
       return a.compareTo(b);
     });
+    _placeRows(sheet, range, body, header + 1);
+  }
+
+  /// Writes the [rows] of [range] one below the other, from the row [first] on.
+  /// Relative references of a formula move with it, as in Excel.
+  static void _placeRows(
+    SmlWorksheet sheet,
+    SmlRange range,
+    List<int> rows,
+    int first,
+  ) {
     final List<Map<int, SmlCell>> snapshot = <Map<int, SmlCell>>[
-      for (final int r in body)
+      for (final int r in rows)
         <int, SmlCell>{
           for (int c = range.minCol; c <= range.maxCol; c++)
             c: _copyCell(sheet.cell(SmlCellRef(c, r))),
         },
     ];
-    for (int i = 0; i < body.length; i++) {
-      final int dest = header + 1 + i;
+    for (int i = 0; i < rows.length; i++) {
+      final int dest = first + i;
+      if (rows[i] == dest) continue;
       for (int c = range.minCol; c <= range.maxCol; c++) {
         final SmlCell src = snapshot[i][c]!;
         final SmlCell cell = sheet.cell(SmlCellRef(c, dest));
         cell
           ..type = src.type
           ..value = src.value
-          ..formula = src.formula
+          ..formula = switch (src.formula) {
+            final formula? => FormulaRefShift.shift(
+              formula,
+              rows: dest - rows[i],
+            ),
+            null => null,
+          }
           ..styleIndex = src.styleIndex
           ..hasExplicitStyleIndex = src.hasExplicitStyleIndex
           ..fillRgb = src.fillRgb
@@ -731,26 +798,79 @@ abstract final class SmlAnalysis {
     ].join().toUpperCase();
   }
 
-  /// removeDuplicates API.
-  static int removeDuplicates(SmlWorksheet sheet, SmlRange range) {
-    final Set<String> seen = <String>{};
-    var removed = 0;
-    for (int r = range.maxRow; r > range.minRow; r--) {
-      final String key = <String>[
-        for (int c = range.minCol; c <= range.maxCol; c++)
-          sheet.cell(SmlCellRef(c, r)).asString,
-      ].join('\u0001');
-      if (!seen.add(key)) {
-        for (int c = range.minCol; c <= range.maxCol; c++) {
-          final SmlCell cell = sheet.cell(SmlCellRef(c, r));
-          cell
-            ..value = null
-            ..formula = null;
-        }
-        removed++;
+  /// The block of cells with content around [at], as Excel takes it for a table
+  /// when a single cell is selected.
+  static SmlRange region(SmlWorksheet sheet, SmlCellRef at) {
+    var (c0, c1, r0, r1) = (at.col, at.col, at.row, at.row);
+    bool filled(int col, int row) =>
+        col >= 0 &&
+        row >= 0 &&
+        (sheet.cellOrNull(SmlCellRef(col, row))?.hasContent ?? false);
+    bool inRow(int row) {
+      for (var c = c0 - 1; c <= c1 + 1; c++) {
+        if (filled(c, row)) return true;
+      }
+      return false;
+    }
+
+    bool inColumn(int col) {
+      for (var r = r0 - 1; r <= r1 + 1; r++) {
+        if (filled(col, r)) return true;
+      }
+      return false;
+    }
+
+    for (var grown = true; grown;) {
+      grown = false;
+      for (; inRow(r1 + 1); grown = true) {
+        r1++;
+      }
+      for (; inRow(r0 - 1); grown = true) {
+        r0--;
+      }
+      for (; inColumn(c1 + 1); grown = true) {
+        c1++;
+      }
+      for (; inColumn(c0 - 1); grown = true) {
+        c0--;
       }
     }
-    return removed;
+    return SmlRange(SmlCellRef(c0, r0), SmlCellRef(c1, r1));
+  }
+
+  /// The rows of [range] that repeat an earlier one, below its header. The
+  /// case of letters does not count, as in Excel, and blank rows are none.
+  static List<int> duplicateRows(SmlWorksheet sheet, SmlRange range) {
+    final seen = <String>{};
+    final rows = <int>[];
+    for (int r = range.minRow + 1; r <= range.maxRow; r++) {
+      final values = <String>[
+        for (int c = range.minCol; c <= range.maxCol; c++)
+          sheet.cellOrNull(SmlCellRef(c, r))?.asString ?? '',
+      ];
+      if (values.every((value) => value.isEmpty)) continue;
+      if (!seen.add(values.join('\u0001').toLowerCase())) rows.add(r);
+    }
+    return rows;
+  }
+
+  /// Removes the [duplicateRows] of [range], and moves the rows below them up.
+  /// Returns how many there were.
+  static int removeDuplicates(SmlWorksheet sheet, SmlRange range) {
+    final duplicates = duplicateRows(sheet, range).toSet();
+    if (duplicates.isEmpty) return 0;
+    _placeRows(sheet, range, [
+      for (int r = range.minRow + 1; r <= range.maxRow; r++)
+        if (!duplicates.contains(r)) r,
+    ], range.minRow + 1);
+    for (int r = range.maxRow - duplicates.length + 1; r <= range.maxRow; r++) {
+      for (int c = range.minCol; c <= range.maxCol; c++) {
+        sheet.cellOrNull(SmlCellRef(c, r))
+          ?..value = null
+          ..formula = null;
+      }
+    }
+    return duplicates.length;
   }
 
   static SmlCell _copyCell(SmlCell src) {

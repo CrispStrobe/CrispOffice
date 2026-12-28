@@ -1726,7 +1726,11 @@ class SheetDeserializer {
         }
       }
     }
-    filter.recordImportedVisibility(filteredRows, opaque: opaque);
+    filter.recordImportedVisibility(
+      filteredRows,
+      opaque: opaque,
+      allowed: columns,
+    );
     return filter;
   }
 

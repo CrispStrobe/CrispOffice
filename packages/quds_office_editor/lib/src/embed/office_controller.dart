@@ -7483,7 +7483,10 @@ class WordEditorController extends OfficeController {
       }
       start = byWord
           ? _wordBoundary(text, index, forward: false)
-          : _clusterStartBefore(text, index);
+          // A tracked deletion keeps letters whole, so that both can be shown.
+          : document.trackRevisions
+          ? GraphemeClusters.before(text, index)
+          : GraphemeClusters.backspace(text, index);
       end = index;
     } else {
       if (index >= text.length) {
@@ -7497,7 +7500,7 @@ class WordEditorController extends OfficeController {
       start = index;
       end = byWord
           ? _wordBoundary(text, index, forward: true)
-          : _clusterEndAfter(text, index);
+          : GraphemeClusters.after(text, index);
     }
     if (end <= start) {
       return;
@@ -8151,25 +8154,6 @@ class WordEditorController extends OfficeController {
     return DateTime.now().difference(_localEditAt) <
             const Duration(milliseconds: 200) &&
         incoming == _textBeforeLocalEdit;
-  }
-
-  static int _clusterStartBefore(String text, int index) {
-    final List<GraphemeCluster> clusters = GraphemeClusters.segment(text);
-    for (int i = clusters.length - 1; i >= 0; i--) {
-      if (clusters[i].start < index) {
-        return clusters[i].start;
-      }
-    }
-    return 0;
-  }
-
-  static int _clusterEndAfter(String text, int index) {
-    for (final GraphemeCluster cluster in GraphemeClusters.segment(text)) {
-      if (cluster.end > index) {
-        return cluster.end;
-      }
-    }
-    return text.length;
   }
 
   TextEditingValue _autocorrectImeValue(TextEditingValue value, String old) {
@@ -16418,6 +16402,7 @@ class SheetEditorController extends OfficeController {
     final bool hasChange = range.cells.any(
       (SmlCellRef ref) =>
           !target.isCovered(ref.col, ref.row) &&
+          !_isFilteredOut(ref.row) &&
           (needsChange?.call(target.cellOrNull(ref)) ?? true),
     );
     if (!hasChange) {
@@ -16425,7 +16410,7 @@ class SheetEditorController extends OfficeController {
     }
     _mutateSheetGrid((SmlWorksheet owner) {
       for (final SmlCellRef ref in range.cells) {
-        if (!owner.isCovered(ref.col, ref.row)) {
+        if (!owner.isCovered(ref.col, ref.row) && !_isFilteredOut(ref.row)) {
           update(owner.cell(ref));
         }
       }
@@ -16442,7 +16427,7 @@ class SheetEditorController extends OfficeController {
     final SmlRange range = selection.range;
     _mutateSheetGrid((SmlWorksheet target) {
       for (final SmlCellRef ref in range.cells) {
-        if (target.isCovered(ref.col, ref.row)) {
+        if (target.isCovered(ref.col, ref.row) || _isFilteredOut(ref.row)) {
           continue;
         }
         target.cell(ref).fillRgb = next;
@@ -16460,7 +16445,7 @@ class SheetEditorController extends OfficeController {
     final SmlRange range = selection.range;
     _mutateSheetGrid((SmlWorksheet target) {
       for (final SmlCellRef ref in range.cells) {
-        if (target.isCovered(ref.col, ref.row)) {
+        if (target.isCovered(ref.col, ref.row) || _isFilteredOut(ref.row)) {
           continue;
         }
         target.cell(ref).fontRgb = next;
@@ -16822,7 +16807,31 @@ class SheetEditorController extends OfficeController {
         row = current.r0 - 1;
       }
     }
+    if (dr != 0) row = _shownRow(row, dr);
     moveSelectionTo(SmlCellRef(col, row), extend: extend);
+  }
+
+  /// Whether the filter hides [row]. Commands on a selection leave such rows
+  /// alone, as in Excel, because nobody sees what happens to them.
+  bool _isFilteredOut(int row) =>
+      sheet.autoFilter?.isRowExcludedFromSubtotal(sheet, row) ?? false;
+
+  /// [row], or the next one in the direction [step] that can be seen. At the
+  /// end of the sheet, the nearest in the other direction.
+  int _shownRow(int row, int step) {
+    bool hidden(int row) =>
+        sheet.isRowHidden(row) ||
+        (sheet.autoFilter?.isRowHidden(sheet, row) ?? false);
+    for (final by in [step.sign, -step.sign]) {
+      for (
+        var at = row.clamp(0, SmlWorksheet.excelRowCount - 1);
+        at >= 0 && at < SmlWorksheet.excelRowCount;
+        at += by
+      ) {
+        if (!hidden(at)) return at;
+      }
+    }
+    return row;
   }
 
   /// jumpSelectionByOccupancy API.
@@ -16831,8 +16840,9 @@ class SheetEditorController extends OfficeController {
       return;
     }
     selectedDrawingIndex = null;
+    final to = sheet.sameOccupancy(selection.focus, dc, dr);
     moveSelectionTo(
-      sheet.sameOccupancy(selection.focus, dc, dr),
+      dr == 0 ? to : SmlCellRef(to.col, _shownRow(to.row, dr)),
       extend: extend,
     );
   }
@@ -17291,6 +17301,7 @@ class SheetEditorController extends OfficeController {
     final List<List<OfficeClipboardCell>> rows = <List<OfficeClipboardCell>>[];
     final StringBuffer tsv = StringBuffer();
     for (int r = r0; r <= r1; r++) {
+      if (r1 > r0 && _isFilteredOut(r)) continue;
       final List<OfficeClipboardCell> row = <OfficeClipboardCell>[];
       for (int c = c0; c <= c1; c++) {
         final SmlCell cell = sheet.cell(SmlCellRef(c, r));
@@ -17419,6 +17430,7 @@ class SheetEditorController extends OfficeController {
     for (final SmlRow row in sheet.rows.values) {
       for (final SmlCell cell in row.cells.values) {
         if (selection.contains(cell.ref) &&
+            !_isFilteredOut(cell.ref.row) &&
             (cell.value != null || cell.formula != null)) {
           _clearCell(cell);
         }
@@ -17961,62 +17973,109 @@ class SheetEditorController extends OfficeController {
     notifyListeners();
   }
 
-  /// sortSelection API.
-  void sortSelection({int? column, bool ascending = true}) {
+  /// The selection, or the block of cells around a single selected one.
+  SmlRange get _tableRange {
+    final range = selection.range;
+    return range.minRow == range.maxRow && range.minCol == range.maxCol
+        ? SmlAnalysis.region(sheet, range.start)
+        : range;
+  }
+
+  /// Sorts the rows below the header of [range], or else of the selection.
+  void sortSelection({int? column, bool ascending = true, SmlRange? range}) {
     if (!config.allowsMutation) {
       return;
     }
-    final SmlRange range = selection.range;
+    commitPendingEdits();
+    final SmlRange rows = range ?? _tableRange;
     // The first selected row is the header; one body row cannot move.
-    if (range.maxRow - range.minRow < 2) {
+    if (rows.maxRow - rows.minRow < 2) {
       return;
     }
-    commitPendingEdits();
-    final SmlWorksheet target = sheet;
-    final before = _SheetGridSnap.capture(target);
-    _SheetGridSnap? after;
-    commands.commit(
-      _CallbackCommand(
-        executeFn: () {
-          final saved = after;
-          if (saved == null) {
-            SmlAnalysis.sort(target, range, <SmlSortKey>[
-              SmlSortKey(column: column ?? range.minCol, ascending: ascending),
-            ]);
-            recalculateWorkbook();
-            after = _SheetGridSnap.capture(target);
-          } else {
-            saved.restore(target);
-            recalculateWorkbook();
-          }
-        },
-        undoFn: () {
-          before.restore(target);
-          recalculateWorkbook();
-        },
-      ),
+    _mutateSheetGrid(
+      (target) => SmlAnalysis.sort(target, rows, <SmlSortKey>[
+        SmlSortKey(
+          column:
+              column ??
+              (range == null && selection.range.minCol >= rows.minCol
+                  ? selection.range.minCol
+                  : rows.minCol),
+          ascending: ascending,
+        ),
+      ]),
     );
   }
 
-  /// filterSelection API.
+  /// Puts a filter on the selection, or on the block of cells around a single
+  /// selected one. With [hide] it hides these values of a column.
   void filterSelection({int relativeCol = 0, Set<String>? hide}) {
     if (!config.allowsMutation) {
       return;
     }
-    final SmlAutoFilter filter =
-        sheet.autoFilter ?? SmlAutoFilter(range: selection.range);
-    sheet.autoFilter = filter;
-    if (hide != null) {
-      filter.hiddenValues[relativeCol] = hide;
+    commitPendingEdits();
+    if (sheet.autoFilter == null) {
+      final range = _tableRange;
+      _commitFilter(
+        (target) => target.autoFilter = SmlAutoFilter(range: range),
+      );
     }
-    recalculateWorkbook();
-    notifyListeners();
+    if (hide != null) hideFilterValues(relativeCol, hide);
+  }
+
+  /// Hides the rows with [values] in a column of the filter, and shows others.
+  void hideFilterValues(int relativeCol, Set<String> values) {
+    if (!config.allowsMutation || sheet.autoFilter == null) return;
+    _commitFilter(
+      (target) => target.autoFilter!.hideValues(target, relativeCol, values),
+    );
   }
 
   /// clearFilter API.
   void clearFilter() {
-    sheet.autoFilter = null;
-    recalculateWorkbook();
+    if (!config.allowsMutation || sheet.autoFilter == null) return;
+    _commitFilter((target) {
+      // Shows the rows that a filter from a file has hidden, too.
+      target.autoFilter!.hideValues(target, 0, const {});
+      target.autoFilter = null;
+    });
+  }
+
+  /// Changes the filter as one step that can be undone.
+  void _commitFilter(void Function(SmlWorksheet sheet) change) {
+    final target = sheet;
+    ({SmlAutoFilter? filter, Map<int, Set<String>> values, Set<int> rows})
+    capture() => (
+      filter: target.autoFilter,
+      values: {
+        for (final entry in {...?target.autoFilter?.hiddenValues}.entries)
+          entry.key: {...entry.value},
+      },
+      rows: {...target.hiddenRows},
+    );
+    final before = capture();
+    void restore() {
+      target.autoFilter = before.filter;
+      target.autoFilter?.hiddenValues
+        ?..clear()
+        ..addAll({
+          for (final entry in before.values.entries)
+            entry.key: {...entry.value},
+        });
+      target.hiddenRows
+        ..clear()
+        ..addAll(before.rows);
+      recalculateWorkbook();
+    }
+
+    commands.commit(
+      _CallbackCommand(
+        executeFn: () {
+          change(target);
+          recalculateWorkbook();
+        },
+        undoFn: restore,
+      ),
+    );
     notifyListeners();
   }
 
@@ -18065,15 +18124,17 @@ class SheetEditorController extends OfficeController {
     notifyListeners();
   }
 
-  /// removeDuplicatesInSelection API.
+  /// Removes the rows of the selection that repeat an earlier one, below its
+  /// header, and moves up the others. Returns how many there were.
   int removeDuplicatesInSelection() {
     if (!config.allowsMutation) {
       return 0;
     }
-    final int removed = SmlAnalysis.removeDuplicates(sheet, selection.range);
+    commitPendingEdits();
+    final SmlRange range = _tableRange;
+    final int removed = SmlAnalysis.duplicateRows(sheet, range).length;
     if (removed > 0) {
-      recalculateWorkbook();
-      notifyListeners();
+      _mutateSheetGrid((target) => SmlAnalysis.removeDuplicates(target, range));
     }
     return removed;
   }
@@ -18150,17 +18211,9 @@ class SheetEditorController extends OfficeController {
     if (!config.allowsMutation || sheet.autoFilter == null) {
       return;
     }
-    final Set<String> hidden = sheet.autoFilter!.hiddenValues.putIfAbsent(
-      relativeCol,
-      () => <String>{},
-    );
-    if (hidden.contains(value)) {
-      hidden.remove(value);
-    } else {
-      hidden.add(value);
-    }
-    recalculateWorkbook();
-    notifyListeners();
+    final hidden = sheet.autoFilter!.hiddenIn(sheet, relativeCol);
+    if (!hidden.remove(value)) hidden.add(value);
+    hideFilterValues(relativeCol, hidden);
   }
 
   /// addTable API.
@@ -20528,11 +20581,13 @@ class _SheetGridSnap {
               fontRgb: cell.fontRgb,
               hasExplicitFontColorEdit: cell.hasExplicitFontColorEdit,
               fontBold: cell.fontBold,
+              fontItalic: cell.fontItalic,
               fontSize: cell.fontSize,
               fontFamily: cell.fontFamily,
               borderRgb: cell.borderRgb,
               borderWidth: cell.borderWidth,
               locked: cell.locked,
+              hyperlink: cell.hyperlink,
             ),
           ),
       ],
@@ -20588,11 +20643,13 @@ class _SheetGridSnap {
         ..fontRgb = cell.fontRgb
         ..hasExplicitFontColorEdit = cell.hasExplicitFontColorEdit
         ..fontBold = cell.fontBold
+        ..fontItalic = cell.fontItalic
         ..fontSize = cell.fontSize
         ..fontFamily = cell.fontFamily
         ..borderRgb = cell.borderRgb
         ..borderWidth = cell.borderWidth
-        ..locked = cell.locked;
+        ..locked = cell.locked
+        ..hyperlink = cell.hyperlink;
       sheet.row(cell.ref.row).cells[cell.ref.col] = target;
     }
     sheet.restoreColumns(widths);
