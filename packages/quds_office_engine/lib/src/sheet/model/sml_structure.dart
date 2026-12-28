@@ -9,7 +9,6 @@ import '../formula/formula_ast.dart';
 import '../formula/formula_eval.dart';
 import '../serial/sheet_drawing_io.dart';
 import 'sml_analysis.dart';
-import 'sml_sparkline.dart';
 import 'sml_workbook.dart';
 
 /// Why rows or columns cannot be inserted or deleted.
@@ -50,7 +49,35 @@ class SmlStructureEdit {
     required this.at,
     this.count = 1,
     this.delete = false,
-  }) : assert(at >= 0 && count > 0);
+  }) : _whole = false,
+       assert(at >= 0 && count > 0);
+
+  /// Takes [sheet] away from all that refers to it, and leaves it as it is.
+  SmlStructureEdit._whole(this.workbook, this.sheet)
+    : rows = true,
+      at = 0,
+      count = SmlWorksheet.excelRowCount,
+      delete = true,
+      _whole = true;
+
+  final bool _whole;
+
+  /// Tables that go, by which formulas may refer to them.
+  late final RegExp? _tableReference = () {
+    final names = {
+      for (final table in sheet.tables)
+        if (_whole || _range(table.range) == null) table.name,
+      if (_whole)
+        for (final (_, root) in _tableParts())
+          ?root.getAttribute('displayName'),
+    }..removeWhere((name) => name.isEmpty);
+    if (names.isEmpty) return null;
+    return RegExp(
+      '"[^"]*"|(?<![\\w.!\\]])(?:${names.map(RegExp.escape).join('|')})'
+      r"(?:\[(?:[^\[\]]|\[(?:[^\[\]']|'.)*\])*\]|(?![\w.(\[]))",
+      caseSensitive: false,
+    );
+  }();
 
   final SmlWorkbook workbook;
   final SmlWorksheet sheet;
@@ -118,12 +145,26 @@ class SmlStructureEdit {
   SmlCellRef? _ref(SmlCellRef ref) => _range(SmlRange(ref, ref))?.start;
 
   /// [formula] of [owner], or of no sheet, with its references moved.
-  String _formula(String formula, SmlWorksheet? owner) => mapSheetReferences(
-    formula,
-    sheet.name,
-    unqualified: identical(owner, sheet),
-    (address, axis) => _moveAddress(address, axis, rows, at, count, delete),
-  );
+  String _formula(String formula, SmlWorksheet? owner) {
+    final moved = mapSheetReferences(
+      formula,
+      sheet.name,
+      unqualified: identical(owner, sheet),
+      (address, axis) =>
+          _whole ? null : _moveAddress(address, axis, rows, at, count, delete),
+    );
+    final tables = _tableReference;
+    if (tables == null) return moved;
+    return moved.replaceAllMapped(
+      tables,
+      (match) => match[0]!.startsWith('"') ? match[0]! : '#REF!',
+    );
+  }
+
+  /// The sheets that change: all but one that goes.
+  Iterable<SmlWorksheet> get _tabs => _whole
+      ? workbook.sheets.where((tab) => !identical(tab, sheet))
+      : workbook.sheets;
 
   /// References separated by blanks, or null if none are left.
   String? _refs(String refs) {
@@ -144,6 +185,7 @@ class SmlStructureEdit {
       : name.toLowerCase() == sheet.name.toLowerCase();
 
   void _check() {
+    if (_whole) return;
     if (!delete) {
       for (final cell in sheet.allCells) {
         if ((rows ? cell.ref.row : cell.ref.col) >= _limit - count &&
@@ -153,9 +195,15 @@ class SmlStructureEdit {
       }
     }
     for (final table in sheet.tables) {
-      _checkTable(table.range, header: table.headerRow, removable: true);
+      _checkTable(
+        table.range,
+        header: table.headerRow,
+        totals: table.totalsRow ? 1 : 0,
+        removable: true,
+      );
     }
-    for (final (_, root) in _tableParts()) {
+    for (final (part, root) in _tableParts()) {
+      if (sheet.importedTableParts.contains(part.uri)) continue;
       _checkTable(
         SmlRange.parse(root.getAttribute('ref')!),
         header: root.getAttribute('headerRowCount') != '0',
@@ -164,11 +212,19 @@ class SmlStructureEdit {
     }
     for (final tab in workbook.sheets) {
       for (final pivot in tab.pivots) {
-        if (!_isSource(tab, pivot.sourceSheetName)) continue;
-        final moved = _range(pivot.source);
+        if (pivot.range case final cells? when identical(tab, sheet)) {
+          final moved = _range(cells);
+          if (moved == null || moved.cellCount != cells.cellCount) {
+            throw SmlStructureError(SmlStructureProblem.pivot);
+          }
+        }
+        final found = pivot.sourceIn(workbook, tab);
+        if (found == null || !identical(found.$1, sheet)) continue;
+        final source = found.$2;
+        final moved = _range(source);
         if (moved == null ||
-            rows && delete && _index(pivot.source.minRow) == null ||
-            _width(moved) != _width(pivot.source)) {
+            rows && delete && _index(source.minRow) == null ||
+            _width(moved) != _width(source)) {
           throw SmlStructureError(SmlStructureProblem.pivot);
         }
       }
@@ -228,9 +284,9 @@ class SmlStructureEdit {
     ];
     _moveFormulas();
     final inserted = delete ? null : _formatsToInherit();
-    _moveCells();
+    if (!_whole) _moveCells();
     _moveRules();
-    _moveRanges();
+    if (!_whole) _moveRanges();
     _moveDrawings();
     inserted?.call();
     for (final tab in validations) {
@@ -248,7 +304,7 @@ class SmlStructureEdit {
   }
 
   void _moveFormulas() {
-    for (final tab in workbook.sheets) {
+    for (final tab in _tabs) {
       for (final cell in tab.allCells) {
         final formula = cell.formula;
         if (formula != null && formula.isNotEmpty) {
@@ -272,7 +328,7 @@ class SmlStructureEdit {
       return moved == null;
     });
     // Its formulas are no longer copies of one another.
-    for (final tab in workbook.sheets) {
+    for (final tab in _tabs) {
       if (identical(tab, sheet) ||
           tab.allCells.any(
             (cell) => cell.formula?.contains(sheet.name) ?? false,
@@ -327,7 +383,7 @@ class SmlStructureEdit {
   }
 
   void _moveRules() {
-    for (final tab in workbook.sheets) {
+    for (final tab in _tabs) {
       final own = identical(tab, sheet);
       bool gone(SmlDataValidation rule) {
         final moved = own ? _range(rule.range) : rule.range;
@@ -415,9 +471,11 @@ class SmlStructureEdit {
       if (moved == null) return true;
       table.range = moved;
       if (table.headerRow) _nameNewColumns(before, moved);
+      if (!rows) _moveColumnNames(table, before);
       return false;
     });
-    for (final (_, root) in _tableParts()) {
+    for (final (part, root) in _tableParts()) {
+      if (sheet.importedTableParts.contains(part.uri)) continue;
       final before = SmlRange.parse(root.getAttribute('ref')!);
       if (root.getAttribute('headerRowCount') != '0') {
         _nameNewColumns(before, _range(before)!);
@@ -425,22 +483,40 @@ class SmlStructureEdit {
     }
     for (final tab in workbook.sheets) {
       for (final pivot in tab.pivots) {
-        if (_isSource(tab, pivot.sourceSheetName)) {
+        if (pivot.range case final cells? when identical(tab, sheet)) {
+          pivot.range = _range(cells);
+        }
+        if (pivot.sourceName == null && _isSource(tab, pivot.sourceSheetName)) {
           pivot.source = _range(pivot.source)!;
         }
       }
     }
     final sparklines = [
       for (final line in sheet.sparklines)
-        if ((_range(line.source), _ref(line.anchor)) case (
-          final source?,
-          final anchor?,
-        ))
-          SmlSparkline(source: source, anchor: anchor, kind: line.kind),
+        if ((
+              _isSource(sheet, line.sourceSheetName)
+                  ? _range(line.source)
+                  : line.source,
+              _ref(line.anchor),
+            )
+            case (final source?, final anchor?))
+          line.copy(source: source, anchor: anchor),
     ];
     sheet.sparklines
       ..clear()
       ..addAll(sparklines);
+    for (final tab in workbook.sheets) {
+      if (identical(tab, sheet)) continue;
+      tab.sparklines.removeWhere((line) {
+        if (line.sourceSheetName == null ||
+            !_isSource(tab, line.sourceSheetName)) {
+          return false;
+        }
+        final source = _range(line.source);
+        if (source != null) line.source = source;
+        return source == null;
+      });
+    }
   }
 
   SmlAutoFilter? _filter(SmlAutoFilter filter) {
@@ -462,6 +538,20 @@ class SmlStructureEdit {
   }
 
   /// Each column of a table has a name of its own in its header.
+  void _moveColumnNames(SmlTable table, SmlRange before) {
+    final names = table.columnNames;
+    if (delete) {
+      for (var index = names.length - 1; index >= 0; index--) {
+        if (_index(before.minCol + index) == null) names.removeAt(index);
+      }
+    } else if (at > before.minCol && at < before.minCol + names.length) {
+      names.insertAll(at - before.minCol, [
+        for (var col = at; col < at + count; col++)
+          sheet.cellOrNull(SmlCellRef(col, table.range.minRow))?.asString ?? '',
+      ]);
+    }
+  }
+
   void _nameNewColumns(SmlRange before, SmlRange after) {
     if (rows || delete || at <= before.minCol || at > before.maxCol) return;
     final names = {
@@ -481,6 +571,7 @@ class SmlStructureEdit {
 
   void _moveDrawings() {
     for (final drawing in sheet.drawings) {
+      if (_whole) break;
       if (rows) {
         drawing.row = _index(drawing.row) ?? math.min(at, _limit - 1);
       } else {
@@ -493,7 +584,7 @@ class SmlStructureEdit {
       return (moved?.start.a1, moved?.end.a1);
     }
 
-    for (final tab in workbook.sheets) {
+    for (final tab in _tabs) {
       for (final drawing in tab.drawings) {
         if (!_isSource(tab, drawing.sourceSheetName)) continue;
         final source = pair(drawing.sourceFromA1, drawing.sourceToA1);
@@ -602,16 +693,19 @@ class SmlStructureEdit {
     final changes = <(PackagePart, String)>[];
     void add(PackagePart part, XmlElement root) =>
         changes.add((part, XmlDocument(root: root).toXmlString()));
-    for (final (part, root) in _tableParts()) {
+    for (final (part, root)
+        in _whole ? const <(PackagePart, XmlElement)>[] : _tableParts()) {
+      if (_range(SmlRange.parse(root.getAttribute('ref')!)) == null) continue;
       _moveNativeTable(root);
       add(part, root);
     }
-    for (final (part, root) in _pivotParts()) {
+    for (final (part, root)
+        in _whole ? const <(PackagePart, XmlElement)>[] : _pivotParts()) {
       final location = root.firstChild('location')!;
       location.setAttribute('ref', _refs(location.getAttribute('ref')!)!);
       add(part, root);
     }
-    for (final tab in workbook.sheets) {
+    for (final tab in _tabs) {
       final uri = tab.sourcePartUri;
       final part = uri == null ? null : package.getPart(uri);
       if (part == null) continue;
@@ -869,6 +963,107 @@ class SmlStructureEdit {
 /// Everything that a [SmlStructureEdit] may change, as it is now. The cells
 /// themselves stay the same objects, because other steps of the history refer
 /// to them.
+/// Inserts a sheet into a workbook, moves it or deletes it, as one change that
+/// can be undone. Names of single sheets stay with them, and references to a
+/// deleted sheet become `#REF!`.
+class SmlSheetsEdit {
+  /// Puts [sheet], which has the names [localNames] of its own, at [index].
+  SmlSheetsEdit.insert(
+    this.workbook,
+    this.sheet,
+    int this.index, {
+    this.localNames = const [],
+  }) : _content = null;
+
+  /// Moves [sheet] so that it is at [index] afterwards.
+  SmlSheetsEdit.move(this.workbook, this.sheet, int this.index)
+    : localNames = const [],
+      _content = null;
+
+  /// Throws an [ArgumentError] if no other sheet could be seen without it.
+  SmlSheetsEdit.delete(this.workbook, this.sheet)
+    : index = null,
+      localNames = const [],
+      _content = SmlStructureEdit._whole(workbook, sheet) {
+    if (workbook.sheets.length == 1) {
+      throw ArgumentError('Cannot delete the only worksheet');
+    }
+    if (!workbook.sheets.any(
+      (other) => !identical(other, sheet) && !other.hidden,
+    )) {
+      throw ArgumentError('Cannot delete the only visible worksheet');
+    }
+  }
+
+  final SmlWorkbook workbook;
+  final SmlWorksheet sheet;
+
+  /// Where the sheet is afterwards, or null if it is deleted.
+  final int? index;
+  final List<SmlDefinedName> localNames;
+  final SmlStructureEdit? _content;
+  void Function()? _undo;
+
+  void apply() {
+    assert(_undo == null);
+    final before = _capture();
+    _content?.apply();
+    final sheets = [...workbook.sheets];
+    workbook.sheets.remove(sheet);
+    if (index case final index?) workbook.sheets.insert(index, sheet);
+    int? moved(int? index) => index == null || index < 0
+        ? index
+        : index >= sheets.length
+        ? index
+        : workbook.sheets.indexOf(sheets[index]);
+    bool gone(SmlDefinedName name) =>
+        name.localSheetId != null &&
+        (name.localSheetId = moved(name.localSheetId)) == -1;
+    workbook.namedRanges.removeWhere(gone);
+    workbook.formulaNames.removeWhere(gone);
+    for (final name in localNames) {
+      name.localSheetId = index;
+      name is SmlNamedRange
+          ? workbook.namedRanges.add(name)
+          : workbook.formulaNames.add(name as SmlFormulaName);
+    }
+    final active = workbook.importedActiveSheetIndex;
+    final next = moved(active);
+    workbook.importedActiveSheetIndex = next == -1
+        ? math.min(active!, workbook.sheets.length - 1)
+        : next;
+    _undo = before;
+  }
+
+  void undo() {
+    _undo!();
+    _undo = null;
+    _content?.undo();
+  }
+
+  void Function() _capture() {
+    final sheets = [...workbook.sheets];
+    final ranges = [...workbook.namedRanges];
+    final formulas = [...workbook.formulaNames];
+    final scopes = [
+      for (final name in workbook.definedNames) (name, name.localSheetId),
+    ];
+    final active = workbook.importedActiveSheetIndex;
+    return () {
+      void restore<T>(List<T> list, List<T> before) => list
+        ..clear()
+        ..addAll(before);
+      restore(workbook.sheets, sheets);
+      restore(workbook.namedRanges, ranges);
+      restore(workbook.formulaNames, formulas);
+      for (final (name, scope) in scopes) {
+        name.localSheetId = scope;
+      }
+      workbook.importedActiveSheetIndex = active;
+    };
+  }
+}
+
 class _StructureState {
   _StructureState(this.workbook, this.sheet) {
     void list<T>(List<T> items) {
@@ -954,8 +1149,12 @@ class _StructureState {
           ..sourceConditionalFormatState = conditional,
       );
       for (final pivot in tab.pivots) {
-        final source = pivot.source;
-        _restore.add(() => pivot.source = source);
+        final (source, range) = (pivot.source, pivot.range);
+        _restore.add(
+          () => pivot
+            ..source = source
+            ..range = range,
+        );
       }
       for (final drawing in tab.drawings) {
         _drawing(drawing);
@@ -1007,11 +1206,18 @@ class _StructureState {
       if (filterMode) sheet.rememberImportedFilterMode();
     });
     list(sheet.importedTableFilters);
-    list(sheet.sparklines);
+    for (final tab in workbook.sheets) {
+      list(tab.sparklines);
+      for (final line in tab.sparklines) {
+        final source = line.source;
+        _restore.add(() => line.source = source);
+      }
+    }
     list(sheet.tables);
     for (final table in sheet.tables) {
       final range = table.range;
       _restore.add(() => table.range = range);
+      list(table.columnNames);
     }
     final rowBreaks = {...sheet.importedRowPageBreaks};
     final columnBreaks = {...sheet.importedColumnPageBreaks};

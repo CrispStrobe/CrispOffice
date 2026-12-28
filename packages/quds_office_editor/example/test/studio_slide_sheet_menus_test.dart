@@ -49,6 +49,7 @@ Future<void> _tab(WidgetTester tester, String tab) async {
 Future<void> _openMenu(WidgetTester tester, String id) async {
   final finder = _menuKey(id);
   await tester.ensureVisible(finder);
+  await tester.pump();
   await tester.tap(finder);
   await _frames(tester);
 }
@@ -268,4 +269,53 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('charts of all shapes, and diagrams that stay diagrams', (
+    tester,
+  ) async {
+    await _studio(tester);
+    await tester.tap(find.byTooltip('Spreadsheets'));
+    await _frames(tester);
+    final sheet = tester
+        .widget<QudsSheetEditor>(find.byType(QudsSheetEditor))
+        .controller;
+    for (final (row, values) in [
+      ['City', 'Bread', 'Milk'],
+      ['Bonn', 3.0, 5.0],
+      ['Rome', 2.0, 9.0],
+    ].indexed) {
+      for (final (col, value) in values.indexed) {
+        sheet.sheet.cell(SmlCellRef(40 + col, row))
+          ..formula = null
+          ..type = value is double ? SmlCellType.number : SmlCellType.string
+          ..value = value;
+      }
+    }
+    sheet.moveSelectionTo(const SmlCellRef(41, 1));
+    await _frames(tester);
+    await _tab(tester, 'insert');
+    await _choose(tester, 'chart-shapes', 'Stacked columns');
+    SheetChartShape? shape() =>
+        SheetChartShape.of(sheet.selectedDrawing!.visual);
+    expect(shape(), SheetChartShape.stackedColumns);
+    expect(
+      sheet.selectedDrawing!.visual.importedBarChart!.series,
+      hasLength(2),
+    );
+    await _tab(tester, 'home');
+    await _choose(tester, 'chart-shape', 'Points');
+    expect(shape(), SheetChartShape.points);
+    sheet.undo();
+    expect(shape(), SheetChartShape.stackedColumns);
+
+    await _tab(tester, 'insert');
+    final process = find.byWidgetPredicate(
+      (widget) => widget is StudioCmd && widget.label == 'Process',
+    );
+    await tester.ensureVisible(process);
+    await tester.pump();
+    await tester.tap(process);
+    await _frames(tester);
+    expect(sheet.selectedDrawing!.visual.kind, OfficeVisualKind.diagramProcess);
+  });
 }

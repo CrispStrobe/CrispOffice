@@ -2093,6 +2093,7 @@ class _QudsSheetEditorState extends State<QudsSheetEditor> {
     _c.cellEditor.bridge.inputAllowed = _inputGuard;
     _c.cellEditor.bridge.detach();
     _c.addListener(_rebuild);
+    _c.measureColumn = _measureColumn;
     _focus.addListener(_onSheetFocus);
     if (widget.config != null) {
       _c.syncConfig(widget.config!);
@@ -2122,7 +2123,11 @@ class _QudsSheetEditorState extends State<QudsSheetEditor> {
       _c.cellEditor.bridge.inputAllowed = _inputGuard;
       _c.cellEditor.bridge.detach();
       oldWidget.controller.removeListener(_rebuild);
+      if (oldWidget.controller.measureColumn == _measureColumn) {
+        oldWidget.controller.measureColumn = null;
+      }
       _c.addListener(_rebuild);
+      _c.measureColumn = _measureColumn;
       _stopNavRepeat();
       _dismissContextMenu();
     }
@@ -2179,6 +2184,7 @@ class _QudsSheetEditorState extends State<QudsSheetEditor> {
     _stopNavRepeat();
     _focus.removeListener(_onSheetFocus);
     _c.removeListener(_rebuild);
+    if (_c.measureColumn == _measureColumn) _c.measureColumn = null;
     if (_ownsFocus) {
       _focus.dispose();
     }
@@ -2311,6 +2317,8 @@ class _QudsSheetEditorState extends State<QudsSheetEditor> {
     final grid = _gridKey.currentContext?.findRenderObject();
     return grid is RenderSheetGrid ? grid : null;
   }
+
+  double? _measureColumn(int col) => _grid?.contentWidth(col);
 
   /// Makes a column, or all selected ones, as wide as its longest text.
   void _fitColumns(int col) {
@@ -2653,7 +2661,7 @@ class _QudsSheetEditorState extends State<QudsSheetEditor> {
           key == LogicalKeyboardKey.pageUp ||
           key == LogicalKeyboardKey.tab && extend;
       try {
-        _c.setActiveSheet(_c.activeSheetIndex + (previous ? -1 : 1));
+        _c.showNextSheet(previous: previous);
       } on StateError {
         if (_c.lastValidationError == null) rethrow;
       }

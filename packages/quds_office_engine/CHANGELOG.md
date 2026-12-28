@@ -4,6 +4,52 @@ All notable changes to `quds_office_engine` are documented here.
 
 ## Unreleased
 
+- `OfficeBarChart` and `OfficeBarLayout` draw columns with several series, stacks,
+  shares (`ChartStacking`), areas, and lines over columns, in PDF files, too, and
+  pies with a hole (`ChartDisplay.ring`). Charts whose file holds no values take
+  those of the cells.
+- `ChartScatter` and `OfficeBarLayout.dots` draw points, joined points and bubbles.
+- `SheetCharts.insert` puts a chart with a series for each column or row on a sheet,
+  in one of the shapes of `SheetChartShape`.
+  `SheetDrawingIo.changeNativeChart` changes the chart of a file to look as its
+  drawing does and keeps all of its series; saving does so, too.
+- `OfficeTextExtractor` no longer takes the empty rows that fill an ODS sheet to its
+  end for a row of text.
+- ODS files have charts: `OdsSheetWriter` saves them with all of their series, and
+  `OdsSheetReader` reads them as native charts, which XLSX files keep. Pictures keep
+  their place within the cell, and those on the sheet itself are read.
+- `DrawingmlCharts.linked` takes the look of each series (`LinkedSeriesLook`), a
+  second axis, limits, titles of axes and a `ChartDisplay`, and makes radar charts.
+  `SheetDrawingIo.addNativeChart` puts such a chart on a sheet, in new workbooks,
+  too. The titles of axes are no longer added to the title of a chart.
+- `SmlPivotTable` can have a field for its columns, count, average and so on, has
+  totals, and knows its `range`. `refresh` calculates it again from its source,
+  which can be a table by name, and `problem` says why it cannot. XLSX files have
+  it with all of its items, and ODS files have it, too. Those with a source that
+  is no range of the file stay in it when it is saved.
+- `XmlElement.setAttribute` no longer declares a namespace prefix twice.
+- `SmlTable` is saved as a table that Excel knows, with its style, bands, header,
+  totals and filter, and is read from files with all of these. Formulas on every
+  sheet can use `Items[Price]`, `Items[[#Totals],[Price]]` and, within the table,
+  `[@Price]`. They follow renamed headers and tables. `SmlTables` tells what can
+  be a table, and `SmlTableFormats` how its style colors cells.
+- `SmlSparkline` can be a line, columns, or gains and losses, can take its numbers
+  from another sheet, and is saved for Excel and LibreOffice.
+- PDF files show the styles of tables and the sparklines. ODS files have the
+  colors of tables, and formulas with their cells in place of their names.
+- `SmlSheetsEdit` inserts, moves and deletes sheets as one change that can be
+  undone: names of single sheets stay with them, and what refers to a deleted one
+  becomes `#REF!`. `SmlSheets` has free names and full copies of sheets, with
+  charts, pictures, tables, filters, protection and page setup.
+- Saved XLSX files no longer have the content of deleted sheets in them.
+- The color of a tab and fitting on pages can be changed in files that have more
+  properties of the sheet, and colors of the theme are read.
+- `OfficeFind` finds the cells of a sheet by what they show, or by what was typed,
+  and with `inFormulas` by their formulas. Replacing keeps numbers and dates what
+  they are, passes over hidden sheets and results of formulas, and changes one
+  cell of a table on a slide instead of all. `workbookReplacements` lists the
+  changes first.
+- `PmlSections.insertSlide` and `removeSlide` keep sections with their slides.
 - Formulas calculate with every cell of a range. `SUM(A1:A4*B1:B4)`,
   `SUM(IF(A1:A9>2,A1:A9))` and `SUMPRODUCT(A1:A4*2)` took only the first cell and
   gave a wrong number. Operators and the functions of one value do so too, and

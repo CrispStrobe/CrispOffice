@@ -601,6 +601,7 @@ class RenderSheetGrid extends RenderBox
   double? _formulaBarWidth;
   Set<(int, int)>? _commentCoordinates;
   Map<(int, int), SmlSparkline>? _sparklinesByCell;
+  SmlTableFormats? _tableFormats;
   final _panePictures = <(bool, bool), _SheetPanePictures>{};
   Map<_DrawingPane, _SheetDrawingIndex>? _drawingIndices;
   late final _scrollMotion = ViewportScrollMotion(
@@ -631,6 +632,7 @@ class RenderSheetGrid extends RenderBox
     _conditionalResolver = null;
     _commentCoordinates = null;
     _sparklinesByCell = null;
+    _tableFormats = null;
     _drawingIndices = null;
     _clearFormulaBarPicture();
     _clearPanePictures();
@@ -1064,6 +1066,7 @@ class RenderSheetGrid extends RenderBox
               ..strokeWidth = focusCell ? 1.8 : 1,
           );
         }
+        if (!focusCell) _paintTableLines(canvas, cell, c, r);
       }
     }
     _paintNativeBorders(borderLayer ?? canvas, r0, r1, c0, c1);
@@ -1448,6 +1451,8 @@ class RenderSheetGrid extends RenderBox
     final wrap = _wraps(data);
     final fontSize = _cellTextSize(data);
     final rect = _indentedTextRect(textCell, data);
+    final table = _tables.isEmpty ? null : _tables.textOf(data);
+    final bold = table?.bold ?? data.fontBold;
     Rect? room;
     if (!wrap && !label.contains('\n')) {
       double width(String text) => _layoutCellText(
@@ -1455,7 +1460,7 @@ class RenderSheetGrid extends RenderBox
           label: text,
           align: align,
           ink: const Color(0xFF000000),
-          bold: data.fontBold,
+          bold: bold,
           fontSize: fontSize,
           fontFamily: data.fontFamily.isNotEmpty
               ? data.fontFamily
@@ -1501,11 +1506,14 @@ class RenderSheetGrid extends RenderBox
       isEdit: false,
       align: align,
       vertical: workbook?.styles?.verticalAlignAt(data.styleIndex),
-      color: _rgbColor(conditional.fontRgb ?? data.fontRgb),
+      color:
+          _rgbColor(conditional.fontRgb) ??
+          _rgbColor(table?.color) ??
+          _rgbColor(data.fontRgb),
       background: background,
       dataBarRect: dataBarRect,
       dataBarBackground: dataBarBackground,
-      bold: data.fontBold,
+      bold: bold,
       fontSize: fontSize,
       fontFamily: data.fontFamily,
       wrap: wrap,
@@ -1587,6 +1595,8 @@ class RenderSheetGrid extends RenderBox
   /// The width that shows every text in [col] in one line, or null if it is
   /// empty. In pixels at 100%.
   double? contentWidth(int col) {
+    // Tables may have changed since the last frame.
+    _tableFormats = null;
     final cells = <(SmlCell, String)>[];
     for (final row in sheet.rows.values) {
       final cell = row.cells[col];
@@ -1610,7 +1620,7 @@ class RenderSheetGrid extends RenderBox
         label,
         colored: false,
         horizontal: cell.horizontalAlign,
-        bold: cell.fontBold,
+        bold: _tables.textOf(cell)?.bold ?? cell.fontBold,
         fontSize: _cellTextSize(cell),
         fontFamily: cell.fontFamily,
       )..layout();
@@ -1642,7 +1652,7 @@ class RenderSheetGrid extends RenderBox
         label,
         colored: false,
         horizontal: cell.horizontalAlign,
-        bold: cell.fontBold,
+        bold: _tables.textOf(cell)?.bold ?? cell.fontBold,
         fontSize: _cellTextSize(cell),
         fontFamily: cell.fontFamily,
         wrap: wrap,
@@ -2902,19 +2912,29 @@ class RenderSheetGrid extends RenderBox
     }
   }
 
-  Color? _tableBand(int col, int row) {
-    for (final SmlTable table in sheet.tables) {
-      if (!table.bandedRows || !table.range.contains(col, row)) {
-        continue;
-      }
-      if (table.headerRow && row == table.range.minRow) {
-        return const Color(0xFFD6DCE4);
-      }
-      if ((row - table.range.minRow).isEven) {
-        return const Color(0xFFF2F2F2);
-      }
+  SmlTableFormats get _tables =>
+      _tableFormats ??= SmlTableFormats(sheet, workbook?.styles);
+
+  Color? _tableBand(int col, int row) => _rgbColor(_tables.fillAt(col, row));
+
+  /// The lines that the style of a table has above and below a cell.
+  void _paintTableLines(Canvas canvas, Rect cell, int col, int row) {
+    if (_tables.isEmpty) return;
+    final lines = _tables.linesAt(col, row);
+    for (final (rgb, y) in [
+      (lines.top, cell.top),
+      (lines.bottom, cell.bottom),
+    ]) {
+      final color = _rgbColor(rgb);
+      if (color == null) continue;
+      canvas.drawLine(
+        Offset(cell.left, y),
+        Offset(cell.right, y),
+        Paint()
+          ..color = color
+          ..strokeWidth = 1,
+      );
     }
-    return null;
   }
 
   Rect _filterArrowRect(int col, int row) {
@@ -3074,55 +3094,38 @@ class RenderSheetGrid extends RenderBox
   }
 
   void _paintSparkline(Canvas canvas, Rect cell, SmlSparkline spark) {
-    final List<double> values = spark.samples(sheet);
-    if (values.isEmpty) {
-      return;
+    final shape = spark.shape(spark.samples(sheet, workbook));
+    final box = cell.deflate(3);
+    if (box.width <= 0 || box.height <= 0) return;
+    final color = _rgbColor(spark.colorRgb) ?? const Color(0xFF376092);
+    Offset at(double x, double y) =>
+        Offset(box.left + x * box.width, box.bottom - y * box.height);
+    for (final bar in shape.bars) {
+      canvas.drawRect(
+        Rect.fromPoints(at(bar.left, bar.bottom), at(bar.right, bar.top)),
+        Paint()
+          ..color = bar.below ? _rgbColor(spark.negativeRgb) ?? color : color,
+      );
     }
-    var min = values.first;
-    var max = values.first;
-    for (final double n in values) {
-      if (n < min) {
-        min = n;
-      }
-      if (n > max) {
-        max = n;
-      }
-    }
-    final double span = (max - min).abs() < 1e-9 ? 1 : max - min;
-    final double left = cell.left + 3;
-    final double right = cell.right - 3;
-    final double top = cell.top + 3;
-    final double bottom = cell.bottom - 3;
-    final double width = (right - left).clamp(1, cell.width);
-    if (spark.kind == SmlSparklineKind.column) {
-      final double barW = width / values.length;
-      for (int i = 0; i < values.length; i++) {
-        final double h = ((values[i] - min) / span) * (bottom - top);
-        canvas.drawRect(
-          Rect.fromLTWH(left + i * barW, bottom - h, barW - 1, h),
-          Paint()..color = const Color(0xFF217346),
-        );
-      }
-      return;
-    }
-    final Path path = Path();
-    for (int i = 0; i < values.length; i++) {
-      final double x =
-          left + width * (values.length == 1 ? 0 : i / (values.length - 1));
-      final double y = bottom - ((values[i] - min) / span) * (bottom - top);
-      if (i == 0) {
-        path.moveTo(x, y);
-      } else {
-        path.lineTo(x, y);
-      }
+    if (shape.points.isEmpty) return;
+    final path = Path();
+    for (final (index, point) in shape.points.indexed) {
+      final place = at(point.x, point.y);
+      index == 0
+          ? path.moveTo(place.dx, place.dy)
+          : path.lineTo(place.dx, place.dy);
     }
     canvas.drawPath(
       path,
       Paint()
-        ..color = const Color(0xFF217346)
+        ..color = color
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.2,
     );
+    if (!spark.markers && shape.points.length > 1) return;
+    for (final point in shape.points) {
+      canvas.drawCircle(at(point.x, point.y), 1.8, Paint()..color = color);
+    }
   }
 
   Offset _cellTextOffset(

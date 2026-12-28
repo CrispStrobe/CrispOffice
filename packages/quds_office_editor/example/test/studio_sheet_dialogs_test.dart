@@ -321,6 +321,25 @@ void main() {
       [at('E1'), at('F1'), at('E2'), at('F2'), at('E3'), at('F3')],
       ['Ort', 'Summe von Betrag', 'Bern', 3, 'Wien', 7],
     );
+    expect([at('E4'), at('F4')], ['Gesamtergebnis', 10]);
+
+    // Within the pivot table, the dialog changes it.
+    await _open(
+      tester,
+      (context) => showStudioSheetSummary(
+        context,
+        controller: c,
+        language: StudioLanguage.de,
+      ),
+    );
+    await tester.tap(find.byKey(const ValueKey('sheet-summary-function')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Größter Wert').last);
+    await tester.pumpAndSettle();
+    await _apply(tester);
+    expect([at('F1'), at('F3')], ['Größter Wert: Betrag', 5]);
+    c.undo();
+    expect(at('F3'), 7);
     c.undo();
     expect(at('F1'), isNull);
 

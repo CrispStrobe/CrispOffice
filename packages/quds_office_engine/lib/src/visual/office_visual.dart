@@ -551,6 +551,7 @@ class ChartDisplay {
     this.gapWidth = 120,
     this.firstSliceAng = 0,
     this.holeSize = 50,
+    this.ring = false,
     this.rtl = false,
     this.view3d = false,
   });
@@ -630,6 +631,9 @@ class ChartDisplay {
   /// holeSize API.
   int holeSize;
 
+  /// Whether a pie has a hole of [holeSize] percent.
+  bool ring;
+
   /// When true, chart XML is written with `c:chart/@rtl`.
   bool rtl;
 
@@ -663,6 +667,7 @@ class ChartDisplay {
     gapWidth: gapWidth,
     firstSliceAng: firstSliceAng,
     holeSize: holeSize,
+    ring: ring,
     rtl: rtl,
     view3d: view3d,
   );
@@ -1760,7 +1765,63 @@ class OfficeLineChart {
 /// Native DrawingML major gridline styling.
 typedef ChartGridStroke = ({String color, double width, bool dashed});
 
-/// Native clustered horizontal bar data with indexed category slots.
+/// How the series of a chart with bars or columns share a category.
+enum ChartStacking { none, stacked, percent }
+
+/// How one series of a chart of points is drawn: the place of each point on the
+/// other axis, the [sizes] of bubbles, and what is seen of the series.
+typedef ChartScatterSeries = ({
+  List<double?> x,
+  List<double?> sizes,
+  double line,
+  bool smooth,
+  bool dots,
+});
+
+/// What a chart of points has beside its series and their values.
+class ChartScatter {
+  /// ChartScatter API.
+  const ChartScatter({
+    required this.series,
+    required this.element,
+    this.minimum,
+    this.maximum,
+    this.unit,
+    this.format = 'General',
+  });
+
+  final List<ChartScatterSeries> series;
+
+  /// The element with the series in the native chart.
+  final String element;
+  final double? minimum;
+  final double? maximum;
+  final double? unit;
+
+  /// The number format of the axis below the points.
+  final String format;
+
+  /// The values on the axis below the points.
+  List<double> get ticks => OfficeBarChart._pointTicks(
+    [for (final item in series) ...item.x.nonNulls],
+    minimum,
+    maximum,
+    unit,
+    roomy: true,
+  );
+
+  /// Copies this with other places and sizes.
+  ChartScatter withSeries(List<ChartScatterSeries> series) => ChartScatter(
+    series: List.unmodifiable(series),
+    element: element,
+    minimum: minimum,
+    maximum: maximum,
+    unit: unit,
+    format: format,
+  );
+}
+
+/// Native bars or columns with several series and indexed category slots.
 class OfficeBarChart {
   /// Creates the projection of a worksheet chart.
   const OfficeBarChart({
@@ -1782,10 +1843,30 @@ class OfficeBarChart {
     this.minimum,
     this.maximum,
     this.majorUnit,
+    this.stacking = ChartStacking.none,
+    this.linesOnSecondAxis = false,
+    this.areas = false,
+    this.betweenCategories = true,
+    this.scatter,
   });
 
   final List<String> categories;
   final List<ChartSeries> series;
+  final ChartStacking stacking;
+
+  /// Whether the lines over the columns have an axis of their own.
+  final bool linesOnSecondAxis;
+
+  /// Whether the series are areas and not bars, and whether these begin in the
+  /// middle of the first category and not at the edge.
+  final bool areas;
+  final bool betweenCategories;
+
+  /// The element with the series in the native chart.
+  String get element => scatter?.element ?? (areas ? 'areaChart' : 'barChart');
+
+  /// Set if the series are points and not bars.
+  final ChartScatter? scatter;
   final double gapWidth;
   final bool reverseCategories;
   final String axisFormat;
@@ -1805,13 +1886,20 @@ class OfficeBarChart {
 
   /// Grid values enclosing the plotted data, or matching explicit bounds.
   List<double> get axisTicks {
+    if (scatter != null) {
+      return _pointTicks(
+        _extents().toList(),
+        minimum,
+        maximum,
+        majorUnit,
+        roomy: scatter!.element == 'bubbleChart',
+      );
+    }
     var lowest = 0.0;
     var highest = 0.0;
-    for (final item in series) {
-      for (final point in item.points) {
-        lowest = math.min(lowest, point.value);
-        highest = math.max(highest, point.value);
-      }
+    for (final item in _extents()) {
+      lowest = math.min(lowest, item);
+      highest = math.max(highest, item);
     }
     final a = minimum ?? lowest;
     final b = maximum ?? highest;
@@ -1828,8 +1916,124 @@ class OfficeBarChart {
     );
   }
 
+  static List<double> _pointTicks(
+    List<double> values,
+    double? minimum,
+    double? maximum,
+    double? unit, {
+    bool roomy = false,
+  }) {
+    var low = values.isEmpty ? 0.0 : values.reduce(math.min);
+    var high = values.isEmpty ? 1.0 : values.reduce(math.max);
+    // Points that are close together and far from zero, such as years, are
+    // shown without it.
+    final near = (high - low) < math.max(high.abs(), low.abs()) / 6;
+    if (low == high || !near) {
+      low = math.min(low, 0);
+      high = math.max(high, 0);
+    }
+    if (low == high) high = low + 1;
+    final a = minimum ?? low;
+    final b = maximum ?? high;
+    final ticks = OfficeLineChart._chartValueTicks(
+      a < b ? (min: a, max: b) : (min: low, max: high),
+      a < b ? minimum : null,
+      a < b ? maximum : null,
+      unit,
+      false,
+      targetIntervals: 6,
+    );
+    if (!roomy || ticks.length < 2) return ticks;
+    // Points do not lie on the edge, where they would be cut or cover labels.
+    final step = ticks[1] - ticks[0];
+    return [
+      if (minimum == null && low != 0 && low - ticks.first < step / 100)
+        ticks.first - step,
+      ...ticks,
+      if (maximum == null && high != 0 && ticks.last - high < step / 100)
+        ticks.last + step,
+    ];
+  }
+
+  /// The ends of all bars.
+  Iterable<double> _extents() sync* {
+    if (stacking == ChartStacking.none) {
+      for (final item in series) {
+        yield* item.points.map((point) => point.value);
+      }
+      return;
+    }
+    if (areas) {
+      yield* spans().map((span) => span.to);
+      return;
+    }
+    for (final (:above, :below) in _sums().values) {
+      final whole = above - below;
+      final share = stacking == ChartStacking.percent;
+      yield share && whole != 0 ? above / whole : above;
+      yield share && whole != 0 ? below / whole : below;
+    }
+  }
+
+  /// The sums of the positive and of the negative values of the categories.
+  Map<int, ({double above, double below})> _sums() {
+    final sums = <int, ({double above, double below})>{};
+    for (final item in series) {
+      for (final point in item.points) {
+        final sum = sums[point.x!.toInt()] ?? (above: 0.0, below: 0.0);
+        sums[point.x!.toInt()] = (
+          above: sum.above + math.max(0, point.value),
+          below: sum.below + math.min(0, point.value),
+        );
+      }
+    }
+    return sums;
+  }
+
+  /// Where the bars start and end on the value axis.
+  Iterable<
+    ({int series, int category, ChartPoint point, double from, double to})
+  >
+  spans() sync* {
+    final sums = _sums();
+    final reached = <int, ({double above, double below})>{};
+    for (final (index, item) in series.indexed) {
+      for (final point in item.points) {
+        final category = point.x!.toInt();
+        var (from, to) = (0.0, point.value);
+        if (stacking != ChartStacking.none) {
+          final now = reached[category] ?? (above: 0.0, below: 0.0);
+          // Areas lie on what is below them, and bars on both sides of zero.
+          final negative = point.value < 0 && !areas;
+          from = negative ? now.below : now.above;
+          to = from + point.value;
+          reached[category] = negative
+              ? (above: now.above, below: to)
+              : (above: to, below: now.below);
+          final sum = sums[category]!;
+          final whole = sum.above - sum.below;
+          if (stacking == ChartStacking.percent && whole != 0) {
+            from /= whole;
+            to /= whole;
+          }
+        }
+        yield (
+          series: index,
+          category: category,
+          point: point,
+          from: from,
+          to: to,
+        );
+      }
+    }
+  }
+
   /// Labels for the numeric axis, using the workbook locale when supplied.
-  List<String> axisLabels(List<double> ticks, {String? localeOverride}) {
+  List<String> axisLabels(
+    List<double> ticks, {
+    String? localeOverride,
+    String? format,
+  }) {
     final verified = Intl.verifiedLocale(
       localeOverride ?? locale,
       NumberFormat.localeExists,
@@ -1840,7 +2044,7 @@ class OfficeBarChart {
       for (final value in ticks)
         applyNumberFormat(
           value,
-          axisFormat,
+          format ?? axisFormat,
           displayDecimalSeparator: symbols.DECIMAL_SEP,
           displayGroupSeparator: symbols.GROUP_SEP,
         ),
@@ -1851,7 +2055,9 @@ class OfficeBarChart {
   OfficeBarChart withSeries(
     List<ChartSeries> series, {
     required List<String> categories,
+    ChartScatter? scatter,
   }) => OfficeBarChart(
+    scatter: scatter ?? this.scatter,
     categories: List.unmodifiable(categories),
     series: List.unmodifiable(series),
     gapWidth: gapWidth,
@@ -1870,6 +2076,10 @@ class OfficeBarChart {
     minimum: minimum,
     maximum: maximum,
     majorUnit: majorUnit,
+    stacking: stacking,
+    linesOnSecondAxis: linesOnSecondAxis,
+    areas: areas,
+    betweenCategories: betweenCategories,
   );
 }
 
@@ -1894,7 +2104,12 @@ class OfficeBarLayout {
     bool snapBars = false,
   }) {
     final chart = visual.importedBarChart!;
-    if (width <= 12 || height <= 12 || chart.categories.isEmpty) return;
+    if (width <= 12 || height <= 12) return;
+    if (chart.categories.isEmpty && chart.scatter == null) return;
+    if (visual.kind == OfficeVisualKind.chartColumn || chart.scatter != null) {
+      _columns(visual, chart, width, height, measure, locale);
+      return;
+    }
     final display = visual.chart;
     final showTitle = display.showTitle && visual.title.isNotEmpty;
     final titleSize = display.titleSize ?? 18;
@@ -1967,7 +2182,9 @@ class OfficeBarLayout {
     }
     final seriesCount = chart.series.length;
     // Excel rounds bar thickness in chart points before page scaling.
-    final naturalBarHeight = slot / (seriesCount + chart.gapWidth);
+    final stacked = chart.stacking != ChartStacking.none;
+    final naturalBarHeight =
+        slot / ((stacked ? 1 : seriesCount) + chart.gapWidth);
     final barHeight = snapBars && naturalBarHeight >= 1
         ? naturalBarHeight.roundToDouble()
         : naturalBarHeight;
@@ -1984,19 +2201,19 @@ class OfficeBarLayout {
                     ? chart.categories.length - 1 - index
                     : index) +
                 .5);
-    for (final (seriesIndex, series) in chart.series.indexed) {
-      for (final point in series.points) {
-        final index = point.x!.toInt();
-        final value = x(point.value);
-        if (value == zero) continue;
-        bars.add((
-          x: math.min(zero, value),
-          y: center(index) + (seriesCount / 2 - seriesIndex - 1) * barHeight,
-          width: (value - zero).abs(),
-          height: barHeight,
-          color: point.color,
-        ));
-      }
+    for (final span in chart.spans()) {
+      final start = stacked ? x(span.from) : zero;
+      final value = x(span.to);
+      if (value == start) continue;
+      bars.add((
+        x: math.min(start, value),
+        y:
+            center(span.category) +
+            (stacked ? -.5 : seriesCount / 2 - span.series - 1) * barHeight,
+        width: (value - start).abs(),
+        height: barHeight,
+        color: span.point.color,
+      ));
     }
     if (display.showAxes || display.showGridlines) {
       if (display.showGridlines && chart.categoryGridlines) {
@@ -2073,6 +2290,506 @@ class OfficeBarLayout {
     }
   }
 
+  /// A curve through [points], in short straight lines.
+  static List<({double x, double y})> _curve(
+    List<({double x, double y})> points,
+  ) {
+    const steps = 12;
+    if (points.length < 3 || points.length > 2000) return points;
+    final curve = [points.first];
+    for (var i = 0; i + 1 < points.length; i++) {
+      final (from, to) = (points[i], points[i + 1]);
+      final before = points[math.max(0, i - 1)];
+      final after = points[math.min(points.length - 1, i + 2)];
+      double at(double a, double b, double c, double d, double t) =>
+          b +
+          t *
+              ((c - a) +
+                  t *
+                      ((2 * a - 5 * b + 4 * c - d) +
+                          t * (3 * (b - c) + d - a))) /
+              2;
+      for (var step = 1; step <= steps; step++) {
+        final t = step / steps;
+        curve.add((
+          x: at(before.x, from.x, to.x, after.x, t),
+          y: at(before.y, from.y, to.y, after.y, t),
+        ));
+      }
+    }
+    return curve;
+  }
+
+  /// Columns, with the lines of a combined chart over them.
+  void _columns(
+    OfficeVisual visual,
+    OfficeBarChart chart,
+    double width,
+    double height,
+    ChartTextMeasure? measure,
+    String? locale,
+  ) {
+    final display = visual.chart;
+    final over = visual.importedLineChart;
+    final legendFamily = display.legendFamily ?? chart.labelFamily;
+    final categoryFamily = chart.categoryLabelFamily ?? chart.labelFamily;
+    final valueFamily = chart.valueLabelFamily ?? chart.labelFamily;
+    double widthOf(String text, double size, String family) =>
+        measure?.call(text, size, false, family) ??
+        text.runes.length * size * .5;
+    const margin = 8.0;
+    var top = margin;
+    var bottom = height - margin;
+    var left = margin;
+    var right = width - margin;
+
+    if (display.showTitle && visual.title.isNotEmpty) {
+      final size = math.min(display.titleSize ?? 14, height * .12);
+      labels.add((
+        text: visual.title,
+        x: width / 2,
+        y: margin + size * .6,
+        size: size,
+        alignment: .5,
+        bold: display.titleBold,
+        family: display.titleFamily,
+      ));
+      if (display.titleOverlay != true) top += size * 1.5;
+    }
+
+    final names = [
+      ...chart.series,
+      ...?over?.series,
+    ].map((series) => (series.name, series.color)).toList();
+    if (display.showLegend) {
+      final place = display.legendPos;
+      final beside =
+          place != ChartLegendPos.bottom && place != ChartLegendPos.top;
+      final size = display.legendSize ?? 10;
+      final legend = OfficeChartLegend(
+        [for (final (name, _) in names) name],
+        width: beside ? width * .35 : width - 2 * margin,
+        maxHeight: beside ? bottom - top : height * .25,
+        size: size,
+        family: legendFamily,
+        measure: measure,
+        keyWidth: 12,
+        vertical: beside,
+        singleRowGap: beside ? 0 : 10,
+      );
+      final wide = legend.entries.fold(
+        0.0,
+        (most, entry) => math.max(most, entry.x + entry.width),
+      );
+      final (x, y) = switch (place) {
+        ChartLegendPos.bottom => (margin, bottom - legend.height),
+        ChartLegendPos.top => (margin, top),
+        ChartLegendPos.left => (left, (top + bottom - legend.height) / 2),
+        ChartLegendPos.right => (
+          right - wide,
+          (top + bottom - legend.height) / 2,
+        ),
+        ChartLegendPos.topRight => (right - wide, top),
+      };
+      for (final entry in legend.entries) {
+        final (name, color) = names[entry.index];
+        final key = legend.fontSize * .6;
+        final middle = y + entry.y + legend.rowHeight / 2;
+        final line = entry.index >= chart.series.length;
+        bars.add((
+          x: x + entry.x,
+          y: middle - (line ? 1 : key / 2),
+          width: line ? key * 1.3 : key,
+          height: line ? 2 : key,
+          color: color ?? VisualPalette.fills.first,
+        ));
+        labels.add((
+          text: name,
+          x: x + entry.x + 11,
+          y: middle,
+          size: legend.fontSize,
+          alignment: 0,
+          bold: false,
+          family: legendFamily,
+        ));
+      }
+      if (legend.entries.isNotEmpty) {
+        switch (place) {
+          case ChartLegendPos.bottom:
+            bottom -= legend.height + 4;
+          case ChartLegendPos.top:
+            top += legend.height + 4;
+          case ChartLegendPos.left:
+            left += wide + 8;
+          case ChartLegendPos.right || ChartLegendPos.topRight:
+            right -= wide + 8;
+        }
+      }
+    }
+
+    final sharesAxis = over != null && !chart.linesOnSecondAxis;
+    final ticks = sharesAxis
+        ? OfficeLineChart._chartValueTicks(
+            (
+              min: math.min(chart.axisTicks.first, over.limits.min),
+              max: math.max(chart.axisTicks.last, over.limits.max),
+            ),
+            chart.minimum,
+            chart.maximum,
+            chart.majorUnit,
+            false,
+            targetIntervals: 6,
+          )
+        : chart.axisTicks;
+    final second = over != null && chart.linesOnSecondAxis
+        ? OfficeLineChart._chartValueTicks(
+            over.limits,
+            null,
+            null,
+            null,
+            false,
+            targetIntervals: 6,
+          )
+        : const <double>[];
+    final showAxes = display.showAxes;
+    final axisLabels = showAxes
+        ? chart.axisLabels(ticks, localeOverride: locale)
+        : const <String>[];
+    final secondLabels = showAxes
+        ? chart.axisLabels(second, localeOverride: locale)
+        : const <String>[];
+    double widest(List<String> texts) => texts.fold(
+      0.0,
+      (most, text) =>
+          math.max(most, widthOf(text, chart.valueLabelSize, valueFamily)),
+    );
+    if (showAxes) {
+      _BarLabel heading(String text, double x, double y, double alignment) => (
+        text: text,
+        x: x,
+        y: y,
+        size: 10,
+        alignment: alignment,
+        bold: true,
+        family: chart.labelFamily,
+      );
+      if (display.valueTitle.isNotEmpty) {
+        labels.add(heading(display.valueTitle, left, top + 6, 0));
+        top += 16;
+      }
+      top += chart.valueLabelSize * .5;
+      left += math.min(widest(axisLabels) + 6, width * .3);
+      if (secondLabels.isNotEmpty) {
+        right -= math.min(widest(secondLabels) + 6, width * .3);
+      }
+      if (display.categoryTitle.isNotEmpty) {
+        labels.add(
+          heading(display.categoryTitle, (left + right) / 2, bottom - 6, .5),
+        );
+        bottom -= 15;
+      }
+      bottom -= chart.categoryLabelSize + 6;
+    }
+    if (right - left < 4 || bottom - top < 4) {
+      labels.clear();
+      bars.clear();
+      return;
+    }
+
+    double place(double value, List<double> ticks) =>
+        bottom -
+        (bottom - top) *
+            OfficeLineChart.valueFraction(value, (
+              min: ticks.first,
+              max: ticks.last,
+            )).clamp(0, 1);
+    double y(double value) => place(value, ticks);
+    int every(List<double> ticks) => math.max(
+      1,
+      (chart.valueLabelSize * 1.2 * ticks.length / (bottom - top)).ceil(),
+    );
+    for (final (index, value) in ticks.indexed) {
+      final line = y(value);
+      if (display.showGridlines && chart.valueGridlines || value == 0) {
+        gridlines.add((
+          x1: left,
+          y1: line,
+          x2: right,
+          y2: line,
+          stroke: value == 0 && showAxes
+              ? const (color: 'A6A6A6', width: 1, dashed: false)
+              : chart.valueStroke,
+        ));
+      }
+      if (showAxes && index % every(ticks) == 0) {
+        labels.add((
+          text: axisLabels[index],
+          x: left - 5,
+          y: line,
+          size: chart.valueLabelSize,
+          alignment: 1,
+          bold: false,
+          family: valueFamily,
+        ));
+      }
+    }
+    for (final (index, text) in secondLabels.indexed) {
+      if (index % every(second) != 0) continue;
+      labels.add((
+        text: text,
+        x: right + 5,
+        y: place(second[index], second),
+        size: chart.valueLabelSize,
+        alignment: 0,
+        bold: false,
+        family: valueFamily,
+      ));
+    }
+
+    // An axis in the other direction is that of sheets from right to left.
+    final mirrored = !chart.reverseCategories;
+    if (chart.scatter case final scatter?) {
+      final across = scatter.ticks;
+      double x(double value) {
+        final along =
+            (right - left) *
+            OfficeLineChart.valueFraction(value, (
+              min: across.first,
+              max: across.last,
+            )).clamp(0, 1);
+        return mirrored ? right - along : left + along;
+      }
+
+      final texts = showAxes
+          ? chart.axisLabels(
+              across,
+              localeOverride: locale,
+              format: scatter.format,
+            )
+          : const <String>[];
+      final wide = texts.fold(
+        0.0,
+        (most, text) => math.max(
+          most,
+          widthOf(text, chart.categoryLabelSize, categoryFamily),
+        ),
+      );
+      final step = math.max(
+        1,
+        ((wide + 6) * across.length / (right - left)).ceil(),
+      );
+      for (final (index, value) in across.indexed) {
+        final lines = display.showGridlines && chart.categoryGridlines;
+        if (lines || index == 0 || value == 0) {
+          gridlines.add((
+            x1: x(value),
+            y1: top,
+            x2: x(value),
+            y2: bottom,
+            stroke: showAxes && (value == 0 || index == 0 && value > 0)
+                ? const (color: 'A6A6A6', width: 1, dashed: false)
+                : chart.categoryStroke,
+          ));
+        }
+        if (showAxes && index % step == 0) {
+          labels.add((
+            text: texts[index],
+            x: x(value),
+            y: bottom + 4 + chart.categoryLabelSize * .6,
+            size: chart.categoryLabelSize,
+            alignment: .5,
+            bold: false,
+            family: categoryFamily,
+          ));
+        }
+      }
+      final largest = scatter.series
+          .expand((item) => item.sizes.nonNulls)
+          .fold(0.0, (most, size) => math.max(most, size));
+      final bubbles = <({double x, double y, double radius, String color})>[];
+      for (final (index, series) in chart.series.indexed) {
+        final look = scatter.series[index];
+        final points = <({double x, double y})>[];
+        for (final point in series.points) {
+          final place = point.x!.toInt();
+          final across = look.x.elementAtOrNull(place);
+          if (across == null) continue;
+          final at = (x: x(across), y: y(point.value));
+          points.add(at);
+          final size = look.sizes.elementAtOrNull(place) ?? 0;
+          final bubble = look.sizes.isNotEmpty;
+          final radius = !bubble
+              ? 2.5
+              : largest > 0 && size > 0
+              ? math.sqrt(size / largest) *
+                    math.min(right - left, bottom - top) /
+                    8
+              : 0.0;
+          if (look.dots && radius > 0) {
+            (bubble ? bubbles : dots).add((
+              x: at.x,
+              y: at.y,
+              radius: radius,
+              color: point.color,
+            ));
+          }
+          if (display.showDataLabels) {
+            labels.add((
+              text: chart.axisLabels([
+                point.value,
+              ], localeOverride: locale).single,
+              x: at.x,
+              y: bubble ? at.y : at.y - 8,
+              size: 8,
+              alignment: .5,
+              bold: false,
+              family: valueFamily,
+            ));
+          }
+        }
+        if (look.line > 0 && points.length > 1) {
+          lines.add((
+            points: look.smooth ? _curve(points) : points,
+            color: series.color ?? VisualPalette.fills.first,
+            width: look.line,
+          ));
+        }
+      }
+      // Small bubbles are seen in front of large ones.
+      dots.addAll(bubbles..sort((a, b) => b.radius.compareTo(a.radius)));
+      return;
+    }
+    final slot = (right - left) / chart.categories.length;
+    final spread =
+        chart.areas && !chart.betweenCategories && chart.categories.length > 1;
+    double center(int index) {
+      final along = spread
+          ? (right - left) * index / (chart.categories.length - 1)
+          : slot * (index + .5);
+      return mirrored ? right - along : left + along;
+    }
+
+    final stacked = chart.stacking != ChartStacking.none;
+    final count = stacked ? 1 : chart.series.length;
+    final column = slot / (count + chart.gapWidth);
+    if (chart.areas) {
+      final edges = <int, List<({double x, double from, double to})>>{};
+      for (final span in chart.spans()) {
+        (edges[span.series] ??= []).add((
+          x: center(span.category),
+          from: y(span.from),
+          to: y(span.to),
+        ));
+      }
+      for (final MapEntry(key: index, value: edge) in edges.entries) {
+        areas.add((
+          points: [
+            for (final point in edge) (x: point.x, y: point.to),
+            for (final point in edge.reversed) (x: point.x, y: point.from),
+          ],
+          color: chart.series[index].color ?? VisualPalette.fills.first,
+        ));
+      }
+    }
+    for (final span in chart.spans()) {
+      if (chart.areas) break;
+      final (from, to) = (y(span.from), y(span.to));
+      final order = stacked
+          ? 0
+          : mirrored
+          ? count - 1 - span.series
+          : span.series;
+      final x = center(span.category) + (order - count / 2) * column;
+      if (from != to) {
+        bars.add((
+          x: x,
+          y: math.min(from, to),
+          width: column,
+          height: (to - from).abs(),
+          color: span.point.color,
+        ));
+      }
+      if (!display.showDataLabels) continue;
+      const size = 8.0;
+      final text = chart.axisLabels([
+        chart.stacking == ChartStacking.percent
+            ? span.to - span.from
+            : span.point.value,
+      ], localeOverride: locale).single;
+      if (widthOf(text, size, valueFamily) > slot) continue;
+      labels.add((
+        text: text,
+        x: x + column / 2,
+        y: stacked
+            ? (from + to) / 2
+            : span.point.value < 0
+            ? math.min(to + 6, bottom - 5)
+            : to - 6,
+        size: size,
+        alignment: .5,
+        bold: false,
+        family: valueFamily,
+      ));
+    }
+    if (over != null) {
+      final scale = second.isEmpty ? ticks : second;
+      for (final (index, series) in over.series.indexed) {
+        var points = <({double x, double y})>[];
+        int? last;
+        for (final point in series.points) {
+          final category = point.x!.toInt();
+          if (last != null && category != last + 1 && !over.connectGaps) {
+            lines.add((
+              points: points,
+              color: series.color ?? point.color,
+              width: over.lineWidth(index, 2),
+            ));
+            points = [];
+          }
+          last = category;
+          points.add((x: center(category), y: place(point.value, scale)));
+        }
+        if (points.isNotEmpty) {
+          lines.add((
+            points: points,
+            color: series.color ?? series.points.first.color,
+            width: over.lineWidth(index, 2),
+          ));
+        }
+      }
+    }
+    if (!showAxes) return;
+    final wide = chart.categories.fold(
+      0.0,
+      (most, text) => math.max(
+        most,
+        widthOf(text, chart.categoryLabelSize, categoryFamily),
+      ),
+    );
+    // Labels that do not fit side by side are left out in between.
+    final step = math.max(1, ((wide + 6) / slot).ceil());
+    for (var i = 0; i < chart.categories.length; i += step) {
+      labels.add((
+        text: chart.categories[i],
+        x: center(i),
+        y: bottom + 4 + chart.categoryLabelSize * .6,
+        size: chart.categoryLabelSize,
+        alignment: .5,
+        bold: false,
+        family: categoryFamily,
+      ));
+    }
+  }
+
+  /// The outlines of areas, those in front last.
+  final areas = <({List<({double x, double y})> points, String color})>[];
+
+  /// The points of a chart of points, those in front last.
+  final dots = <({double x, double y, double radius, String color})>[];
+
+  /// The lines over the columns of a combined chart.
+  final lines =
+      <({List<({double x, double y})> points, String color, double width})>[];
   final bars =
       <({double x, double y, double width, double height, String color})>[];
   final gridlines =

@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:quds_office_engine/quds_office_engine.dart';
@@ -364,10 +363,7 @@ void applySheetStep(SmlWorkbook book, Map<String, Object?> values) {
       SheetRename.rename(book, sheet, s.string('name'));
     case 'sheetOrder':
       final at = s.integer('to', max: book.sheets.length - 1);
-      _reorder(book, () {
-        book.sheets.remove(sheet);
-        book.sheets.insert(at, sheet);
-      });
+      SmlSheetsEdit.move(book, sheet, at).apply();
     case 'sheetAdd':
       final name = _newSheetName(book, s);
       final at = s.integer(
@@ -375,15 +371,13 @@ void applySheetStep(SmlWorkbook book, Map<String, Object?> values) {
         fallback: book.sheets.length,
         max: book.sheets.length,
       );
-      _reorder(
+      SmlSheetsEdit.insert(
         book,
-        () => book.sheets.insert(
-          at,
-          SmlWorksheet(name: name, sheetId: _nextSheetId(book)),
-        ),
-      );
+        SmlWorksheet(name: name, sheetId: SmlSheets.nextId(book)),
+        at,
+      ).apply();
     case 'sheetDelete':
-      _deleteSheet(book, sheet);
+      SmlSheetsEdit.delete(book, sheet).apply();
     case 'sheetCopy':
       final name = _newSheetName(book, s);
       final at = s.integer(
@@ -391,8 +385,13 @@ void applySheetStep(SmlWorkbook book, Map<String, Object?> values) {
         fallback: book.sheets.indexOf(sheet) + 1,
         max: book.sheets.length,
       );
-      final copy = _copySheet(sheet, name, _nextSheetId(book));
-      _reorder(book, () => book.sheets.insert(at, copy));
+      final copy = SmlSheets.copy(book, sheet, name);
+      SmlSheetsEdit.insert(
+        book,
+        copy,
+        at,
+        localNames: SmlSheets.copyLocalNames(book, sheet, copy),
+      ).apply();
     case 'sheetHidden':
       final hidden = s.boolean('hidden');
       if (hidden &&
@@ -706,187 +705,10 @@ String _newSheetName(SmlWorkbook book, StepInput s) =>
     _checkNewSheetName(book, s.string('name'));
 
 String _checkNewSheetName(SmlWorkbook book, String name) {
-  if (name.trim().isEmpty ||
-      name.length > 31 ||
-      RegExp(r'[\x00-\x1f\x7f\[\]:*?/\\]').hasMatch(name) ||
-      name.startsWith("'") ||
-      name.endsWith("'") ||
-      book.sheets.any(
-        (other) => other.name.toLowerCase() == name.toLowerCase(),
-      )) {
+  if (!SmlSheets.isFreeName(book, name)) {
     throw ArgumentError('Invalid or duplicate worksheet name: $name');
   }
   return name;
-}
-
-int _nextSheetId(SmlWorkbook book) =>
-    book.sheets.map((sheet) => sheet.sheetId).fold(0, math.max) + 1;
-
-/// Runs a change to the sheet order and keeps sheet-scoped names attached to
-/// their worksheets; names whose worksheet disappears are removed.
-void _reorder(SmlWorkbook book, void Function() change) {
-  final before = List<SmlWorksheet>.of(book.sheets);
-  change();
-  int? moved(int? index) {
-    if (index == null || index < 0 || index >= before.length) return index;
-    final at = book.sheets.indexOf(before[index]);
-    return at < 0 ? -1 : at;
-  }
-
-  for (final name in book.definedNames) {
-    name.localSheetId = moved(name.localSheetId);
-  }
-  book.namedRanges.removeWhere((name) => name.localSheetId == -1);
-  book.formulaNames.removeWhere((name) => name.localSheetId == -1);
-}
-
-void _deleteSheet(SmlWorkbook book, SmlWorksheet sheet) {
-  if (book.sheets.length == 1) {
-    throw ArgumentError('Cannot delete the only worksheet');
-  }
-  if (!book.sheets.any((other) => !identical(other, sheet) && !other.hidden)) {
-    throw ArgumentError('Cannot delete the only visible worksheet');
-  }
-  if (sheet.pivots.isNotEmpty || sheet.tables.isNotEmpty) {
-    throw ArgumentError(
-      'Cannot delete a worksheet holding tables or pivot tables',
-    );
-  }
-  final name = sheet.name;
-  _reorder(book, () => book.sheets.remove(sheet));
-  for (final tab in book.sheets) {
-    for (final cell in tab.allCells) {
-      final formula = cell.formula;
-      if (formula != null && formula.isNotEmpty) {
-        cell.formula = mapSheetReferences(
-          formula,
-          name,
-          (_, _) => null,
-          unqualified: false,
-        );
-      }
-    }
-  }
-  book.namedRanges.removeWhere(
-    (named) => named.sheetName.toLowerCase() == name.toLowerCase(),
-  );
-  for (final named in book.formulaNames) {
-    named.formula = mapSheetReferences(
-      named.formula,
-      name,
-      (_, _) => null,
-      unqualified: false,
-    );
-  }
-  final uri = sheet.sourcePartUri;
-  if (uri != null) book.package?.deletePart(uri);
-}
-
-SmlCell _cloneCell(SmlCell src) => SmlCell(
-  ref: src.ref,
-  type: src.type,
-  value: src.value,
-  formula: src.formula,
-  styleIndex: src.styleIndex,
-  hasExplicitStyleIndex: src.hasExplicitStyleIndex,
-  horizontalAlign: src.horizontalAlign,
-  wrapText: src.wrapText,
-  fillRgb: src.fillRgb,
-  hasExplicitFillColorEdit: src.hasExplicitFillColorEdit,
-  fontRgb: src.fontRgb,
-  hasExplicitFontColorEdit: src.hasExplicitFontColorEdit,
-  fontBold: src.fontBold,
-  fontItalic: src.fontItalic,
-  fontSize: src.fontSize,
-  fontFamily: src.fontFamily,
-  borderRgb: src.borderRgb,
-  borderWidth: src.borderWidth,
-  locked: src.locked,
-  hyperlink: src.hyperlink,
-)..sourceRichString = src.sourceRichString;
-
-SmlDataValidation _cloneValidation(SmlDataValidation v, SmlRange range) =>
-    v.copyWith(range: range);
-
-SmlConditionalRule _cloneRule(
-  SmlConditionalRule rule,
-  SmlRange range,
-  List<SmlRange> additionalRanges,
-) => SmlConditionalRule(
-  range: range,
-  additionalRanges: additionalRanges,
-  kind: rule.kind,
-  formula: rule.formula,
-  formula2: rule.formula2,
-  fillRgb: rule.fillRgb,
-  fontRgb: rule.fontRgb,
-  rank: rule.rank,
-  colorScaleStops: List.of(rule.colorScaleStops),
-  dataBarColor: rule.dataBarColor,
-  iconSetType: rule.iconSetType,
-  priority: rule.priority,
-  stopIfTrue: rule.stopIfTrue,
-  useCombinedFormulaAnchor: rule.useCombinedFormulaAnchor,
-  importedTextCriterion: rule.importedTextCriterion,
-  dxfId: rule.dxfId,
-);
-
-/// Copies cells, styles, geometry, merges, rules, comments and view settings.
-/// Drawings, tables, pivot tables and sparklines are not copied.
-SmlWorksheet _copySheet(SmlWorksheet source, String name, int sheetId) {
-  final filter = source.autoFilter;
-  final copy = SmlWorksheet(
-    name: name,
-    sheetId: sheetId,
-    rightToLeft: source.rightToLeft,
-    tabColorRgb: source.tabColorRgb,
-    freezeRows: source.freezeRows,
-    freezeCols: source.freezeCols,
-    hiddenRows: Set.of(source.hiddenRows),
-    rowOutlineLevels: Map.of(source.rowOutlineLevels),
-    merges: [for (final merge in source.merges) merge.copy()],
-    validations: [
-      for (final rule in source.validations) _cloneValidation(rule, rule.range),
-    ],
-    conditionalFormats: [
-      for (final rule in source.conditionalFormats)
-        _cloneRule(rule, rule.range, rule.additionalRanges),
-    ],
-    autoFilter: filter == null
-        ? null
-        : SmlAutoFilter(
-            range: filter.range,
-            hiddenValues: {
-              for (final entry in filter.hiddenValues.entries)
-                entry.key: Set.of(entry.value),
-            },
-          ),
-    printArea: source.printArea,
-    printTitleRows: source.printTitleRows,
-    printTitleCols: source.printTitleCols,
-    headerFooter: source.headerFooter?.copy(),
-    comments: [
-      for (final comment in source.comments)
-        SmlComment(
-          ref: comment.ref,
-          text: comment.text,
-          author: comment.author,
-        ),
-    ],
-  );
-  for (final row in source.rows.values) {
-    final target = copy.row(row.index)..nativeLayout = row.nativeLayout;
-    for (final entry in row.cells.entries) {
-      target.cells[entry.key] = _cloneCell(entry.value);
-    }
-  }
-  copy
-    ..nativeStyles = source.nativeStyles
-    ..restoreColumns(source.captureColumns());
-  copy.restoreRowHeights({
-    for (final row in source.rowHeights.keys) row: source.captureRowHeight(row),
-  }, authoredAttributes: source.captureAuthoredRowHeights());
-  return copy;
 }
 
 void _sort(SmlWorksheet sheet, StepInput s) {
@@ -1348,23 +1170,18 @@ const _chartKinds = <String, OfficeVisualKind>{
   'pie': OfficeVisualKind.chartPie,
 };
 
-/// Kinds written as native linked chart parts: DrawingML kind, horizontal
-/// bars, and the closest editable projection for the drawing model.
-const _linkedChartKinds = <String, (ChartKind, bool, OfficeVisualKind)>{
-  'column': (ChartKind.bar, false, OfficeVisualKind.chartColumn),
-  'bar': (ChartKind.bar, true, OfficeVisualKind.chartBar),
-  'line': (ChartKind.line, false, OfficeVisualKind.chartLine),
-  'area': (ChartKind.area, false, OfficeVisualKind.chartLine),
-  'stackedArea': (ChartKind.stackedArea, false, OfficeVisualKind.chartLine),
-  'scatter': (ChartKind.scatter, false, OfficeVisualKind.chartLine),
-  'stackedColumn': (ChartKind.stackedBar, false, OfficeVisualKind.chartColumn),
-  'stackedBar': (ChartKind.stackedBar, true, OfficeVisualKind.chartBar),
-  'percentStackedColumn': (
-    ChartKind.percentStackedBar,
-    false,
-    OfficeVisualKind.chartColumn,
-  ),
-  'doughnut': (ChartKind.donut, false, OfficeVisualKind.chartPie),
+/// Kinds written as native linked charts, with a series for each column.
+const _linkedChartKinds = <String, SheetChartShape>{
+  'column': SheetChartShape.columns,
+  'bar': SheetChartShape.bars,
+  'line': SheetChartShape.lines,
+  'area': SheetChartShape.areas,
+  'stackedArea': SheetChartShape.stackedAreas,
+  'scatter': SheetChartShape.joinedPoints,
+  'stackedColumn': SheetChartShape.stackedColumns,
+  'stackedBar': SheetChartShape.stackedBars,
+  'percentStackedColumn': SheetChartShape.shareColumns,
+  'doughnut': SheetChartShape.ring,
 };
 
 /// Adds a chart linked to sheet data.
@@ -1401,7 +1218,15 @@ void _chart(SmlWorkbook book, SmlWorksheet sheet, StepInput s) {
       !_chartKinds.containsKey(kindName) ||
       (kindName != 'pie' && !horizontal && _cols(range) > 2);
   if (native) {
-    _linkedChart(book, sheet, range, linkedKind!, title, anchor);
+    SheetCharts.insert(
+      book,
+      sheet,
+      range,
+      shape: linkedKind!,
+      title: title,
+      col: anchor.col,
+      row: anchor.row,
+    );
     return;
   }
   final kind = _chartKinds[kindName]!;
@@ -1445,121 +1270,6 @@ void _chart(SmlWorkbook book, SmlWorksheet sheet, StepInput s) {
     labelsToA1: labels?.end.a1,
   );
   SheetChartData.refreshDrawing(book, sheet, drawing);
-  sheet.drawings.add(drawing);
-}
-
-const _maxChartSeries = 255;
-
-/// Writes a native multi-series chart part and attaches it as an imported
-/// chart, so the drawing writer keeps it while the drawing is unchanged.
-void _linkedChart(
-  SmlWorkbook book,
-  SmlWorksheet sheet,
-  SmlRange range,
-  (ChartKind, bool, OfficeVisualKind) kind,
-  String? title,
-  SmlCellRef anchor,
-) {
-  final package = book.package;
-  if (package == null) {
-    throw ArgumentError('Native charts need a workbook opened from a file');
-  }
-  final (chartKind, horizontalBars, visualKind) = kind;
-  final scatter = chartKind == ChartKind.scatter;
-  String text(SmlCellRef ref) {
-    final value = sheet.cellOrNull(ref)?.value;
-    if (value is double && value == value.roundToDouble()) {
-      return value.toInt().toString();
-    }
-    return value?.toString() ?? '';
-  }
-
-  double? number(SmlCellRef ref) => sheet.cellOrNull(ref)?.asNumber;
-  bool isHeader(SmlCellRef ref) {
-    final value = sheet.cellOrNull(ref)?.value;
-    return value is String &&
-        value.trim().isNotEmpty &&
-        double.tryParse(value.trim()) == null;
-  }
-
-  final sheetPrefix = "'${sheet.name.replaceAll("'", "''")}'!";
-  String ref(SmlRange cells) => '$sheetPrefix${_absolute(cells)}';
-  // Each series: optional name cell and its value cells.
-  final columns = <(SmlCellRef?, SmlRange)>[];
-  SmlRange? categories;
-  var header = false;
-  if (_rows(range) == 1) {
-    columns.add((null, range));
-  } else {
-    final valueColumns = _cols(range) == 1
-        ? [range.minCol]
-        : [for (var c = range.minCol + 1; c <= range.maxCol; c++) c];
-    header = valueColumns.any((col) => isHeader(SmlCellRef(col, range.minRow)));
-    final top = header ? range.minRow + 1 : range.minRow;
-    if (top > range.maxRow) throw ArgumentError('The chart range has no data');
-    if (valueColumns.length > _maxChartSeries) {
-      throw ArgumentError('A chart takes at most $_maxChartSeries series');
-    }
-    if (_cols(range) > 1) {
-      categories = SmlRange(
-        SmlCellRef(range.minCol, top),
-        SmlCellRef(range.minCol, range.maxRow),
-      );
-    }
-    for (final col in valueColumns) {
-      columns.add((
-        header ? SmlCellRef(col, range.minRow) : null,
-        SmlRange(SmlCellRef(col, top), SmlCellRef(col, range.maxRow)),
-      ));
-    }
-  }
-  final series = <LinkedChartSeries>[
-    for (final (index, (nameCell, values)) in columns.indexed)
-      (
-        name: nameCell == null || text(nameCell).isEmpty
-            ? 'Series ${index + 1}'
-            : text(nameCell),
-        nameRef: nameCell == null ? null : ref(SmlRange(nameCell, nameCell)),
-        valuesRef: ref(values),
-        values: [for (final cell in values.cells) number(cell)],
-      ),
-  ];
-  final categoryRange = categories;
-  final resolvedTitle =
-      title ?? (series.length == 1 && header ? series.single.name : '');
-  final xml = DrawingmlCharts.linked(
-    kind: chartKind,
-    title: resolvedTitle,
-    series: series,
-    horizontal: horizontalBars,
-    categoriesRef: categoryRange == null ? null : ref(categoryRange),
-    categories: categoryRange == null
-        ? const []
-        : [for (final cell in categoryRange.cells) text(cell)],
-    xValues: categoryRange == null || !scatter
-        ? const []
-        : [for (final cell in categoryRange.cells) number(cell)],
-  );
-  final first = columns.first.$2;
-  final drawing = SmlDrawing(
-    visual: OfficeVisual(kind: visualKind, title: resolvedTitle),
-    col: anchor.col,
-    row: anchor.row,
-    sourceFromA1: first.start.a1,
-    sourceToA1: first.end.a1,
-    labelsFromA1: scatter ? null : categoryRange?.start.a1,
-    labelsToA1: scatter ? null : categoryRange?.end.a1,
-  );
-  SheetChartData.refreshDrawing(book, sheet, drawing);
-  var n = 1;
-  String uri;
-  do {
-    uri = '/xl/charts/linkedChart${n++}.xml';
-  } while (package.getPart(uri) != null);
-  package.createPart(uri, OfficeContentTypes.drawingChart, utf8.encode(xml));
-  drawing
-    ..sourceChartPartUri = uri
-    ..sourceChartState = SheetDrawingIo.chartState(drawing, sheet);
   sheet.drawings.add(drawing);
 }
 
@@ -1732,8 +1442,11 @@ void _pivot(SmlWorkbook book, SmlWorksheet source, StepInput s) {
     throw ArgumentError('pivot summary would overlap its source range');
   }
   final target =
-      existing ?? SmlWorksheet(name: targetName!, sheetId: _nextSheetId(book));
-  if (existing == null) _reorder(book, () => book.sheets.add(target));
+      existing ??
+      SmlWorksheet(name: targetName!, sheetId: SmlSheets.nextId(book));
+  if (existing == null) {
+    SmlSheetsEdit.insert(book, target, book.sheets.length).apply();
+  }
 
   final prefix = "'${source.name.replaceAll("'", "''")}'!";
   String data(int col) =>

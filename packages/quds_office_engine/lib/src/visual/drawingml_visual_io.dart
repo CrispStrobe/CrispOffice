@@ -328,6 +328,10 @@ abstract final class DrawingmlVisualIo {
     var inCat = false;
     var inVal = false;
     var inTitle = false;
+    var inPlot = false;
+    var combined = false;
+    var axes = 0;
+    var inAxis = false;
     var inDpt = false;
     var dptColorTaken = false;
     var catsLocked = false;
@@ -358,6 +362,14 @@ abstract final class DrawingmlVisualIo {
           if (values.isNotEmpty) {
             valsLocked = true;
           }
+        } else if (const {
+          'catAx',
+          'dateAx',
+          'valAx',
+        }.contains(reader.localName)) {
+          inAxis = false;
+        } else if (reader.localName == 'plotArea') {
+          inPlot = false;
         } else if (reader.localName == 'title') {
           inTitle = false;
         } else if (reader.localName == 'dPt') {
@@ -374,11 +386,14 @@ abstract final class DrawingmlVisualIo {
         case 'doughnutChart':
           kind = OfficeVisualKind.chartPie;
         case 'lineChart':
-          kind = OfficeVisualKind.chartLine;
+          if (!combined) kind = OfficeVisualKind.chartLine;
+          combined = true;
         case 'barChart':
-          kind = OfficeVisualKind.chartColumn;
+          if (!combined) kind = OfficeVisualKind.chartColumn;
+          combined = true;
         case 'barDir':
-          if ((reader.getAttribute('val') ?? '') == 'bar') {
+          if (kind == OfficeVisualKind.chartColumn &&
+              (reader.getAttribute('val') ?? '') == 'bar') {
             kind = OfficeVisualKind.chartBar;
           }
         case 'cat':
@@ -389,9 +404,12 @@ abstract final class DrawingmlVisualIo {
           if (!valsLocked) {
             inVal = true;
           }
+        case 'plotArea':
+          inPlot = !reader.isEmptyElement;
         case 'title':
-          inTitle = true;
-          showTitle = true;
+          // Those of the axes are not that of the chart.
+          inTitle = !inPlot;
+          showTitle = showTitle || inTitle;
         case 'dPt':
           inDpt = true;
           dptColorTaken = false;
@@ -410,8 +428,17 @@ abstract final class DrawingmlVisualIo {
           }
         case 'majorGridlines':
           showGridlines = true;
+        case 'catAx':
+        case 'dateAx':
+        case 'valAx':
+          axes++;
+          inAxis = !reader.isEmptyElement;
         case 'delete':
-          if ((reader.getAttribute('val') ?? '0') == '1') {
+          // Labels and legend entries can be deleted too, and the second pair
+          // of axes usually has a hidden one.
+          if (inAxis &&
+              axes <= 2 &&
+              (reader.getAttribute('val') ?? '1') != '0') {
             showAxes = false;
           }
         case 'gapWidth':

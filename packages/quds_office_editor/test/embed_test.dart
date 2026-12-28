@@ -2762,20 +2762,32 @@ void main() {
     sheet.selection
       ..selectCell(const SmlCellRef(0, 0))
       ..extendTo(const SmlCellRef(1, 0));
-    sheet.addTable(name: 'Table1');
-    expect(sheet.sheet.tables.single.name, 'Table1');
-    sheet.addValidation(
-      SmlDataValidation(
-        range: sheet.selection.range,
-        kind: SmlValidationKind.list,
-        formula1: 'Yes,No',
-      ),
-    );
-    expect(sheet.sheet.validations, hasLength(1));
-    sheet.insertPivot(source: sheet.selection.range, rowField: 0, dataField: 1);
-    expect(sheet.sheet.pivots, isEmpty, reason: 'the sheet is protected');
+    sheet.sheet.cellA1('A2').value = 'S';
+    sheet.sheet.cellA1('B2').value = 2;
+    void change() {
+      sheet.addTable(name: 'Table1');
+      sheet.addValidation(
+        SmlDataValidation(
+          range: sheet.selection.range,
+          kind: SmlValidationKind.list,
+          formula1: 'Yes,No',
+        ),
+      );
+      sheet.insertPivot(
+        source: SmlRange.parse('A1:B2'),
+        rowField: 0,
+        dataField: 1,
+      );
+    }
+
+    change();
+    expect(sheet.sheet.tables, isEmpty, reason: 'the sheet is protected');
+    expect(sheet.sheet.validations, isEmpty);
+    expect(sheet.sheet.pivots, isEmpty);
     sheet.protectSheet(enabled: false);
-    sheet.insertPivot(source: sheet.selection.range, rowField: 0, dataField: 1);
+    change();
+    expect(sheet.sheet.tables.single.name, 'Table1');
+    expect(sheet.sheet.validations, hasLength(1));
     expect(sheet.sheet.pivots, hasLength(1));
 
     final SlideEditorController slides = SlideEditorController();

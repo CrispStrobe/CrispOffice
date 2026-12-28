@@ -4,6 +4,27 @@ All notable changes to `quds_office_editor` are documented here.
 
 ## Unreleased
 
+- `SheetEditorController.insertChart` makes a chart of the selected cells or of those
+  around a single one, with all of their columns or rows, and `changeChartShape`
+  shows it in another shape. Changes of a chart keep all
+  of its series and can be undone.
+- `insertPivot` returns the pivot table, or null if there is no room, and
+  `changePivot`, `refreshPivots` and `removePivot` are new. All can be undone.
+- `addTable` takes the block of cells around the active one, finds its header and
+  refuses what cannot be a table. `changeTable`, `setTableTotals` and
+  `removeTable` are new. Tables grow with what is typed or pasted below or beside them, and
+  the first formula in a column fills it. All of that can be undone.
+- `addSparklines` draws the numbers of each selected row or of a column, and
+  `removeSparklines` takes them away.
+- `addSheet`, `duplicateSheet`, `moveSheet`, `deleteSheet`, `setSheetHidden` and
+  `setSheetTabColor` can be undone. Ctrl+Page Up and Page Down pass over hidden
+  sheets. Files that protect their sheets refuse all of that.
+- Replacing in sheets and slides can be undone, asks rules and locked cells, and
+  goes on behind the replaced place.
+- Protected sheets refuse formats, sorting, filters, pictures, comments and other
+  changes that their file does not allow. Pasted cells keep the format and the
+  lock of the cells they go into.
+- `addSlide`, `deleteSlide`, `addShape` and `addDrawing` can be undone.
 - Numbers, percentages, amounts, dates and times can be typed and pasted into
   sheets as they are shown in the region. In German, `1,5` was text before. The
   formula bar shows them in the same way.
