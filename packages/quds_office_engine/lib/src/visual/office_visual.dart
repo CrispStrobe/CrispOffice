@@ -546,6 +546,7 @@ class ChartDisplay {
     this.dataLabelColor,
     this.dataLabelBold = false,
     this.spreadsheetPieLayout = false,
+    this.linkedTitle,
     this.categoryTitle = '',
     this.categoryTitleOverlay = false,
     this.valueTitle = '',
@@ -616,6 +617,10 @@ class ChartDisplay {
   /// Whether this pie uses the spreadsheet's automatic bottom legend layout.
   bool spreadsheetPieLayout;
 
+  /// The cells whose text is the title, and the title that the file had for
+  /// them. A title that was changed since then is no longer that of the cells.
+  ({SmlChartCells cells, String title})? linkedTitle;
+
   /// categoryTitle API.
   String categoryTitle;
 
@@ -666,6 +671,7 @@ class ChartDisplay {
     dataLabelColor: dataLabelColor,
     dataLabelBold: dataLabelBold,
     spreadsheetPieLayout: spreadsheetPieLayout,
+    linkedTitle: linkedTitle,
     categoryTitle: categoryTitle,
     categoryTitleOverlay: categoryTitleOverlay,
     valueTitle: valueTitle,
@@ -837,7 +843,7 @@ class OfficePieLayout {
         chart.showLegend &&
         chart.legendPos == ChartLegendPos.bottom;
     final points = visual.points
-        .where((point) => point.value.isFinite && point.value >= 0)
+        .where((point) => point.value.isFinite)
         .toList();
     titleSize = chart.titleSize ?? 11;
     titleLines = visual.chartTitleLines(width, titleSize, measure: measure);
@@ -943,12 +949,15 @@ class OfficePieLayout {
     }
     final largest = points.fold(
       0.0,
-      (maximum, point) => math.max(maximum, point.value),
+      (maximum, point) => math.max(maximum, point.value.abs()),
     );
     if (largest == 0) return;
-    final total = points.fold(0.0, (sum, point) => sum + point.value / largest);
+    final total = points.fold(
+      0.0,
+      (sum, point) => sum + point.value.abs() / largest,
+    );
     final shares = [
-      for (final point in points) (point.value / largest) / total,
+      for (final point in points) (point.value.abs() / largest) / total,
     ];
     final percentages = chart.showPercent
         ? _wholePercentages(shares)
@@ -994,19 +1003,19 @@ class OfficePieLayout {
     final size = chart.dataLabelSize ?? 9;
     for (final (index, ring) in rings.indexed.toList().reversed) {
       final points = ring.points
-          .where((point) => point.value.isFinite && point.value >= 0)
+          .where((point) => point.value.isFinite)
           .toList();
       final largest = points.fold(
         0.0,
-        (maximum, point) => math.max(maximum, point.value),
+        (maximum, point) => math.max(maximum, point.value.abs()),
       );
       if (largest == 0) continue;
       final total = points.fold(
         0.0,
-        (sum, point) => sum + point.value / largest,
+        (sum, point) => sum + point.value.abs() / largest,
       );
       final shares = [
-        for (final point in points) (point.value / largest) / total,
+        for (final point in points) (point.value.abs() / largest) / total,
       ];
       final percentages = chart.showPercent
           ? _wholePercentages(shares)

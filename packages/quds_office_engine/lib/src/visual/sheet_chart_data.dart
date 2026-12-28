@@ -213,6 +213,29 @@ abstract final class SheetChartData {
     ]);
   }
 
+  /// The chart of [drawing] with the text of the cells that are its title.
+  static OfficeVisual _titled(
+    SmlWorkbook? book,
+    SmlWorksheet sheet,
+    SmlDrawing drawing,
+  ) {
+    final visual = drawing.visual;
+    final link = visual.chart.linkedTitle;
+    if (book == null || link == null || link.title != visual.title) {
+      return visual;
+    }
+    final name = link.cells.sheet;
+    final source = name == null ? sheet : book.sheetByName(name);
+    if (source == null) return visual;
+    final title = [
+      for (final cell in usedPart(source, link.cells.range).cells)
+        _labelText(book, source, cell),
+    ].where((text) => text.isNotEmpty).join(' ');
+    return title.isEmpty || title == visual.title
+        ? visual
+        : (visual.copy()..title = title);
+  }
+
   /// The chart of [drawing] as it is seen: hidden and filtered rows and columns
   /// have no place in it, unless its file says so. [rowHidden] answers for the
   /// rows of [sheet], if someone knows that already.
@@ -222,8 +245,9 @@ abstract final class SheetChartData {
     SmlDrawing drawing, {
     bool Function(int row)? rowHidden,
   }) {
-    var visual = drawing.visual;
-    if (!visual.isChart || visual.chart.showHidden) return visual;
+    if (!drawing.visual.isChart) return drawing.visual;
+    var visual = _titled(book, sheet, drawing);
+    if (visual.chart.showHidden) return visual;
     bool hiddenRow(SmlWorksheet source, int row) =>
         identical(source, sheet) && rowHidden != null
         ? rowHidden(row)
