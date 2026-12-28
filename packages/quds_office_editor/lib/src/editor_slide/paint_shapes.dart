@@ -115,14 +115,18 @@ mixin _ShapePainting {
         final PmlTransform geometry = transform ?? shape.transform;
         final bool flipH = geometry.flipH;
         final bool flipV = geometry.flipV;
-        canvas.drawLine(
-          Offset(flipH ? r.right : r.left, flipV ? r.bottom : r.top),
-          Offset(flipH ? r.left : r.right, flipV ? r.top : r.bottom),
+        PaintDrawingLine.dashes(
+          canvas,
+          Path()
+            ..moveTo(flipH ? r.right : r.left, flipV ? r.bottom : r.top)
+            ..lineTo(flipH ? r.left : r.right, flipV ? r.top : r.bottom),
           Paint()
+            ..style = PaintingStyle.stroke
             ..color = Color(0xFF000000 | stroke)
             ..strokeWidth = hasStroke
                 ? (shape.strokeWidth <= 0 ? 1 : shape.strokeWidth)
                 : 1.6,
+          shape.strokeDashes,
         );
       }
       return;
@@ -220,11 +224,13 @@ mixin _ShapePainting {
     for (final end in ended.ends) {
       canvas.drawPath(path(end)..close(), paint);
     }
-    canvas.drawPath(
+    PaintDrawingLine.dashes(
+      canvas,
       path(ended.line),
       paint
         ..style = PaintingStyle.stroke
         ..strokeWidth = shape.strokeWidth <= 0 ? 1 : shape.strokeWidth,
+      shape.strokeDashes,
     );
     canvas.restore();
     return true;
@@ -251,26 +257,29 @@ mixin _ShapePainting {
   }
 
   void _paintOutline(Canvas canvas, PmlShape shape, Rect r, Paint paint) {
+    void draw(Path path) => PaintDrawingLine.dashes(
+      canvas,
+      path,
+      paint,
+      paint.style == PaintingStyle.stroke ? shape.strokeDashes : const [],
+    );
     final callout = shape.roundedCallout;
     if (shape.preset == PmlShapePreset.roundRect && callout != null) {
-      canvas.drawPath(_roundedCalloutPath(r, callout), paint);
+      draw(_roundedCalloutPath(r, callout));
       return;
     }
     if (PresetPaths.ofShape(shape, r.width, r.height) case final outline?) {
-      canvas.drawPath(
-        _pathOf(outline, r, 1 / 12700, 1 / 12700, closed: true),
-        paint,
-      );
+      draw(_pathOf(outline, r, 1 / 12700, 1 / 12700, closed: true));
       return;
     }
     switch (shape.preset) {
       case PmlShapePreset.ellipse:
-        canvas.drawOval(r, paint);
+        draw(Path()..addOval(r));
       case PmlShapePreset.connector:
         break;
       case PmlShapePreset.freeform when shape.path.isNotEmpty:
         final (w, h) = (shape.pathWidth, shape.pathHeight);
-        canvas.drawPath(
+        draw(
           _pathOf(
             shape.path,
             r,
@@ -278,10 +287,9 @@ mixin _ShapePainting {
             h != null && h > 0 ? r.height / h : 1 / 12700,
             closed: w == null,
           ),
-          paint,
         );
       default:
-        canvas.drawRect(r, paint);
+        draw(Path()..addRect(r));
     }
   }
 

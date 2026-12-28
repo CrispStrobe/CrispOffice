@@ -4,6 +4,9 @@ All notable changes to `quds_office_engine` are documented here.
 
 ## Unreleased
 
+- Dashed lines of shapes on slides and sheets (`PmlShape.strokeDashes`) are drawn with their
+  gaps in PDF files, and written into PowerPoint and OpenDocument files.
+- `SmlSheets.copy` takes the text boxes, arrows and other shapes of a sheet along.
 - Text boxes, arrows and other shapes of ODS files are read, with their outlines, gradients,
   texts and places, and those of all sheets are written into ODS files. Before, their
   texts were taken for that of the cell under them.

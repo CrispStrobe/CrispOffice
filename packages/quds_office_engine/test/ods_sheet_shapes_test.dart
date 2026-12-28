@@ -63,6 +63,15 @@ void main() {
         expect(one[6].shape.gradient!.radial, isTrue);
       });
 
+      test('dashes are as long as the file says', () {
+        final long = one[8].shape.strokeDashes;
+        expect(long, hasLength(2));
+        expect(long.first, closeTo(4, .05));
+        expect(long.last, closeTo(2, .05));
+        expect(one[7].shape.strokeDashes, [1, 1]);
+        expect(named['Star']!.shape.strokeDashes, isEmpty);
+      });
+
       test('lines go from end to end, with their arrows', () {
         final arrow = named['Arrow']!;
         expect(arrow.shape.preset, PmlShapePreset.connector);

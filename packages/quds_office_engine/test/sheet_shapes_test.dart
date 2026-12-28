@@ -361,4 +361,79 @@ void main() {
       );
     });
   });
+
+  test('a copy of a sheet has its shapes, also after undoing', () {
+    final bytes = _file([
+      _anchor(
+        (4, 1),
+        (6, 4),
+        _shape(
+          20,
+          'Note',
+          'rect',
+          text: 'Read me',
+        ).replaceFirst('textlink=""', 'textlink="Sheet1!\$A\$1"'),
+      ),
+      _anchor(
+        (4, 5),
+        (6, 8),
+        '<xdr:sp macro="" textlink=""><xdr:nvSpPr><xdr:cNvPr id="21" '
+        'name="Control"><a:extLst><a:ext uri="x"><x:compatExt xmlns:x="x" '
+        'spid="_x0000_s1"/></a:ext></a:extLst></xdr:cNvPr><xdr:cNvSpPr/>'
+        '</xdr:nvSpPr><xdr:spPr/></xdr:sp>',
+      ),
+    ]);
+    for (final withChart in [true, false]) {
+      final book = _open(bytes);
+      if (!withChart) book.firstSheet.drawings.clear();
+      final copy = SmlSheets.copy(book, book.firstSheet, 'My copy');
+      expect(copy.drawings, hasLength(withChart ? 1 : 0));
+      final edit = SmlSheetsEdit.insert(book, copy, 1)..apply();
+      expect(SheetShapes.of(book, copy), hasLength(1));
+      edit.undo();
+      // Not in the workbook, so not in its file either.
+      final without = OpcPackage.openBytes(SheetSerializer().writeBytes(book));
+      expect(
+        without.parts.where((part) => part.uri.contains('/worksheets/')),
+        hasLength(1),
+      );
+      expect(
+        without.parts.where((part) => part.uri.contains('/drawings/')),
+        hasLength(1),
+      );
+      // Another sheet does not get what the copy had.
+      book.sheets.add(SmlWorksheet(name: 'Other', sheetId: 7));
+      edit.apply();
+      final saved = SheetSerializer().writeBytes(book);
+      final again = _open(saved);
+      expect(
+        [for (final sheet in again.sheets) sheet.name],
+        ['Sheet1', 'My copy', 'Other'],
+      );
+      expect(
+        [for (final sheet in again.sheets) SheetShapes.of(again, sheet).length],
+        [1, 1, 0],
+      );
+      final package = OpcPackage.openBytes(saved);
+      final drawings = [
+        for (final part in package.parts)
+          if (part.contentType == OfficeContentTypes.spreadsheetDrawing)
+            package.getPart(part.uri)!.readText(),
+      ];
+      expect(drawings, hasLength(2));
+      // Controls have more than a shape and stay behind.
+      expect(
+        drawings.where((text) => text.contains('"Control"')),
+        hasLength(1),
+      );
+      expect(
+        drawings.where((text) => text.contains('My copy\'!\$A\$1')),
+        hasLength(1),
+      );
+      // The copy of a copy, from a file.
+      final third = SmlSheets.copy(again, again.sheets[1], 'Third');
+      SmlSheetsEdit.insert(again, third, 2).apply();
+      expect(SheetShapes.of(again, third).single.shape.name, 'Note');
+    }
+  });
 }

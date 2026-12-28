@@ -660,10 +660,12 @@ class PmlShape {
     List<int>? mediaBytes,
     this.strokeColor = '',
     this.strokeWidth = 1,
+    List<double>? strokeDashes,
     this.lineStart = PmlLineEnd.none,
     this.lineEnd = PmlLineEnd.none,
     this.hyperlinkUrl = '',
   }) : guides = guides ?? {},
+       strokeDashes = strokeDashes ?? [],
        textInsetOverrides = {...?textInsetOverrides},
        _textScale = _autofitRatio(textScale, 'textScale'),
        _lineSpacingReduction = _autofitRatio(
@@ -985,6 +987,10 @@ class PmlShape {
   /// Outline width in points when [strokeColor] is set.
   double strokeWidth;
 
+  /// Lengths of dashes and spaces after each other, as multiples of the
+  /// [strokeWidth]. Without any, the line has no gaps.
+  List<double> strokeDashes;
+
   /// What is at the first point of a line.
   PmlLineEnd lineStart;
 
@@ -1055,6 +1061,7 @@ class PmlShape {
       mediaBytes: <int>[...mediaBytes],
       strokeColor: strokeColor,
       strokeWidth: strokeWidth,
+      strokeDashes: [...strokeDashes],
       lineStart: lineStart,
       lineEnd: lineEnd,
       hyperlinkUrl: hyperlinkUrl,

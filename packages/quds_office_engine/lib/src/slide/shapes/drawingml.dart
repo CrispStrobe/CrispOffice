@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import '../../visual/drawing_line_style.dart';
 import '../../visual/drawingml_visual_io.dart';
 import '../../visual/office_visual.dart';
 import '../../xml/namespaces.dart';
@@ -310,6 +311,19 @@ List<PmlShape> parseSlideShapes(
         current.lineStart = end;
       } else {
         current.lineEnd = end;
+      }
+    } else if (reader.localName == 'prstDash' && inSpPr && inLn) {
+      current?.strokeDashes = [
+        ...DrawingLineStyle.dashesOf(reader.getAttribute('val')),
+      ];
+    } else if (reader.localName == 'ds' && inSpPr && inLn) {
+      final dash = DrawingLineStyle.dashLength(reader.getAttribute('d'));
+      final space = DrawingLineStyle.dashLength(reader.getAttribute('sp'));
+      if (dash != null &&
+          space != null &&
+          dash + space > 0 &&
+          (current?.strokeDashes.length ?? 0) < 64) {
+        current?.strokeDashes.addAll([dash, space]);
       }
     } else if (reader.localName == 'solidFill' && inSpPr && inLn) {
       strokePending = current != null;
@@ -1526,6 +1540,25 @@ void _writeSlideShape(XmlWriter w, PmlShape shape) {
       attributes: <String, String>{'val': shape.strokeColor},
     );
     w.writeEndElement();
+    if (shape.strokeDashes.isNotEmpty) {
+      final name = DrawingLineStyle.nameOfDashes(shape.strokeDashes);
+      if (name != null) {
+        w.writeEmptyElement('prstDash', prefix: 'a', attributes: {'val': name});
+      } else {
+        w.writeStartElement('custDash', prefix: 'a');
+        for (var i = 0; i + 1 < shape.strokeDashes.length; i += 2) {
+          w.writeEmptyElement(
+            'ds',
+            prefix: 'a',
+            attributes: {
+              'd': '${(shape.strokeDashes[i] * 100000).round()}',
+              'sp': '${(shape.strokeDashes[i + 1] * 100000).round()}',
+            },
+          );
+        }
+        w.writeEndElement();
+      }
+    }
     for (final (name, end) in [
       ('headEnd', shape.lineStart),
       ('tailEnd', shape.lineEnd),

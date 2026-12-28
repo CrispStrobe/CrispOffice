@@ -11904,9 +11904,25 @@ abstract final class OfficePdfExport {
     double h,
   ) {
     final width = shape.strokeWidth <= 0 ? 1.0 : shape.strokeWidth;
-    final (flipH, flipV) = (shape.transform.flipH, shape.transform.flipV);
     canvas.setStrokeColor(shape.strokeColor);
     canvas.setLineWidth(width.clamp(0.25, 8.0));
+    final dashed = shape.strokeDashes.any((length) => length > 0);
+    if (dashed) {
+      canvas.setDash([for (final length in shape.strokeDashes) length * width]);
+    }
+    _strokeLine(canvas, shape, x, y, w, h);
+    if (dashed) canvas.resetDash();
+  }
+
+  static void _strokeLine(
+    PdfCanvas canvas,
+    PmlShape shape,
+    double x,
+    double y,
+    double w,
+    double h,
+  ) {
+    final (flipH, flipV) = (shape.transform.flipH, shape.transform.flipV);
     if (endedLine(shape, x, y, w, h) case (:final line, :final ends)?) {
       void draw(List<(double, double)> points) {
         canvas.moveTo(points.first.$1, points.first.$2);

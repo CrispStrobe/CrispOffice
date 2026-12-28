@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import '../../slide/shapes/preset_paths.dart';
+import '../../visual/drawing_line_style.dart';
 import '../../visual/drawingml_visual_io.dart';
 import '../../visual/office_visual.dart';
 import '../../xml/xml_node.dart';
@@ -683,7 +684,22 @@ class OdsShapes {
       if (look.of('graphic', 'stroke') == 'dash') {
         final dash =
             _definitions['stroke-dash:${look.of('graphic', 'stroke-dash')}'];
-        a('prstDash', {'val': _dash(dash, math.max(width, 1))});
+        final lengths = dash == null
+            ? DrawingLineStyle.dashesOf('dash')
+            : _dashes(dash, math.max(width, 1));
+        final name = DrawingLineStyle.nameOfDashes(lengths);
+        if (name != null) {
+          a('prstDash', {'val': name});
+        } else {
+          a('custDash', null, () {
+            for (var i = 0; i < lengths.length; i += 2) {
+              a('ds', {
+                'd': '${(lengths[i] * 100000).round()}',
+                'sp': '${(lengths[i + 1] * 100000).round()}',
+              });
+            }
+          });
+        }
       }
       if (!ends) return;
       for (final (name, property) in const [
@@ -708,38 +724,30 @@ class OdsShapes {
     });
   }
 
-  static String _dash(XmlElement? dash, double width) {
-    if (dash == null) return 'dash';
+  /// Dashes and spaces after each other, as multiples of the [width].
+  static List<double> _dashes(XmlElement dash, double width) {
     double? long(String name) {
       final text = _attribute(dash, name, draw);
-      return text != null && text.trim().endsWith('%')
+      if (text == null) return null;
+      final own = text.trim().endsWith('%')
           ? (double.tryParse(text.replaceAll('%', '').trim()) ?? 0) / 100
-          : switch (length(text)) {
-              final length? => length / width,
-              null => null,
-            };
+          : (length(text) ?? 0) / width;
+      return own.isFinite ? own.clamp(0.0, 1000.0) : null;
     }
 
     int count(String name) =>
-        int.tryParse(_attribute(dash, name, draw) ?? '') ?? 0;
-    final (first, second) = (count('dots1'), count('dots2'));
-    final one = long('dots1-length') ?? 1;
-    if (first > 0 && second > 0) {
-      final most = math.max(one, long('dots2-length') ?? 1);
-      return switch ((math.max(first, second) > 1, most)) {
-        (true, >= 6) => 'lgDashDotDot',
-        (true, _) => 'sysDashDotDot',
-        (false, >= 6) => 'lgDashDot',
-        (false, >= 4) => 'dashDot',
-        _ => 'sysDashDot',
-      };
-    }
-    return switch (one) {
-      < 2 => (long('distance') ?? 1) > 2 ? 'dot' : 'sysDot',
-      < 4 => 'sysDash',
-      < 6 => 'dash',
-      _ => 'lgDash',
-    };
+        (int.tryParse(_attribute(dash, name, draw) ?? '') ?? 0).clamp(0, 16);
+    final space = long('distance') ?? 1;
+    // Dots are as long as they are wide.
+    double or1(double? length) => length == null || length == 0 ? 1 : length;
+    final lengths = [
+      for (final name in ['dots1', 'dots2'])
+        for (var i = 0; i < count(name); i++) ...[
+          or1(long('$name-length')),
+          space,
+        ],
+    ];
+    return lengths.isEmpty ? [1, space] : lengths;
   }
 
   // Text.

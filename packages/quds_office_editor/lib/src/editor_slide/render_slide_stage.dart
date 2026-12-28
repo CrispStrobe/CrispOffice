@@ -13,6 +13,7 @@ import '../editor_word/paint_run_text.dart';
 import '../embed/office_context_menu.dart';
 import '../embed/office_host_fonts.dart';
 import '../embed/office_theme.dart';
+import '../visual/paint_drawing_line.dart';
 import '../visual/paint_office_visual.dart';
 import 'paint_slide_motion.dart';
 import 'snap_guidelines.dart';

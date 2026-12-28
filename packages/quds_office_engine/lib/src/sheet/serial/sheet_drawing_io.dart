@@ -34,6 +34,9 @@ class _KeptAnchors {
   final Set<int> drawingIds = {};
   final Set<String> partUris = {};
 
+  /// What the anchors refer to, if their drawing is a new one.
+  final List<PackageRelationship> links = [];
+
   static _KeptAnchors? read(
     String xml,
     RelationshipCollection relations,
@@ -201,6 +204,14 @@ abstract final class SheetDrawingIo {
     final RelationshipCollection drawingRels = package.relationshipsFor(
       drawingUri,
     );
+    for (final link in added?.links ?? const <PackageRelationship>[]) {
+      drawingRels.add(
+        id: link.id,
+        type: link.type,
+        target: link.target,
+        targetMode: link.targetMode,
+      );
+    }
     if (attached != null && sheet.drawings.isNotEmpty) {
       if (_retainsPictureDrawing(sheet, package, drawingRels)) return;
       groups = _KeptAnchors.read(
@@ -440,6 +451,115 @@ abstract final class SheetDrawingIo {
       workbook: book,
       added: kept,
     );
+  }
+
+  /// Puts the shapes of the sheet [from] on its copy [to], which already has
+  /// copies of the charts and pictures. Controls and slicers have more parts
+  /// than their shape and stay behind.
+  static void copyShapes(SmlWorkbook book, SmlWorksheet from, SmlWorksheet to) {
+    final package = book.package;
+    final part = from.sourceDrawingAttachment?.part;
+    if (package == null || part == null) return;
+    final relations = package.relationshipsFor(part.uri);
+    final source = _KeptAnchors.read(part.readText(), relations, package);
+    if (source == null) return;
+    final kept = _KeptAnchors(
+      source.prefix,
+      source.rootAttributes,
+      source.namespaces,
+    );
+    final ids = <String>{};
+    for (final anchor in source.anchorSlots) {
+      if (anchor == null) {
+        kept.anchorSlots.add(null);
+      } else if (!RegExp(r'compatExt|[sS]licer').hasMatch(anchor)) {
+        kept.anchorSlots.add(
+          anchor.replaceAllMapped(
+            RegExp(r'(\stextlink=")([^"]+)"'),
+            (match) =>
+                '${match[1]}${_renamedLink(match[2]!, from.name, to.name)}"',
+          ),
+        );
+        ids.addAll([
+          for (final id in RegExp('="([^"]*)"').allMatches(anchor)) id[1]!,
+        ]);
+      }
+    }
+    if (kept.anchorSlots.every((anchor) => anchor == null)) return;
+    kept.drawingIds.addAll(source.drawingIds);
+    // The part of the copy exists from now on, but is not saved unless the
+    // copy is in the workbook.
+    final taken = {for (final sheet in book.sheets) ?sheet.sourcePartUri};
+    var number = 1;
+    String uri() => '/xl/worksheets/sheet$number.xml';
+    while (taken.contains(uri()) || package.getPart(uri()) != null) {
+      number++;
+    }
+    to.sourcePartUri = uri();
+    package
+      ..createPart(uri(), OfficeContentTypes.sheetWorksheet, const [])
+      ..detachedParts.add(uri());
+    for (final link in relations.items) {
+      if (!ids.contains(link.id)) continue;
+      var target = link.target;
+      if (link.targetMode == RelationshipTargetMode.internal &&
+          !target.startsWith('#')) {
+        target = relations.resolve(link);
+        if (link.type == RelationshipTypes.chart) {
+          target = _copyChartPart(package, target, from, to) ?? target;
+        }
+        kept.partUris.add(target);
+      }
+      kept.links.add(
+        PackageRelationship(
+          id: link.id,
+          type: link.type,
+          target: target,
+          targetMode: link.targetMode,
+        ),
+      );
+    }
+    _syncSheet(to, package, uri(), workbook: book, added: kept);
+  }
+
+  /// The cell that a shape shows, as written in its attribute.
+  static String _renamedLink(String link, String from, String to) {
+    try {
+      final formula = XmlDocument.parse('<f f="$link"/>').root!;
+      return SheetRename.rewriteFormula(formula.getAttribute('f')!, from, to)
+          .replaceAll('&', '&amp;')
+          .replaceAll('<', '&lt;')
+          .replaceAll('"', '&quot;');
+    } on FormatException {
+      return link;
+    }
+  }
+
+  /// A copy of the chart at [uri] that shows the cells of the sheet [to].
+  static String? _copyChartPart(
+    OpcPackage package,
+    String uri,
+    SmlWorksheet from,
+    SmlWorksheet to,
+  ) {
+    final part = package.getPart(uri);
+    if (part == null) return null;
+    final native = XmlDocument.parse(part.readText());
+    void rename(XmlElement node) {
+      if (node.localName == 'f') {
+        node.text = SheetRename.rewriteFormula(node.text, from.name, to.name);
+      }
+      node.childElements.forEach(rename);
+    }
+
+    if (native.root case final root?) rename(root);
+    final copy = _freeChartUri(package);
+    package.createPart(
+      copy,
+      OfficeContentTypes.drawingChart,
+      utf8.encode(native.toXmlString()),
+    );
+    return copy;
   }
 
   /// Whether [part] has anchors besides those of editable drawings.
@@ -1916,25 +2036,12 @@ abstract final class SheetDrawingIo {
   ) {
     final uri = drawing.sourceChartPartUri;
     final package = book.package;
-    final part = uri == null ? null : package?.getPart(uri);
-    if (part == null || drawing.sourceChartState != chartState(drawing, from)) {
+    if (uri == null ||
+        package?.getPart(uri) == null ||
+        drawing.sourceChartState != chartState(drawing, from)) {
       return;
     }
-    final native = XmlDocument.parse(part.readText());
-    void rename(XmlElement node) {
-      if (node.localName == 'f') {
-        node.text = SheetRename.rewriteFormula(node.text, from.name, to.name);
-      }
-      node.childElements.forEach(rename);
-    }
-
-    if (native.root case final root?) rename(root);
-    copy.sourceChartPartUri = _freeChartUri(package!);
-    package.createPart(
-      copy.sourceChartPartUri!,
-      OfficeContentTypes.drawingChart,
-      utf8.encode(native.toXmlString()),
-    );
+    copy.sourceChartPartUri = _copyChartPart(package!, uri, from, to);
     copy.sourceChartState = chartState(copy, to);
   }
 

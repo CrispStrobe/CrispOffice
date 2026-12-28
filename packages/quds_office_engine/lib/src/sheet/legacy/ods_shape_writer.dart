@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import '../../odf/odf_text.dart';
 import '../../slide/model/pml_presentation.dart';
 import '../../slide/shapes/preset_paths.dart';
+import '../../visual/drawing_line_style.dart';
 import '../../xml/xml_writer.dart';
 import '../model/sml_workbook.dart';
 import '../serial/sheet_shapes.dart';
@@ -310,7 +311,11 @@ class OdsShapeWriter {
         if (stroke == null)
           'draw:stroke': 'none'
         else ...{
-          'draw:stroke': 'solid',
+          if (_dash(shape) case final dash?) ...{
+            'draw:stroke': 'dash',
+            'draw:stroke-dash': dash,
+          } else
+            'draw:stroke': 'solid',
           'svg:stroke-width': _points(shape.strokeWidth),
           'svg:stroke-color': stroke,
           for (final (end, side) in [
@@ -348,6 +353,24 @@ class OdsShapeWriter {
       },
     );
   });
+
+  /// The style for the dashes of a line.
+  String? _dash(PmlShape shape) {
+    final dashes = DrawingLineStyle.openDocumentDashes(shape.strokeDashes);
+    return dashes == null ? null : _define('Dash', 'stroke-dash', '$dashes/>');
+  }
+
+  /// The name of a definition that looks like this.
+  String _define(String kind, String element, String look) {
+    for (var i = 1; ; i++) {
+      final name = '${kind}_20_$i';
+      final known = _definitions[name];
+      if (known != null && !known.endsWith(' $look')) continue;
+      _definitions[name] =
+          '<draw:$element draw:name="$name" draw:display-name="$kind $i" $look';
+      return name;
+    }
+  }
 
   static const _markers = {
     PmlLineEnd.triangle: ('Arrow', '0 0 20 30', 'M10 0l-10 30h20z'),
@@ -400,15 +423,7 @@ class OdsShapeWriter {
         'draw:angle="${angle.toStringAsFixed(1)}deg" draw:border="0%">'
         '${[for (final (at, color) in stops) '<loext:gradient-stop svg:offset="${at.toStringAsFixed(4)}" loext:color-type="rgb" loext:color-value="$color"/>'].join()}'
         '</draw:gradient>';
-    var name = 'Gradient_20_1';
-    for (var i = 2; _definitions.containsKey(name); i++) {
-      if (_definitions[name]!.endsWith(look)) break;
-      name = 'Gradient_20_$i';
-    }
-    _definitions[name] =
-        '<draw:gradient draw:name="$name" '
-        'draw:display-name="${name.replaceAll('_20_', ' ')}" $look';
-    return name;
+    return _define('Gradient', 'gradient', look);
   }
 
   // Text.

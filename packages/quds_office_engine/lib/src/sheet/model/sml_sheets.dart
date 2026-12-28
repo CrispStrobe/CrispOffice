@@ -169,6 +169,7 @@ abstract final class SmlSheets {
         copy.drawings[index],
       );
     }
+    SheetDrawingIo.copyShapes(book, source, copy);
     SmlTables.renameIn(copy, {
       for (final (index, table) in source.tables.indexed)
         table.name.toLowerCase(): copy.tables[index].name,

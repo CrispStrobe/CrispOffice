@@ -4,6 +4,8 @@ All notable changes to `quds_office_editor` are documented here.
 
 ## Unreleased
 
+- Dashed lines of shapes are drawn with their gaps.
+- Copies of a sheet have its text boxes, arrows and other shapes.
 - Corners, tips and notches of ready-made shapes are as large as the file says.
 - Text boxes, arrows and other shapes of sheets are shown, over and under the charts as
   in their file, and sheets scroll as far as they go.
