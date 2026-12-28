@@ -132,14 +132,32 @@ class BiffCharts {
       if (point == 0xFFFF) labels[series] = _textFlags(text);
     }
 
+    final scatter = kind == ChartKind.scatter;
+    final bubbles = switch (group.child(0x101B)) {
+      // Older files have nothing in it.
+      final points? when points.data.length >= 6 =>
+        (points.bytes..take(4)).u16() & 1 != 0,
+      _ => false,
+    };
     final series = <LinkedChartSeries>[];
+    final places = <LinkedChartPoints>[];
     final looks = <LinkedSeriesLook>[];
     _Cells? categories;
     for (final (:index, :node, group: groupIndex) in all) {
       final own = groups[groupIndex];
       final values = _cells(node, 1, index);
       if (values == null || values.numbers.isEmpty) continue;
-      categories ??= _cells(node, 2, index);
+      final labelCells = _cells(node, 2, index);
+      categories ??= labelCells;
+      final sizes = bubbles ? _cells(node, 3, index) : null;
+      if (scatter) {
+        places.add((
+          xRef: labelCells == null ? null : labelCells.address ?? '',
+          x: labelCells?.numbers ?? const [],
+          sizesRef: sizes == null ? null : sizes.address ?? '',
+          sizes: sizes?.numbers ?? const [],
+        ));
+      }
       final name = _cells(node, 0, index);
       final text = node.child(0x100D);
       final (ownKind, filled: _) = _kindOf(own.node);
@@ -159,7 +177,9 @@ class BiffCharts {
           own.node,
           index,
           values.numbers.length,
-          lines: line || !bars && !pie && kind != ChartKind.area && !filled,
+          lines:
+              line ||
+              !bars && !pie && !bubbles && kind != ChartKind.area && !filled,
           line: line,
           secondary: line && own.secondary,
           labels: labels[index] ?? 0,
@@ -247,6 +267,7 @@ class BiffCharts {
       categories: categories?.texts ?? const [],
       xValues: categories?.numbers ?? const [],
       looks: looks,
+      points: places,
       display: display,
       filled: filled,
       prices: prices,
@@ -404,17 +425,18 @@ class BiffCharts {
     final color = lines
         ? _lineColor(stroke) ??
               _markerColor(marker) ??
-              // Bubbles are areas.
-              _fillColor(find(0x100A)) ??
               _palette((index < 8 ? 32 : 24) + index % 8)
-        : _fillColor(find(0x100A)) ?? _palette(24 + index % 40);
+        : _gradientColor(find(0x1066)) ??
+              _fillColor(find(0x100A)) ??
+              _palette(24 + index % 40);
     return LinkedSeriesLook(
       color: color,
       pointColors: lines
           ? const []
           : [
               for (var i = 0; i < math.min(count, _maxPoints); i++)
-                _fillColor(points[i]?.child(0x100A)) ??
+                _gradientColor(points[i]?.child(0x1066)) ??
+                    _fillColor(points[i]?.child(0x100A)) ??
                     (varied ? _palette(24 + i % 40) : null),
             ],
       line: line,
@@ -451,6 +473,36 @@ class BiffCharts {
     bytes.take(4);
     final pattern = bytes.u16();
     return pattern == 0 || bytes.u16() & 1 != 0 ? null : color;
+  }
+
+  /// The first color of a gradient, which the plain fill beside it is not.
+  String? _gradientColor(_Node? format) {
+    if (format == null || format.data.length < 8) return null;
+    final bytes = format.bytes;
+    final count = bytes.u16() >> 4;
+    if (bytes.u16() != 0xF00B) return null;
+    bytes.take(4);
+    var gradient = false;
+    String? color;
+    for (var i = 0; i < count && bytes.remaining >= 6; i++) {
+      final property = bytes.u16();
+      if (property == 0x0180) {
+        final kind = bytes.u16();
+        gradient = kind >= 4 && kind <= 8;
+        bytes.u16();
+      } else if (property == 0x0181) {
+        final parts = bytes.take(4);
+        // It is one of the palette or made of its red, green and blue parts.
+        color = parts[3] == 8
+            ? _palette(parts[0])
+            : parts[3] == 0
+            ? _rgb(BiffBytes(parts))
+            : null;
+      } else {
+        bytes.take(4);
+      }
+    }
+    return gradient ? color : null;
   }
 
   static String? _markerColor(_Node? format) {

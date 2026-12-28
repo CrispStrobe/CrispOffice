@@ -195,6 +195,57 @@ void main() {
     }
   });
 
+  test('bubbles keep their places, their sizes and their colors', () {
+    final read = LegacySheetReader.readBytes(file('legacy-bubbles.xls'));
+    for (final book in [
+      read,
+      saved(read),
+      OdsSheetReader.readBytes(OdsSheetWriter.writeBytes(read)),
+    ]) {
+      final [bubbles, points] = [
+        for (final drawing in book.firstSheet.drawings)
+          drawing.visual.importedBarChart!,
+      ];
+      expect(bubbles.scatter!.element, 'bubbleChart');
+      expect(points.scatter!.element, 'scatterChart');
+      expect(bubbles.series.map((item) => item.color), ['397BCA', 'CE3A36']);
+      expect(bubbles.scatter!.series.map((item) => item.sizes), [
+        [3, 12, 7, 30],
+        [20, 5, 9, 2],
+      ]);
+      for (final chart in [bubbles, points]) {
+        // Each series has places of its own.
+        expect(chart.scatter!.series.map((item) => item.x), [
+          [1, 4, 6, 9],
+          [2, 3, 5, 8],
+        ]);
+        expect(
+          chart.series.map((item) => item.points.map((point) => point.value)),
+          [
+            [10, 20, 5, 14],
+            [4, 14, 9, 22],
+          ],
+        );
+      }
+      expect(points.scatter!.series.every((item) => item.sizes.isEmpty), true);
+      book.firstSheet.cellA1('C2').value = 40;
+      SheetChartData.refreshWorkbook(book);
+      expect(
+        book
+            .firstSheet
+            .drawings
+            .first
+            .visual
+            .importedBarChart!
+            .scatter!
+            .series
+            .first
+            .sizes,
+        [40, 12, 7, 30],
+      );
+    }
+  });
+
   test('charts stay, with their looks and their cells on another sheet', () {
     final read = LegacySheetReader.readBytes(file('legacy-charts.xls'));
     for (final book in [read, saved(read)]) {
@@ -237,6 +288,8 @@ void main() {
       final points = bubbles.visual.importedBarChart!;
       expect(points.scatter!.series.single.x, [3, 2, 7, -1]);
       expect(points.series.single.color, '4F81BD');
+      expect(points.scatter!.element, 'bubbleChart');
+      expect(points.scatter!.series.single.sizes, hasLength(4));
 
       book.sheets.first.cellA1('B2').value = 12.0;
       SheetChartData.refreshWorkbook(book);
@@ -546,6 +599,7 @@ void main() {
       'legacy-rich-text.xls',
       'legacy-charts.xls',
       'legacy-prices.xls',
+      'legacy-bubbles.xls',
     ]) {
       final original = file(name);
       for (var round = 0; round < 150; round++) {
