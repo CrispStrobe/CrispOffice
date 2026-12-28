@@ -1712,13 +1712,15 @@ abstract final class SheetDrawingIo {
     final points = columns
         ? plot?.firstChild('scatterChart') ?? plot?.firstChild('bubbleChart')
         : null;
-    final bar = plot?.firstChild('barChart') ?? area ?? points;
+    final round = columns ? plot?.firstChild('radarChart') : null;
+    final bar = plot?.firstChild('barChart') ?? area ?? points ?? round;
+    final around = bar != null && bar == round;
     final areas = bar != null && bar == area;
     final scattered = bar != null && bar == points;
     final native = bar?.childrenNamed('ser');
     final over = columns ? plot?.firstChild('lineChart') : null;
     if (native == null || native.isEmpty || native.length > 255) return;
-    if (native.length < 2 && over == null && !areas && !scattered) {
+    if (native.length < 2 && over == null && !areas && !scattered && !around) {
       _colorSingleSeries(bar!, native.single, visual, themeColors);
       return;
     }
@@ -1766,6 +1768,8 @@ abstract final class SheetDrawingIo {
     final labels = <int, String>{};
     final series = <ChartSeries>[];
     final looks = <ChartScatterSeries>[];
+    final rounds = <ChartRadarSeries>[];
+    final radarStyle = bar?.firstChild('radarStyle')?.getAttribute('val');
     final palette = themeColors.length >= 10
         ? themeColors.sublist(4, 10)
         : VisualPalette.fills;
@@ -1800,15 +1804,24 @@ abstract final class SheetDrawingIo {
       final marker = item.firstChild('marker');
       final stroke = item.firstChild('spPr')?.firstChild('ln');
       final color =
-          (scattered
+          (scattered || around && radarStyle != 'filled'
               ? _fillColor(marker?.firstChild('spPr'), themeColors) ??
                     _fillColor(stroke, themeColors)
               : null) ??
           _fillColor(item.firstChild('spPr'), themeColors) ??
           palette[index % palette.length];
+      final width = int.tryParse(stroke?.getAttribute('w') ?? '');
+      if (around) {
+        final symbol = marker?.firstChild('symbol')?.getAttribute('val');
+        rounds.add((
+          line: stroke?.firstChild('noFill') != null
+              ? 0
+              : (width == null ? 1.5 : width / 12700).clamp(.25, 20).toDouble(),
+          dots: symbol == null ? radarStyle == 'marker' : symbol != 'none',
+        ));
+      }
       if (scattered) {
         final bubble = bar.localName == 'bubbleChart';
-        final width = int.tryParse(stroke?.getAttribute('w') ?? '');
         looks.add((
           x: _numbers(item.firstChild('xVal'), count),
           sizes: bubble
@@ -1905,6 +1918,19 @@ abstract final class SheetDrawingIo {
     final pointScale = pointAxis?.firstChild('scaling');
     final pointFormat = pointAxis?.firstChild('numFmt');
     visual.importedBarChart = OfficeBarChart(
+      radar: !around
+          ? null
+          : ChartRadar(
+              series: List.unmodifiable(rounds),
+              filled: radarStyle == 'filled',
+              blanks: switch (chart
+                  ?.firstChild('dispBlanksAs')
+                  ?.getAttribute('val')) {
+                'zero' => ChartBlanks.zero,
+                'span' => ChartBlanks.span,
+                _ => ChartBlanks.gap,
+              },
+            ),
       scatter: !scattered
           ? null
           : ChartScatter(

@@ -12970,6 +12970,16 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
             Icons.polyline,
             _t('Points with lines', 'Punkte mit Linien', 'نقاط مع خطوط'),
           ),
+          (
+            SheetChartShape.radar,
+            Icons.hexagon_outlined,
+            _t('Radar', 'Netz', 'رادار'),
+          ),
+          (
+            SheetChartShape.filledRadar,
+            Icons.hexagon,
+            _t('Filled radar', 'Gefülltes Netz', 'رادار ممتلئ'),
+          ),
         ])
           StudioCmd(
             icon: icon,

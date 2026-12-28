@@ -193,7 +193,7 @@ abstract final class OdsCharts {
       final line =
           kind == ChartKind.line ||
           scatter ||
-          kind == ChartKind.radar ||
+          class_ == 'radar' ||
           bars && itemKind == 'line';
       final points = <String?>[];
       for (final point in item.childrenNamed(
@@ -311,6 +311,7 @@ abstract final class OdsCharts {
       titleSize: size == null
           ? null
           : (double.tryParse(size) ?? 14).clamp(6, 72).toDouble(),
+      filled: class_ == 'filled-radar',
       stacking: scatter || pie || kind == ChartKind.radar
           ? null
           : percentage
@@ -679,7 +680,12 @@ class _OdsChartWriter {
       : '$value';
 
   ({String xml, String ranges}) write() {
-    final kind = _classes[groups.first.localName] ?? 'bar';
+    bool filled(XmlElement group) =>
+        group.localName == 'radarChart' &&
+        _val(group, 'radarStyle') == 'filled';
+    final kind = filled(groups.first)
+        ? 'filled-radar'
+        : _classes[groups.first.localName] ?? 'bar';
     final points = kind == 'scatter' || kind == 'bubble';
     final all = [
       for (final group in groups)
@@ -736,7 +742,9 @@ class _OdsChartWriter {
     for (final (index, (group, item)) in all.indexed) {
       final cells = values(item);
       if (cells == null) continue;
-      final type = _classes[group.localName] ?? 'bar';
+      final type = filled(group)
+          ? 'filled-radar'
+          : _classes[group.localName] ?? 'bar';
       final own = valueAxis(group);
       final secondary = own != null && own != firstValues;
       if (secondary) secondValues ??= own;
@@ -761,12 +769,15 @@ class _OdsChartWriter {
       final line =
           type == 'line' ||
           type == 'scatter' ||
-          group.localName == 'radarChart';
+          group.localName == 'radarChart' && !filled(group);
       final properties = item.firstChild('spPr');
       final stroke = properties?.firstChild('ln');
       final symbol =
           _val(item.firstChild('marker'), 'symbol') ??
-          (line && (type == 'scatter' || _on(group, 'marker'))
+          (line &&
+                  (type == 'scatter' ||
+                      _val(group, 'radarStyle') == 'marker' ||
+                      _on(group, 'marker'))
               ? 'auto'
               : 'none');
       if (type == 'line' && _on(item, 'smooth', missing: true) ||

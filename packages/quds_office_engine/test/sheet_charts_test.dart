@@ -326,6 +326,138 @@ void main() {
     expect(layout().slices, hasLength(3));
   });
 
+  test('a radar chart has its categories around a middle', () {
+    final data = book([
+      ['Subject', 'Anna', 'Ben'],
+      ['North', 8, 4],
+      ['East', 6, 5],
+      ['South', 4, null],
+      ['West', 2, 8],
+    ]);
+    final drawing = insert(data, shape: SheetChartShape.radar, range: 'A1:C5');
+    OfficeBarLayout layout([SmlDrawing? of]) =>
+        OfficeBarLayout((of ?? drawing).visual, 400, 300);
+    expect(SheetChartShape.of(drawing.visual), SheetChartShape.radar);
+    final before = layout();
+    expect(before.bars, hasLength(2), reason: 'only the legend');
+    expect(before.dots, hasLength(7));
+    // North, east, south and west lie where they do on a map.
+    final [north, east, south, west] = before.dots.take(4).toList();
+    final (x, y) = (north.x, east.y);
+    expect(north.y, lessThan(y));
+    expect(east.x, greaterThan(x));
+    expect(south.y, greaterThan(y));
+    expect(west.x, lessThan(x));
+    expect(south.x, closeTo(x, 1e-6));
+    expect(west.y, closeTo(y, 1e-6));
+    expect((y - north.y) / (x - west.x), closeTo(4, 1e-6));
+    // The first line is closed, and the second one open where a mark is
+    // missing.
+    final [whole, open] = before.lines;
+    expect(whole.points, hasLength(5));
+    expect(whole.points.first, whole.points.last);
+    expect(open.points, hasLength(3));
+    final labels = {for (final label in before.labels) label.text: label};
+    expect(labels['North']!.y, lessThan(north.y));
+    expect(labels['East']!.x, greaterThan(east.x));
+    expect(labels['East']!.alignment, 0);
+    expect(labels['West']!.alignment, 1);
+    expect(labels, contains('0'));
+
+    data.firstSheet.cellA1('B2').value = 4.0;
+    SheetChartData.refreshWorkbook(data);
+    final again = reopened(data).firstSheet.drawings.single;
+    for (final changed in [layout(), layout(again)]) {
+      expect(changed.dots.first.y, closeTo(2 * y - changed.dots[2].y, 1e-6));
+    }
+    expect(SheetChartShape.of(again.visual.copy()), SheetChartShape.radar);
+
+    expect(
+      SheetDrawingIo.changeNativeChart(
+        data,
+        data.firstSheet,
+        drawing,
+        shape: SheetChartShape.filledRadar,
+      ),
+      isTrue,
+    );
+    expect(partOf(data), contains('<c:radarStyle val="filled"/>'));
+    expect(layout().areas.map((area) => area.points.length), [4, 4]);
+    expect(layout().lines, isEmpty);
+    expect(layout().dots, isEmpty);
+    final filled = reopened(data).firstSheet.drawings.single.visual;
+    expect(SheetChartShape.of(filled), SheetChartShape.filledRadar);
+
+    SheetDrawingIo.changeNativeChart(
+      data,
+      data.firstSheet,
+      drawing,
+      shape: SheetChartShape.columns,
+    );
+    expect(drawing.visual.importedBarChart!.radar, isNull);
+    expect(layout().bars, hasLength(7 + 2));
+  });
+
+  test('a radar chart joins or fills what is missing as its file says', () {
+    final data = book([
+      ['', 'Marks'],
+      ['A', 8],
+      ['B', null],
+      ['C', 4],
+      ['D', 2],
+      ['E', null],
+    ]);
+    final drawing = insert(data, shape: SheetChartShape.radar, range: 'A1:B6');
+    final part = data.package!.getPart(drawing.sourceChartPartUri!)!;
+    final xml = part.readText();
+    List<int> stretches(String blanks) {
+      part.writeText(xml.replaceFirst('val="gap"', 'val="$blanks"'));
+      final visual = reopened(data).firstSheet.drawings.single.visual;
+      return [
+        for (final line in OfficeBarLayout(visual, 400, 300).lines)
+          line.points.length,
+      ];
+    }
+
+    expect(xml, contains('<c:dispBlanksAs val="gap"/>'));
+    expect(stretches('gap'), [2]);
+    expect(stretches('span'), [4]);
+    expect(stretches('zero'), [6]);
+  });
+
+  test('radar charts stay inside their frame', () {
+    for (final count in [1, 2, 3, 24, 400]) {
+      final data = book([
+        ['Name', 'First', 'Second'],
+        for (var i = 0; i < count; i++)
+          ['A long name with many words $i', i % 7 - 2, 3],
+      ]);
+      final drawing = insert(
+        data,
+        shape: SheetChartShape.radar,
+        range: 'A1:C${count + 1}',
+      );
+      for (final (width, height) in [
+        (400.0, 300.0),
+        (120.0, 200.0),
+        (30.0, 20.0),
+      ]) {
+        final layout = OfficeBarLayout(drawing.visual, width, height);
+        for (final (x, y) in [
+          for (final dot in layout.dots) (dot.x, dot.y),
+          for (final line in layout.gridlines) ...[
+            (line.x1, line.y1),
+            (line.x2, line.y2),
+          ],
+          for (final label in layout.labels) (label.x, label.y),
+        ]) {
+          expect(x, inInclusiveRange(0, width), reason: '$count $width');
+          expect(y, inInclusiveRange(0, height), reason: '$count $width');
+        }
+      }
+    }
+  });
+
   test('a new chart shows the values that were asked for', () {
     final data = book();
     final visual = SheetCharts.insert(

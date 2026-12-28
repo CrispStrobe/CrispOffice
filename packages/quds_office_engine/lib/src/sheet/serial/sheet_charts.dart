@@ -28,6 +28,10 @@ enum SheetChartShape {
   points(ChartKind.scatter),
   joinedPoints(ChartKind.scatter),
 
+  /// The categories around a middle, with lines or areas between the values.
+  radar(ChartKind.radar),
+  filledRadar(ChartKind.radar),
+
   /// Columns, with the last series as a line on an axis of its own.
   columnsWithLine(ChartKind.bar);
 
@@ -44,6 +48,9 @@ enum SheetChartShape {
       return scatter.series.any((item) => item.line > 0)
           ? joinedPoints
           : points;
+    }
+    if (chart?.radar case final round?) {
+      return round.filled ? filledRadar : radar;
     }
     final stacking = chart?.stacking ?? ChartStacking.none;
     return switch (visual.kind) {
@@ -80,6 +87,7 @@ enum SheetChartShape {
       line: line,
       secondary: line,
       stroke: this != points,
+      marker: this == radar,
       showValue: showValue,
       showPercent: showPercent && (this == pie || this == ring),
     );
@@ -174,6 +182,7 @@ abstract final class SheetCharts {
       sheet,
       DrawingmlCharts.linked(
         kind: shape.kind,
+        filled: shape == SheetChartShape.filledRadar,
         title: heading,
         series: items,
         looks: [
@@ -342,6 +351,7 @@ abstract final class SheetCharts {
                 }.contains(next.kind));
     return DrawingmlCharts.linked(
       kind: next.kind,
+      filled: next == SheetChartShape.filledRadar,
       title: visual.chart.showTitle ? visual.title : '',
       horizontal: next.horizontal,
       stacking:

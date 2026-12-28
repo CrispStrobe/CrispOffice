@@ -106,6 +106,7 @@ abstract final class DrawingmlCharts {
     String? stacking,
     String blanks = 'gap',
     double? titleSize,
+    bool filled = false,
   }) {
     const supported = {
       ChartKind.bar,
@@ -176,7 +177,9 @@ abstract final class DrawingmlCharts {
       final item = series[s];
       final look = lookOf(s);
       final line =
-          kind == ChartKind.line || kind == ChartKind.radar || look.line;
+          kind == ChartKind.line ||
+          kind == ChartKind.radar && !filled ||
+          look.line;
       final secondary =
           look.secondary && !pie && !scatter && kind != ChartKind.radar;
       final serXml = groups.putIfAbsent((
@@ -327,8 +330,8 @@ abstract final class DrawingmlCharts {
           '<c:lineChart><c:grouping val="$grouping"/><c:varyColors val="0"/>'
               '$serXml<c:marker val="1"/>$axes</c:lineChart>',
         ChartKind.radar =>
-          '<c:radarChart><c:radarStyle val="marker"/><c:varyColors val="0"/>'
-              '$serXml$axes</c:radarChart>',
+          '<c:radarChart><c:radarStyle val="${filled ? 'filled' : 'marker'}"/>'
+              '<c:varyColors val="0"/>$serXml$axes</c:radarChart>',
         ChartKind.area || ChartKind.stackedArea =>
           '<c:areaChart><c:grouping val="$grouping"/><c:varyColors val="0"/>'
               '$serXml$axes</c:areaChart>',
