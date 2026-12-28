@@ -1141,15 +1141,34 @@ class _SummaryDialog extends StatefulWidget {
 
 class _SummaryDialogState extends State<_SummaryDialog> {
   late final _T t = StudioStrings(widget.language).choose;
-  late final SmlRange? _range = _table();
-  late var _label = 0;
-  late var _value = _firstNumbers();
+
+  /// The one that the dialog changes, if there is one already.
+  late final SmlPivotTable? _pivot = widget.controller.activePivot;
+  late final (SmlWorksheet, SmlRange)? _source = _findSource();
+  late int _label = _pivot?.rowField ?? 0;
+  late int _across = _pivot?.columnField ?? -1;
+  late int _value = _pivot?.dataField ?? _firstNumbers();
+  late SmlPivotFunction _function = _pivot?.function ?? SmlPivotFunction.sum;
   String? _error;
 
-  /// The selected cells that have something in them.
+  (SmlWorksheet, SmlRange)? _findSource() {
+    final controller = widget.controller;
+    if (_pivot case final pivot?) {
+      return pivot.sourceIn(controller.workbook, controller.sheet);
+    }
+    final cells = _table();
+    return cells == null ? null : (controller.sheet, cells);
+  }
+
+  /// The table around the active cell, or the selected cells that have
+  /// something in them.
   SmlRange? _table() {
     final controller = widget.controller;
-    final selected = controller.selection.range;
+    var selected = controller.selection.range;
+    if (selected.isSingleCell) {
+      if (controller.activeTable case final table?) return table.filterRange;
+      selected = SmlAnalysis.region(controller.sheet, selected.start);
+    }
     var rows = 0;
     var columns = 0;
     for (final cell in controller.sheet.allCells) {
@@ -1169,63 +1188,120 @@ class _SummaryDialogState extends State<_SummaryDialog> {
   }
 
   int _firstNumbers() {
-    final range = _range;
-    if (range == null) return 0;
+    final source = _source;
+    if (source == null) return 0;
+    final (sheet, range) = source;
     for (var c = range.minCol; c <= range.maxCol; c++) {
-      final below = widget.controller.sheet.cellOrNull(
-        SmlCellRef(c, range.minRow + 1),
-      );
+      final below = sheet.cellOrNull(SmlCellRef(c, range.minRow + 1));
       if (below?.asNumber != null) return c - range.minCol;
     }
     return range.maxCol - range.minCol;
   }
 
-  Map<int, String> get _columns => {
-    for (var c = _range!.minCol; c <= _range.maxCol; c++)
-      c - _range.minCol: _heading(c),
-  };
+  Map<int, String> get _columns {
+    final (_, range) = _source!;
+    return {
+      for (var c = range.minCol; c <= range.maxCol; c++)
+        c - range.minCol: _heading(c),
+    };
+  }
 
   String _heading(int column) {
-    final controller = widget.controller;
-    final cell = controller.sheet.cellOrNull(
-      SmlCellRef(column, _range!.minRow),
-    );
-    final text = cell == null ? '' : controller.cellDisplayText(cell);
+    final (sheet, range) = _source!;
+    final cell = sheet.cellOrNull(SmlCellRef(column, range.minRow));
+    final text = cell == null ? '' : widget.controller.cellDisplayText(cell);
     return text.isEmpty
         ? '${t('Column', 'Spalte', 'العمود')} '
               '${SmlCellRef(column, 0).a1.replaceAll(RegExp('[0-9]'), '')}'
         : text;
   }
 
-  void _insert() {
+  Map<SmlPivotFunction, String> get _functions => {
+    SmlPivotFunction.sum: t('Sum', 'Summe', 'المجموع'),
+    SmlPivotFunction.count: t('Count', 'Anzahl', 'العدد'),
+    SmlPivotFunction.average: t('Average', 'Mittelwert', 'المتوسط'),
+    SmlPivotFunction.max: t('Largest value', 'Größter Wert', 'أكبر قيمة'),
+    SmlPivotFunction.min: t('Smallest value', 'Kleinster Wert', 'أصغر قيمة'),
+    if (_pivot?.function case final other?
+        when !const {
+          SmlPivotFunction.sum,
+          SmlPivotFunction.count,
+          SmlPivotFunction.average,
+          SmlPivotFunction.max,
+          SmlPivotFunction.min,
+        }.contains(other))
+      other: other == SmlPivotFunction.product
+          ? t('Product', 'Produkt', 'حاصل الضرب')
+          : t('Count of numbers', 'Anzahl der Zahlen', 'عدد الأرقام'),
+  };
+
+  String get _title {
+    final heading = _columns[_value]!;
+    return switch (_function) {
+      SmlPivotFunction.sum => t(
+        'Sum of $heading',
+        'Summe von $heading',
+        'مجموع $heading',
+      ),
+      SmlPivotFunction.count || SmlPivotFunction.countNums => t(
+        'Count of $heading',
+        'Anzahl von $heading',
+        'عدد $heading',
+      ),
+      SmlPivotFunction.average => t(
+        'Average of $heading',
+        'Mittelwert von $heading',
+        'متوسط $heading',
+      ),
+      _ => '${_functions[_function]}: $heading',
+    };
+  }
+
+  void _apply() {
     final controller = widget.controller..lastValidationError = null;
-    final range = _range!;
-    // Beside the table, with an empty column between, and where nothing is.
-    final rows = range.maxRow - range.minRow + 1;
-    var column = range.maxCol + 2;
-    bool taken() => controller.sheet.allCells.any(
-      (cell) =>
-          cell.hasContent &&
-          cell.ref.col >= column &&
-          cell.ref.col <= column + 1 &&
-          cell.ref.row >= range.minRow &&
-          cell.ref.row < range.minRow + rows,
-    );
-    while (column + 1 < SmlWorksheet.excelColumnCount && taken()) {
-      column++;
-    }
-    if (column + 1 < SmlWorksheet.excelColumnCount) {
-      final at = SmlCellRef(column, range.minRow);
-      final heading = _columns[_value]!;
-      controller.insertPivot(
-        source: range,
-        rowField: _label,
-        dataField: _value,
-        origin: at,
-        dataName: t('Sum of $heading', 'Summe von $heading', 'مجموع $heading'),
-      );
-      if (controller.lastValidationError == null) {
-        controller.moveSelectionTo(at);
+    final across = _across < 0 ? null : _across;
+    if (_pivot case final pivot?) {
+      final same = pivot.function == _function && pivot.dataField == _value;
+      if (controller.changePivot(
+        pivot,
+        (copy) => copy
+          ..rowField = _label
+          ..columnField = across
+          ..dataField = _value
+          ..function = _function
+          ..dataName = same ? pivot.dataName : _title,
+      )) {
+        Navigator.pop(context);
+        return;
+      }
+    } else {
+      final range = _source!.$2;
+      SmlPivotTable? made;
+      // Beside the table, with an empty column between, and where nothing is.
+      for (
+        var column = range.maxCol + 2;
+        made == null && column < range.maxCol + 200;
+        column++
+      ) {
+        controller.lastValidationError = null;
+        made = controller.insertPivot(
+          source: range,
+          rowField: _label,
+          columnField: across,
+          dataField: _value,
+          function: _function,
+          origin: SmlCellRef(column, range.minRow),
+          dataName: _title,
+          totalLabel: t('Grand total', 'Gesamtergebnis', 'الإجمالي'),
+          blankLabel: t('(blank)', '(leer)', '(فارغ)'),
+        );
+        if (controller.lastValidationError !=
+            SheetEditorController.occupiedMessage) {
+          break;
+        }
+      }
+      if (made != null) {
+        controller.moveSelectionTo(made.range!.start);
         Navigator.pop(context);
         return;
       }
@@ -1241,18 +1317,44 @@ class _SummaryDialogState extends State<_SummaryDialog> {
   @override
   Widget build(BuildContext context) => _SheetDialog(
     t: t,
-    title: t('Summarize a table', 'Tabelle zusammenfassen', 'تلخيص جدول'),
-    action: t('Insert', 'Einfügen', 'إدراج'),
-    onAction: _range == null ? null : _insert,
-    children: [
-      if (_range == null)
-        Text(
-          t(
-            'First select a table with headings and at least two columns.',
-            'Markieren Sie zuerst eine Tabelle mit Überschriften und '
-                'mindestens zwei Spalten.',
-            'حدد أولًا جدولًا بعناوين وعمودين على الأقل.',
+    title: _pivot == null
+        ? t('Summarize a table', 'Tabelle zusammenfassen', 'تلخيص جدول')
+        : t('Pivot table', 'Pivot-Tabelle', 'جدول محوري'),
+    action: _pivot == null
+        ? t('Insert', 'Einfügen', 'إدراج')
+        : t('Apply', 'Anwenden', 'تطبيق'),
+    onAction: _source == null || _pivot?.canRefresh == false ? null : _apply,
+    remove: _pivot == null
+        ? null
+        : TextButton(
+            key: const ValueKey('sheet-summary-remove'),
+            onPressed: () {
+              widget.controller.removePivot(_pivot);
+              Navigator.pop(context);
+            },
+            child: Text(t('Remove', 'Entfernen', 'إزالة')),
           ),
+    children: [
+      if (_pivot?.canRefresh == false)
+        Text(
+          studioSheetProblem(
+            widget.language,
+            SheetEditorController.pivotUnknownMessage,
+          ),
+        )
+      else if (_source == null)
+        Text(
+          _pivot != null
+              ? studioSheetProblem(
+                  widget.language,
+                  SheetEditorController.pivotSourceMessage,
+                )
+              : t(
+                  'First select a table with headings and at least two columns.',
+                  'Markieren Sie zuerst eine Tabelle mit Überschriften und '
+                      'mindestens zwei Spalten.',
+                  'حدد أولًا جدولًا بعناوين وعمودين على الأقل.',
+                ),
         )
       else ...[
         _choice(
@@ -1263,8 +1365,22 @@ class _SummaryDialogState extends State<_SummaryDialog> {
           onChanged: (value) => setState(() => _label = value),
         ),
         _choice(
+          id: 'sheet-summary-across',
+          label: t('One column for each', 'Eine Spalte je', 'عمود لكل'),
+          value: _across,
+          values: {-1: t('(none)', '(keine)', '(لا شيء)'), ..._columns},
+          onChanged: (value) => setState(() => _across = value),
+        ),
+        _choice(
+          id: 'sheet-summary-function',
+          label: t('Calculate', 'Berechnen', 'الحساب'),
+          value: _function,
+          values: _functions,
+          onChanged: (value) => setState(() => _function = value),
+        ),
+        _choice(
           id: 'sheet-summary-value',
-          label: t('Add up', 'Summieren', 'جمع'),
+          label: t('From the values of', 'Aus den Werten von', 'من قيم'),
           value: _value,
           values: _columns,
           onChanged: (value) => setState(() => _value = value),
@@ -1277,4 +1393,311 @@ class _SummaryDialogState extends State<_SummaryDialog> {
       ],
     ],
   );
+}
+
+/// Name, colors and totals of the table that the active cell is in.
+Future<void> showStudioSheetTable(
+  BuildContext context, {
+  required SheetEditorController controller,
+  required StudioLanguage language,
+}) {
+  final table = controller.activeTable;
+  if (table == null) return Future.value();
+  return showStudioKeyboardDialog<void>(
+    context: context,
+    builder: (_) =>
+        _TableDialog(controller: controller, language: language, table: table),
+  );
+}
+
+class _TableDialog extends StatefulWidget {
+  const _TableDialog({
+    required this.controller,
+    required this.language,
+    required this.table,
+  });
+
+  final SheetEditorController controller;
+  final StudioLanguage language;
+  final SmlTable table;
+
+  @override
+  State<_TableDialog> createState() => _TableDialogState();
+}
+
+class _TableDialogState extends State<_TableDialog> {
+  late final _T t = StudioStrings(widget.language).choose;
+  late final _name = TextEditingController(text: widget.table.name);
+  late final _next = widget.table.copy();
+  late var _totals = widget.table.totalsRow;
+  String? _nameError;
+  String? _error;
+
+  late final _styles = {
+    for (final (kind, first) in [('Light', 1), ('Medium', 1), ('Medium', 8)])
+      for (var index = 0; index < 7; index++) 'TableStyle$kind${first + index}',
+    null,
+    // One from the file that is not among these.
+    widget.table.styleName,
+  }.toList();
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  void _apply() {
+    final controller = widget.controller..lastValidationError = null;
+    final table = widget.table;
+    final name = _name.text.trim();
+    setState(() {
+      _error = null;
+      _nameError = SmlTables.isFreeName(controller.workbook, name, table)
+          ? null
+          : SmlTables.isName(name)
+          ? t(
+              'This name is taken.',
+              'Dieser Name ist vergeben.',
+              'هذا الاسم مستخدم.',
+            )
+          : t(
+              'A name begins with a letter, has no spaces, and is no cell '
+                  'such as B4.',
+              'Ein Name beginnt mit einem Buchstaben, hat keine Leerzeichen '
+                  'und ist keine Zelle wie B4.',
+              'يبدأ الاسم بحرف، بلا مسافات، وليس خلية مثل B4.',
+            );
+    });
+    if (_nameError != null) return;
+    if (controller.setTableTotals(
+          table,
+          _totals,
+          label: t('Total', 'Summe', 'المجموع'),
+        ) &&
+        controller.changeTable(
+          table,
+          (copy) => copy
+            ..name = name
+            ..styleName = _next.styleName
+            ..bandedRows = _next.bandedRows
+            ..bandedColumns = _next.bandedColumns
+            ..emphasizesFirstColumn = _next.emphasizesFirstColumn
+            ..emphasizesLastColumn = _next.emphasizesLastColumn,
+        )) {
+      Navigator.pop(context);
+      return;
+    }
+    setState(
+      () => _error = studioSheetProblem(
+        widget.language,
+        controller.lastValidationError ??
+            SheetEditorController.protectedMessage,
+      ),
+    );
+  }
+
+  Widget _check(
+    String id,
+    String label,
+    bool value,
+    ValueChanged<bool> onChanged,
+  ) => CheckboxListTile(
+    key: ValueKey('sheet-table-$id'),
+    contentPadding: EdgeInsets.zero,
+    dense: true,
+    controlAffinity: ListTileControlAffinity.leading,
+    title: Text(label),
+    value: value,
+    onChanged: (value) => setState(() => onChanged(value!)),
+  );
+
+  String _styleLabel(String? style) {
+    if (style == null) return t('No colors', 'Ohne Farben', 'بلا ألوان');
+    final match = RegExp(
+      r'^TableStyle(Light|Medium|Dark)(\d+)$',
+    ).firstMatch(style);
+    if (match == null) return style;
+    final kind = switch (match[1]) {
+      'Light' => t('Light', 'Hell', 'فاتح'),
+      'Medium' => t('Medium', 'Mittel', 'متوسط'),
+      _ => t('Dark', 'Dunkel', 'داكن'),
+    };
+    return '$kind ${match[2]}';
+  }
+
+  Widget _swatch(String? style) {
+    final colors = Theme.of(context).colorScheme;
+    final selected = style == _next.styleName;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: _styleLabel(style),
+      child: Tooltip(
+        message: _styleLabel(style),
+        excludeFromSemantics: true,
+        child: InkWell(
+          key: ValueKey('sheet-table-style-${style ?? 'none'}'),
+          borderRadius: BorderRadius.circular(6),
+          onTap: () => setState(() => _next.styleName = style),
+          child: Container(
+            width: 48,
+            height: 40,
+            padding: const EdgeInsets.all(3),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(
+                color: selected ? colors.primary : colors.outlineVariant,
+                width: selected ? 2 : 1,
+              ),
+            ),
+            child: CustomPaint(
+              painter: _TableStylePainter(
+                SmlTable(
+                  name: '_',
+                  range: SmlRange(
+                    const SmlCellRef(0, 0),
+                    const SmlCellRef(2, 4),
+                  ),
+                  styleName: style,
+                  bandedRows: _next.bandedRows,
+                  bandedColumns: _next.bandedColumns,
+                ),
+                widget.controller.workbook.styles?.themeColors ?? const [],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => _SheetDialog(
+    t: t,
+    title: t('Table', 'Tabelle', 'جدول'),
+    action: t('Apply', 'Anwenden', 'تطبيق'),
+    onAction: _apply,
+    width: 410,
+    remove: TextButton(
+      key: const ValueKey('sheet-table-remove'),
+      onPressed: () {
+        widget.controller.removeTable(widget.table);
+        Navigator.pop(context);
+      },
+      child: Text(
+        t('Turn into cells', 'In Zellen umwandeln', 'تحويل إلى خلايا'),
+      ),
+    ),
+    children: [
+      TextField(
+        key: const ValueKey('sheet-table-name'),
+        controller: _name,
+        maxLength: 255,
+        onSubmitted: (_) => _apply(),
+        decoration: _field(
+          t('Name in formulas', 'Name in Formeln', 'الاسم في الصيغ'),
+          error: _nameError,
+        ),
+      ),
+      Wrap(
+        spacing: 6,
+        runSpacing: 6,
+        children: [for (final style in _styles) _swatch(style)],
+      ),
+      Column(
+        children: [
+          _check(
+            'totals',
+            t('Row with totals', 'Ergebniszeile', 'صف المجموع'),
+            _totals,
+            (value) => _totals = value,
+          ),
+          _check(
+            'rows',
+            t('Banded rows', 'Gebänderte Zeilen', 'صفوف متناوبة'),
+            _next.bandedRows,
+            (value) => _next.bandedRows = value,
+          ),
+          _check(
+            'columns',
+            t('Banded columns', 'Gebänderte Spalten', 'أعمدة متناوبة'),
+            _next.bandedColumns,
+            (value) => _next.bandedColumns = value,
+          ),
+          _check(
+            'first',
+            t('First column bold', 'Erste Spalte fett', 'العمود الأول عريض'),
+            _next.emphasizesFirstColumn,
+            (value) => _next.emphasizesFirstColumn = value,
+          ),
+          _check(
+            'last',
+            t('Last column bold', 'Letzte Spalte fett', 'العمود الأخير عريض'),
+            _next.emphasizesLastColumn,
+            (value) => _next.emphasizesLastColumn = value,
+          ),
+        ],
+      ),
+      if (_error != null)
+        Text(
+          _error!,
+          style: TextStyle(color: Theme.of(context).colorScheme.error),
+        ),
+    ],
+  );
+}
+
+/// A small table with the colors of its style.
+class _TableStylePainter extends CustomPainter {
+  _TableStylePainter(this.table, this.themeColors);
+
+  final SmlTable table;
+  final List<String> themeColors;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    Color? color(String rgb) =>
+        rgb.isEmpty ? null : Color(0xFF000000 | int.parse(rgb, radix: 16));
+    final formats = SmlTableFormats(
+      SmlWorksheet(name: '_', sheetId: 1)..tables.add(table),
+      SmlStyleSheet(themeColors: themeColors.isEmpty ? null : themeColors),
+    );
+    final range = table.range;
+    final width = size.width / (range.maxCol + 1);
+    final height = size.height / (range.maxRow + 1);
+    canvas.drawRect(Offset.zero & size, Paint()..color = Colors.white);
+    for (var row = 0; row <= range.maxRow; row++) {
+      final lines = formats.linesAt(0, row);
+      for (var col = 0; col <= range.maxCol; col++) {
+        final cell = Rect.fromLTWH(col * width, row * height, width, height);
+        if (color(formats.fillAt(col, row)) case final fill?) {
+          canvas.drawRect(cell, Paint()..color = fill);
+        }
+        final text = formats.textOf(SmlCell(ref: SmlCellRef(col, row)));
+        canvas.drawLine(
+          cell.centerLeft + Offset(width * 0.25, 0),
+          cell.centerRight - Offset(width * 0.25, 0),
+          Paint()
+            ..color = color(text?.color ?? '') ?? const Color(0xFF666666)
+            ..strokeWidth = text?.bold ?? false ? 2 : 1,
+        );
+      }
+      for (final (line, y) in [
+        (lines.top, row * height),
+        (lines.bottom, (row + 1) * height),
+      ]) {
+        if (color(line) case final line?) {
+          canvas.drawLine(
+            Offset(0, y),
+            Offset(size.width, y),
+            Paint()..color = line,
+          );
+        }
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_TableStylePainter old) => true;
 }

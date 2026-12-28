@@ -13,12 +13,13 @@ import '../fonts/office_typeface.dart';
 import '../fonts/sbix_bitmap_font.dart';
 import '../fonts/sfnt_parser.dart';
 import '../opc/opc_archive.dart';
-import '../opc/relationships.dart';
 import '../opc/repair/office_repair.dart';
 import '../opc/zip/crc32.dart';
 import '../sheet/formula/formula_eval.dart';
 import '../sheet/model/sml_analysis.dart' show SmlConditionalKind;
 import '../sheet/model/sml_conditional_format.dart';
+import '../sheet/model/sml_sparkline.dart';
+import '../sheet/model/sml_table_formats.dart';
 import '../sheet/model/sml_workbook.dart';
 import '../sheet/serial/sheet_print_controls.dart';
 import '../sheet/serial/sheet_print_pictures.dart';
@@ -31,6 +32,7 @@ import '../slide/serial/slide_serial.dart';
 import '../visual/drawingml_visual_io.dart';
 import '../visual/office_emf_bitmap.dart';
 import '../visual/office_visual.dart';
+import '../visual/sheet_chart_data.dart';
 import '../word/layout/word_layout.dart';
 import '../word/math/omml_layout.dart';
 import '../word/model/wml_document.dart';
@@ -40,7 +42,6 @@ import '../word/model/word_toc.dart';
 import '../word/model/word_tree.dart';
 import '../word/properties/wml_properties.dart';
 import '../word/serial/word_deserializer.dart';
-import '../xml/namespaces.dart';
 import '../xml/xml_node.dart';
 import 'file/text/pdf_std14.dart';
 import 'office_pdf_visuals.dart';
@@ -305,8 +306,9 @@ abstract final class OfficePdfExport {
         _collectShaped(_sheetDisplay(book, sheet, cell).text, cps);
       }
       for (final SmlDrawing drawing in sheet.drawings) {
-        _collectShaped(drawing.visual.title, cps);
-        if (drawing.visual.importedLineChart case final chart?) {
+        final visual = SheetChartData.shown(book, sheet, drawing);
+        _collectShaped(visual.title, cps);
+        if (visual.importedLineChart case final chart?) {
           for (final value in chart.axisTicks) {
             _collectShaped(
               chart.axisLabel(value, locale: book.formulaLocale),
@@ -319,9 +321,9 @@ abstract final class OfficePdfExport {
           for (final series in chart.series) {
             _collectShaped(series.name, cps);
           }
-          _collectShaped(drawing.visual.chart.categoryTitle, cps);
+          _collectShaped(visual.chart.categoryTitle, cps);
         }
-        if (drawing.visual.importedBarChart case final chart?) {
+        if (visual.importedBarChart case final chart?) {
           for (final label in chart.axisLabels(
             chart.axisTicks,
             localeOverride: book.formulaLocale,
@@ -335,7 +337,7 @@ abstract final class OfficePdfExport {
             _collectShaped(series.name, cps);
           }
         }
-        for (final point in drawing.visual.points) {
+        for (final point in visual.points) {
           _collectShaped(point.label, cps);
         }
       }
@@ -616,7 +618,9 @@ abstract final class OfficePdfExport {
 typedef _WorksheetPrintTable = ({
   SmlRange range,
   bool hasHeader,
+  bool hasTotals,
   bool hasBuiltInRules,
+  bool hasRules,
   bool medium,
   bool stripeRows,
   SmlCellBorders? outline,

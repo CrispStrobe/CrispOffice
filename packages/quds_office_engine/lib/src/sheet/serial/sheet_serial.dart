@@ -18,9 +18,11 @@ import '../formula/formula_ast.dart';
 import '../formula/formula_eval.dart';
 import '../formula/formula_functions.dart';
 import '../formula/formula_refs.dart';
+import '../formula/formula_tables.dart';
 import '../model/sml_analysis.dart';
 import '../model/sml_conditional_format.dart';
 import '../model/sml_sparkline.dart';
+import '../model/sml_tables.dart';
 import '../model/sml_workbook.dart';
 import '../shared_strings.dart';
 import '../styles/sml_styles.dart';
@@ -28,8 +30,10 @@ import 'sheet_drawing_io.dart';
 
 part 'sheet_dynamic_arrays.dart';
 part 'sheet_package_fidelity.dart';
+part 'sheet_pivots.dart';
 part 'sheet_rich_array_errors.dart';
 part 'sheet_strict_import.dart';
+part 'sheet_tables.dart';
 
 // Native files store automatic heights as high as 409.6 points. A
 // points/pixels round trip can move that value by a few floating-point units.
@@ -197,6 +201,12 @@ class SheetDeserializer {
         final setting = reader.getAttribute('date1904');
         book.uses1904Dates = setting == '1' || setting == 'true';
       }
+      if (reader.eventType == XmlEventType.startElement &&
+          reader.localName == 'workbookProtection' &&
+          reader.namespaceUri == OfficeNamespaces.x) {
+        final lock = reader.getAttribute('lockStructure');
+        book.locksStructure = lock == '1' || lock == 'true';
+      }
       if (reader.eventType != XmlEventType.startElement ||
           reader.localName != 'sheet') {
         continue;
@@ -245,6 +255,7 @@ class SheetDeserializer {
     _readDefinedNames(workbookRoot, book);
     _readExternalCellValues(workbookRoot, package, rels, book);
     book.sourceDefinedNameState = book.definedNameState();
+    SheetDrawingIo.projectUncached(book);
     SheetChartData.refreshWorkbook(book);
     for (final sheet in book.sheets) {
       for (final drawing in sheet.drawings) {
@@ -454,58 +465,6 @@ class SheetDeserializer {
     return buffer.toString();
   }
 
-  static void _applyHeaderFooterSection(
-    SmlHeaderFooter hf,
-    String raw, {
-    required bool header,
-  }) {
-    // Formatting codes (`&"Arial,Bold"`, `&12`, `&B`, `&&`) stay in the
-    // section text; only `&L` / `&C` / `&R` switch sections.
-    final Map<String, StringBuffer> sections = <String, StringBuffer>{
-      'L': StringBuffer(),
-      'C': StringBuffer(),
-      'R': StringBuffer(),
-    };
-    StringBuffer current = sections['C']!;
-    var i = 0;
-    while (i < raw.length) {
-      final String ch = raw[i];
-      if (ch != '&' || i + 1 >= raw.length) {
-        current.write(ch);
-        i++;
-        continue;
-      }
-      final String code = raw[i + 1];
-      final StringBuffer? target = sections[code];
-      if (target != null) {
-        current = target;
-        i += 2;
-      } else if (code == '"') {
-        final int close = raw.indexOf('"', i + 2);
-        final int end = close < 0 ? raw.length : close + 1;
-        current.write(raw.substring(i, end));
-        i = end;
-      } else {
-        current.write(raw.substring(i, i + 2));
-        i += 2;
-      }
-    }
-    final String left = sections['L'].toString();
-    final String center = sections['C'].toString();
-    final String right = sections['R'].toString();
-    if (header) {
-      hf
-        ..headerLeft = left
-        ..headerCenter = center
-        ..headerRight = right;
-    } else {
-      hf
-        ..footerLeft = left
-        ..footerCenter = center
-        ..footerRight = right;
-    }
-  }
-
   void _readSheet(
     String xml,
     SmlWorksheet sheet,
@@ -671,7 +630,7 @@ class SheetDeserializer {
           reader.localName == 'oddHeader') {
         sheet.headerFooter ??= SmlHeaderFooter();
         final String text = _elementText(reader);
-        _applyHeaderFooterSection(sheet.headerFooter!, text, header: true);
+        sheet.headerFooter!.readSections(text, header: true);
       }
       if (reader.eventType == XmlEventType.startElement &&
           reader.depth == 3 &&
@@ -679,17 +638,21 @@ class SheetDeserializer {
           reader.localName == 'oddFooter') {
         sheet.headerFooter ??= SmlHeaderFooter();
         final String text = _elementText(reader);
-        _applyHeaderFooterSection(sheet.headerFooter!, text, header: false);
+        sheet.headerFooter!.readSections(text, header: false);
       }
       if (reader.eventType == XmlEventType.startElement &&
           reader.localName == 'tabColor') {
-        final rgb = reader.getAttribute('rgb');
-        if (rgb != null) {
-          final hex = rgb.length == 8 ? rgb.substring(2) : rgb;
-          if (RegExp(r'^[0-9A-Fa-f]{6}$').hasMatch(hex)) {
-            sheet.tabColorRgb = hex.toUpperCase();
-          }
-        }
+        final rgb = SmlStyleSheet.resolveColor(
+          rgb: reader.getAttribute('rgb'),
+          theme: reader.getAttribute('theme'),
+          indexed: reader.getAttribute('indexed'),
+          tint: reader.getAttribute('tint'),
+          themeColors: styles?.themeColors ?? const [],
+          indexedColors: styles?.indexedColors ?? const [],
+        );
+        sheet
+          ..tabColorRgb = rgb.isEmpty ? null : rgb.toUpperCase()
+          ..importedTabColorRgb = sheet.tabColorRgb;
       }
       if (reader.eventType == XmlEventType.startElement &&
           reader.depth == 4 &&
@@ -741,6 +704,18 @@ class SheetDeserializer {
       if (reader.eventType == XmlEventType.endElement &&
           reader.localName == 'cfRule') {
         conditionalRule = null;
+      }
+      if (reader.eventType == XmlEventType.startElement &&
+          reader.depth == 4 &&
+          reader.namespaceUri == OfficeNamespaces.x14 &&
+          reader.localName == 'sparklineGroups') {
+        for (final (group, native) in _nativeSparklines(
+          XmlDocument.readElement(reader),
+        )) {
+          final line = _readSparkline(group, native, sheet.name, styles);
+          if (line != null) sheet.sparklines.add(line);
+        }
+        continue;
       }
       if (reader.eventType == XmlEventType.startElement &&
           reader.depth == 4 &&
@@ -1821,6 +1796,10 @@ class SheetDeserializer {
       if (relation.targetMode != RelationshipTargetMode.internal) continue;
       final part = package.getPart(relationships.resolve(relation));
       if (part == null) continue;
+      if (_readTable(part) case final table?) {
+        sheet.tables.add(table);
+        sheet.importedTableParts.add(part.uri);
+      }
       final reader = XmlPullReader(part.readText());
       while (reader.next()) {
         if (reader.eventType == XmlEventType.startElement &&
@@ -1833,47 +1812,15 @@ class SheetDeserializer {
         }
       }
     }
-    final PackagePart? tables = package.getPart(
-      '/xl/tables${sheet.sheetId}.xml',
-    );
-    if (tables != null) {
-      final XmlPullReader reader = XmlPullReader(tables.readText());
-      while (reader.next()) {
-        if (reader.eventType == XmlEventType.startElement &&
-            reader.localName == 'table') {
-          final String name = reader.getAttribute('name') ?? 'Table';
-          final String? ref = reader.getAttribute('ref');
-          if (ref != null) {
-            sheet.tables.add(SmlTable(name: name, range: SmlRange.parse(ref)));
-          }
-        }
-      }
-    }
-    final PackagePart? sparks = package.getPart(
-      '/xl/sparklines${sheet.sheetId}.xml',
-    );
-    if (sparks != null) {
-      final XmlPullReader reader = XmlPullReader(sparks.readText());
-      while (reader.next()) {
-        if (reader.eventType != XmlEventType.startElement ||
-            reader.localName != 'sparkline') {
-          continue;
-        }
-        final String? ref = reader.getAttribute('ref');
-        final String? sqref = reader.getAttribute('sqref');
-        if (ref == null || sqref == null) {
-          continue;
-        }
-        sheet.sparklines.add(
-          SmlSparkline(
-            anchor: SmlCellRef.parse(ref),
-            source: SmlRange.parse(sqref),
-            kind: reader.getAttribute('type') == 'column'
-                ? SmlSparklineKind.column
-                : SmlSparklineKind.line,
-          ),
-        );
-      }
+    _readPrivateExtras(sheet, package);
+    for (final table in sheet.tables) {
+      final filter = SmlTables.filterOf(sheet, table);
+      if (filter == null) continue;
+      table.hadFilter = true;
+      if (sheet.autoFilter != null) continue;
+      sheet
+        ..importedTableFilters.remove(filter)
+        ..autoFilter = filter;
     }
     _readPivots(sheet, package, sheetUri);
   }
@@ -1968,8 +1915,18 @@ class SheetSerializer {
         }
       }
     }
+    for (final sheet in book.sheets) {
+      for (final table in sheet.tables) {
+        SmlTables.headerTexts(
+          sheet,
+          table,
+          book.shownText,
+        ).forEach((col, text) => SmlTables.setHeader(sheet, table, col, text));
+        if (table.columnNames.isEmpty) table.rememberColumns(sheet);
+      }
+    }
     SheetChartData.refreshWorkbook(book);
-    final bool fresh = book.package == null;
+    final bool fresh = book.takeNewPackage();
     final OpcPackage package =
         book.package ?? OpcPackage.create(OpcPackageKind.sheet);
     final SharedStringTable sst = SharedStringTable();
@@ -2054,6 +2011,7 @@ class SheetSerializer {
               dynamicMetadataIndex,
               richErrorIndexes,
               book.shownText,
+              book,
             ),
           );
       // The native rule XML now represents this state, not the state originally
@@ -2080,12 +2038,17 @@ class SheetSerializer {
           );
     }
     for (final rel in rels.byType(RelationshipTypes.worksheet).toList()) {
-      if (!sheetIds.contains(rel.id)) rels.removeById(rel.id);
+      if (sheetIds.contains(rel.id)) continue;
+      package.detachedParts.add(rels.resolve(rel));
+      rels.removeById(rel.id);
     }
+    package.detachedParts.removeAll(used);
+    _writePivotCaches(book, package);
     package
         .getPart('/xl/workbook.xml')!
         .writeText(_workbookXml(book, package, sheetIds));
-    _syncTableHeaders(book, package);
+    _writeTableParts(book, package);
+    _dropPrivateExtras(package);
     book.package = package;
     book.sharedStrings = sst.values;
     return package;
@@ -2218,61 +2181,6 @@ class SheetSerializer {
     required PackagePart? commentsPart,
   }) {
     _writeSheetComments(sheet, package, commentsPart: commentsPart);
-    if (sheet.tables.isNotEmpty) {
-      final XmlWriter w = XmlWriter();
-      w.writeStartDocument();
-      w.writeStartElement('tables');
-      for (final SmlTable table in sheet.tables) {
-        w.writeEmptyElement(
-          'table',
-          attributes: <String, String>{
-            'name': table.name,
-            'ref': '${table.range.start.a1}:${table.range.end.a1}',
-            'headerRow': table.headerRow ? '1' : '0',
-            'bandedRows': table.bandedRows ? '1' : '0',
-          },
-        );
-      }
-      w.writeEndElement();
-      final String uri = '/xl/tables${sheet.sheetId}.xml';
-      final PackagePart? existing = package.getPart(uri);
-      if (existing == null) {
-        package.createPart(
-          uri,
-          OfficeContentTypes.sheetWorksheet,
-          utf8.encode(w.toXml()),
-        );
-      } else {
-        existing.writeText(w.toXml());
-      }
-    }
-    if (sheet.sparklines.isNotEmpty) {
-      final XmlWriter w = XmlWriter();
-      w.writeStartDocument();
-      w.writeStartElement('sparklines');
-      for (final SmlSparkline spark in sheet.sparklines) {
-        w.writeEmptyElement(
-          'sparkline',
-          attributes: <String, String>{
-            'ref': spark.anchor.a1,
-            'sqref': '${spark.source.start.a1}:${spark.source.end.a1}',
-            'type': spark.kind.name,
-          },
-        );
-      }
-      w.writeEndElement();
-      final String uri = '/xl/sparklines${sheet.sheetId}.xml';
-      final PackagePart? existing = package.getPart(uri);
-      if (existing == null) {
-        package.createPart(
-          uri,
-          OfficeContentTypes.sheetWorksheet,
-          utf8.encode(w.toXml()),
-        );
-      } else {
-        existing.writeText(w.toXml());
-      }
-    }
   }
 
   static void _syncStyles(SmlWorkbook book, OpcPackage package) {
@@ -2652,7 +2560,9 @@ class SheetSerializer {
     const filterName = '_xlnm._FilterDatabase';
     final filters = <int, SmlRange>{
       for (final (index, sheet) in book.sheets.indexed)
-        if (sheet.autoFilter case final filter?) index: filter.range,
+        if (sheet.autoFilter case final filter?
+            when SmlTables.filtered(sheet) == null)
+          index: filter.range,
     };
     final preserveNames =
         book.sourceDefinedNameState != null &&
@@ -2664,6 +2574,23 @@ class SheetSerializer {
     w.writeNamespace('r', OfficeNamespaces.r);
     if (book.uses1904Dates) {
       w.writeEmptyElement('workbookPr', attributes: {'date1904': '1'});
+    }
+    // Files that have these keep their own.
+    if (book.locksStructure) {
+      w.writeEmptyElement(
+        'workbookProtection',
+        attributes: {'lockStructure': '1'},
+      );
+    }
+    if (book.importedActiveSheetIndex case final active?
+        when active > 0 && active < book.sheets.length) {
+      w
+        ..writeStartElement('bookViews')
+        ..writeEmptyElement(
+          'workbookView',
+          attributes: {'activeTab': '$active'},
+        )
+        ..writeEndElement();
     }
     w.writeStartElement('sheets');
     for (int i = 0; i < book.sheets.length; i++) {
@@ -2776,6 +2703,27 @@ class SheetSerializer {
       w.toXml(),
       {'sheets', if (!preserveNames) 'definedNames'},
       _workbookOrder,
+      update: (root) {
+        for (final view
+            in root.firstChild('bookViews')?.childrenNamed('workbookView') ??
+                const <XmlElement>[]) {
+          void clamp(String name, int? wanted) {
+            final saved = int.tryParse(view.getAttribute(name) ?? '');
+            final next = wanted ?? saved;
+            if (next == null || next == saved && next < book.sheets.length) {
+              return;
+            }
+            view.setAttribute(name, '${next.clamp(0, book.sheets.length - 1)}');
+          }
+
+          final first = identical(
+            view,
+            root.firstChild('bookViews')!.childrenNamed('workbookView').first,
+          );
+          clamp('activeTab', first ? book.importedActiveSheetIndex : null);
+          clamp('firstSheet', null);
+        }
+      },
     );
   }
 
@@ -2787,8 +2735,10 @@ class SheetSerializer {
     int? dynamicMetadataIndex,
     Map<SmlCell, int> richErrorIndexes,
     String Function(SmlCell cell) shown,
+    SmlWorkbook book,
   ) {
     final sourceXml = package.getPart(sheetUri)?.readText();
+    final tableIds = _syncTableParts(sheet, package, sheetUri);
     final drawingId = SheetDrawingIo.drawingRelationshipId(
       sheet,
       package,
@@ -2799,6 +2749,7 @@ class SheetSerializer {
     final filter = sheet.autoFilter;
     final preserveFilter =
         sourceXml != null && filter?.retainsNativeSettings == true;
+    final tableFilter = SmlTables.filtered(sheet) != null;
     String? printerSettingsId;
     if (sheet.pageSetup?.importedPrinterSettingsRelationshipId case final id?) {
       final relationships = package.relationshipsFor(sheetUri);
@@ -2820,7 +2771,9 @@ class SheetSerializer {
     w.writeStartDocument();
     w.writeStartElement('worksheet');
     w.writeAttribute('xmlns', OfficeNamespaces.x);
-    if (printerSettingsId != null || sheet.drawings.isNotEmpty) {
+    if (printerSettingsId != null ||
+        sheet.drawings.isNotEmpty ||
+        (tableIds?.isNotEmpty ?? false)) {
       w.writeNamespace('r', OfficeNamespaces.r);
     }
     final writeFitToPage = sheet.pageSetup?.fitToPage == true;
@@ -2868,8 +2821,7 @@ class SheetSerializer {
         if (native.thickTop) w.writeAttribute('thickTop', '1');
         if (native.thickBottom) w.writeAttribute('thickBot', '1');
       }
-      if (sheet.isRowHidden(r) ||
-          (!preserveFilter && (filter?.isRowHidden(sheet, r) ?? false))) {
+      if (sheet.isRowHidden(r) || sheet.isRowFiltered(r)) {
         w.writeAttribute('hidden', '1');
       }
       final outline = sheet.rowOutlineLevels[r];
@@ -2953,7 +2905,11 @@ class SheetSerializer {
                 w.writeAttribute('ca', flag ? '1' : '0');
               }
             }
-            w.writeText(_storedFutureFormula(formula));
+            w.writeText(
+              _storedFutureFormula(
+                FormulaTables.forFile(formula, book, sheet, cell.ref),
+              ),
+            );
             w.writeEndElement();
           }
           final value = cell.value;
@@ -3008,27 +2964,31 @@ class SheetSerializer {
       w.writeEndElement();
     }
     w.writeEndElement();
-    if (filter != null && !preserveFilter) {
-      final ref = '${filter.range.start.a1}:${filter.range.end.a1}';
-      if (filter.hiddenValues.values.every((values) => values.isEmpty)) {
-        w.writeEmptyElement('autoFilter', attributes: {'ref': ref});
-      } else {
-        w.writeStartElement('autoFilter');
-        w.writeAttribute('ref', ref);
-        for (final entry in filter.hiddenValues.entries) {
-          if (entry.value.isEmpty) continue;
-          w.writeStartElement('filterColumn');
-          w.writeAttribute('colId', '${entry.key}');
-          w.writeStartElement('filters');
-          if (!entry.value.contains('')) w.writeAttribute('blank', '1');
-          for (final value in filter.visibleTexts(sheet, entry.key, shown)) {
-            w.writeEmptyElement('filter', attributes: {'val': value});
-          }
-          w.writeEndElement();
-          w.writeEndElement();
+    if (filter != null && !preserveFilter && !tableFilter) {
+      w
+        ..writeStartElement('autoFilter')
+        ..writeAttribute(
+          'ref',
+          '${filter.range.start.a1}:${filter.range.end.a1}',
+        );
+      for (final (:column, :blank, :texts) in _filterColumns(
+        sheet,
+        filter,
+        shown,
+      )) {
+        w
+          ..writeStartElement('filterColumn')
+          ..writeAttribute('colId', '$column')
+          ..writeStartElement('filters');
+        if (blank) w.writeAttribute('blank', '1');
+        for (final value in texts) {
+          w.writeEmptyElement('filter', attributes: {'val': value});
         }
-        w.writeEndElement();
+        w
+          ..writeEndElement()
+          ..writeEndElement();
       }
+      w.writeEndElement();
     }
     if (sheet.protection != null && sheet.protection!.enabled) {
       w.writeEmptyElement(
@@ -3332,15 +3292,51 @@ class SheetSerializer {
       }
       w.writeEndElement();
     }
+    // Breaks that the XML of a sheet from a file already has are kept there.
+    void breaks(String name, Iterable<int> places, int max) {
+      if (places.isEmpty) return;
+      w
+        ..writeStartElement(name)
+        ..writeAttribute('count', '${places.length}')
+        ..writeAttribute('manualBreakCount', '${places.length}');
+      for (final place in places.toList()..sort()) {
+        w.writeEmptyElement(
+          'brk',
+          attributes: {'id': '$place', 'max': '$max', 'man': '1'},
+        );
+      }
+      w.writeEndElement();
+    }
+
+    breaks(
+      'rowBreaks',
+      sheet.importedRowPageBreaks,
+      SmlWorksheet.excelColumnCount - 1,
+    );
+    breaks(
+      'colBreaks',
+      sheet.importedColumnPageBreaks,
+      SmlWorksheet.excelRowCount - 1,
+    );
     if (drawingId != null && !preserveOpaqueDrawing) {
       w.writeEmptyElement(
         'drawing',
         attributes: <String, String>{'r:id': drawingId},
       );
     }
+    if (tableIds != null && tableIds.isNotEmpty) {
+      w
+        ..writeStartElement('tableParts')
+        ..writeAttribute('count', '${tableIds.length}');
+      for (final id in tableIds) {
+        w.writeEmptyElement('tablePart', attributes: {'r:id': id});
+      }
+      w.writeEndElement();
+    }
     w.writeEndElement();
     final updateWorksheet =
         sourceXml != null ||
+        sheet.sparklines.isNotEmpty ||
         sheet.allCells.any((cell) => cell.hyperlink?.isNotEmpty == true);
     return _preserveSheetParts(
       sourceXml,
@@ -3350,7 +3346,7 @@ class SheetSerializer {
         'cols',
         'sheetData',
         'sheetProtection',
-        if (!preserveFilter) 'autoFilter',
+        if (!preserveFilter || tableFilter) 'autoFilter',
         if (!preserveConditional) 'conditionalFormatting',
         if (!preserveValidations) 'dataValidations',
         'mergeCells',
@@ -3359,10 +3355,12 @@ class SheetSerializer {
         if (sheet.pageSetup != null) 'pageSetup',
         'headerFooter',
         if (!preserveOpaqueDrawing) 'drawing',
+        if (tableIds != null) 'tableParts',
       },
       _worksheetOrder,
       update: updateWorksheet
           ? (root) {
+              _updateSheetProperties(root, sheet);
               if (!filterMode) {
                 final properties = root.firstChild(
                   'sheetPr',
@@ -3378,6 +3376,7 @@ class SheetSerializer {
               if (sheet.replacesExtendedValidations) {
                 _removeExtendedValidations(root);
               }
+              _updateSparklines(root, sheet);
               _updateWorksheetHyperlinks(
                 root,
                 sheet,
@@ -3386,6 +3385,43 @@ class SheetSerializer {
             }
           : null,
     );
+  }
+
+  /// Puts the color of the tab and whether to fit the pages into the
+  /// properties of a sheet from a file, which have more than that.
+  static void _updateSheetProperties(XmlElement root, SmlWorksheet sheet) {
+    final properties = root.firstChild(
+      'sheetPr',
+      namespaceUri: OfficeNamespaces.x,
+    );
+    if (properties == null) return;
+    XmlElement child(String name) => XmlElement(
+      localName: name,
+      prefix: root.prefix,
+      namespaceUri: root.namespaceUri,
+    )..parent = properties;
+    if (sheet.tabColorRgb != sheet.importedTabColorRgb) {
+      properties.children.removeWhere(
+        (node) => node is XmlElement && node.localName == 'tabColor',
+      );
+      if (sheet.tabColorRgb case final color?) {
+        properties.children.insert(
+          0,
+          child('tabColor')..setAttribute('rgb', 'FF$color'),
+        );
+      }
+    }
+    final setup = sheet.pageSetup;
+    var fit = properties.firstChild('pageSetUpPr');
+    if (setup == null ||
+        setup.fitToPage ==
+            SheetDeserializer._readBoolean(fit?.getAttribute('fitToPage'))) {
+      return;
+    }
+    if (fit == null) properties.children.add(fit = child('pageSetUpPr'));
+    setup.fitToPage
+        ? fit.setAttribute('fitToPage', '1')
+        : fit.removeAttribute('fitToPage');
   }
 
   static void _removeExtendedValidations(XmlElement root) {

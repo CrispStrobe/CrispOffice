@@ -313,27 +313,118 @@ class SlideEditorController extends OfficeController {
     if (!config.allowsMutation) {
       return;
     }
-    final List<PmlSlide> slides = presentation.slides;
-    final int dest = (afterIndex + 1).clamp(0, slides.length);
-    final int previousActive = _activeSlide;
-    final PmlSlide clone = source.copy(id: _allocateSlideId());
+    _insertSlide(source.copy(id: _allocateSlideId()), afterIndex + 1);
+  }
+
+  /// Puts a new slide with [shapes] behind the active one, and shows it.
+  void addSlide({List<PmlShape>? shapes}) {
+    if (!config.allowsMutation) return;
+    _insertSlide(
+      PmlSlide(id: _allocateSlideId(), shapes: shapes),
+      _activeSlide + 1,
+    );
+  }
+
+  /// Deletes a slide. The last one of a presentation stays.
+  void deleteSlide(int index) {
+    if (!config.allowsMutation ||
+        presentation.slides.length < 2 ||
+        index < 0 ||
+        index >= presentation.slides.length) {
+      return;
+    }
+    _commitSlides(
+      () => PmlSections.removeSlide(presentation, index),
+      active: _activeSlide > index
+          ? _activeSlide - 1
+          : math.min(_activeSlide, presentation.slides.length - 2),
+    );
+  }
+
+  void _insertSlide(PmlSlide slide, int index) {
+    final at = index.clamp(0, presentation.slides.length);
+    _commitSlides(
+      () => PmlSections.insertSlide(presentation, at, slide),
+      active: at,
+    );
+  }
+
+  /// Changes which slides there are as one step that can be undone. [active] is
+  /// the slide to show afterwards.
+  void _commitSlides(void Function() change, {required int active}) {
+    commitPendingEdits();
+    final deck = presentation;
+    ({List<PmlSlide> slides, List<int> starts}) capture() => (
+      slides: [...deck.slides],
+      starts: [for (final section in deck.sections) section.startIndex],
+    );
+    void restore(({List<PmlSlide> slides, List<int> starts}) state) {
+      deck.slides
+        ..clear()
+        ..addAll(state.slides);
+      for (final (index, start) in state.starts.indexed) {
+        deck.sections.elementAtOrNull(index)?.startIndex = start;
+      }
+    }
+
+    void show(int index) {
+      _activeSlide = index.clamp(0, deck.slides.length - 1);
+      selected = null;
+      _selectedAnimationIndex = null;
+    }
+
+    final before = capture();
+    final previous = _activeSlide;
+    ({List<PmlSlide> slides, List<int> starts})? after;
     commands.commit(
       _CallbackCommand(
         executeFn: () {
-          if (!slides.contains(clone)) {
-            slides.insert(dest.clamp(0, slides.length), clone);
+          if (after case final after?) {
+            restore(after);
+          } else {
+            change();
+            after = capture();
           }
-          _activeSlide = dest.clamp(0, slides.length - 1);
+          show(active);
         },
         undoFn: () {
-          slides.remove(clone);
-          _activeSlide = previousActive.clamp(0, slides.length - 1);
+          restore(before);
+          show(previous);
         },
       ),
     );
-    selected = null;
-    _selectedAnimationIndex = null;
     notifyListeners();
+  }
+
+  /// Adds [shape] to the active slide and selects it. It gets a number of its
+  /// own there.
+  void addShape(PmlShape shape) {
+    if (!config.allowsMutation) return;
+    commitPendingEdits();
+    final target = slide;
+    if (shape.id < 2 || target.shapes.any((other) => other.id == shape.id)) {
+      shape.id = _nextSlideShapeId();
+    }
+    commands.commit(
+      _CallbackCommand(
+        executeFn: () {
+          target.shapes.add(shape);
+          _showSlide(target);
+          selectShape(shape);
+        },
+        undoFn: () {
+          target.shapes.remove(shape);
+          _showSlide(target);
+          if (identical(selected, shape)) selectShape(null);
+        },
+      ),
+    );
+    notifyListeners();
+  }
+
+  void _showSlide(PmlSlide target) {
+    final index = presentation.slides.indexOf(target);
+    if (index >= 0) _activeSlide = index;
   }
 
   int _allocateSlideId() {
@@ -1990,14 +2081,54 @@ class SlideEditorController extends OfficeController {
   @override
   /// applyReplace API.
   int applyReplace(OfficeFindOptions options, {OfficeFindHit? only}) {
-    final int count = OfficeFind.replacePresentation(
+    if (!config.allowsMutation) return 0;
+    commitPendingEdits();
+    final slides = [...presentation.slides];
+    List<String> texts() => [
+      for (final slide in slides) ...[
+        slide.notes,
+        for (final shape in slide.shapes) ...[
+          shape.text,
+          for (final row in shape.table?.rows ?? const <List<PmlTableCell>>[])
+            for (final cell in row) cell.text,
+        ],
+      ],
+    ];
+    void write(List<String> texts) {
+      final next = texts.iterator;
+      void set(String old, void Function(String text) change) {
+        next.moveNext();
+        if (next.current != old) change(next.current);
+      }
+
+      for (final slide in slides) {
+        set(slide.notes, (text) => slide.notes = text);
+        for (final shape in slide.shapes) {
+          set(shape.text, (text) => shape.text = text);
+          for (final row in shape.table?.rows ?? const <List<PmlTableCell>>[]) {
+            for (final cell in row) {
+              set(cell.text, (text) => cell.text = text);
+            }
+          }
+        }
+      }
+    }
+
+    final before = texts();
+    final count = OfficeFind.replacePresentation(
       presentation,
       options,
       only: only,
     );
-    if (count > 0) {
-      notifyListeners();
-    }
+    if (count == 0) return 0;
+    final after = texts();
+    commands.commit(
+      _CallbackCommand(
+        executeFn: () => write(after),
+        undoFn: () => write(before),
+      ),
+    );
+    notifyListeners();
     return count;
   }
 

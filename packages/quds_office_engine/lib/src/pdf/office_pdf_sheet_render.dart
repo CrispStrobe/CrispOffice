@@ -128,17 +128,18 @@ _WorksheetPrintPlan _planWorksheetPrint(
   final band = setup == null ? 18.0 : 0.0;
   final headingH = showHeadings ? 14.0 : 0.0;
 
-  final filter = switch (sheet.autoFilter) {
-    final active? when active.enabled => active,
-    _ => null,
-  };
+  final filters = [
+    for (final filter in sheet.filters)
+      if (filter.enabled) filter,
+  ];
   final filteredRows = <int, bool>{};
   bool rowHidden(int row) =>
       sheet.isRowHidden(row) ||
-      (filter != null &&
-          row > filter.range.minRow &&
-          row <= filter.range.maxRow &&
-          filteredRows.putIfAbsent(row, () => filter.isRowHidden(sheet, row)));
+      (filters.isNotEmpty &&
+          filteredRows.putIfAbsent(
+            row,
+            () => filters.any((filter) => filter.isRowHidden(sheet, row)),
+          ));
 
   final authoredRows =
       options.useWorksheetPageSetup &&
@@ -214,7 +215,25 @@ _WorksheetPrintPlan _planWorksheetPrint(
       firstRowStyle != null &&
       book.styles?.familyAt(firstRowStyle)?.trim().toLowerCase() == 'arial' &&
       book.styles?.sizeAt(firstRowStyle) == 14;
-  final tables = _printTables(book.package, sheet.sourcePartUri, book.styles);
+  final tables = _printTables(sheet, book.package, book.styles);
+  final tableFormats = SmlTableFormats(sheet, book.styles);
+  final tableCells = <SmlCell, SmlCell>{};
+  final sparklines = {
+    for (final line in sheet.sparklines.reversed)
+      (line.anchor.col, line.anchor.row): line,
+  };
+  // The cell as a table colors its text.
+  SmlCell? inTable(SmlCell? cell) {
+    if (cell == null || tableFormats.isEmpty) return cell;
+    final text = tableFormats.textOf(cell);
+    if (text == null) return cell;
+    return tableCells[cell] ??= () {
+      final copy = cell.copy()..fontBold = text.bold;
+      if (text.color.isNotEmpty) copy.fontRgb = text.color;
+      return copy;
+    }();
+  }
+
   final themeColors = book.styles?.themeColors ?? const <String>[];
   final mediumAccent = SmlStyleSheet.resolveColor(
     theme: '4',
@@ -406,6 +425,9 @@ _WorksheetPrintPlan _planWorksheetPrint(
           control.end.row - (control.end.rowEmu == 0 ? 1 : 0),
         ),
       );
+    }
+    for (final (col, row) in sparklines.keys) {
+      include(col, row, col, row);
     }
     for (final table in tables) {
       include(
@@ -1014,11 +1036,13 @@ _WorksheetPrintPlan _planWorksheetPrint(
         return table.medium ? mediumAccent : '';
       }
       final bodyOffset = offset - (table.hasHeader ? 1 : 0);
+      if (table.hasTotals && row == range.maxRow) return '';
       if (table.stripeRows && bodyOffset.isEven) {
         return table.medium ? mediumStripe : 'D9D9D9';
       }
+      return '';
     }
-    return '';
+    return tableFormats.fillAt(col, row);
   }
 
   String cellFill(int col, int row, SmlCell? cell) =>
@@ -5041,6 +5065,9 @@ _WorksheetPrintPlan _planWorksheetPrint(
         mark(merge.c1, merge.r1);
       }
     }
+    for (final (col, row) in sparklines.keys) {
+      mark(col, row);
+    }
     for (final table in tables) {
       mark(table.range.maxCol, table.lastMarkedRow);
     }
@@ -5809,6 +5836,48 @@ _WorksheetPrintPlan _planWorksheetPrint(
 
       final overflowBoundaries = <int, Set<int>>{};
 
+      void paintSparkline(
+        SmlSparkline line,
+        double x,
+        double y,
+        double width,
+        double height,
+      ) {
+        final shape = line.shape(line.samples(sheet, book));
+        final inset = 2 * scale;
+        final (left, foot) = (x + inset, y + height - inset);
+        final (w, h) = (width - 2 * inset, height - 2 * inset);
+        if (w <= 0 || h <= 0) return;
+        for (final bar in shape.bars) {
+          sink.canvas.fillRect(
+            left + bar.left * w,
+            foot - bar.top * h,
+            (bar.right - bar.left) * w,
+            (bar.top - bar.bottom) * h,
+            bar.below ? line.negativeRgb ?? line.colorRgb : line.colorRgb,
+          );
+        }
+        if (shape.points.isEmpty) return;
+        sink.canvas
+          ..setStrokeColor(line.colorRgb)
+          ..setLineWidth(0.75 * scale);
+        for (final (index, point) in shape.points.indexed) {
+          final (px, py) = (left + point.x * w, foot - point.y * h);
+          index == 0 ? sink.canvas.moveTo(px, py) : sink.canvas.lineTo(px, py);
+        }
+        sink.canvas.stroke();
+        if (!line.markers && shape.points.length > 1) return;
+        for (final point in shape.points) {
+          sink.canvas.fillRect(
+            left + point.x * w - scale,
+            foot - point.y * h - scale,
+            2 * scale,
+            2 * scale,
+            line.colorRgb,
+          );
+        }
+      }
+
       void paintTableRules(int firstRow, int lastRow, double originY) {
         for (final style in tables) {
           final table = style.range;
@@ -5906,7 +5975,31 @@ _WorksheetPrintPlan _planWorksheetPrint(
               }
             }
           }
-          if (!style.hasBuiltInRules) continue;
+          if (!style.hasBuiltInRules) {
+            if (!style.hasRules || continuesRule) continue;
+            var y = originY;
+            for (
+              var row = firstRow;
+              row <= math.min(lastRow, table.maxRow);
+              row++
+            ) {
+              final height = rowHAt(row);
+              if (height <= 0) continue;
+              if (row >= table.minRow) {
+                final lines = tableFormats.linesAt(table.minCol, row);
+                for (final (color, at) in [
+                  (lines.top, y),
+                  (lines.bottom, y + height),
+                ]) {
+                  if (color.isNotEmpty && at < pageH - bottom) {
+                    sink.canvas.fillRect(x, at, endX - x, scale, color);
+                  }
+                }
+              }
+              y += height;
+            }
+            continue;
+          }
           if (style.medium) {
             if (continuesRule) continue;
             var y = originY;
@@ -6170,7 +6263,7 @@ _WorksheetPrintPlan _planWorksheetPrint(
             final x = rtl
                 ? colX(anchor) + colWAt(anchor) - spanW
                 : colX(anchor);
-            final SmlCell? stored = sheet.rows[anchorRow]?.cells[anchor];
+            final stored = inTable(sheet.rows[anchorRow]?.cells[anchor]);
             final conditional = conditionalFormats.resolve(
               SmlCellRef(anchor, anchorRow),
             );
@@ -6224,6 +6317,9 @@ _WorksheetPrintPlan _planWorksheetPrint(
                   (merge?.c1 ?? c) + 1,
                 ),
               );
+              if (sparklines[(anchor, anchorRow)] case final line?) {
+                paintSparkline(line, x, y, spanW, spanH);
+              }
             }
             if (splitMerge || splitMergeRows) sink.canvas.restore();
             final shown = stored == null
@@ -6903,7 +6999,7 @@ _WorksheetPrintPlan _planWorksheetPrint(
                     // before General switches to an exponent.
                     available += scale;
                   } else {
-                    final fitted = _fitSheetGeneralNumber(
+                    final fitted = fitGeneralNumber(
                       shown.text,
                       separator,
                       // Wrapped General cells allow more fitting
@@ -8927,7 +9023,7 @@ _WorksheetPrintPlan _planWorksheetPrint(
             drawing.visual.isPicture
                 ? height / scale
                 : math.max(40, height / scale),
-            drawing.visual,
+            SheetChartData.shown(book, sheet, drawing),
             sink.images,
             drawText: sink.drawText,
             measureChartText: sink.measureChartText,
@@ -8974,7 +9070,7 @@ _WorksheetPrintPlan _planWorksheetPrint(
           y,
           drawing.visual.width.clamp(40, math.max(40, remainW - 4)),
           drawing.visual.height.clamp(40, math.max(40, remainH - 4)),
-          drawing.visual,
+          SheetChartData.shown(book, sheet, drawing),
           sink.images,
           drawText: sink.drawText,
           measureChartText: sink.measureChartText,
@@ -9717,68 +9813,55 @@ void _paintSheetCheckbox(
 final _invalidSheetUrlCharacter = RegExp(r'[\x00-\x20\x7f\\]');
 
 List<_WorksheetPrintTable> _printTables(
+  SmlWorksheet sheet,
   OpcPackage? package,
-  String? sheetUri,
   SmlStyleSheet? styles,
 ) {
-  if (package == null || sheetUri == null) return const [];
-  final relationships = package.relationshipsFor(sheetUri);
-  final ranges = <_WorksheetPrintTable>[];
-  for (final link in relationships.byType('${OfficeNamespaces.r}/table')) {
-    if (link.targetMode != RelationshipTargetMode.internal) continue;
-    final part = package.getPart(relationships.resolve(link));
-    if (part == null || part.length > 1024 * 1024) continue;
-    final table = XmlDocument.parse(part.readText()).root;
-    final style = table?.firstChild(
-      'tableStyleInfo',
-      namespaceUri: OfficeNamespaces.x,
-    );
-    final reference = table?.getAttribute('ref');
-    final name = style?.getAttribute('name');
-    final hasBuiltInRules =
-        name == 'TableStyleLight1' || name == 'TableStyleMedium2';
-    final borderId = int.tryParse(
-      table?.getAttribute('tableBorderDxfId') ?? '',
-    );
+  final tables = <_WorksheetPrintTable>[];
+  for (final table in sheet.tables) {
+    final uri = table.sourcePartUri;
+    final part = uri == null ? null : package?.getPart(uri);
+    final borderId = part == null || part.length > 1024 * 1024
+        ? null
+        : int.tryParse(
+            XmlDocument.parse(
+                  part.readText(),
+                ).root?.getAttribute('tableBorderDxfId') ??
+                '',
+          );
     final outline = borderId == null
         ? null
         : styles?.differentialBordersAt(borderId);
-    if (reference == null ||
-        (!hasBuiltInRules &&
-            outline?.top == null &&
-            outline?.bottom == null &&
-            outline?.left == null &&
-            outline?.right == null)) {
+    final hasRules = table.look(styles?.themeColors ?? const []) != null;
+    if (!hasRules &&
+        outline?.top == null &&
+        outline?.bottom == null &&
+        outline?.left == null &&
+        outline?.right == null) {
       continue;
     }
-    try {
-      final range = SmlRange.parse(reference);
-      if (range.minCol >= 0 &&
-          range.minRow >= 0 &&
-          range.maxCol < SmlWorksheet.excelColumnCount &&
-          range.maxRow < SmlWorksheet.excelRowCount) {
-        final stripes = style?.getAttribute('showRowStripes');
-        ranges.add((
-          range: range,
-          hasBuiltInRules: hasBuiltInRules,
-          outline: outline,
-          lastMarkedRow:
-              hasBuiltInRules ||
-                  outline?.bottom != null ||
-                  outline?.left != null ||
-                  outline?.right != null
-              ? range.maxRow
-              : range.minRow,
-          hasHeader: table?.getAttribute('headerRowCount') != '0',
-          medium: name == 'TableStyleMedium2',
-          stripeRows: stripes == '1' || stripes == 'true',
-        ));
-      }
-    } on FormatException {
-      // Ignore the rule of an optional table with an invalid range.
-    }
+    final range = table.range;
+    tables.add((
+      range: range,
+      hasBuiltInRules:
+          table.styleName == 'TableStyleLight1' ||
+          table.styleName == 'TableStyleMedium2',
+      hasRules: hasRules,
+      outline: outline,
+      lastMarkedRow:
+          hasRules ||
+              outline?.bottom != null ||
+              outline?.left != null ||
+              outline?.right != null
+          ? range.maxRow
+          : range.minRow,
+      hasHeader: table.headerRow,
+      hasTotals: table.totalsRow,
+      medium: table.styleName == 'TableStyleMedium2',
+      stripeRows: table.bandedRows,
+    ));
   }
-  return ranges;
+  return tables;
 }
 
 String? _worksheetWebLink(String? target) {
@@ -9895,56 +9978,6 @@ int _sheetBandIndex(List<({int start, int end})> bands, int offset) {
 }
 
 final _sheetGeneralInteger = RegExp(r'^-?\d+$');
-final _sheetGeneralDecimal = RegExp(r'^-?[0-9]+\.(\d+)$');
-final _sheetFractionZeros = RegExp(r'\.?0+$');
-
-String _fitSheetGeneralNumber(
-  String text,
-  String separator,
-  double available,
-  double Function(String) measure, {
-  required bool scientific,
-}) {
-  final invariant = text.replaceFirst(separator, '.');
-  final value = double.tryParse(invariant);
-  if (value == null || !value.isFinite || value == 0) return text;
-  // Keep as much precision as the column allows. Print formatting leaves
-  // the stored value intact.
-  final decimal = scientific
-      ? null
-      : _sheetGeneralDecimal.firstMatch(invariant);
-  if (decimal != null) {
-    for (var digits = decimal[1]!.length - 1; digits >= 0; digits--) {
-      final fixed = value.toStringAsFixed(digits);
-      final trimmed = digits == 0
-          ? fixed
-          : fixed.replaceFirst(_sheetFractionZeros, '');
-      if (trimmed == '0' || trimmed == '-0') break;
-      final candidate = trimmed.replaceFirst('.', separator);
-      if (measure(candidate) <= available + 1e-9) return candidate;
-    }
-  }
-  // General uses at most six significant digits in scientific notation.
-  // Narrow cells can reduce that precision further to fit the exponent.
-  for (var digits = 5; digits >= 0; digits--) {
-    final candidate = _sheetScientificNumber(value, separator, digits);
-    // Excel reserves the wider exponent sign when choosing precision.
-    final fitLabel = candidate.replaceFirst('E-', 'E+');
-    if (measure(fitLabel) <= available + 1e-9) return candidate;
-  }
-  return text;
-}
-
-String _sheetScientificNumber(num value, String separator, int fractionDigits) {
-  final parts = value.toStringAsExponential(fractionDigits).split('e');
-  final coefficient = fractionDigits == 0
-      ? parts.first
-      : parts.first.replaceFirst(_sheetFractionZeros, '');
-  final exponent = int.parse(parts.last);
-  final sign = exponent < 0 ? '-' : '+';
-  final magnitude = exponent.abs().toString().padLeft(2, '0');
-  return '${coefficient.replaceFirst('.', separator)}E$sign$magnitude';
-}
 
 final _unwrappedPrintControls = RegExp(r'[\r\n\u200B]');
 final _westernPrintControls = RegExp(r'[\r\n\u200B\u200E]');

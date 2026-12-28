@@ -2128,6 +2128,7 @@ class _QudsSheetEditorState extends State<QudsSheetEditor> {
     _c.cellEditor.bridge.inputAllowed = _inputGuard;
     _c.cellEditor.bridge.detach();
     _c.addListener(_rebuild);
+    _c.measureColumn = _measureColumn;
     _focus.addListener(_onSheetFocus);
     if (widget.config != null) {
       _c.syncConfig(widget.config!);
@@ -2157,7 +2158,11 @@ class _QudsSheetEditorState extends State<QudsSheetEditor> {
       _c.cellEditor.bridge.inputAllowed = _inputGuard;
       _c.cellEditor.bridge.detach();
       oldWidget.controller.removeListener(_rebuild);
+      if (oldWidget.controller.measureColumn == _measureColumn) {
+        oldWidget.controller.measureColumn = null;
+      }
       _c.addListener(_rebuild);
+      _c.measureColumn = _measureColumn;
       _stopNavRepeat();
       _dismissContextMenu();
     }
@@ -2214,6 +2219,7 @@ class _QudsSheetEditorState extends State<QudsSheetEditor> {
     _stopNavRepeat();
     _focus.removeListener(_onSheetFocus);
     _c.removeListener(_rebuild);
+    if (_c.measureColumn == _measureColumn) _c.measureColumn = null;
     if (_ownsFocus) {
       _focus.dispose();
     }
@@ -2267,11 +2273,8 @@ class _QudsSheetEditorState extends State<QudsSheetEditor> {
       return;
     }
     final sheet = _c.sheet;
-    final filter = sheet.autoFilter;
-    if (filter == null ||
-        cell.row != filter.range.minRow ||
-        cell.col < filter.range.minCol ||
-        cell.col > filter.range.maxCol) {
+    final filter = sheet.filterAt(cell);
+    if (filter == null) {
       _c.moveSelectionTo(cell);
       _contextMenu = OfficeContextMenu.show(
         context: context,
@@ -2322,14 +2325,18 @@ class _QudsSheetEditorState extends State<QudsSheetEditor> {
     _focus.requestFocus();
     if (choice == null || !identical(_c.sheet, sheet)) return;
     if (choice.hidden case final hidden?) {
-      _c.hideFilterValues(column, hidden);
+      _c.hideFilterValues(column, hidden, filter: filter);
     } else if (choice.ascending case final ascending?) {
       // A filter from a file hides rows by their place, which sorting changes.
       if (filter.retainsNativeSettings &&
           sheet.hiddenRows.any(
             (row) => row > filter.range.minRow && row <= filter.range.maxRow,
           )) {
-        _c.hideFilterValues(column, filter.hiddenIn(sheet, column));
+        _c.hideFilterValues(
+          column,
+          filter.hiddenIn(sheet, column),
+          filter: filter,
+        );
       }
       _c.sortSelection(
         column: cell.col,
@@ -2346,6 +2353,8 @@ class _QudsSheetEditorState extends State<QudsSheetEditor> {
     final grid = _gridKey.currentContext?.findRenderObject();
     return grid is RenderSheetGrid ? grid : null;
   }
+
+  double? _measureColumn(int col) => _grid?.contentWidth(col);
 
   /// Makes a column, or all selected ones, as wide as its longest text.
   void _fitColumns(int col) {
@@ -2688,7 +2697,7 @@ class _QudsSheetEditorState extends State<QudsSheetEditor> {
           key == LogicalKeyboardKey.pageUp ||
           key == LogicalKeyboardKey.tab && extend;
       try {
-        _c.setActiveSheet(_c.activeSheetIndex + (previous ? -1 : 1));
+        _c.showNextSheet(previous: previous);
       } on StateError {
         if (_c.lastValidationError == null) rethrow;
       }

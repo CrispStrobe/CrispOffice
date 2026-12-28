@@ -19,9 +19,9 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
 - [ ] **Portable Zotero libraries** — Check linked user and group items against the original Zotero profile. The [Linux desktop and web picker checks](docs/release-qualification.md#restore-a-disposable-library-through-zotero) passed with synthetic data.
 
 - [ ] **Sheets, as people know them from other programs**
-  - Formatting, resizing and pasting formats on protected sheets, as the file allows them.
-  - Pivot tables made here are saved as plain cells, and are not calculated again.
-  - Charts are not written to ODS files, and old `.xls` files lose which cells are unlocked.
+  - Pivot tables have one field for the rows, one for the columns and one for the values. Those from Excel with more fields, filters or groups are kept, but cannot be calculated again here.
+  - Surface charts become columns in `.xls` and ODS files.
+  - Old `.xls` files lose their shapes, pictures of the kinds WMF, DIB, TIFF and PICT, and formulas with cells of other files (which keep their last value).
 
 ## Vowel points and accents by a model (`packages/crisp_marker`)
 

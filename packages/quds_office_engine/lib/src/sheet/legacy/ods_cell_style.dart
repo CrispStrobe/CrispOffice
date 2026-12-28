@@ -1,4 +1,5 @@
 import '../../xml/xml_node.dart';
+import '../model/sml_table_formats.dart';
 import '../model/sml_workbook.dart';
 import '../styles/sml_styles.dart';
 
@@ -49,13 +50,31 @@ abstract final class OdsCellStyle {
       .replaceAll('"', '&quot;');
 
   /// The properties of [cell] as elements of a `style:style`.
-  static String write(SmlCell cell, SmlStyleSheet? styles) {
+  static String write(
+    SmlCell cell,
+    SmlStyleSheet? styles, [
+    SmlTableFormats? tables,
+  ]) {
+    final (col, row) = (cell.ref.col, cell.ref.row);
+    final fill = cell.fillRgb.isEmpty
+        ? tables?.fillAt(col, row) ?? ''
+        : cell.fillRgb;
+    final table = tables?.textOf(cell);
+    final color = table != null && table.color.isNotEmpty
+        ? table.color
+        : cell.fontRgb;
     final index = cell.styleIndex;
     final box = StringBuffer();
-    if (cell.fillRgb.isNotEmpty) {
-      box.write(' fo:background-color="#${cell.fillRgb.toLowerCase()}"');
+    if (fill.isNotEmpty) {
+      box.write(' fo:background-color="#${fill.toLowerCase()}"');
     }
-    final borders = {...?styles?.borderLinesAt(index)};
+    final lines = tables?.linesAt(col, row) ?? (top: '', bottom: '');
+    final borders = {
+      if (lines.top.isNotEmpty) 'top': (style: 'thin', color: lines.top),
+      if (lines.bottom.isNotEmpty)
+        'bottom': (style: 'thin', color: lines.bottom),
+      ...?styles?.borderLinesAt(index),
+    };
     if (cell.borderRgb.isNotEmpty) {
       final style = cell.borderWidth >= 2
           ? 'thick'
@@ -106,8 +125,8 @@ abstract final class OdsCellStyle {
     if (indent > 0) paragraph.write(' fo:margin-left="${indent * _indent}pt"');
 
     final text = StringBuffer();
-    if (cell.fontRgb.isNotEmpty) {
-      text.write(' fo:color="#${cell.fontRgb.toLowerCase()}"');
+    if (color.isNotEmpty) {
+      text.write(' fo:color="#${color.toLowerCase()}"');
     }
     // Arabic and Hebrew, and Chinese and Japanese, have their own properties.
     void font(String name, String value) {
@@ -125,7 +144,7 @@ abstract final class OdsCellStyle {
       'font-size',
       '${size == size.roundToDouble() ? size.round() : size}pt',
     );
-    font('font-weight', cell.fontBold ? 'bold' : 'normal');
+    font('font-weight', table?.bold ?? cell.fontBold ? 'bold' : 'normal');
     font(
       'font-style',
       cell.fontItalic ?? styles?.italicAt(index) ?? false ? 'italic' : 'normal',

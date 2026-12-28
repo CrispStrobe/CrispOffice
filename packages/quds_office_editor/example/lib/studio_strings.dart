@@ -357,6 +357,48 @@ String studioSheetProblem(StudioLanguage language, String message) {
       'Diese Zelle lässt den Wert nicht zu.',
       'لا تسمح هذه الخلية بهذه القيمة.',
     ),
+    SheetEditorController.lockedStructureMessage => strings.choose(
+      message,
+      'Die Blätter dieser Datei sind geschützt.',
+      'أوراق هذا الملف محمية.',
+    ),
+    SheetEditorController.noNumbersMessage => strings.choose(
+      message,
+      'Markieren Sie zuerst die Zellen mit den Zahlen.',
+      'حدد أولًا الخلايا التي فيها الأرقام.',
+    ),
+    SheetEditorController.pivotSourceMessage => strings.choose(
+      message,
+      'Die Zellen, die diese Pivot-Tabelle zusammenfasst, fehlen oder sind '
+          'leer.',
+      'الخلايا التي يلخصها هذا الجدول المحوري محذوفة أو فارغة.',
+    ),
+    SheetEditorController.pivotUnknownMessage => strings.choose(
+      message,
+      'Nur das Programm, aus dem diese Pivot-Tabelle stammt, kann sie '
+          'berechnen.',
+      'لا يمكن حساب هذا الجدول المحوري إلا بالبرنامج الذي أنشأه.',
+    ),
+    SheetEditorController.tableOverlapMessage => strings.choose(
+      message,
+      'Tabellen können sich nicht überschneiden.',
+      'لا يمكن أن تتداخل الجداول.',
+    ),
+    SheetEditorController.tableMergedMessage => strings.choose(
+      message,
+      'Eine Tabelle kann keine verbundenen Zellen enthalten.',
+      'لا يمكن أن يحتوي الجدول على خلايا مدمجة.',
+    ),
+    SheetEditorController.tableTooSmallMessage => strings.choose(
+      message,
+      'Eine Tabelle braucht eine Zeile unter der Kopfzeile.',
+      'يحتاج الجدول إلى صف تحت الرأس.',
+    ),
+    SheetEditorController.tableNoRoomMessage => strings.choose(
+      message,
+      'Die Zeile unter der Tabelle ist nicht leer.',
+      'الصف أسفل الجدول ليس فارغًا.',
+    ),
     SheetEditorController.occupiedMessage => strings.choose(
       message,
       'Die Zellen für das Ergebnis sind nicht leer.',

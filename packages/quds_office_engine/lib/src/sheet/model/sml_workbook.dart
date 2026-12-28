@@ -520,6 +520,48 @@ class SmlHeaderFooter {
   /// Uses the worksheet's horizontal margins for headers and footers.
   bool alignWithMargins;
 
+  /// Takes in the text of a header or footer as files have it, with a mark
+  /// before each of its three parts.
+  void readSections(String raw, {required bool header}) {
+    // Formatting codes (`&"Arial,Bold"`, `&12`, `&B`, `&&`) stay in the
+    // section text; only `&L` / `&C` / `&R` switch sections.
+    final sections = {
+      'L': StringBuffer(),
+      'C': StringBuffer(),
+      'R': StringBuffer(),
+    };
+    var current = sections['C']!;
+    var i = 0;
+    while (i < raw.length) {
+      if (raw[i] != '&' || i + 1 >= raw.length) {
+        current.write(raw[i++]);
+        continue;
+      }
+      final code = raw[i + 1];
+      if (sections[code] case final section?) {
+        current = section;
+        i += 2;
+        continue;
+      }
+      final close = code == '"' ? raw.indexOf('"', i + 2) : i + 1;
+      final end = close < 0 ? raw.length : close + 1;
+      current.write(raw.substring(i, end));
+      i = end;
+    }
+    final left = '${sections['L']}';
+    final center = '${sections['C']}';
+    final right = '${sections['R']}';
+    if (header) {
+      headerLeft = left;
+      headerCenter = center;
+      headerRight = right;
+    } else {
+      footerLeft = left;
+      footerCenter = center;
+      footerRight = right;
+    }
+  }
+
   /// True when any section has text.
   bool get isEmpty =>
       headerLeft.isEmpty &&
@@ -576,6 +618,39 @@ class SmlPageSetup {
     this.blackAndWhite = false,
     this.draft = false,
   });
+
+  SmlPageSetup copy() =>
+      SmlPageSetup(
+          orientation: orientation,
+          paperSize: paperSize,
+          paperWidthIn: paperWidthIn,
+          paperHeightIn: paperHeightIn,
+          marginLeftIn: marginLeftIn,
+          marginRightIn: marginRightIn,
+          marginTopIn: marginTopIn,
+          marginBottomIn: marginBottomIn,
+          headerMarginIn: headerMarginIn,
+          footerMarginIn: footerMarginIn,
+          scale: scale,
+          fitToPage: fitToPage,
+          fitToWidth: fitToWidth,
+          fitToHeight: fitToHeight,
+          printGridlines: printGridlines,
+          printHeadings: printHeadings,
+          printAcrossThenDown: printAcrossThenDown,
+          centerHorizontally: centerHorizontally,
+          centerVertically: centerVertically,
+          firstPageNumber: firstPageNumber,
+          useFirstPageNumber: useFirstPageNumber,
+          blackAndWhite: blackAndWhite,
+          draft: draft,
+        )
+        ..importedWithoutPageSetup = importedWithoutPageSetup
+        ..importedWithoutPaperSize = importedWithoutPaperSize
+        ..importedPrintScalingAttributes = importedPrintScalingAttributes
+        ..importedPrinterPreferences = importedPrinterPreferences
+        ..importedHorizontalDpi = importedHorizontalDpi
+        ..importedVerticalDpi = importedVerticalDpi;
 
   /// Page orientation.
   SmlPageOrientation orientation;
@@ -806,6 +881,9 @@ class SmlWorksheet {
 
   /// Optional six-digit RGB tab colour, without alpha.
   String? tabColorRgb;
+
+  /// The color of the tab in the file, which may be one of its theme there.
+  String? importedTabColorRgb;
 
   /// Imported native rule groups remain intact while their editable projection
   /// is unchanged. A reference-only rename rebases these snapshots atomically.
@@ -1335,8 +1413,34 @@ class SmlWorksheet {
       identical(_filterWithImportedMode, autoFilter) &&
       (autoFilter?.retainsNativeSettings ?? true);
 
-  /// Saved filter visibility from native XLSX table parts.
+  /// All filters of the sheet: [autoFilter] and those of further tables.
+  List<SmlAutoFilter> get filters => [?autoFilter, ...importedTableFilters];
+
+  /// The filter with [cell] in its header.
+  SmlAutoFilter? filterAt(SmlCellRef cell) {
+    // The grid asks this for each cell that it draws.
+    bool heads(SmlAutoFilter filter) =>
+        cell.row == filter.range.minRow &&
+        cell.col >= filter.range.minCol &&
+        cell.col <= filter.range.maxCol;
+    if (autoFilter case final filter? when heads(filter)) return filter;
+    for (final filter in importedTableFilters) {
+      if (heads(filter)) return filter;
+    }
+    return null;
+  }
+
+  /// Whether the values that are not chosen in a filter hide [row]. Rows that
+  /// a filter had hidden in its file are in [hiddenRows].
+  bool isRowFiltered(int row) =>
+      (autoFilter?.isRowHidden(this, row) ?? false) ||
+      importedTableFilters.any((filter) => filter.isRowHidden(this, row));
+
+  /// The filters of tables other than the one that [autoFilter] belongs to.
   final List<SmlAutoFilter> importedTableFilters = <SmlAutoFilter>[];
+
+  /// The parts of the file with tables that [tables] has, or had.
+  final Set<String> importedTableParts = {};
 
   /// printArea API.
   SmlRange? printArea;
@@ -1674,7 +1778,7 @@ class SmlWorksheet {
   /// rowHeightAt API.
   double rowHeightAt(int row) {
     if (hiddenRows.contains(row)) return 0;
-    if (autoFilter != null && autoFilter!.isRowHidden(this, row)) {
+    if (isRowFiltered(row)) {
       return 0;
     }
     final authored = rowHeights[row];
@@ -1791,7 +1895,8 @@ class SmlWorksheet {
     for (final row in hiddenRows) {
       heights[row] = 0;
     }
-    if (autoFilter case final filter? when filter.enabled) {
+    for (final filter in filters) {
+      if (!filter.enabled) continue;
       for (
         var row = filter.range.minRow + 1;
         row <= filter.range.maxRow;
@@ -2221,6 +2326,10 @@ class SmlWorkbook {
   /// Whether Excel serial zero denotes January 1, 1904.
   bool uses1904Dates;
 
+  /// Whether the file does not allow to add, delete, rename, move, hide or show
+  /// sheets.
+  bool locksStructure = false;
+
   /// The value of [cell] as text in its number format, as files have it.
   String shownText(SmlCell cell) =>
       styles?.format(
@@ -2235,6 +2344,22 @@ class SmlWorkbook {
 
   /// package API.
   OpcPackage? package;
+
+  bool _packageIsNew = false;
+
+  /// The package of this workbook, or an empty one for its first parts.
+  OpcPackage ensurePackage() {
+    _packageIsNew = _packageIsNew || package == null;
+    return package ??= OpcPackage.create(OpcPackageKind.sheet);
+  }
+
+  /// Whether [package] has never held the sheets of this workbook. Reading
+  /// this says that they are being written now.
+  bool takeNewPackage() {
+    final isNew = package == null || _packageIsNew;
+    _packageIsNew = false;
+    return isNew;
+  }
 
   /// Stored external workbook values keyed by link index, lowercase sheet
   /// name, and canonical A1 cell address. The entries come from this package.

@@ -82,6 +82,7 @@ import 'studio_notes_unavailable.dart' if (dart.library.io) 'studio_notes.dart';
 import 'studio_mail_compose_request.dart';
 import 'studio_connections_unavailable.dart'
     if (dart.library.io) 'studio_connections_dialog.dart';
+import 'studio_sheet_tabs.dart';
 import 'studio_strings.dart';
 import 'studio_tasks_unavailable.dart' if (dart.library.io) 'studio_tasks.dart';
 import 'studio_pdf_gallery.dart';
@@ -6073,7 +6074,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           _icon(
             Icons.image_outlined,
             _t('Picture', StudioStrings.de('Picture'), 'صورة'),
-            _canMutate ? () => _insertWordPicture(fromFile: true) : null,
+            _canMutate ? _insertWordPicture : null,
           ),
           _icon(
             Icons.bar_chart,
@@ -6560,7 +6561,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           _cmd(
             Icons.image_outlined,
             _t('Picture', StudioStrings.de('Picture'), 'صورة'),
-            _canMutate ? () => _insertWordPicture(fromFile: true) : null,
+            _canMutate ? _insertWordPicture : null,
           ),
         ],
       ),
@@ -7938,7 +7939,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           _cmd(
             Icons.image_outlined,
             _t('Picture', StudioStrings.de('Picture'), 'صورة'),
-            _canMutate ? () => _insertSheetPicture(fromFile: true) : null,
+            _canMutate ? _insertSheetPicture : null,
           ),
           _cmd(
             Icons.bar_chart,
@@ -7969,7 +7970,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           _cmd(
             Icons.image_outlined,
             _t('Picture', StudioStrings.de('Picture'), 'صورة'),
-            _canMutate ? () => _insertSheetPicture(fromFile: true) : null,
+            _canMutate ? _insertSheetPicture : null,
           ),
           _cmd(
             Icons.bar_chart,
@@ -7999,6 +8000,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                 ? () => _insertSheetChart(OfficeVisualKind.chartLine)
                 : null,
           ),
+          _chartShapes(change: false),
           _cmd(
             Icons.account_tree,
             _t('Process', StudioStrings.de('Process'), 'عملية'),
@@ -8124,12 +8126,12 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           _cmd(
             Icons.post_add,
             _t('Insert', StudioStrings.de('Insert'), 'ورقة'),
-            _canMutate ? _addSheet : null,
+            _canMutate && _sheet.allowsSheetChanges ? _addSheet : null,
           ),
           _cmd(
             Icons.delete_outline,
             _t('Delete', StudioStrings.de('Delete'), 'حذف'),
-            _canMutate && _sheet.workbook.sheets.length > 1
+            _canMutate && _sheet.canRemoveSheet(_sheet.activeSheetIndex)
                 ? _deleteSheet
                 : null,
           ),
@@ -8160,6 +8162,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                 ? () => _insertSheetChart(OfficeVisualKind.chartLine)
                 : null,
           ),
+          _chartShapes(change: false),
         ],
       ),
       StudioRibbonGroup(
@@ -8202,12 +8205,12 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
             Icons.filter_alt,
             _t('Filter', StudioStrings.de('Filter'), 'تصفية'),
             _canMutate ? () => _sheet.filterSelection() : null,
-            selected: _sheet.sheet.autoFilter != null,
+            selected: _sheet.activeFilter != null,
           ),
           _cmd(
             Icons.filter_alt_off,
             _t('Clear', StudioStrings.de('Clear'), 'إلغاء التصفية'),
-            _canMutate && _sheet.sheet.autoFilter != null
+            _canMutate && _sheet.activeFilter != null
                 ? _sheet.clearFilter
                 : null,
           ),
@@ -8254,10 +8257,13 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
             Icons.table_chart_outlined,
             _t('Table', StudioStrings.de('Table'), 'جدول'),
             _canMutate
-                ? () => _sheet.addTable(
-                    name: 'Table${_sheet.sheet.tables.length + 1}',
-                  )
+                ? () => _sheet.activeTable == null
+                      ? _sheet.addTable(
+                          baseName: _t('Table', 'Tabelle', 'جدول'),
+                        )
+                      : _sheetDialog(showStudioSheetTable)
                 : null,
+            selected: _sheet.activeTable != null,
           ),
           _cmd(
             Icons.checklist,
@@ -8268,16 +8274,60 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
             Icons.pivot_table_chart,
             _t('Pivot', StudioStrings.de('Pivot'), 'محور'),
             _canMutate ? () => _sheetDialog(showStudioSheetSummary) : null,
+            selected: _sheet.activePivot != null,
           ),
+          if (_sheet.hasPivots)
+            _cmd(
+              Icons.refresh,
+              _t('Refresh', 'Aktualisieren', 'تحديث'),
+              _canMutate ? _refreshPivots : null,
+            ),
           _cmd(
             Icons.south,
             _t('Fill', StudioStrings.de('Fill'), 'تعبئة'),
             _canMutate ? () => _sheet.fillSeries() : null,
           ),
-          _cmd(
+          _ribbonMenu(
+            'sheet-sparkline',
             Icons.show_chart,
             _t('Sparkline', StudioStrings.de('Sparkline'), 'شرارة'),
-            _canMutate ? () => _sheet.addSparkline() : null,
+            <StudioCmd>[
+              for (final (kind, icon, label) in [
+                (
+                  SmlSparklineKind.line,
+                  Icons.show_chart,
+                  _t('Line', 'Linie', 'خط'),
+                ),
+                (
+                  SmlSparklineKind.column,
+                  Icons.bar_chart,
+                  _t('Columns', 'Säulen', 'أعمدة'),
+                ),
+                (
+                  SmlSparklineKind.winLoss,
+                  Icons.unfold_more,
+                  _t('Gains and losses', 'Gewinn und Verlust', 'ربح وخسارة'),
+                ),
+              ])
+                StudioCmd(
+                  icon: icon,
+                  label: label,
+                  accent: _accent,
+                  foreground: _officeTheme.chromeText,
+                  onPressed: _canMutate
+                      ? () => _sheet.addSparklines(kind)
+                      : null,
+                ),
+              StudioCmd(
+                icon: Icons.delete_outline,
+                label: _t('Remove', 'Entfernen', 'إزالة'),
+                accent: _accent,
+                foreground: _officeTheme.chromeText,
+                onPressed: _canMutate && _sheet.hasSelectedSparklines
+                    ? _sheet.removeSparklines
+                    : null,
+              ),
+            ],
           ),
           _cmd(
             Icons.adjust,
@@ -8784,7 +8834,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           _cmd(
             Icons.image_outlined,
             _t('Picture', StudioStrings.de('Picture'), 'صورة'),
-            _canMutate ? () => _insertSlidePicture(fromFile: true) : null,
+            _canMutate ? _insertSlidePicture : null,
           ),
           _cmd(
             Icons.bar_chart,
@@ -9737,6 +9787,14 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     ]),
     SuiteApp.pdf => const OfficeFontSet(),
   };
+
+  void _refreshPivots() {
+    _sheet.lastValidationError = null;
+    if (_sheet.refreshPivots()) return;
+    if (_sheet.lastValidationError case final message?) {
+      _toast(studioSheetProblem(_language, message));
+    }
+  }
 
   void _bindHostActions(OfficeController controller) {
     controller.onPrintRequested = _printFile;
@@ -10704,33 +10762,34 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     );
   }
 
-  Future<Uint8List> _pictureBytes({required bool fromFile}) async {
-    if (fromFile) {
-      final Uint8List? picked = await StudioFiles.pickImage();
-      if (picked != null) {
-        return picked;
-      }
-    }
-    return PngBytes.studioCard();
+  /// Lets the user choose a picture, which is made smaller if it does not fit
+  /// into [width] and [height] in points. Null if they chose none.
+  Future<OfficeVisual?> _pickPicture({
+    required double width,
+    required double height,
+  }) async {
+    final bytes = await StudioFiles.pickImage();
+    if (bytes == null || !mounted) return null;
+    final pixels = ImageFit.readSize(bytes) ?? const ImageSize(400, 300);
+    final (w, h) = (pixels.widthPx * 0.75, pixels.heightPx * 0.75);
+    final scale = [1.0, width / w, height / h].reduce(math.min);
+    return OfficeVisual(
+      kind: OfficeVisualKind.picture,
+      title: _t('Picture', StudioStrings.de('Picture'), 'صورة'),
+      imageBytes: bytes,
+      width: w * scale,
+      height: h * scale,
+    );
   }
 
-  Future<void> _insertWordPicture({bool fromFile = false}) async {
+  Future<void> _insertWordPicture() async {
     if (_word.isEditingComment) {
       await _insertCommentPicture();
       return;
     }
-    final Uint8List bytes = await _pictureBytes(fromFile: fromFile);
-    _insertWordVisualBlock(
-      WmlVisual(
-        visual: OfficeVisual(
-          kind: OfficeVisualKind.picture,
-          title: _t('Picture', StudioStrings.de('Picture'), 'صورة'),
-          imageBytes: bytes,
-          width: 280,
-          height: 160,
-        ),
-      ),
-    );
+    final picture = await _pickPicture(width: 450, height: 500);
+    if (picture == null || !_canMutate) return;
+    _insertWordVisualBlock(WmlVisual(visual: picture));
   }
 
   void _insertWordEquation({String id = 'blank'}) {
@@ -10957,29 +11016,179 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     return points.isEmpty ? OfficeVisual.sampleSeries(arabic: _arabic) : points;
   }
 
-  Future<void> _insertSheetPicture({bool fromFile = false}) async {
-    final Uint8List bytes = await _pictureBytes(fromFile: fromFile);
-    _sheet.sheet.drawings.add(
-      SmlDrawing(
-        visual: OfficeVisual(
-          kind: OfficeVisualKind.picture,
-          title: _t('Picture', StudioStrings.de('Picture'), 'صورة'),
-          imageBytes: bytes,
-          width: 240,
-          height: 140,
+  Future<void> _insertSheetPicture() async {
+    final picture = await _pickPicture(width: 400, height: 300);
+    if (picture == null) return;
+    final at = _sheet.selection.focus;
+    _sheet.addDrawing(SmlDrawing(visual: picture, col: at.col, row: at.row));
+  }
+
+  /// The shapes for a new chart, or for the selected one if [change] is set.
+  Widget _chartShapes({required bool change}) {
+    final visual = change ? _sheet.selectedDrawing?.visual : null;
+    final now = visual == null ? null : SheetChartShape.of(visual);
+    return _ribbonMenu(
+      change ? 'chart-shape' : 'chart-shapes',
+      Icons.insert_chart_outlined,
+      change
+          ? _t('Kind', 'Art', 'النوع')
+          : _t('More charts', 'Weitere Diagramme', 'مخططات أخرى'),
+      <StudioCmd>[
+        for (final (shape, icon, label) in [
+          (
+            SheetChartShape.stackedColumns,
+            Icons.stacked_bar_chart,
+            _t('Stacked columns', 'Gestapelte Säulen', 'أعمدة مكدسة'),
+          ),
+          (
+            SheetChartShape.shareColumns,
+            Icons.percent,
+            _t('Columns of 100 %', 'Säulen zu 100 %', 'أعمدة ١٠٠٪'),
+          ),
+          (
+            SheetChartShape.columnsWithLine,
+            Icons.ssid_chart,
+            _t('Columns and line', 'Säulen und Linie', 'أعمدة وخط'),
+          ),
+          (
+            SheetChartShape.stackedBars,
+            Icons.align_horizontal_left,
+            _t('Stacked bars', 'Gestapelte Balken', 'أشرطة مكدسة'),
+          ),
+          (
+            SheetChartShape.shareBars,
+            Icons.percent,
+            _t('Bars of 100 %', 'Balken zu 100 %', 'أشرطة ١٠٠٪'),
+          ),
+          (
+            SheetChartShape.areas,
+            Icons.area_chart,
+            _t('Areas', 'Flächen', 'مساحات'),
+          ),
+          (
+            SheetChartShape.stackedAreas,
+            Icons.area_chart,
+            _t('Stacked areas', 'Gestapelte Flächen', 'مساحات مكدسة'),
+          ),
+          (
+            SheetChartShape.stackedLines,
+            Icons.stacked_line_chart,
+            _t('Stacked lines', 'Gestapelte Linien', 'خطوط مكدسة'),
+          ),
+          (SheetChartShape.ring, Icons.donut_large, _t('Ring', 'Ring', 'حلقي')),
+          (
+            SheetChartShape.points,
+            Icons.scatter_plot,
+            _t('Points', 'Punkte', 'نقاط'),
+          ),
+          (
+            SheetChartShape.joinedPoints,
+            Icons.polyline,
+            _t('Points with lines', 'Punkte mit Linien', 'نقاط مع خطوط'),
+          ),
+          (
+            SheetChartShape.bubbles,
+            Icons.bubble_chart,
+            _t('Bubbles', 'Blasen', 'فقاعات'),
+          ),
+          (
+            SheetChartShape.radar,
+            Icons.hexagon_outlined,
+            _t('Radar', 'Netz', 'رادار'),
+          ),
+          (
+            SheetChartShape.filledRadar,
+            Icons.hexagon,
+            _t('Filled radar', 'Gefülltes Netz', 'رادار ممتلئ'),
+          ),
+          (
+            SheetChartShape.prices,
+            Icons.candlestick_chart,
+            _t('Prices', 'Kurse', 'أسعار'),
+          ),
+          (
+            SheetChartShape.pricesWithVolumes,
+            Icons.candlestick_chart_outlined,
+            _t('Prices and volumes', 'Kurse und Volumen', 'أسعار وأحجام'),
+          ),
+        ])
+          StudioCmd(
+            icon: icon,
+            label: label,
+            accent: _accent,
+            foreground: _officeTheme.chromeText,
+            selected: now == shape,
+            onPressed:
+                _canMutate && (visual == null || shape.suitsVisual(visual))
+                ? () => change
+                      ? _sheet.changeChartShape(shape)
+                      : _insertSheetShape(shape)
+                : null,
+          ),
+      ],
+    );
+  }
+
+  void _insertSheetShape(SheetChartShape shape) {
+    if (_sheet.insertChart(shape)) return;
+    if (shape == SheetChartShape.prices) {
+      _toast(
+        _t(
+          'Select the highest, lowest and last prices first, after the first '
+              'ones if you like.',
+          'Wählen Sie zuerst Höchst-, Tiefst- und Schlusskurse aus, auf Wunsch '
+              'nach den Eröffnungskursen.',
+          'حدّد أولًا أعلى الأسعار وأدناها وآخرها، وقبلها أولها إن شئت.',
         ),
-        col: (_sheet.selection.focus.col + 2).clamp(0, 20),
-        row: _sheet.selection.focus.row,
+      );
+      return;
+    }
+    if (shape == SheetChartShape.bubbles) {
+      _toast(
+        _t(
+          'Select the places of the bubbles on both axes and then their sizes '
+              'first.',
+          'Wählen Sie zuerst die Orte der Blasen auf beiden Achsen und dahinter '
+              'ihre Größen aus.',
+          'حدّد أولًا مواضع الفقاعات على المحورين ثم أحجامها.',
+        ),
+      );
+      return;
+    }
+    if (shape == SheetChartShape.pricesWithVolumes) {
+      _toast(
+        _t(
+          'Select the volumes and then the highest, lowest and last prices '
+              'first, after the first ones if you like.',
+          'Wählen Sie zuerst die Volumen und dahinter Höchst-, Tiefst- und '
+              'Schlusskurse aus, auf Wunsch nach den Eröffnungskursen.',
+          'حدّد أولًا الأحجام ثم أعلى الأسعار وأدناها وآخرها، وقبلها أولها إن شئت.',
+        ),
+      );
+      return;
+    }
+    _toast(
+      _t(
+        'Select cells with numbers for the chart first.',
+        'Wählen Sie zuerst Zellen mit Zahlen für das Diagramm aus.',
+        'حدّد أولًا خلايا فيها أرقام للمخطط.',
       ),
     );
-    _sheet.selectDrawing(_sheet.sheet.drawings.length - 1);
   }
 
   void _insertSheetChart(OfficeVisualKind kind) {
+    final shape = switch (kind) {
+      OfficeVisualKind.chartColumn => SheetChartShape.columns,
+      OfficeVisualKind.chartBar => SheetChartShape.bars,
+      OfficeVisualKind.chartLine => SheetChartShape.lines,
+      OfficeVisualKind.chartPie => SheetChartShape.pie,
+      _ => null,
+    };
+    if (shape != null && _sheet.insertChart(shape)) return;
     final SmlRange range = _sheet.selection.range;
     final bool linked =
         range.start.col != range.end.col || range.start.row != range.end.row;
-    _sheet.sheet.drawings.add(
+    _sheet.addDrawing(
       SmlDrawing(
         visual: OfficeVisual(
           kind: kind,
@@ -10994,40 +11203,41 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         sourceToA1: linked ? range.end.a1 : null,
       ),
     );
-    _sheet.selectDrawing(_sheet.sheet.drawings.length - 1);
   }
 
-  Future<void> _insertSlidePicture({bool fromFile = false}) async {
-    final Uint8List bytes = await _pictureBytes(fromFile: fromFile);
-    final PmlSlide slide = _slides.slide;
-    final PmlShape shape = PmlShape(
-      id: _nextShapeId(slide),
-      name: 'Picture',
-      fillColor: 'FFFFFF',
-      transform: const PmlTransform(
-        x: 2200000,
-        y: 1200000,
-        cx: 4700000,
-        cy: 2600000,
-      ),
-      visual: OfficeVisual(
-        kind: OfficeVisualKind.picture,
-        title: _t('Picture', StudioStrings.de('Picture'), 'صورة'),
-        imageBytes: bytes,
+  Future<void> _insertSlidePicture() async {
+    const emu = 12700;
+    final deck = _slides.presentation;
+    final picture = await _pickPicture(
+      width: deck.slideWidth * 0.8 / emu,
+      height: deck.slideHeight * 0.8 / emu,
+    );
+    if (picture == null) return;
+    final cx = (picture.width * emu).round();
+    final cy = (picture.height * emu).round();
+    _slides.addShape(
+      PmlShape(
+        id: 0,
+        name: 'Picture',
+        fillColor: '',
+        transform: PmlTransform(
+          x: (deck.slideWidth - cx) ~/ 2,
+          y: (deck.slideHeight - cy) ~/ 2,
+          cx: cx,
+          cy: cy,
+        ),
+        visual: picture,
       ),
     );
-    slide.shapes.add(shape);
-    _slides.selectShape(shape);
   }
 
   void _insertSlideVisual(OfficeVisualKind kind) {
-    final PmlSlide slide = _slides.slide;
     final bool diagram =
         kind == OfficeVisualKind.diagramProcess ||
         kind == OfficeVisualKind.diagramCycle ||
         kind == OfficeVisualKind.diagramHierarchy;
     final PmlShape shape = PmlShape(
-      id: _nextShapeId(slide),
+      id: 0,
       name: kind.name,
       fillColor: 'FFFFFF',
       transform: const PmlTransform(
@@ -11044,8 +11254,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
             : OfficeVisual.sampleSeries(arabic: _arabic),
       ),
     );
-    slide.shapes.add(shape);
-    _slides.selectShape(shape);
+    _slides.addShape(shape);
   }
 
   Future<void> _openDocumentUri(String raw, {String? displayedText}) async {
@@ -11531,17 +11740,9 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     if (id == null || !_canMutate) {
       return;
     }
-    final Uint8List bytes = await _pictureBytes(fromFile: true);
-    _word.insertCommentVisual(
-      id,
-      OfficeVisual(
-        kind: OfficeVisualKind.picture,
-        title: _t('Picture', StudioStrings.de('Picture'), 'صورة'),
-        imageBytes: bytes,
-        width: 180,
-        height: 100,
-      ),
-    );
+    final picture = await _pickPicture(width: 180, height: 180);
+    if (picture == null || !_canMutate) return;
+    _word.insertCommentVisual(id, picture);
   }
 
   String _commentDateLabel(WmlComment comment) {
@@ -12389,68 +12590,32 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     _slides.setActiveSlide(0);
   }
 
-  int _nextSlideId() {
-    var maxId = 255;
-    for (final PmlSlide slide in _slides.presentation.slides) {
-      if (slide.id > maxId) {
-        maxId = slide.id;
-      }
-    }
-    return maxId + 1;
-  }
-
-  int _nextShapeId(PmlSlide slide) {
-    var maxId = 1;
-    for (final PmlShape shape in slide.shapes) {
-      if (shape.id > maxId) {
-        maxId = shape.id;
-      }
-    }
-    return maxId + 1;
-  }
-
   void _addSlide() {
-    _slides.presentation.slides.add(
-      PmlSlide(
-        id: _nextSlideId(),
-        shapes: <PmlShape>[
-          PmlShape(
-            id: 2,
-            name: 'Title',
-            text: _t('New slide', StudioStrings.de('New slide'), 'شريحة جديدة'),
-            fillColor: '2B579A',
-            transform: const PmlTransform(
-              x: 800000,
-              y: 1800000,
-              cx: 7500000,
-              cy: 1200000,
-            ),
+    _slides.addSlide(
+      shapes: [
+        PmlShape(
+          id: 2,
+          name: 'Title',
+          text: _t('New slide', StudioStrings.de('New slide'), 'شريحة جديدة'),
+          fillColor: '2B579A',
+          transform: const PmlTransform(
+            x: 800000,
+            y: 1800000,
+            cx: 7500000,
+            cy: 1200000,
           ),
-        ],
-      ),
+        ),
+      ],
     );
-    _slides.setActiveSlide(_slides.presentation.slides.length - 1);
   }
 
-  void _duplicateSlide() {
-    final PmlSlide src = _slides.slide;
-    _slides.presentation.slides.add(src.copy(id: _nextSlideId()));
-    _slides.setActiveSlide(_slides.presentation.slides.length - 1);
-  }
+  void _duplicateSlide() => _slides.duplicateSlide(_slides.activeSlideIndex);
 
-  void _deleteSlide() {
-    if (_slides.presentation.slides.length <= 1) {
-      return;
-    }
-    final int index = _slides.activeSlideIndex;
-    _slides.presentation.slides.removeAt(index);
-    _slides.setActiveSlide(index - 1);
-  }
+  void _deleteSlide() => _slides.deleteSlide(_slides.activeSlideIndex);
 
   void _addCardShape() {
-    final PmlSlide slide = _slides.slide;
     final PmlShape shape = PmlShape(
-      id: _nextShapeId(slide),
+      id: 0,
       name: 'Card',
       text: _t('New card', StudioStrings.de('New card'), 'بطاقة جديدة'),
       fillColor: '217346',
@@ -12461,14 +12626,12 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         cy: 1600000,
       ),
     );
-    slide.shapes.add(shape);
-    _slides.selectShape(shape);
+    _slides.addShape(shape);
   }
 
   void _addTitleShape() {
-    final PmlSlide slide = _slides.slide;
     final PmlShape shape = PmlShape(
-      id: _nextShapeId(slide),
+      id: 0,
       name: 'Title',
       text: _t('Slide title', StudioStrings.de('Slide title'), 'عنوان الشريحة'),
       fillColor: 'B7472A',
@@ -12479,14 +12642,12 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         cy: 900000,
       ),
     );
-    slide.shapes.add(shape);
-    _slides.selectShape(shape);
+    _slides.addShape(shape);
   }
 
   void _addAccentShape() {
-    final PmlSlide slide = _slides.slide;
     final PmlShape shape = PmlShape(
-      id: _nextShapeId(slide),
+      id: 0,
       name: 'Accent',
       text: _t('Accent shape', StudioStrings.de('Accent shape'), 'شكل تمييز'),
       fillColor: '7030A0',
@@ -12497,8 +12658,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         cy: 1400000,
       ),
     );
-    slide.shapes.add(shape);
-    _slides.selectShape(shape);
+    _slides.addShape(shape);
   }
 
   static const List<String> _shapeFills = <String>[
@@ -13394,86 +13554,25 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     );
   }
 
-  Widget _excelSheetTabs(bool dark) {
-    return Material(
-      color: dark ? const Color(0xFF252525) : const Color(0xFFEEEEEE),
-      child: SizedBox(
-        height: 28,
-        child: ListView(
-          scrollDirection: Axis.horizontal,
-          children: <Widget>[
-            for (int i = 0; i < _sheet.workbook.sheets.length; i++)
-              InkWell(
-                onTap: () =>
-                    _navigateOffice(_sheet, () => _sheet.setActiveSheet(i)),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: i == _sheet.activeSheetIndex
-                        ? (dark ? const Color(0xFF1E1E1E) : Colors.white)
-                        : Colors.transparent,
-                    border: Border(
-                      top: BorderSide(
-                        color: i == _sheet.activeSheetIndex
-                            ? _accent
-                            : Colors.transparent,
-                        width: 2,
-                      ),
-                    ),
-                  ),
-                  child: Text(
-                    _sheet.workbook.sheets[i].name,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: i == _sheet.activeSheetIndex
-                          ? _accent
-                          : _officeTheme.chromeText,
-                      fontWeight: i == _sheet.activeSheetIndex
-                          ? FontWeight.w600
-                          : FontWeight.w400,
-                    ),
-                  ),
-                ),
-              ),
-            InkWell(
-              onTap: _canMutate ? _addSheet : null,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                child: Icon(Icons.add, size: 16, color: _accent),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget _excelSheetTabs(bool dark) => StudioSheetTabs(
+    controller: _sheet,
+    strings: _strings,
+    accent: _accent,
+    foreground: _officeTheme.chromeText,
+    dark: dark,
+    enabled: _canMutate,
+    run: (operation) => _navigateOffice(_sheet, operation),
+  );
 
-  void _addSheet() {
-    _navigateOffice(_sheet, () {
-      _sheet.commitPendingEdits();
-      _sheet.workbook.sheets.add(
-        SmlWorksheet(
-          name: 'Sheet${_sheet.workbook.sheets.length + 1}',
-          sheetId: _sheet.workbook.sheets.length + 1,
-        ),
-      );
-      _sheet.setActiveSheet(_sheet.workbook.sheets.length - 1);
-    });
-  }
+  void _addSheet() => _navigateOffice(
+    _sheet,
+    () => _sheet.addSheet(baseName: _t('Sheet', 'Tabelle', 'ورقة')),
+  );
 
-  void _deleteSheet() {
-    if (_sheet.workbook.sheets.length <= 1) {
-      return;
-    }
-    _navigateOffice(_sheet, () {
-      _sheet.commitPendingEdits();
-      final int index = _sheet.activeSheetIndex;
-      _sheet.workbook.sheets.removeAt(index);
-      _sheet.setActiveSheet(index - 1);
-      _resetSheetSelection();
-    });
-  }
+  void _deleteSheet() => _navigateOffice(
+    _sheet,
+    () => _sheet.deleteSheet(_sheet.activeSheetIndex),
+  );
 
   OfficeVisual? get _selectedOfficeVisual {
     return switch (_app) {
@@ -13494,6 +13593,14 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         _slides.mutateSelectedShapeVisual(edit);
       case SuiteApp.pdf:
         break;
+    }
+  }
+
+  void _setChartKind(OfficeVisualKind kind, SheetChartShape shape) {
+    if (_app == SuiteApp.excel) {
+      _sheet.changeChartShape(shape);
+    } else {
+      _mutateVisual((visual) => visual.kind = kind);
     }
   }
 
@@ -13710,42 +13817,47 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
             Icons.bar_chart,
             _t('Column', StudioStrings.de('Column'), 'أعمدة'),
             _canMutate
-                ? () => _mutateVisual(
-                    (OfficeVisual v) => v.kind = OfficeVisualKind.chartColumn,
+                ? () => _setChartKind(
+                    OfficeVisualKind.chartColumn,
+                    SheetChartShape.columns,
                   )
                 : null,
-            selected: visual.kind == OfficeVisualKind.chartColumn,
+            selected: SheetChartShape.of(visual) == SheetChartShape.columns,
           ),
           _cmd(
             Icons.stacked_bar_chart,
             _t('Bar', StudioStrings.de('Bar'), 'شريطي'),
             _canMutate
-                ? () => _mutateVisual(
-                    (OfficeVisual v) => v.kind = OfficeVisualKind.chartBar,
+                ? () => _setChartKind(
+                    OfficeVisualKind.chartBar,
+                    SheetChartShape.bars,
                   )
                 : null,
-            selected: visual.kind == OfficeVisualKind.chartBar,
+            selected: SheetChartShape.of(visual) == SheetChartShape.bars,
           ),
           _cmd(
             Icons.pie_chart,
             _t('Pie', StudioStrings.de('Pie'), 'دائري'),
             _canMutate
-                ? () => _mutateVisual(
-                    (OfficeVisual v) => v.kind = OfficeVisualKind.chartPie,
+                ? () => _setChartKind(
+                    OfficeVisualKind.chartPie,
+                    SheetChartShape.pie,
                   )
                 : null,
-            selected: visual.kind == OfficeVisualKind.chartPie,
+            selected: SheetChartShape.of(visual) == SheetChartShape.pie,
           ),
           _cmd(
             Icons.show_chart,
             _t('Line', StudioStrings.de('Line'), 'خطي'),
             _canMutate
-                ? () => _mutateVisual(
-                    (OfficeVisual v) => v.kind = OfficeVisualKind.chartLine,
+                ? () => _setChartKind(
+                    OfficeVisualKind.chartLine,
+                    SheetChartShape.lines,
                   )
                 : null,
-            selected: visual.kind == OfficeVisualKind.chartLine,
+            selected: SheetChartShape.of(visual) == SheetChartShape.lines,
           ),
+          if (_app == SuiteApp.excel) _chartShapes(change: true),
           _cmd(
             Icons.title,
             _t('Title', StudioStrings.de('Title'), 'عنوان'),
@@ -14720,18 +14832,26 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           accent: _accent,
         ),
         for (int i = 0; i < _sheet.workbook.sheets.length; i++)
-          ListTile(
-            dense: true,
-            leading: Icon(Icons.table_chart_outlined, color: _accent, size: 18),
-            selected: i == _sheet.activeSheetIndex,
-            selectedTileColor: _accent.withValues(alpha: 0.12),
-            title: Text(_sheet.workbook.sheets[i].name),
-            subtitle: Text(
-              studioCells(_language, _sheet.workbook.sheets[i].allCells.length),
+          if (!_sheet.workbook.sheets[i].hidden)
+            ListTile(
+              dense: true,
+              leading: Icon(
+                Icons.table_chart_outlined,
+                color: _accent,
+                size: 18,
+              ),
+              selected: i == _sheet.activeSheetIndex,
+              selectedTileColor: _accent.withValues(alpha: 0.12),
+              title: Text(_sheet.workbook.sheets[i].name),
+              subtitle: Text(
+                studioCells(
+                  _language,
+                  _sheet.workbook.sheets[i].allCells.length,
+                ),
+              ),
+              onTap: () =>
+                  _navigateOffice(_sheet, () => _sheet.setActiveSheet(i)),
             ),
-            onTap: () =>
-                _navigateOffice(_sheet, () => _sheet.setActiveSheet(i)),
-          ),
         const Divider(height: 1),
         Padding(
           padding: const EdgeInsets.all(12),

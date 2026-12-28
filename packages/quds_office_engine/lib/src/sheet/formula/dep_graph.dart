@@ -4,6 +4,7 @@ import 'formula_ast.dart';
 import 'formula_eval.dart';
 import 'formula_functions.dart';
 import 'formula_spill_placement.dart';
+import 'formula_tables.dart';
 
 /// Dependency-aware recalculation with typed results and runtime cycle checks.
 class FormulaDepGraph {
@@ -37,7 +38,7 @@ class FormulaDepGraph {
           continue;
         }
         final String key = _key(sheet, cell.ref);
-        final dependencies = _collect(cell.formula!, sheet, key);
+        final dependencies = _collect(cell.formula!, sheet, cell.ref, key);
         if (cell.spillRange != null) _spillCandidates.add(key);
         _deps[key] = dependencies ?? <String>{};
         if (dependencies == null) _unmodeledDependencies.add(key);
@@ -193,7 +194,12 @@ class FormulaDepGraph {
     return FormulaErrorValue(code, isUnsupported: true);
   }
 
-  Set<String>? _collect(String formula, SmlWorksheet sheet, String key) {
+  Set<String>? _collect(
+    String formula,
+    SmlWorksheet sheet,
+    SmlCellRef ref,
+    String key,
+  ) {
     final Set<String> out = <String>{};
     var tooLarge = false;
     void walk(FormulaNode node, [Set<String> bindings = const {}]) {
@@ -349,7 +355,9 @@ class FormulaDepGraph {
     }
 
     try {
-      final node = parseFormula(formula);
+      final node = parseFormula(
+        FormulaTables.expand(formula, workbook, sheet, ref),
+      );
       if (FormulaFunctions.mayUseArrays(node)) _spillCandidates.add(key);
       walk(node);
     } on Object {

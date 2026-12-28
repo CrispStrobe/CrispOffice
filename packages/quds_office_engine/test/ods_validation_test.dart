@@ -219,4 +219,32 @@ void main() {
     expect(reopened.firstSheet.cellA1('A1').value, 40000);
     expect(_reopened(SmlWorkbook()).uses1904Dates, isFalse);
   });
+
+  test('a book whose sheets are protected stays so', () {
+    final book = SmlWorkbook()..locksStructure = true;
+    expect(_content(book), contains('table:structure-protected="true"'));
+    expect(_reopened(book).locksStructure, isTrue);
+    expect(_reopened(SmlWorkbook()).locksStructure, isFalse);
+    expect(_content(SmlWorkbook()), isNot(contains('structure-protected')));
+  });
+
+  test('numbers without a format are shortened to fit', () {
+    String fit(String text, int room, [String separator = '.']) =>
+        fitGeneralNumber(
+          text,
+          separator,
+          room + .0,
+          (text) => text.length + .0,
+        );
+    expect(fit('12345.6789', 8), '12345.68');
+    expect(fit('12345,6789', 7, ','), '12345,7');
+    expect(fit('12345.6789', 5), '12346');
+    expect(fit('123456789012', 11), '1.23457E+11');
+    expect(fit('123456789012', 7), '1.2E+11');
+    expect(fit('-123456789012', 6), '-1E+11');
+    expect(fit('0.0000123', 7), '0.00001');
+    expect(fit('0.0000123', 6), '1E-05');
+    // Nothing fits.
+    expect(fit('123456789012', 4), '123456789012');
+  });
 }

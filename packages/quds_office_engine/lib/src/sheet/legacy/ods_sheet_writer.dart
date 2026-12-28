@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -7,11 +8,15 @@ import '../../odf/odf_text.dart';
 import '../../opc/zip/zip_writer.dart';
 import '../../xml/xml_writer.dart';
 import '../formula/formula_array_marks.dart';
+import '../formula/formula_tables.dart';
 import '../model/sml_analysis.dart';
+import '../model/sml_table_formats.dart';
 import '../model/sml_workbook.dart';
 import 'ods_cell_style.dart';
+import 'ods_charts.dart';
 import 'ods_formula.dart';
 import 'ods_number_format.dart';
+import 'ods_pivots.dart';
 
 /// Bounded ODS writer for the shared spreadsheet model.
 ///
@@ -26,7 +31,10 @@ abstract final class OdsSheetWriter {
     final layout = _OdsLayout(book);
     final content = _contentXml(book, layout);
     final styles = _stylesXml(book, layout);
-    final manifest = _manifestXml(layout.media.keys.toList());
+    final manifest = _manifestXml(
+      layout.media.keys.toList(),
+      layout.objects.keys.toList(),
+    );
     final meta = _metaXml();
 
     final zip = ZipWriter();
@@ -39,10 +47,13 @@ abstract final class OdsSheetWriter {
     for (final entry in layout.media.entries) {
       zip.addFile(entry.key, entry.value);
     }
+    for (final entry in layout.objects.entries) {
+      zip.addFile('${entry.key}/content.xml', utf8.encode(entry.value));
+    }
     return zip.close();
   }
 
-  static String _manifestXml(List<String> media) {
+  static String _manifestXml(List<String> media, List<String> objects) {
     final w = XmlWriter();
     w.writeStartDocument();
     w.writeStartElement(
@@ -66,6 +77,10 @@ abstract final class OdsSheetWriter {
     entry('settings.xml', 'text/xml');
     for (final path in media) {
       entry(path, _mediaType(path));
+    }
+    for (final path in objects) {
+      entry('$path/', OdsCharts.mime);
+      entry('$path/content.xml', 'text/xml');
     }
     w.writeEndElement();
     return w.toXml();
@@ -207,6 +222,14 @@ abstract final class OdsSheetWriter {
       attributes: {'style:name': 'Default', 'style:family': 'table-cell'},
     );
     layout.writeConditionalStyles(w);
+    if (layout.images.isNotEmpty) {
+      // Without this, frames get the outline of new shapes.
+      w.writeRaw(
+        '<style:style style:name="grObject" style:family="graphic">'
+        '<style:graphic-properties draw:stroke="none" draw:fill="none"/>'
+        '</style:style>',
+      );
+    }
     w.writeEndElement();
     w.writeStartElement('automatic-styles', prefix: 'office');
     layout.writePageLayouts(w);
@@ -239,6 +262,7 @@ abstract final class OdsSheetWriter {
           'urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0',
       'calcext':
           'urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0',
+      'tableooo': OdsPivots.tableExtension,
     };
     for (final entry in namespaces.entries) {
       w.writeNamespace(entry.key, entry.value);
@@ -252,6 +276,9 @@ abstract final class OdsSheetWriter {
     w.writeEndElement();
     w.writeStartElement('body', prefix: 'office');
     w.writeStartElement('spreadsheet', prefix: 'office');
+    if (book.locksStructure) {
+      w.writeAttribute('table:structure-protected', 'true');
+    }
     if (book.uses1904Dates) {
       w.writeRaw(
         '<table:calculation-settings>'
@@ -286,7 +313,7 @@ abstract final class OdsSheetWriter {
       if (name.localSheetId == null && !name.name.startsWith('_xlnm.')) {
         globals.add(
           '<table:named-expression table:name="${_escapeAttr(name.name)}" '
-          'table:expression="${_escapeAttr(_dropOf(_toOpenFormula(name.formula)))}"/>',
+          'table:expression="${_escapeAttr(_dropOf(_toOpenFormula(name.formula, book)))}"/>',
         );
       }
     }
@@ -297,14 +324,21 @@ abstract final class OdsSheetWriter {
       }
       w.writeEndElement();
     }
-    final filters = book.sheets.where((sheet) => sheet.autoFilter != null);
+    final filters = [
+      for (final sheet in book.sheets)
+        for (final filter in sheet.filters) (sheet, filter),
+    ];
     if (filters.isNotEmpty) {
       w.writeStartElement('database-ranges', prefix: 'table');
-      for (final (index, sheet) in filters.indexed) {
-        _writeFilter(w, book, sheet, '__Anonymous_Sheet_DB__$index');
+      final tabs = <SmlWorksheet>{};
+      for (final (index, (sheet, filter)) in filters.indexed) {
+        // Each sheet can have one filter without a name.
+        final name = tabs.add(sheet) ? '__Anonymous_Sheet_DB__' : 'Filter_';
+        _writeFilter(w, book, sheet, filter, '$name$index');
       }
       w.writeEndElement();
     }
+    OdsPivots.write(w, book);
     w.writeEndElement();
     w.writeEndElement();
     w.writeEndElement();
@@ -315,9 +349,9 @@ abstract final class OdsSheetWriter {
     XmlWriter w,
     SmlWorkbook book,
     SmlWorksheet sheet,
+    SmlAutoFilter filter,
     String name,
   ) {
-    final filter = sheet.autoFilter!;
     final range = filter.range;
     w.writeStartElement('database-range', prefix: 'table');
     w.writeAttribute('table:name', name);
@@ -535,7 +569,7 @@ abstract final class OdsSheetWriter {
       }
     }
 
-    final filter = sheet.autoFilter;
+    final filters = sheet.filters;
     final titles = sheet.printTitleRows;
     final plainRow = layout.rowStyle(
       sheet.effectiveDefaultRowHeightPx,
@@ -550,7 +584,10 @@ abstract final class OdsSheetWriter {
                 height,
                 automatic: sheet.hasImportedAutomaticRowHeight(row),
               ),
-        visibility: filter?.isRowExcludedFromSubtotal(sheet, row) ?? false
+        visibility:
+            filters.any(
+              (filter) => filter.isRowExcludedFromSubtotal(sheet, row) ?? false,
+            )
             ? 'filter'
             : sheet.hiddenRows.contains(row)
             ? 'collapse'
@@ -589,6 +626,13 @@ abstract final class OdsSheetWriter {
       for (final (_, row) in placed) row,
       for (final merge in sheet.merges)
         for (var row = merge.r0; row <= merge.r1; row++) row,
+      for (final table in sheet.tables)
+        for (
+          var row = table.range.minRow;
+          row <= table.range.maxRow && row <= maxRow;
+          row++
+        )
+          row,
       for (final rule in sheet.validations)
         for (
           var row = rule.range.minRow;
@@ -631,13 +675,14 @@ abstract final class OdsSheetWriter {
               prefix: 'table',
               attributes: {
                 if (cell != null)
-                  'table:style-name': ?layout.cellStyle(sheet, cell),
+                  'table:style-name': ?layout.cellStyle(sheet, col, row),
               },
             );
             continue;
           }
           bool blank(int col) =>
               cells[col] == null &&
+              layout.cellStyle(sheet, col, row) == null &&
               !merges.any((merge) => merge.contains(col, row)) &&
               !placed.contains((col, row));
           if (blank(col)) {
@@ -793,7 +838,7 @@ abstract final class OdsSheetWriter {
       if (name.localSheetId == index && !name.name.startsWith('_xlnm.')) {
         localNames.add(
           '<table:named-expression table:name="${_escapeAttr(name.name)}" '
-          'table:expression="${_escapeAttr(_dropOf(_toOpenFormula(name.formula)))}"/>',
+          'table:expression="${_escapeAttr(_dropOf(_toOpenFormula(name.formula, book)))}"/>',
         );
       }
     }
@@ -818,7 +863,7 @@ abstract final class OdsSheetWriter {
   ) {
     final cell = sheet.cellOrNull(SmlCellRef(col, row));
     w.writeStartElement('table-cell', prefix: 'table');
-    final style = cell == null ? null : layout.cellStyle(sheet, cell);
+    final style = layout.cellStyle(sheet, col, row);
     if (style != null) {
       w.writeAttribute('table:style-name', style);
     }
@@ -849,7 +894,10 @@ abstract final class OdsSheetWriter {
           '${range.maxRow - range.minRow + 1}',
         );
       }
-      w.writeAttribute('table:formula', _toOpenFormula(formula, sheet: sheet));
+      w.writeAttribute(
+        'table:formula',
+        _toOpenFormula(formula, book, sheet, cell.ref),
+      );
     }
     if (value is bool) {
       w.writeAttribute('office:value-type', 'boolean');
@@ -904,20 +952,20 @@ abstract final class OdsSheetWriter {
       w.writeEndElement();
     }
     for (final image in layout.imagesAt(sheet, col, row)) {
+      String inches(double points) => '${(points / 72).toStringAsFixed(4)}in';
       w.writeStartElement('frame', prefix: 'draw');
       w.writeAttribute('draw:name', image.name);
-      w.writeAttribute(
-        'svg:width',
-        '${(image.width / 72).toStringAsFixed(4)}in',
-      );
-      w.writeAttribute(
-        'svg:height',
-        '${(image.height / 72).toStringAsFixed(4)}in',
-      );
+      w.writeAttribute('draw:style-name', 'grObject');
+      w.writeAttribute('svg:width', inches(image.width));
+      w.writeAttribute('svg:height', inches(image.height));
+      w.writeAttribute('svg:x', inches(image.x));
+      w.writeAttribute('svg:y', inches(image.y));
       w.writeEmptyElement(
-        'image',
+        image.ranges == null ? 'image' : 'object',
         prefix: 'draw',
         attributes: {
+          if (image.ranges case final ranges? when ranges.isNotEmpty)
+            'draw:notify-on-update-of-ranges': ranges,
           'xlink:href': image.path,
           'xlink:type': 'simple',
           'xlink:show': 'embed',
@@ -1119,8 +1167,18 @@ abstract final class OdsSheetWriter {
   static String _dropOf(String formula) =>
       formula.startsWith('of:=') ? formula.substring(4) : formula;
 
-  static String _toOpenFormula(String formula, {SmlWorksheet? sheet}) =>
-      OdsFormula.write(formula, sheet: sheet);
+  /// Files of this kind have no tables, so that references to them become those
+  /// of their cells.
+  static String _toOpenFormula(
+    String formula, [
+    SmlWorkbook? book,
+    SmlWorksheet? sheet,
+    SmlCellRef origin = const SmlCellRef(0, 0),
+  ]) => OdsFormula.write(
+    book == null
+        ? formula
+        : FormulaTables.expand(formula, book, sheet ?? book.firstSheet, origin),
+  );
 }
 
 class _OdsLayout {
@@ -1161,31 +1219,66 @@ class _OdsLayout {
         '</style:style>',
       );
       for (final drawing in sheet.drawings) {
-        final bytes = drawing.visual.imageBytes;
-        if (bytes == null || bytes.isEmpty) continue;
-        final ext = OdsSheetWriter._imageExt(bytes);
-        final path = 'Pictures/image${media.length + 1}.$ext';
-        media[path] = bytes;
+        final visual = drawing.visual;
+        final chart = visual.isChart
+            ? OdsCharts.write(book, sheet, drawing)
+            : null;
+        final bytes = visual.imageBytes;
+        final String path;
+        if (chart != null) {
+          path = 'Object ${objects.length + 1}';
+          objects[path] = chart.xml;
+        } else if (bytes != null && bytes.isNotEmpty) {
+          path =
+              'Pictures/image${media.length + 1}'
+              '.${OdsSheetWriter._imageExt(bytes)}';
+          media[path] = bytes;
+        } else {
+          continue;
+        }
         _anchors.putIfAbsent(sheet, () => {}).add((drawing.col, drawing.row));
-        images['${sheet.name}:${drawing.col}:${drawing.row}'] =
-            (images['${sheet.name}:${drawing.col}:${drawing.row}'] ??
-                  <_WriterImage>[])
-              ..add(
-                _WriterImage(
-                  path: path,
-                  name: drawing.visual.title.isEmpty
-                      ? 'Picture'
-                      : drawing.visual.title,
-                  width: drawing.visual.width,
-                  height: drawing.visual.height,
-                ),
-              );
+        images
+            .putIfAbsent(
+              '${sheet.name}:${drawing.col}:${drawing.row}',
+              () => [],
+            )
+            .add(
+              _WriterImage(
+                path: chart == null ? path : './$path',
+                ranges: chart?.ranges,
+                name: visual.title.isNotEmpty
+                    ? visual.title
+                    : chart == null
+                    ? 'Picture'
+                    : 'Chart',
+                width: visual.width,
+                height: visual.height,
+                x: drawing.offsetX * .75,
+                y: drawing.offsetY * .75,
+              ),
+            );
       }
-      for (final cell in sheet.allCells) {
+      final tables = SmlTableFormats(sheet, book.styles);
+      for (final cell in [
+        ...sheet.allCells,
+        if (!tables.isEmpty)
+          for (final table in sheet.tables)
+            for (final ref in SmlRange(
+              table.range.start,
+              SmlCellRef(
+                table.range.maxCol,
+                math.min(table.range.maxRow, sheet.usedExtent().row),
+              ),
+            ).cells)
+              if (sheet.cellOrNull(ref) == null) SmlCell(ref: ref),
+      ]) {
+        final (col, row) = (cell.ref.col, cell.ref.row);
+        final table = tables.contains(col, row) ? tables : null;
         if (cell.type == SmlCellType.string &&
             cell.value == null &&
             cell.formula == null &&
-            cell.styleIndex == 0) {
+            cell.styleIndex == 0 &&
+            table == null) {
           continue;
         }
         final code = book.styles?.numberFormatCodeAt(cell.styleIndex);
@@ -1197,7 +1290,7 @@ class _OdsLayout {
                 numberStyleBuffers.add(OdsNumberFormat.write(code, name));
                 return name;
               });
-        final look = OdsCellStyle.write(cell, book.styles);
+        final look = OdsCellStyle.write(cell, book.styles, table);
         final key = '$dataStyle|$look';
         cellStyleIds.putIfAbsent(key, () {
           final name = 'ce${cellStyleIds.length + 1}';
@@ -1209,7 +1302,7 @@ class _OdsLayout {
           );
           return name;
         });
-        cellStyles[cellKey(sheetIndex, cell)] = cellStyleIds[key]!;
+        cellStyles[cellKey(sheetIndex, col, row)] = cellStyleIds[key]!;
       }
     }
   }
@@ -1232,10 +1325,13 @@ class _OdsLayout {
   (SmlWorksheet, int)? _rulesOf;
   List<(SmlRange, String)> _rowRules = const [];
   final Map<String, List<int>> media = {};
+
+  /// The documents of charts by their folder.
+  final Map<String, String> objects = {};
   final Map<String, List<_WriterImage>> images = {};
   var _validationCount = 0;
 
-  final Map<String, String> cellStyles = {};
+  final Map<(int, int, int), String> cellStyles = {};
 
   /// The columns and rows of cells with pictures or comments.
   Set<(int, int)> anchored(SmlWorksheet sheet) => {
@@ -1270,10 +1366,11 @@ class _OdsLayout {
     });
   }
 
-  String cellKey(int sheet, SmlCell cell) => '$sheet:${cell.ref.a1}';
+  static (int, int, int) cellKey(int sheet, int col, int row) =>
+      (sheet, col, row);
 
-  String? cellStyle(SmlWorksheet sheet, SmlCell cell) =>
-      cellStyles[cellKey(book.sheets.indexOf(sheet), cell)];
+  String? cellStyle(SmlWorksheet sheet, int col, int row) =>
+      cellStyles[cellKey(book.sheets.indexOf(sheet), col, row)];
 
   List<_WriterImage> imagesAt(SmlWorksheet sheet, int col, int row) =>
       images['${sheet.name}:$col:$row'] ?? const <_WriterImage>[];
@@ -1653,10 +1750,20 @@ class _WriterImage {
     required this.name,
     required this.width,
     required this.height,
+    required this.x,
+    required this.y,
+    this.ranges,
   });
 
   final String path;
+
+  /// The cells of a chart, or null for a picture.
+  final String? ranges;
   final String name;
   final double width;
   final double height;
+
+  /// The place in the cell, in points.
+  final double x;
+  final double y;
 }

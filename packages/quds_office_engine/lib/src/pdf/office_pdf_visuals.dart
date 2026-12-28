@@ -77,10 +77,18 @@ abstract final class OfficePdfVisuals {
           alternateSvg,
         );
       case OfficeVisualKind.chartColumn:
-        _column(canvas, x, y, width, height, visual, drawText);
       case OfficeVisualKind.chartBar:
+      case OfficeVisualKind.chartLine when visual.importedBarChart != null:
         if (visual.importedBarChart == null) {
-          _bar(canvas, x, y, width, height, visual, drawText);
+          (visual.kind == OfficeVisualKind.chartColumn ? _column : _bar)(
+            canvas,
+            x,
+            y,
+            width,
+            height,
+            visual,
+            drawText,
+          );
         } else {
           final layout = OfficeBarLayout(
             visual,
@@ -130,6 +138,33 @@ abstract final class OfficePdfVisuals {
             canvas.closePath();
           }
           if (fill != null) canvas.fill();
+          for (final area in layout.areas) {
+            canvas.setFillColor(area.color);
+            for (final (index, point) in area.points.indexed) {
+              (index == 0 ? canvas.moveTo : canvas.lineTo)(
+                x + point.x,
+                y + point.y,
+              );
+            }
+            canvas.closePath();
+            canvas.fill();
+          }
+          for (final line in layout.lines) {
+            canvas.setLineWidth(line.width);
+            canvas.setStrokeColor(line.color);
+            for (final (index, point) in line.points.indexed) {
+              (index == 0 ? canvas.moveTo : canvas.lineTo)(
+                x + point.x,
+                y + point.y,
+              );
+            }
+            canvas.stroke();
+          }
+          for (final dot in layout.dots) {
+            canvas.setFillColor(dot.color);
+            _circle(canvas, x + dot.x, y + dot.y, dot.radius);
+            canvas.fill();
+          }
           for (final label in layout.labels) {
             final advance =
                 measureChartText?.call(
@@ -321,13 +356,13 @@ abstract final class OfficePdfVisuals {
       canvas.save();
       canvas.setAlpha(1 - adj.transparency);
     }
-    final double cropLeft = adj.cropLeft.clamp(0.0, 0.9);
-    final double cropTop = adj.cropTop.clamp(0.0, 0.9);
-    final double cropRight = adj.cropRight.clamp(0.0, 0.9);
-    final double cropBottom = adj.cropBottom.clamp(0.0, 0.9);
+    final double cropLeft = adj.cropLeft.clamp(0.0, 0.99);
+    final double cropTop = adj.cropTop.clamp(0.0, 0.99);
+    final double cropRight = adj.cropRight.clamp(0.0, 0.99);
+    final double cropBottom = adj.cropBottom.clamp(0.0, 0.99);
     if (cropLeft > 0 || cropTop > 0 || cropRight > 0 || cropBottom > 0) {
-      final double keepW = (1 - cropLeft - cropRight).clamp(0.1, 1.0);
-      final double keepH = (1 - cropTop - cropBottom).clamp(0.1, 1.0);
+      final double keepW = (1 - cropLeft - cropRight).clamp(0.01, 1.0);
+      final double keepH = (1 - cropTop - cropBottom).clamp(0.01, 1.0);
       final double fullW = w / keepW;
       final double fullH = h / keepH;
       canvas.save();
@@ -483,14 +518,21 @@ abstract final class OfficePdfVisuals {
     }
     final cx = x + layout.cx;
     final cy = y + layout.cy;
-    final radius = layout.radius;
     final worksheet = visual.chart.spreadsheetPieLayout;
     // Keep adjoining slice edges on the same subpoint coordinates.
     final pathPrecision = worksheet ? 5 : 3;
     // The title painter can leave a text object open. The slices are paths.
     canvas.endText();
+    // White lines keep several rings apart.
+    final separated = visual.chart.ring && visual.importedRings != null;
+    if (separated) {
+      canvas.save();
+      canvas.setStrokeColor('FFFFFF');
+      canvas.setLineWidth(1.2);
+    }
     for (final slice in layout.slices) {
       if (slice.sweep == 0) continue;
+      final radius = slice.radius;
       canvas.setFillColor(slice.point.color);
       final startX = cx + radius * math.cos(slice.start);
       final startY = cy + radius * math.sin(slice.start);
@@ -524,6 +566,17 @@ abstract final class OfficePdfVisuals {
       }
       if (worksheet) canvas.lineTo(cx, cy, precision: pathPrecision);
       canvas.closePath();
+      if (separated) {
+        canvas.fillAndStroke();
+      } else {
+        canvas.fill();
+      }
+    }
+    if (separated) canvas.restore();
+    if (visual.chart.ring) {
+      final hole = layout.radius * visual.chart.holeSize.clamp(10, 90) / 100;
+      canvas.setFillColor('FFFFFF');
+      _circle(canvas, cx, cy, hole);
       canvas.fill();
     }
     final drawLabel = worksheet && visual.chart.showPercent
@@ -564,6 +617,22 @@ abstract final class OfficePdfVisuals {
         visual.chart.legendFamily,
       );
       canvas.restore();
+    }
+  }
+
+  /// The path of a circle.
+  static void _circle(PdfCanvas canvas, double x, double y, double radius) {
+    const quarter = 0.5522847498;
+    canvas.moveTo(x + radius, y);
+    for (final (c, s) in const [(1, 0), (0, 1), (-1, 0), (0, -1)]) {
+      canvas.curveTo(
+        x + radius * (c - quarter * s),
+        y + radius * (s + quarter * c),
+        x + radius * (-s + quarter * c),
+        y + radius * (c + quarter * s),
+        x - radius * s,
+        y + radius * c,
+      );
     }
   }
 

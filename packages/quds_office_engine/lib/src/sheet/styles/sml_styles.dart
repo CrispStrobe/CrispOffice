@@ -2545,6 +2545,58 @@ String applyNumberFormat(
   return out;
 }
 
+final _generalDecimal = RegExp(r'^-?[0-9]+\.(\d+)$');
+final _fractionZeros = RegExp(r'\.?0+$');
+
+/// The number [text] of the format General, which is wider than [available],
+/// with as many digits as fit, and with an exponent if whole digits do not.
+/// The answer is [text] itself if nothing fits. [separator] is the decimal separator in it.
+String fitGeneralNumber(
+  String text,
+  String separator,
+  double available,
+  double Function(String) measure, {
+  bool scientific = false,
+}) {
+  final invariant = text.replaceFirst(separator, '.');
+  final value = double.tryParse(invariant);
+  if (value == null || !value.isFinite || value == 0) return text;
+  // Keep as much precision as the column allows. Print formatting leaves
+  // the stored value intact.
+  final decimal = scientific ? null : _generalDecimal.firstMatch(invariant);
+  if (decimal != null) {
+    for (var digits = decimal[1]!.length - 1; digits >= 0; digits--) {
+      final fixed = value.toStringAsFixed(digits);
+      final trimmed = digits == 0
+          ? fixed
+          : fixed.replaceFirst(_fractionZeros, '');
+      if (trimmed == '0' || trimmed == '-0') break;
+      final candidate = trimmed.replaceFirst('.', separator);
+      if (measure(candidate) <= available + 1e-9) return candidate;
+    }
+  }
+  // General uses at most six significant digits in scientific notation.
+  // Narrow cells can reduce that precision further to fit the exponent.
+  for (var digits = 5; digits >= 0; digits--) {
+    final candidate = _scientificNumber(value, separator, digits);
+    // Excel reserves the wider exponent sign when choosing precision.
+    final fitLabel = candidate.replaceFirst('E-', 'E+');
+    if (measure(fitLabel) <= available + 1e-9) return candidate;
+  }
+  return text;
+}
+
+String _scientificNumber(num value, String separator, int fractionDigits) {
+  final parts = value.toStringAsExponential(fractionDigits).split('e');
+  final coefficient = fractionDigits == 0
+      ? parts.first
+      : parts.first.replaceFirst(_fractionZeros, '');
+  final exponent = int.parse(parts.last);
+  final sign = exponent < 0 ? '-' : '+';
+  final magnitude = exponent.abs().toString().padLeft(2, '0');
+  return '${coefficient.replaceFirst('.', separator)}E$sign$magnitude';
+}
+
 String _generalNumber(num value, String decimalSeparator) {
   if (value is int || !value.isFinite) return value.toString();
   if (value == 0) return '0';

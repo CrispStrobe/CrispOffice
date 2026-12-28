@@ -1,5 +1,7 @@
 import '../pdf/file/model/pdf_file.dart';
 import '../pdf/file/text/pdf_extract.dart';
+import '../sheet/formula/formula_eval.dart';
+import '../sheet/formula/typed_cell_input.dart';
 import '../sheet/model/sml_workbook.dart';
 import '../slide/model/pml_presentation.dart';
 import '../word/model/wml_document.dart';
@@ -22,6 +24,7 @@ class OfficeFindOptions {
     this.wildcards = false,
     this.matchPrefix = false,
     this.matchSuffix = false,
+    this.inFormulas = false,
   });
 
   /// query API.
@@ -58,6 +61,11 @@ class OfficeFindOptions {
   /// matchSuffix API.
   final bool matchSuffix;
 
+  /// Whether cells of a sheet are also found by their formulas, and replacing
+  /// changes these. Otherwise a formula is only found by its result, which
+  /// cannot be replaced.
+  final bool inFormulas;
+
   /// copyWith API.
   OfficeFindOptions copyWith({
     String? query,
@@ -68,6 +76,7 @@ class OfficeFindOptions {
     bool? wildcards,
     bool? matchPrefix,
     bool? matchSuffix,
+    bool? inFormulas,
   }) {
     return OfficeFindOptions(
       query: query ?? this.query,
@@ -78,6 +87,7 @@ class OfficeFindOptions {
       wildcards: wildcards ?? this.wildcards,
       matchPrefix: matchPrefix ?? this.matchPrefix,
       matchSuffix: matchSuffix ?? this.matchSuffix,
+      inFormulas: inFormulas ?? this.inFormulas,
     );
   }
 }
@@ -96,6 +106,8 @@ class OfficeFindHit {
     this.a1,
     this.slideIndex,
     this.shapeId,
+    this.tableRow,
+    this.tableColumn,
     this.pageIndex,
   }) : _wordTarget = null;
 
@@ -111,6 +123,8 @@ class OfficeFindHit {
        a1 = null,
        slideIndex = null,
        shapeId = null,
+       tableRow = null,
+       tableColumn = null,
        pageIndex = null;
 
   // Word replacement requires a hit returned by inWord, with its original
@@ -144,6 +158,10 @@ class OfficeFindHit {
 
   /// shapeId API.
   final int? shapeId;
+
+  /// The place in the table of [shapeId], if the hit is in one of its cells.
+  final int? tableRow;
+  final int? tableColumn;
 
   /// PDF page index when [kind] is [OpcPackageKindHint.pdf].
   final int? pageIndex;
@@ -398,65 +416,138 @@ abstract final class OfficeFind {
     return plan;
   }
 
-  /// inWorkbook API.
+  /// The cells with the text of [options], as they are shown or as someone would
+  /// type them, row by row. Hidden sheets are left out.
   static List<OfficeFindHit> inWorkbook(
     SmlWorkbook workbook,
     OfficeFindOptions options,
   ) {
-    if (options.query.isEmpty) {
-      return const <OfficeFindHit>[];
-    }
+    if (options.query.isEmpty) return const [];
     final matcher = _FindMatcher(options);
-    final List<OfficeFindHit> hits = <OfficeFindHit>[];
-    for (final SmlWorksheet sheet in workbook.sheets) {
-      for (final SmlCell cell in sheet.allCells) {
-        final String text = cell.asString;
-        if (matcher.contains(text)) {
+    final hits = <OfficeFindHit>[];
+    for (final sheet in workbook.sheets) {
+      if (sheet.hidden) continue;
+      for (final cell in _inOrder(sheet)) {
+        for (final text in _cellTexts(workbook, cell, options)) {
+          final span = matcher.spans(text).firstOrNull;
+          if (span == null) continue;
           hits.add(
             OfficeFindHit(
               kind: OpcPackageKindHint.sheet,
               preview: text,
               sheetName: sheet.name,
               a1: cell.ref.a1,
-              start: 0,
-              end: text.length,
+              start: span.$1,
+              end: span.$2,
             ),
           );
+          break;
         }
       }
     }
     return hits;
   }
 
-  /// replaceWorkbook API.
+  static List<SmlCell> _inOrder(SmlWorksheet sheet) =>
+      [
+        for (final cell in sheet.allCells)
+          if (cell.hasContent) cell,
+      ]..sort(
+        (a, b) => a.ref.row != b.ref.row
+            ? a.ref.row - b.ref.row
+            : a.ref.col - b.ref.col,
+      );
+
+  static Iterable<String> _cellTexts(
+    SmlWorkbook workbook,
+    SmlCell cell,
+    OfficeFindOptions options,
+  ) sync* {
+    final formula = cell.formula ?? '';
+    if (formula.isNotEmpty && options.inFormulas) yield _formulaText(formula);
+    final value = cell.value;
+    if (value == null) return;
+    if (value is String) {
+      yield value;
+      return;
+    }
+    yield workbook.styles?.format(
+          value,
+          cell.styleIndex,
+          locale: workbook.formulaLocale,
+          uses1904Dates: workbook.uses1904Dates,
+        ) ??
+        cell.asString;
+    if (formula.isEmpty) yield typedCellText(workbook, cell);
+  }
+
+  static String _formulaText(String formula) =>
+      formula.startsWith('=') ? formula : '=$formula';
+
+  /// What [replaceWorkbook] would write, as someone would type it. Results of
+  /// formulas are left out, and so are texts that a number format adds.
+  static List<({SmlWorksheet sheet, SmlCell cell, String text})>
+  workbookReplacements(
+    SmlWorkbook workbook,
+    OfficeFindOptions options, {
+    OfficeFindHit? only,
+  }) {
+    if (options.query.isEmpty) return const [];
+    final matcher = _FindMatcher(options);
+    final edits = <({SmlWorksheet sheet, SmlCell cell, String text})>[];
+    for (final sheet in workbook.sheets) {
+      if (sheet.hidden || only != null && only.sheetName != sheet.name) {
+        continue;
+      }
+      for (final cell in _inOrder(sheet)) {
+        if (only != null && only.a1 != cell.ref.a1) continue;
+        final formula = cell.formula ?? '';
+        final value = cell.value;
+        if (formula.isNotEmpty) {
+          final text = _formulaText(formula);
+          if (options.inFormulas && matcher.contains(text)) {
+            edits.add((
+              sheet: sheet,
+              cell: cell,
+              text: matcher.replaceAll(text),
+            ));
+          }
+          continue;
+        }
+        // The cells that a formula fills belong to it.
+        if (value == null || cell.spillAnchor != null) continue;
+        final typed = typedCellText(workbook, cell);
+        final source = value is String ? value : typed;
+        if (!matcher.contains(source)) continue;
+        final next = matcher.replaceAll(source);
+        // Text that looks like a number or a formula stays text, and so does
+        // what would lose digits as a number.
+        final marked =
+            value is String && typed != value ||
+            workbook.styles?.numberFormatCodeAt(cell.styleIndex) != '@' &&
+                RegExp(r'^\s*0\d+\s*$|^\s*\d{16,}\s*$').hasMatch(next);
+        edits.add((
+          sheet: sheet,
+          cell: cell,
+          text: marked && next.isNotEmpty ? "'$next" : next,
+        ));
+      }
+    }
+    return edits;
+  }
+
+  /// Replaces in the cells that [inWorkbook] finds, and reads them again as if
+  /// they were typed. Returns how many cells changed.
   static int replaceWorkbook(
     SmlWorkbook workbook,
     OfficeFindOptions options, {
     OfficeFindHit? only,
   }) {
-    if (options.query.isEmpty) {
-      return 0;
+    final edits = workbookReplacements(workbook, options, only: only);
+    for (final (:sheet, :cell, :text) in edits) {
+      FormulaEvaluator.applyInput(workbook, sheet, cell, text);
     }
-    final matcher = _FindMatcher(options);
-    var count = 0;
-    for (final SmlWorksheet sheet in workbook.sheets) {
-      if (only != null && only.sheetName != sheet.name) {
-        continue;
-      }
-      for (final SmlCell cell in sheet.allCells) {
-        if (only != null && only.a1 != cell.ref.a1) {
-          continue;
-        }
-        final String text = cell.asString;
-        if (!matcher.contains(text)) {
-          continue;
-        }
-        cell.value = matcher.replaceAll(text);
-        cell.type = SmlCellType.string;
-        count++;
-      }
-    }
-    return count;
+    return edits.length;
   }
 
   /// inPresentation API.
@@ -471,48 +562,29 @@ abstract final class OfficeFind {
     final List<OfficeFindHit> hits = <OfficeFindHit>[];
     for (int s = 0; s < presentation.slides.length; s++) {
       final PmlSlide slide = presentation.slides[s];
-      if (matcher.contains(slide.notes)) {
+      void add(String text, {int? shape, int? row, int? column}) {
+        final span = matcher.spans(text).firstOrNull;
+        if (span == null) return;
         hits.add(
           OfficeFindHit(
             kind: OpcPackageKindHint.slide,
-            preview: slide.notes,
+            preview: text,
             slideIndex: s,
-            start: 0,
-            end: slide.notes.length,
+            shapeId: shape,
+            tableRow: row,
+            tableColumn: column,
+            start: span.$1,
+            end: span.$2,
           ),
         );
       }
+
+      add(slide.notes);
       for (final PmlShape shape in slide.shapes) {
-        if (matcher.contains(shape.text)) {
-          hits.add(
-            OfficeFindHit(
-              kind: OpcPackageKindHint.slide,
-              preview: shape.text,
-              slideIndex: s,
-              shapeId: shape.id,
-              start: 0,
-              end: shape.text.length,
-            ),
-          );
-        }
-        final PmlTable? table = shape.table;
-        if (table == null) {
-          continue;
-        }
-        for (final List<PmlTableCell> row in table.rows) {
-          for (final PmlTableCell cell in row) {
-            if (matcher.contains(cell.text)) {
-              hits.add(
-                OfficeFindHit(
-                  kind: OpcPackageKindHint.slide,
-                  preview: cell.text,
-                  slideIndex: s,
-                  shapeId: shape.id,
-                  start: 0,
-                  end: cell.text.length,
-                ),
-              );
-            }
+        add(shape.text, shape: shape.id);
+        for (final (r, row) in (shape.table?.rows ?? const []).indexed) {
+          for (final (c, cell) in row.indexed) {
+            add(cell.text, shape: shape.id, row: r, column: c);
           }
         }
       }
@@ -546,7 +618,7 @@ abstract final class OfficeFind {
         if (only != null && only.shapeId != null && only.shapeId != shape.id) {
           continue;
         }
-        if (matcher.contains(shape.text)) {
+        if (only?.tableRow == null && matcher.contains(shape.text)) {
           shape.text = matcher.replaceAll(shape.text);
           count++;
         }
@@ -554,8 +626,12 @@ abstract final class OfficeFind {
         if (table == null) {
           continue;
         }
-        for (final List<PmlTableCell> row in table.rows) {
-          for (final PmlTableCell cell in row) {
+        if (only != null && only.tableRow == null) continue;
+        for (final (r, row) in table.rows.indexed) {
+          for (final (c, cell) in row.indexed) {
+            if (only != null && (only.tableRow != r || only.tableColumn != c)) {
+              continue;
+            }
             if (matcher.contains(cell.text)) {
               cell.text = matcher.replaceAll(cell.text);
               count++;

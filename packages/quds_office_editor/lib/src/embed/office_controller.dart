@@ -522,8 +522,17 @@ abstract class OfficeController extends ChangeNotifier {
 
   /// find API.
   List<OfficeFindHit> find(OfficeFindOptions options) {
-    final List<OfficeFindHit> hits = collectFindHits(options);
-    final OfficeFindHit? hit = hits.isEmpty ? null : hits.first;
+    final hits = collectFindHits(options);
+    _showHits(options, hits, 0);
+    return hits;
+  }
+
+  void _showHits(
+    OfficeFindOptions options,
+    List<OfficeFindHit> hits,
+    int index,
+  ) {
+    final hit = hits.elementAtOrNull(index);
     if (hit != null) {
       revealFindHit(hit);
     }
@@ -533,10 +542,9 @@ abstract class OfficeController extends ChangeNotifier {
       ..active = true
       ..options = options
       ..hits = hits
-      ..index = hits.isEmpty ? -1 : 0;
+      ..index = hit == null ? -1 : index;
     onFindResult?.call(hit);
     notifyListeners();
-    return hits;
   }
 
   /// findNext API.
@@ -600,9 +608,14 @@ abstract class OfficeController extends ChangeNotifier {
     if (!config.allowsMutation) {
       return 0;
     }
+    final before = findSession.hits;
+    final at = only == null ? -1 : before.indexOf(only);
     final int count = applyReplace(options, only: only);
     if (count > 0) {
-      find(options);
+      final hits = collectFindHits(options);
+      // Goes on behind the new text, which may have what was looked for, too.
+      final next = at < 0 ? 0 : at + 1 + hits.length - before.length;
+      _showHits(options, hits, next < hits.length ? math.max(0, next) : 0);
     }
     return count;
   }
@@ -658,7 +671,15 @@ abstract class OfficeController extends ChangeNotifier {
     if (hit == null || options == null) {
       return 0;
     }
-    return replace(options, only: hit);
+    final count = replace(options, only: hit);
+    // Such as the result of a formula. The others can still be replaced.
+    if (count == 0 &&
+        config.allowsMutation &&
+        identical(findSession.current, hit) &&
+        hit.kind != OpcPackageKindHint.word) {
+      findNext();
+    }
+    return count;
   }
 
   void _onCommands() {

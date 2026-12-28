@@ -488,6 +488,10 @@ abstract final class PaintOfficeVisual {
     OfficeVisual visual,
     String fontFamily,
   ) {
+    if (visual.importedBarChart != null) {
+      _seriesBars(canvas, rect, visual, fontFamily);
+      return;
+    }
     _frame(canvas, rect, visual, fontFamily);
     final Rect plot = _plot(rect, visual);
     final List<ChartPoint> pts = visual.points;
@@ -531,7 +535,8 @@ abstract final class PaintOfficeVisual {
     }
   }
 
-  static void _bar(
+  /// Bars or columns with several series.
+  static void _seriesBars(
     Canvas canvas,
     Rect rect,
     OfficeVisual visual,
@@ -586,6 +591,31 @@ abstract final class PaintOfficeVisual {
           Paint()..color = _hex(bar.color),
         );
       }
+      for (final area in layout.areas) {
+        canvas.drawPath(
+          Path()..addPolygon([
+            for (final point in area.points) Offset(point.x, point.y),
+          ], true),
+          Paint()..color = _hex(area.color),
+        );
+      }
+      for (final line in layout.lines) {
+        canvas.drawPoints(
+          ui.PointMode.polygon,
+          [for (final point in line.points) Offset(point.x, point.y)],
+          Paint()
+            ..color = _hex(line.color)
+            ..strokeWidth = line.width
+            ..strokeCap = StrokeCap.round,
+        );
+      }
+      for (final dot in layout.dots) {
+        canvas.drawCircle(
+          Offset(dot.x, dot.y),
+          dot.radius,
+          Paint()..color = _hex(dot.color),
+        );
+      }
       for (final label in layout.labels) {
         final family = label.family ?? fontFamily;
         final width =
@@ -603,6 +633,17 @@ abstract final class PaintOfficeVisual {
         );
       }
       canvas.restore();
+    }
+  }
+
+  static void _bar(
+    Canvas canvas,
+    Rect rect,
+    OfficeVisual visual,
+    String fontFamily,
+  ) {
+    if (visual.importedBarChart != null) {
+      _seriesBars(canvas, rect, visual, fontFamily);
       return;
     }
     _frame(canvas, rect, visual, fontFamily);
@@ -677,15 +718,34 @@ abstract final class PaintOfficeVisual {
     }
     final cx = rect.left + layout.cx;
     final cy = rect.top + layout.cy;
-    final pie = Rect.fromCircle(center: Offset(cx, cy), radius: layout.radius);
+    final center = Offset(cx, cy);
     for (final slice in layout.slices) {
       if (slice.sweep == 0) continue;
       canvas.drawArc(
-        pie,
+        Rect.fromCircle(center: center, radius: slice.radius),
         slice.start,
         slice.sweep,
         true,
         Paint()..color = _hex(slice.point.color),
+      );
+      // White lines keep several rings apart.
+      if (visual.importedRings == null || !visual.chart.ring) continue;
+      canvas.drawArc(
+        Rect.fromCircle(center: center, radius: slice.radius),
+        slice.start,
+        slice.sweep,
+        true,
+        Paint()
+          ..color = const Color(0xFFFFFFFF)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.2,
+      );
+    }
+    if (visual.chart.ring) {
+      canvas.drawCircle(
+        center,
+        layout.radius * visual.chart.holeSize.clamp(10, 90) / 100,
+        Paint()..color = const Color(0xFFFFFFFF),
       );
     }
     for (final label in layout.dataLabels) {
@@ -740,6 +800,10 @@ abstract final class PaintOfficeVisual {
     OfficeVisual visual,
     String fontFamily,
   ) {
+    if (visual.importedBarChart != null) {
+      _seriesBars(canvas, rect, visual, fontFamily);
+      return;
+    }
     final imported = visual.importedLineChart;
     if (imported != null && rect.width >= 90 && rect.height >= 70) {
       _importedLine(canvas, rect, visual, imported, fontFamily);

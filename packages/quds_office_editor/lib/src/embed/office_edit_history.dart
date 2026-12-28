@@ -102,6 +102,126 @@ class _HeadingSnap {
   }
 }
 
+/// The cells of a sheet with its tables, all pivot tables, and the formulas of
+/// other sheets.
+/// The filters of a sheet with the values that they hide.
+class _FiltersSnap {
+  _FiltersSnap(this.sheet)
+    : _own = sheet.autoFilter,
+      _tables = [...sheet.importedTableFilters],
+      _values = [
+        for (final filter in sheet.filters)
+          (
+            filter,
+            {
+              for (final MapEntry(:key, :value) in filter.hiddenValues.entries)
+                key: {...value},
+            },
+          ),
+      ];
+
+  final SmlWorksheet sheet;
+  final SmlAutoFilter? _own;
+  final List<SmlAutoFilter> _tables;
+  final List<(SmlAutoFilter, Map<int, Set<String>>)> _values;
+
+  void restore() {
+    sheet
+      ..autoFilter = _own
+      ..importedTableFilters.clear()
+      ..importedTableFilters.addAll(_tables);
+    for (final (filter, values) in _values) {
+      filter.hiddenValues
+        ..clear()
+        ..addAll({
+          for (final MapEntry(:key, :value) in values.entries) key: {...value},
+        });
+    }
+  }
+}
+
+class _TablesSnap {
+  _TablesSnap._(
+    this.sheet,
+    this.grid,
+    this.tables,
+    this.filters,
+    this.hiddenRows,
+    this.others,
+  );
+
+  factory _TablesSnap.capture(
+    SmlWorkbook book,
+    SmlWorksheet sheet,
+    bool everySheet,
+  ) => _TablesSnap._(
+    sheet,
+    _SheetGridSnap.capture(sheet),
+    [
+      for (final table in sheet.tables)
+        (table: table, state: table.copy()..hadFilter = table.hadFilter),
+    ],
+    _FiltersSnap(sheet),
+    {...sheet.hiddenRows},
+    [
+      for (final tab in book.sheets) _pivots(tab),
+      if (everySheet)
+        for (final tab in book.sheets) ...[
+          if (!identical(tab, sheet))
+            for (final cell in tab.allCells)
+              if (cell.formula != null) _formula(cell),
+          for (final rule in tab.activeValidations)
+            () {
+              final (first, second) = (rule.formula1, rule.formula2);
+              return () => rule
+                ..formula1 = first
+                ..formula2 = second;
+            }(),
+          for (final rule in tab.conditionalFormats)
+            () {
+              final (first, second) = (rule.formula, rule.formula2);
+              return () => rule
+                ..formula = first
+                ..formula2 = second;
+            }(),
+        ],
+    ],
+  );
+
+  static void Function() _pivots(SmlWorksheet tab) {
+    final all = [for (final pivot in tab.pivots) (pivot, pivot.copy())];
+    return () => tab.pivots
+      ..clear()
+      ..addAll([for (final (pivot, state) in all) pivot..assign(state)]);
+  }
+
+  static void Function() _formula(SmlCell cell) {
+    final formula = cell.formula!;
+    return () => cell.moveFormula(formula);
+  }
+
+  final SmlWorksheet sheet;
+  final _SheetGridSnap grid;
+  final List<({SmlTable table, SmlTable state})> tables;
+  final _FiltersSnap filters;
+  final Set<int> hiddenRows;
+  final List<void Function()> others;
+
+  void restore() {
+    grid.restore(sheet);
+    sheet.tables
+      ..clear()
+      ..addAll([for (final (:table, :state) in tables) table..assign(state)]);
+    sheet
+      ..hiddenRows.clear()
+      ..hiddenRows.addAll(hiddenRows);
+    filters.restore();
+    for (final restore in others) {
+      restore();
+    }
+  }
+}
+
 class _SheetGridSnap {
   _SheetGridSnap._({
     required this.rows,
