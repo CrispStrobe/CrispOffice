@@ -421,13 +421,12 @@ abstract final class OdsSheetWriter {
           entries.write(
             '<calcext:formatting-entry '
             'calcext:value="${stop.value}" '
-            'calcext:type="${_escapeAttr(stop.type)}"/>',
+            'calcext:type="${_stopType(stop.type)}"/>',
           );
         }
         conditional.write(
           '<calcext:conditional-format calcext:target-range-address="'
-          '${_plainSheet(sheet.name)}.${rule.range.start.a1}:'
-          '${_plainSheet(sheet.name)}.${rule.range.end.a1}">'
+          '${_targets(sheet, rule)}">'
           '<calcext:icon-set calcext:icon-set-type="'
           '${_escapeAttr(rule.iconSetType)}">$entries</calcext:icon-set>'
           '</calcext:conditional-format>',
@@ -442,13 +441,12 @@ abstract final class OdsSheetWriter {
           entries.write(
             '<calcext:formatting-entry '
             'calcext:value="${stop.value}" '
-            'calcext:type="${_escapeAttr(stop.type)}"/>',
+            'calcext:type="${_stopType(stop.type)}"/>',
           );
         }
         conditional.write(
           '<calcext:conditional-format calcext:target-range-address="'
-          '${_plainSheet(sheet.name)}.${rule.range.start.a1}:'
-          '${_plainSheet(sheet.name)}.${rule.range.end.a1}">'
+          '${_targets(sheet, rule)}">'
           '<calcext:data-bar calcext:positive-color="#'
           '${rule.dataBarColor.toLowerCase()}" calcext:negative-color="#'
           '${rule.dataBarColor.toLowerCase()}" calcext:axis-position="none">'
@@ -464,28 +462,28 @@ abstract final class OdsSheetWriter {
           entries.write(
             '<calcext:color-scale-entry '
             'calcext:value="${stop.value}" '
-            'calcext:type="${_escapeAttr(stop.type)}" '
+            'calcext:type="${_stopType(stop.type)}" '
             'calcext:color="#${stop.colorRgb.toLowerCase()}"/>',
           );
         }
         conditional.write(
           '<calcext:conditional-format calcext:target-range-address="'
-          '${_plainSheet(sheet.name)}.${rule.range.start.a1}:'
-          '${_plainSheet(sheet.name)}.${rule.range.end.a1}">'
+          '${_targets(sheet, rule)}">'
           '<calcext:color-scale>$entries</calcext:color-scale>'
           '</calcext:conditional-format>',
         );
         continue;
       }
       final style = layout.conditionalStyle(rule);
-      final anchor = rule.isBlankTest ? rule.formulaAnchor : rule.range.start;
+      final period = rule.kind == SmlConditionalKind.timePeriod
+          ? _datePeriods[rule.formula]
+          : null;
       conditional.write(
         '<calcext:conditional-format calcext:target-range-address="'
-        '${_plainSheet(sheet.name)}.${rule.range.start.a1}:'
-        '${_plainSheet(sheet.name)}.${rule.range.end.a1}">'
-        '<calcext:condition calcext:apply-style-name="$style" '
-        'calcext:base-cell-address="${_plainSheet(sheet.name)}.'
-        '${anchor.a1}" calcext:value="${_condition(rule)}"/>'
+        '${_targets(sheet, rule)}">'
+        '${period == null ? '<calcext:condition calcext:apply-style-name="$style" '
+                  'calcext:base-cell-address="${_plainSheet(sheet.name)}.'
+                  '${rule.formulaAnchor.a1}" calcext:value="${_condition(rule)}"/>' : '<calcext:date-is calcext:style="$style" calcext:date="$period"/>'}'
         '</calcext:conditional-format>',
       );
     }
@@ -666,25 +664,60 @@ abstract final class OdsSheetWriter {
     flush();
   }
 
+  static String _targets(SmlWorksheet sheet, SmlConditionalRule rule) {
+    final name = _plainSheet(sheet.name);
+    return [
+      for (final range in rule.ranges)
+        '$name.${range.start.a1}:$name.${range.end.a1}',
+    ].join(' ');
+  }
+
+  static String _stopType(String type) => switch (type) {
+    'min' => 'minimum',
+    'max' => 'maximum',
+    'num' => 'number',
+    _ => _escapeAttr(type),
+  };
+
+  static const _datePeriods = {
+    'today': 'today',
+    'yesterday': 'yesterday',
+    'tomorrow': 'tomorrow',
+    'last7Days': 'last-7-days',
+    'thisWeek': 'this-week',
+    'lastWeek': 'last-week',
+    'nextWeek': 'next-week',
+    'thisMonth': 'this-month',
+    'lastMonth': 'last-month',
+    'nextMonth': 'next-month',
+  };
+
   static String _condition(SmlConditionalRule rule) {
+    String formula(String text) => _dropOf(_toOpenFormula(text));
     String quote(String value) => '"${value.replaceAll('"', '""')}"';
     return switch (rule.kind) {
       SmlConditionalKind.expression ||
       SmlConditionalKind.containsBlanks ||
       SmlConditionalKind.notContainsBlanks => _escapeAttr(
-        'formula-is(${_dropOf(_toOpenFormula(rule.isBlankTest ? rule.blankTestFormula : rule.formula))})',
+        'formula-is(${formula(rule.isBlankTest ? rule.blankTestFormula : rule.formula)})',
       ),
-      SmlConditionalKind.greaterThan => _escapeAttr('>${rule.formula}'),
-      SmlConditionalKind.greaterOrEqual => _escapeAttr('>=${rule.formula}'),
-      SmlConditionalKind.lessThan => _escapeAttr('<${rule.formula}'),
-      SmlConditionalKind.lessOrEqual => _escapeAttr('<=${rule.formula}'),
-      SmlConditionalKind.equal => _escapeAttr('=${rule.formula}'),
-      SmlConditionalKind.notEqual => _escapeAttr('<>${rule.formula}'),
+      SmlConditionalKind.greaterThan => _escapeAttr(
+        '>${formula(rule.formula)}',
+      ),
+      SmlConditionalKind.greaterOrEqual => _escapeAttr(
+        '>=${formula(rule.formula)}',
+      ),
+      SmlConditionalKind.lessThan => _escapeAttr('<${formula(rule.formula)}'),
+      SmlConditionalKind.lessOrEqual => _escapeAttr(
+        '<=${formula(rule.formula)}',
+      ),
+      SmlConditionalKind.equal => _escapeAttr('=${formula(rule.formula)}'),
+      SmlConditionalKind.notEqual => _escapeAttr('!=${formula(rule.formula)}'),
       SmlConditionalKind.between => _escapeAttr(
-        'between(${rule.formula},${rule.formula2})',
+        'between(${formula(rule.formula)},${formula(rule.formula2)})',
       ),
       SmlConditionalKind.notBetween => _escapeAttr(
-        'not-between(${rule.formula},${rule.formula2})',
+        'not-between(${formula(rule.formula)},${formula(rule.formula2)})',
       ),
       SmlConditionalKind.contains => _escapeAttr(
         'contains-text(${quote(rule.formula)})',
@@ -703,38 +736,11 @@ abstract final class OdsSheetWriter {
       SmlConditionalKind.aboveAverage => 'above-average',
       SmlConditionalKind.belowAverage => 'below-average',
       SmlConditionalKind.timePeriod => _escapeAttr(
-        'formula-is(${_timePeriodFormula(rule)})',
+        'formula-is([.${rule.formulaAnchor.a1}]=TODAY())',
       ),
       SmlConditionalKind.colorScale => '',
       SmlConditionalKind.dataBar => '',
       SmlConditionalKind.iconSet => '',
-    };
-  }
-
-  static String _timePeriodFormula(SmlConditionalRule rule) {
-    final ref = '[.${rule.range.start.a1}]';
-    return switch (rule.formula) {
-      'today' => '$ref=TODAY()',
-      'yesterday' => '$ref=TODAY()-1',
-      'tomorrow' => '$ref=TODAY()+1',
-      'last7Days' => 'AND($ref>=TODAY()-6;$ref<=TODAY())',
-      'thisWeek' =>
-        'AND($ref>=TODAY()-WEEKDAY(TODAY();1)+1;'
-            '$ref<=TODAY()-WEEKDAY(TODAY();1)+7)',
-      'lastWeek' =>
-        'AND($ref>=TODAY()-WEEKDAY(TODAY();1)-6;'
-            '$ref<=TODAY()-WEEKDAY(TODAY();1))',
-      'nextWeek' =>
-        'AND($ref>=TODAY()-WEEKDAY(TODAY();1)+8;'
-            '$ref<=TODAY()-WEEKDAY(TODAY();1)+14)',
-      'thisMonth' => 'AND(MONTH($ref)=MONTH(TODAY());YEAR($ref)=YEAR(TODAY()))',
-      'lastMonth' =>
-        'AND(MONTH($ref)=MONTH(EDATE(TODAY();-1));'
-            'YEAR($ref)=YEAR(EDATE(TODAY();-1)))',
-      'nextMonth' =>
-        'AND(MONTH($ref)=MONTH(EDATE(TODAY();1));'
-            'YEAR($ref)=YEAR(EDATE(TODAY();1)))',
-      _ => '$ref=TODAY()',
     };
   }
 

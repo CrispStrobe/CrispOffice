@@ -117,7 +117,14 @@ abstract final class OdsSheetReader {
           if (name == null) continue;
           if (_is(style, 'style', _style)) {
             final family = _attribute(style, 'family', _style);
-            if (family != null) styles['$family:$name'] = style;
+            if (family != null) {
+              styles['$family:$name'] = style;
+              // Conditional formats refer to the name that is shown.
+              final shown = _attribute(style, 'display-name', _style);
+              if (shown != null) {
+                styles.putIfAbsent('$family:$shown', () => style);
+              }
+            }
           } else if (_is(style, 'page-layout', _style)) {
             pageLayouts[name] = style;
           } else if (style.namespaceUri == _number) {
@@ -800,14 +807,9 @@ abstract final class OdsSheetReader {
           rule.prompt.isEmpty) {
         continue;
       }
-      final base = RegExp(
-        r'\.\$?([A-Za-z]{1,3})\$?([0-9]{1,7})$',
-      ).firstMatch(_attribute(validation, 'base-cell-address', _table) ?? '');
       definitions[name] = (
         rule: rule,
-        base: base == null
-            ? null
-            : SmlCellRef.parse('${base.group(1)}${base.group(2)}'),
+        base: _baseCell(validation, 'base-cell-address', _table),
       );
     }
     return definitions;
@@ -1243,10 +1245,15 @@ abstract final class OdsSheetReader {
   ) {
     final rules = <SmlConditionalRule>[];
     for (final format in _descendants(table, 'conditional-format', _calcext)) {
-      final range = _odsConditionalRange(
-        _attribute(format, 'target-range-address', _calcext),
-      );
-      if (range == null) continue;
+      final ranges = [
+        for (final target in _rangeList.allMatches(
+          _attribute(format, 'target-range-address', _calcext) ?? '',
+        ))
+          ?_odsRangeAddress(target[0])?.range,
+      ];
+      if (ranges.isEmpty) continue;
+      final range = ranges.first;
+      final others = ranges.sublist(1);
       for (final scale in _descendants(format, 'color-scale', _calcext)) {
         final stops = <SmlColorScaleStop>[];
         for (final entry in _descendants(
@@ -1260,7 +1267,7 @@ abstract final class OdsSheetReader {
               double.tryParse(_attribute(entry, 'value', _calcext) ?? '') ?? 0;
           stops.add(
             SmlColorScaleStop(
-              type: _attribute(entry, 'type', _calcext) ?? 'number',
+              type: _stopType(entry),
               value: value,
               colorRgb: color,
             ),
@@ -1270,6 +1277,7 @@ abstract final class OdsSheetReader {
           rules.add(
             SmlConditionalRule(
               range: range,
+              additionalRanges: others,
               kind: SmlConditionalKind.colorScale,
               colorScaleStops: List<SmlColorScaleStop>.unmodifiable(stops),
             ),
@@ -1283,7 +1291,7 @@ abstract final class OdsSheetReader {
         for (final entry in _descendants(icons, 'formatting-entry', _calcext)) {
           stops.add(
             SmlColorScaleStop(
-              type: _attribute(entry, 'type', _calcext) ?? 'number',
+              type: _stopType(entry),
               value:
                   double.tryParse(_attribute(entry, 'value', _calcext) ?? '') ??
                   0,
@@ -1295,6 +1303,7 @@ abstract final class OdsSheetReader {
           rules.add(
             SmlConditionalRule(
               range: range,
+              additionalRanges: others,
               kind: SmlConditionalKind.iconSet,
               iconSetType: type,
               colorScaleStops: List<SmlColorScaleStop>.unmodifiable(stops),
@@ -1309,7 +1318,7 @@ abstract final class OdsSheetReader {
               double.tryParse(_attribute(entry, 'value', _calcext) ?? '') ?? 0;
           stops.add(
             SmlColorScaleStop(
-              type: _attribute(entry, 'type', _calcext) ?? 'number',
+              type: _stopType(entry),
               value: value,
               colorRgb: '638EC6',
             ),
@@ -1321,6 +1330,7 @@ abstract final class OdsSheetReader {
           rules.add(
             SmlConditionalRule(
               range: range,
+              additionalRanges: others,
               kind: SmlConditionalKind.dataBar,
               colorScaleStops: List<SmlColorScaleStop>.unmodifiable(stops),
               dataBarColor: color,
@@ -1328,45 +1338,93 @@ abstract final class OdsSheetReader {
           );
         }
       }
-      for (final condition in _descendants(format, 'condition', _calcext)) {
-        final value = _attribute(condition, 'value', _calcext)?.trim();
-        final styleName = _attribute(condition, 'apply-style-name', _calcext);
+      final first = range.start.a1;
+      for (final condition in format.childElements) {
+        if (condition.namespaceUri != _calcext) continue;
+        final dates = condition.localName == 'date-is';
+        if (!dates && condition.localName != 'condition') continue;
+        final value = _attribute(
+          condition,
+          dates ? 'date' : 'value',
+          _calcext,
+        )?.trim();
+        final styleName = _attribute(
+          condition,
+          dates ? 'style' : 'apply-style-name',
+          _calcext,
+        );
         if (value == null || value.isEmpty || styleName == null) continue;
         final SmlConditionalKind kind;
         String formula;
         var formula2 = '';
         var rank = 10;
-        if (value.startsWith('formula-is(') && value.endsWith(')')) {
-          final period = _timePeriodToken(value, range.start.a1);
+        final base = _baseCell(condition, 'base-cell-address', _calcext);
+
+        /// [source] for the first cell of the rule.
+        String translated(String source) {
+          try {
+            final formula = _translateFormula('of:=${source.trim()}') ?? '';
+            return base == null
+                ? formula
+                : FormulaRefShift.shift(
+                    formula,
+                    rows: range.minRow - base.row,
+                    columns: range.minCol - base.col,
+                  );
+          } on OdsSheetFormatException {
+            return '';
+          }
+        }
+
+        /// The text in the brackets of a condition.
+        String text() {
+          final inner = value
+              .substring(value.indexOf('(') + 1, value.length - 1)
+              .trim();
+          return inner.length >= 2 &&
+                  inner.startsWith('"') &&
+                  inner.endsWith('"')
+              ? inner.substring(1, inner.length - 1).replaceAll('""', '"')
+              : inner;
+        }
+
+        String areas() =>
+            [for (final area in ranges) _absolute(area)].join(',');
+        if (dates) {
+          final period = _datePeriods[value];
+          final year = _years[value];
+          if (period == null && year == null) continue;
+          kind = period == null
+              ? SmlConditionalKind.expression
+              : SmlConditionalKind.timePeriod;
+          formula = period ?? 'YEAR($first)=YEAR(TODAY())$year';
+        } else if (value.startsWith('formula-is(') && value.endsWith(')')) {
+          final period = _timePeriodToken(value, first);
           if (period != null) {
             kind = SmlConditionalKind.timePeriod;
             formula = period;
           } else {
             kind = SmlConditionalKind.expression;
-            formula =
-                _translateFormula(
-                  'of:=${value.substring(11, value.length - 1)}',
-                ) ??
-                '';
+            formula = translated(value.substring(11, value.length - 1));
           }
         } else if (value.startsWith('<>') || value.startsWith('!=')) {
           kind = SmlConditionalKind.notEqual;
-          formula = value.substring(2).trim();
+          formula = translated(value.substring(2));
         } else if (value.startsWith('>=')) {
           kind = SmlConditionalKind.greaterOrEqual;
-          formula = value.substring(2).trim();
+          formula = translated(value.substring(2));
         } else if (value.startsWith('<=')) {
           kind = SmlConditionalKind.lessOrEqual;
-          formula = value.substring(2).trim();
+          formula = translated(value.substring(2));
         } else if (value.startsWith('>')) {
           kind = SmlConditionalKind.greaterThan;
-          formula = value.substring(1).trim();
+          formula = translated(value.substring(1));
         } else if (value.startsWith('<')) {
           kind = SmlConditionalKind.lessThan;
-          formula = value.substring(1).trim();
+          formula = translated(value.substring(1));
         } else if (value.startsWith('=')) {
           kind = SmlConditionalKind.equal;
-          formula = value.substring(1).trim();
+          formula = translated(value.substring(1));
         } else if ((value.startsWith('between(') ||
                 value.startsWith('not-between(')) &&
             value.endsWith(')')) {
@@ -1377,30 +1435,43 @@ abstract final class OdsSheetReader {
             value.indexOf('(') + 1,
             value.length - 1,
           );
-          final bounds = inner.split(RegExp(r'[,;]'));
+          var bounds = _splitArguments(inner, ',');
+          if (bounds.length != 2) bounds = _splitArguments(inner, ';');
           if (bounds.length != 2) continue;
-          formula = bounds[0].trim();
-          formula2 = bounds[1].trim();
+          formula = translated(bounds[0]);
+          formula2 = translated(bounds[1]);
+          if (formula2.isEmpty) continue;
         } else if ((value.startsWith('begins-with(') ||
                 value.startsWith('ends-with(')) &&
             value.endsWith(')')) {
           kind = value.startsWith('begins-with(')
               ? SmlConditionalKind.beginsWith
               : SmlConditionalKind.endsWith;
-          formula = value
-              .substring(value.indexOf('(') + 1, value.length - 1)
-              .trim();
-          if (formula.startsWith('"') && formula.endsWith('"')) {
-            formula = formula.substring(1, formula.length - 1);
-          }
+          formula = text();
         } else if (value.startsWith('contains-text(') && value.endsWith(')')) {
           kind = SmlConditionalKind.contains;
-          formula = value
-              .substring('contains-text('.length, value.length - 1)
-              .trim();
-          if (formula.startsWith('"') && formula.endsWith('"')) {
-            formula = formula.substring(1, formula.length - 1);
-          }
+          formula = text();
+        } else if (value.startsWith('not-contains-text(') &&
+            value.endsWith(')')) {
+          kind = SmlConditionalKind.expression;
+          final quoted = text()
+              .replaceAll('"', '""')
+              .replaceAllMapped(RegExp(r'[~*?]'), (match) => '~${match[0]}');
+          formula = 'ISERROR(SEARCH("$quoted",$first))';
+        } else if (value == 'is-error' || value == 'is-no-error') {
+          kind = SmlConditionalKind.expression;
+          formula = value == 'is-error'
+              ? 'ISERROR($first)'
+              : 'NOT(ISERROR($first))';
+        } else if (value == 'unique' && others.isEmpty) {
+          kind = SmlConditionalKind.expression;
+          formula = 'COUNTIF(${areas()},$first)=1';
+        } else if (value == 'above-equal-average' ||
+            value == 'below-equal-average') {
+          kind = SmlConditionalKind.expression;
+          formula =
+              '$first${value.startsWith('above') ? '>=' : '<='}'
+              'AVERAGE(${areas()})';
         } else if (value == 'duplicate') {
           kind = SmlConditionalKind.duplicate;
           formula = '';
@@ -1447,6 +1518,7 @@ abstract final class OdsSheetReader {
         rules.add(
           SmlConditionalRule(
             range: range,
+            additionalRanges: others,
             kind: kind,
             formula: formula,
             formula2: formula2,
@@ -1459,6 +1531,50 @@ abstract final class OdsSheetReader {
     }
     return rules;
   }
+
+  /// Addresses with spaces between them, and maybe in the names of the sheets.
+  static final _rangeList = RegExp(r"(?:'(?:[^']|'')*'|[^\s'])+");
+
+  static const _datePeriods = {
+    'today': 'today',
+    'yesterday': 'yesterday',
+    'tomorrow': 'tomorrow',
+    'last-7-days': 'last7Days',
+    'this-week': 'thisWeek',
+    'last-week': 'lastWeek',
+    'next-week': 'nextWeek',
+    'this-month': 'thisMonth',
+    'last-month': 'lastMonth',
+    'next-month': 'nextMonth',
+  };
+
+  static String _stopType(XmlElement entry) =>
+      switch (_attribute(entry, 'type', _calcext)) {
+        null => 'number',
+        'auto-minimum' => 'minimum',
+        'auto-maximum' => 'maximum',
+        final type => type,
+      };
+
+  static const _years = {'this-year': '', 'last-year': '-1', 'next-year': '+1'};
+
+  static SmlCellRef? _baseCell(XmlElement element, String name, String space) {
+    final match = RegExp(
+      r'\.\$?([A-Za-z]{1,3})\$?([0-9]{1,7})$',
+    ).firstMatch(_attribute(element, name, space) ?? '');
+    return match == null
+        ? null
+        : SmlCellRef.parse('${match.group(1)}${match.group(2)}');
+  }
+
+  static String _absolute(SmlRange range) => [range.start, range.end]
+      .map(
+        (ref) => ref.a1.replaceFirstMapped(
+          RegExp('([A-Z]+)([0-9]+)'),
+          (match) => '\$${match[1]}\$${match[2]}',
+        ),
+      )
+      .join(':');
 
   static ({String sheet, SmlRange range})? _odsRangeAddress(String? raw) {
     if (raw == null || raw.isEmpty) return null;
@@ -1508,9 +1624,6 @@ abstract final class OdsSheetReader {
       range: SmlRange.parse('${start.cell}:${end.cell}'),
     );
   }
-
-  static SmlRange? _odsConditionalRange(String? raw) =>
-      _odsRangeAddress(raw)?.range;
 
   static Iterable<({int column, int repeat, String? styleName})> _cellStyleRuns(
     int column,

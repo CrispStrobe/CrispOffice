@@ -1497,6 +1497,9 @@ All notable changes to `quds_office_engine` are documented here.
   a copy of what was in them.
 - Named ranges in ODS files no longer move along with the cell that uses them,
   and days that are counted from 1904 stay the same days.
+- Conditional formats from LibreOffice keep their colors, references, dates and
+  all their ranges, and those saved as ODS files work there as well: "not equal",
+  formulas in limits, several ranges, and the steps of scales, bars and icons.
 
 ## 1.5.0
 
