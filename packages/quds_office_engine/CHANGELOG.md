@@ -8,6 +8,23 @@ All notable changes to `quds_office_engine` are documented here.
 - Separate Word, spreadsheet, presentation and text PDF rendering while
   preserving the export API.
 
+- `readTypedCell` reads what is typed into a cell as it is written in a region:
+  `1.234,5`, `50 %`, `12 €`, `28.12.2026`. `3-4`, `1/2` and `1.2.3` stay text, and
+  so does a number with an apostrophe before it. `writeTypedCell` gives the text
+  for editing. `FormulaEvaluator.applyInput` uses it where the workbook has a
+  `formulaLocale`.
+- Add `SmlCell.copy`, `assign` and `assignFormat`. Sorting keeps the parts of a
+  text that have a format of their own.
+- `SmlAnalysis.removeDuplicates` keeps the first of equal rows and moves the
+  others up. `region` finds the block of cells around a cell. `sort` takes the
+  formulas along with their rows.
+- `SmlAutoFilter.hideValues` also changes filters that came from an XLSX file.
+  `uniqueValues` has numbers first, then text in the order of a dictionary.
+- Hidden and filtered rows take no room: `rowTop` and `rowAt` agree with
+  `rowHeightAt`. `SmlWorksheet.rowOffsets` gives the places of all rows at once.
+- `GraphemeClusters.after`, `before` and `backspace` find whole characters.
+  `backspace` takes only the last mark of a letter, but the whole of an emoji.
+
 - `OfficeFind` finds typographic quotation marks, apostrophes, spaces and hyphens
   with those of a keyboard, and the other way round: `don't` finds `don’t`. A
   query without letters finds its own signs only. Add `withPlainSigns`.

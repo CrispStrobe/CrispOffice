@@ -6767,7 +6767,10 @@ class WordEditorController extends OfficeController {
       }
       start = byWord
           ? _wordBoundary(text, index, forward: false)
-          : _clusterStartBefore(text, index);
+          // A tracked deletion keeps letters whole, so that both can be shown.
+          : document.trackRevisions
+          ? GraphemeClusters.before(text, index)
+          : GraphemeClusters.backspace(text, index);
       end = index;
     } else {
       if (index >= text.length) {
@@ -6781,7 +6784,7 @@ class WordEditorController extends OfficeController {
       start = index;
       end = byWord
           ? _wordBoundary(text, index, forward: true)
-          : _clusterEndAfter(text, index);
+          : GraphemeClusters.after(text, index);
     }
     if (end <= start) {
       return;
@@ -7435,25 +7438,6 @@ class WordEditorController extends OfficeController {
     return DateTime.now().difference(_localEditAt) <
             const Duration(milliseconds: 200) &&
         incoming == _textBeforeLocalEdit;
-  }
-
-  static int _clusterStartBefore(String text, int index) {
-    final List<GraphemeCluster> clusters = GraphemeClusters.segment(text);
-    for (int i = clusters.length - 1; i >= 0; i--) {
-      if (clusters[i].start < index) {
-        return clusters[i].start;
-      }
-    }
-    return 0;
-  }
-
-  static int _clusterEndAfter(String text, int index) {
-    for (final GraphemeCluster cluster in GraphemeClusters.segment(text)) {
-      if (cluster.end > index) {
-        return cluster.end;
-      }
-    }
-    return text.length;
   }
 
   TextEditingValue _autocorrectImeValue(TextEditingValue value, String old) {

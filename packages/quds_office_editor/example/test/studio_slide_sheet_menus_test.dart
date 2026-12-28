@@ -83,6 +83,42 @@ Future<void> _expectDisabled(WidgetTester tester, String id) async {
 }
 
 void main() {
+  testWidgets('a worksheet is sorted, cleaned and filtered', (tester) async {
+    await _studio(tester);
+    await tester.tap(find.byTooltip('Spreadsheets'));
+    await _frames(tester);
+    final sheet = tester
+        .widget<QudsSheetEditor>(find.byType(QudsSheetEditor))
+        .controller;
+    for (final (row, value) in ['x', 'b', 'a', 'B', 'c'].indexed) {
+      sheet.sheet.cell(SmlCellRef(40, row))
+        ..formula = null
+        ..type = SmlCellType.string
+        ..value = value;
+    }
+    List<String> column() => [
+      for (var row = 0; row < 5; row++)
+        sheet.sheet.cell(SmlCellRef(40, row)).asString,
+    ];
+    sheet.moveSelectionTo(const SmlCellRef(40, 1));
+    await _frames(tester);
+    final tab = find.byKey(const ValueKey('ribbon-tab-data'));
+    await tester.ensureVisible(tab);
+    await tester.tap(tab);
+    await _frames(tester);
+    await _choose(tester, 'sheet-sort', 'Sort descending');
+    expect(column(), ['x', 'c', 'b', 'B', 'a']);
+    final clean = find.byWidgetPredicate(
+      (widget) => widget is StudioCmd && widget.label == 'Remove duplicates',
+    );
+    await tester.ensureVisible(clean);
+    await tester.tap(clean);
+    await _frames(tester);
+    expect(find.text('Rows removed: 1'), findsOneWidget);
+    expect(column(), ['x', 'c', 'b', 'a', '']);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('the Function menu inserts SUM in the selected worksheet cell', (
     tester,
   ) async {

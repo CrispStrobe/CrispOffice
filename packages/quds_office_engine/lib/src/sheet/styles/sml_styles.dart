@@ -2272,6 +2272,24 @@ DateFormat _regionalShortDate(String locale) =>
       return DateFormat(regional.dateSymbols.DATEFORMATS.last, regional.locale);
     });
 
+/// The order of day, month and year in a short date, such as `dmy`, and the sign
+/// between them.
+({String order, String separator}) spreadsheetShortDateOrder(String locale) {
+  final pattern = _regionalShortDate(locale).pattern ?? 'M/d/y';
+  final letters = pattern.toLowerCase().replaceAll(RegExp('[^dmy]'), '');
+  final order = {...letters.split('')}.join();
+  final separator = RegExp('[-/.]').firstMatch(pattern)?[0] ?? '/';
+  return (order: order.length == 3 ? order : 'dmy', separator: separator);
+}
+
+/// The number that stands for the day [date], in UTC, in a worksheet.
+int spreadsheetDateSerial(DateTime date, {bool uses1904Dates = false}) {
+  if (uses1904Dates) return date.difference(DateTime.utc(1904)).inDays;
+  final serial = date.difference(DateTime.utc(1899, 12, 31)).inDays;
+  // Excel counts a day that never was, 29 February 1900.
+  return serial < 60 ? serial : serial + 1;
+}
+
 /// Formats a civil date using the same regional short pattern as a worksheet.
 String formatSpreadsheetShortDate(DateTime date, String locale) =>
     _regionalShortDate(locale).format(date);
@@ -2365,7 +2383,8 @@ String applyNumberFormat(
   final String clean = section.replaceAll('[Red]', '');
 
   String out;
-  if (_isDateFormat(clean) && !RegExp(r'[0#?]').hasMatch(_literalFree(clean))) {
+  if (isSpreadsheetDateFormat(clean) &&
+      !RegExp(r'[0#?]').hasMatch(_literalFree(clean))) {
     if (!shown.isFinite) return value.toString();
     final calendar = _numberFormatCalendar(shown, uses1904Dates);
     out = formatExcelDate(
@@ -2617,7 +2636,8 @@ String _formatNumberSection(
 String _plainNumber(double n) =>
     n == n.roundToDouble() ? '${n.round()}' : n.toString();
 
-bool _isDateFormat(String code) {
+/// Whether the number format [code] shows a date or time.
+bool isSpreadsheetDateFormat(String code) {
   final String c = _literalFree(code).toLowerCase();
   final String unquoted = code.replaceAll(RegExp(r'\\.|"[^"]*"'), '');
   return RegExp(

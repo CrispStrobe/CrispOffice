@@ -1945,7 +1945,9 @@ void main() {
     controller.selection.selectCell(const SmlCellRef(0, 2));
     await controller.pasteFromClipboard();
     expect(controller.sheet.cell(const SmlCellRef(0, 2)).value, 1);
-    expect(controller.sheet.cell(const SmlCellRef(1, 2)).formula, '=A1+1');
+    // The formula goes along, as in Excel: it adds to the cell beside it.
+    expect(controller.sheet.cell(const SmlCellRef(1, 2)).formula, '=A3+1');
+    expect(controller.sheet.cell(const SmlCellRef(1, 2)).value, 2);
     controller.selection.selectCell(const SmlCellRef(0, 3));
     await controller.pasteFromClipboard(mode: OfficePasteMode.keepTextOnly);
     expect(controller.sheet.cell(const SmlCellRef(0, 3)).asString, '1');

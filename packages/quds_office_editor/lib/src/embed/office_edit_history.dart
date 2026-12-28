@@ -121,29 +121,7 @@ class _SheetGridSnap {
       ],
       cells: <({SmlCell target, SmlCell state})>[
         for (final SmlCell cell in sheet.allCells)
-          (
-            target: cell,
-            state: SmlCell(
-              ref: cell.ref,
-              type: cell.type,
-              value: cell.value,
-              formula: cell.formula,
-              styleIndex: cell.styleIndex,
-              hasExplicitStyleIndex: cell.hasExplicitStyleIndex,
-              horizontalAlign: cell.horizontalAlign,
-              wrapText: cell.wrapText,
-              fillRgb: cell.fillRgb,
-              hasExplicitFillColorEdit: cell.hasExplicitFillColorEdit,
-              fontRgb: cell.fontRgb,
-              hasExplicitFontColorEdit: cell.hasExplicitFontColorEdit,
-              fontBold: cell.fontBold,
-              fontSize: cell.fontSize,
-              fontFamily: cell.fontFamily,
-              borderRgb: cell.borderRgb,
-              borderWidth: cell.borderWidth,
-              locked: cell.locked,
-            ),
-          ),
+          (target: cell, state: cell.copy()),
       ],
       widths: sheet.captureColumns(),
       heights: {
@@ -185,23 +163,7 @@ class _SheetGridSnap {
       final SmlCell target = entry.target;
       target
         ..ref = cell.ref
-        ..type = cell.type
-        ..value = cell.value
-        ..formula = cell.formula
-        ..styleIndex = cell.styleIndex
-        ..hasExplicitStyleIndex = cell.hasExplicitStyleIndex
-        ..horizontalAlign = cell.horizontalAlign
-        ..wrapText = cell.wrapText
-        ..fillRgb = cell.fillRgb
-        ..hasExplicitFillColorEdit = cell.hasExplicitFillColorEdit
-        ..fontRgb = cell.fontRgb
-        ..hasExplicitFontColorEdit = cell.hasExplicitFontColorEdit
-        ..fontBold = cell.fontBold
-        ..fontSize = cell.fontSize
-        ..fontFamily = cell.fontFamily
-        ..borderRgb = cell.borderRgb
-        ..borderWidth = cell.borderWidth
-        ..locked = cell.locked;
+        ..assign(cell);
       sheet.row(cell.ref.row).cells[cell.ref.col] = target;
     }
     sheet.restoreColumns(widths);

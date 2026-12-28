@@ -1,8 +1,10 @@
 import '../model/sml_workbook.dart';
+import '../styles/sml_styles.dart';
 import 'dep_graph.dart';
 import 'formula_ast.dart';
 import 'formula_functions.dart';
 import 'formula_spill_placement.dart';
+import 'typed_cell_input.dart';
 
 /// Tokenizes an Excel formula (leading `=` optional).
 class FormulaLexer {
@@ -914,6 +916,10 @@ class FormulaEvaluator {
       placement.stage(cell.ref, null);
       placement.writeChildren(cell);
     }
+    if (book.formulaLocale case final locale?) {
+      _applyTyped(book, cell, text, locale);
+      return;
+    }
     if (text.contains('\n')) {
       cell.formula = null;
       cell.type = SmlCellType.string;
@@ -943,6 +949,53 @@ class FormulaEvaluator {
     cell.formula = null;
     cell.type = SmlCellType.string;
     cell.value = text;
+  }
+
+  static void _applyTyped(
+    SmlWorkbook book,
+    SmlCell cell,
+    String text,
+    String locale,
+  ) {
+    cell.formula = null;
+    final code = book.styles?.numberFormatCodeAt(cell.styleIndex) ?? 'General';
+    // Cells formatted as text take what is typed.
+    final (:value, :format) = code == '@'
+        ? (value: text.isEmpty ? null : text, format: null)
+        : readTypedCell(
+            text,
+            locale: locale,
+            uses1904Dates: book.uses1904Dates,
+          );
+    cell
+      ..value = value
+      ..type = switch (value) {
+        num() => SmlCellType.number,
+        bool() => SmlCellType.boolean,
+        _ => SmlCellType.string,
+      };
+    if (value is! num) return;
+    if (format == null) {
+      // As in Excel, 12 means 12 % in a cell that shows percentages.
+      if (code.contains('%') && value.abs() >= 1) cell.value = value / 100;
+    } else if (code == 'General') {
+      cell
+        ..styleIndex = (book.styles ??= SmlStyleSheet()).xfFor(
+          baseStyleIndex: cell.styleIndex,
+          numFmtCode: format,
+          align: cell.horizontalAlign,
+          fillRgb: cell.fillRgb,
+          fillColorExplicit: cell.hasExplicitFillColorEdit,
+          fontRgb: cell.fontRgb,
+          fontColorExplicit: cell.hasExplicitFontColorEdit,
+          bold: cell.fontBold,
+          size: cell.fontSize,
+          fontFamily: cell.fontFamily,
+          wrapText: cell.wrapText,
+          italic: cell.fontItalic,
+        )
+        ..hasExplicitStyleIndex = true;
+    }
   }
 
   /// recalculate API.

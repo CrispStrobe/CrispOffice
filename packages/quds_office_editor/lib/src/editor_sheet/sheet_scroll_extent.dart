@@ -49,7 +49,11 @@ abstract final class SheetScrollExtent {
   }
 
   /// lastRow API.
-  static int lastRow(SmlWorksheet sheet, SelectionMatrix selection) {
+  static int lastRow(
+    SmlWorksheet sheet,
+    SelectionMatrix selection, {
+    SmlAxisOffsets? rowOffsets,
+  }) {
     var last = 0;
     var any = false;
     for (final SmlCell cell in sheet.allCells) {
@@ -65,10 +69,15 @@ abstract final class SheetScrollExtent {
       last = math.max(last, selection.anchor.row);
       last = math.max(last, selection.focus.row);
     }
-    for (final SmlDrawing drawing in sheet.drawings) {
-      final double bottom =
-          sheet.rowTop(drawing.row) + drawing.offsetY + drawing.visual.height;
-      last = math.max(last, sheet.rowAt(bottom));
+    if (sheet.drawings.isNotEmpty) {
+      final offsets = rowOffsets ?? sheet.rowOffsets();
+      for (final SmlDrawing drawing in sheet.drawings) {
+        final double bottom =
+            offsets.offset(drawing.row) +
+            drawing.offsetY +
+            drawing.visual.height;
+        last = math.max(last, offsets.indexAt(bottom));
+      }
     }
     last = math.max(last, sheet.freezeRows);
     final int padded = any || last > 0 ? last + padRows : minRows - 1;
@@ -86,10 +95,11 @@ abstract final class SheetScrollExtent {
     double scrollBar = 12,
   }) {
     final int cols = lastCol(sheet, selection) + 1;
-    final int rows = lastRow(sheet, selection) + 1;
+    final offsets = sheet.rowOffsets();
+    final int rows = lastRow(sheet, selection, rowOffsets: offsets) + 1;
     return Size(
       headW + sheet.columnLeft(cols) * scale + scrollBar,
-      barH + headH + sheet.rowTop(rows) * scale + scrollBar,
+      barH + headH + offsets.offset(rows) * scale + scrollBar,
     );
   }
 

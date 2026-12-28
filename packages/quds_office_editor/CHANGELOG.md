@@ -17,6 +17,28 @@ All notable changes to `quds_office_editor` are documented here.
   inference and navigation from a prediction to the selected source text.
   Biblical Hebrew has a separate optional checkpoint.
 
+- Numbers, percentages, amounts, dates and times can be typed and pasted into
+  sheets as they are shown in the region. In German, `1,5` was text before. The
+  formula bar shows them in the same way.
+- Copied sheet cells keep their format, and their formulas point at the cells
+  beside the new place. Before, they stayed as they were. Cut formulas keep their
+  references. Other programs get the values as they are shown, not the formulas.
+- Text with line breaks, tabs or quotation marks stays in one cell when copied to
+  or from another program.
+- Copied cells fill a selection that is a multiple of them, and pass over rows
+  that a filter hides. Pasting is one step to undo. Ctrl+D and Ctrl+R fill down
+  and right.
+- The arrow of a sheet filter opens a menu to sort, search and choose values,
+  also with Alt+Down. Before, a click hid all values but the first. The arrow of
+  a cell with a list shows its items.
+- Rows that a filter hides leave no gap, the arrow keys pass over them, and
+  copying, clearing and formatting leave them alone.
+- Sorting or filtering with one selected cell takes the table around it. Before,
+  it did nothing. `removeDuplicatesInSelection` and the filter can be undone, and
+  sorting keeps italics and links.
+- Backspace takes the last point or accent of a letter, and whole emoji, also in
+  sheet cells and slides, where it left half a character.
+
 - Typing `geht's` in German gives `geht’s`, not `geht‘s`. French, Italian of
   Switzerland, Greek, Russian, Persian, Polish and more get the quotation marks
   of their language, and Hebrew abbreviations a geresh or gershayim: `צה״ל`.
