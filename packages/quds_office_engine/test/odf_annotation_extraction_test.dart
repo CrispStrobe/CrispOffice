@@ -258,6 +258,23 @@ void main() {
     },
   );
 
+  test('ODS text extraction keeps interior blank rows and literal spaces', () {
+    final sheet = SmlWorksheet(name: 'Data', sheetId: 1);
+    sheet.cellA1('A1')
+      ..value = 'First'
+      ..type = SmlCellType.string;
+    sheet.cellA1('A3')
+      ..value = ' '
+      ..type = SmlCellType.string;
+    final bytes = OdsSheetWriter.writeBytes(SmlWorkbook(sheets: [sheet]));
+    final result = OfficeTextExtractor.extract(bytes, name: 'writer.ods');
+    expect(result.sheets.single.rows, [
+      ['First'],
+      [''],
+      [' '],
+    ]);
+  });
+
   test(
     'ODT writer comments retain their body and do not enter body search',
     () async {

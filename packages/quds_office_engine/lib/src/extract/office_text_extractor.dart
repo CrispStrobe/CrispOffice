@@ -455,6 +455,13 @@ abstract final class OfficeTextExtractor {
       }
     }
     if (kind == OfficeExtractKind.opendocumentSheet) {
+      // ODS files can declare trailing blank rows for layout and validation.
+      // Keep gaps between populated rows in the extracted text.
+      for (final table in tables) {
+        while (table.isNotEmpty && table.last.every((cell) => cell.isEmpty)) {
+          table.removeLast();
+        }
+      }
       return OfficeTextExtract(
         kind: kind,
         sheets: <OfficeExtractSheet>[
