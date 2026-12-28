@@ -114,6 +114,7 @@ export 'src/sheet/model/sml_workbook.dart';
 export 'src/sheet/serial/sheet_charts.dart';
 export 'src/sheet/serial/sheet_drawing_io.dart';
 export 'src/sheet/serial/sheet_serial.dart';
+export 'src/sheet/serial/sheet_shapes.dart';
 export 'src/sheet/shared_strings.dart';
 export 'src/sheet/styles/sml_styles.dart';
 export 'src/slide/anim/pml_morph.dart';

@@ -25,6 +25,7 @@ import '../sheet/serial/sheet_print_controls.dart';
 import '../sheet/serial/sheet_print_pictures.dart';
 import '../sheet/serial/sheet_print_shapes.dart';
 import '../sheet/serial/sheet_serial.dart';
+import '../sheet/serial/sheet_shapes.dart';
 import '../sheet/shared_strings.dart';
 import '../sheet/styles/sml_styles.dart';
 import '../slide/model/pml_presentation.dart';
@@ -284,13 +285,20 @@ abstract final class OfficePdfExport {
     final Set<int> cps = <int>{0x2b, 0x2d, 0x2e, 0x2c};
     final printShapesBySheet = <SmlWorksheet, List<SheetPrintShape>>{};
     for (final sheet in printSheets) {
-      final printShapes = SheetPrintShape.read(
-        sheet.sourceDrawingAttachment?.part,
-        book.styles?.themeColors ?? const [],
-        themeFonts: book.styles?.themeFontFamilies ?? const {},
+      final printShapes = SheetPrintShape.withAll(
+        SheetPrintShape.read(
+          sheet.sourceDrawingAttachment?.part,
+          book.styles?.themeColors ?? const [],
+          themeFonts: book.styles?.themeFontFamilies ?? const {},
+        ),
+        SheetShapes.of(book, sheet),
+        sheet,
       );
       printShapesBySheet[sheet] = printShapes;
       for (final shape in printShapes) {
+        if (shape.drawn case final drawn?) {
+          _collectShaped(drawn.shape.text, cps);
+        }
         final textbox = shape.textbox;
         if (textbox == null) continue;
         for (final paragraph in textbox.paragraphs) {
@@ -10633,7 +10641,9 @@ abstract final class OfficePdfExport {
           for (final frame in shapeFrames) {
             final width = frame.right - frame.left;
             final height = frame.bottom - frame.top;
-            final line = frame.shape.preset == SheetPrintShapePreset.line;
+            final line =
+                frame.shape.preset == SheetPrintShapePreset.line ||
+                frame.shape.drawn != null;
             if (width < 0 ||
                 height < 0 ||
                 (line
@@ -10658,7 +10668,11 @@ abstract final class OfficePdfExport {
               clipLeft,
               bandTop,
               clipRight - clipLeft,
-              bandBottom - bandTop,
+              // Tips and thick lines at the end of the sheet go beyond it.
+              (frame.shape.drawn != null && lastRow == maxRow
+                      ? pageH - bottom
+                      : bandBottom) -
+                  bandTop,
             );
             if (frame.shape.picture case final picture?) {
               OfficePdfVisuals.paint(
@@ -10673,6 +10687,11 @@ abstract final class OfficePdfExport {
                 nextImageName: sink.nextImageName,
                 resolvePicture: sink.resolvePicture,
               );
+            } else if (frame.shape.drawn case final drawn?) {
+              final box = drawn.box(x, y, width, height);
+              if (box != null) {
+                _paintDrawnShape(sink, drawn.shape, box, scale, reflect: rtl);
+              }
             } else if (frame.shape.textbox case final textbox?) {
               _paintSheetTextbox(
                 sink,
@@ -11257,6 +11276,37 @@ abstract final class OfficePdfExport {
         );
       }
     }
+  }
+
+  /// Draws a shape of a sheet as those of slides are.
+  static void _paintDrawnShape(
+    _PageSink sink,
+    PmlShape shape,
+    ({double left, double top, double width, double height}) box,
+    double scale, {
+    required bool reflect,
+  }) {
+    int units(double points) => (points * 12700).round();
+    final transform = shape.transform;
+    final shown = shape.copy()
+      ..transform = PmlTransform(
+        x: units(box.left),
+        y: units(box.top),
+        cx: units(box.width / scale),
+        cy: units(box.height / scale),
+        rot: transform.rot,
+        // Lines lead from cell to cell.
+        flipH:
+            transform.flipH !=
+            (reflect && shape.preset == PmlShapePreset.connector),
+        flipV: transform.flipV,
+      );
+    final deck = PmlPresentation();
+    sink.canvas
+      ..save()
+      ..scaleAround(box.left, box.top, scale, scale);
+    _paintShape(sink, deck, PmlSlide(id: 1), shown);
+    sink.canvas.restore();
   }
 
   static void _paintSheetShape(

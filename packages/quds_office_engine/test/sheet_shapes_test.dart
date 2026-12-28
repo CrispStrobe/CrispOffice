@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:quds_office_engine/quds_office_engine.dart';
@@ -177,4 +179,186 @@ void main() {
       expect(_place(saved(), 'Note'), '0,10 3,13');
     });
   }
+
+  group('the shapes of a sheet', () {
+    SheetShape only(String body, {(int, int) to = (5, 5), String? anchor}) {
+      final book = _open(_file([anchor ?? _anchor((3, 1), to, body)]));
+      return SheetShapes.of(book, book.firstSheet).single;
+    }
+
+    test('are read with their place and their order', () {
+      final chart = _file([
+        _anchor((3, 1), (5, 5), _shape(20, 'Star', 'star5', text: 'Look')),
+      ]);
+      final book = _open(chart);
+      final sheet = book.firstSheet;
+      final star = SheetShapes.of(book, sheet).single;
+      expect(star.id, 20);
+      expect(star.below, 1);
+      expect(star.shape.text, 'Look');
+      expect(star.shape.fillColor, 'FFF2CC');
+      expect(star.shape.preset, PmlShapePreset.freeform);
+      expect(star.shape.fontSizePt, 11);
+      // Its outline fits its cells, not the older size in the file.
+      final place = star.placeOn(sheet)!;
+      expect(place.left, sheet.columnLeft(3) + 1);
+      expect(place.left + place.width, sheet.columnLeft(5));
+      expect(place.top, sheet.rowTop(1) + 1);
+      expect(star.shape.pathWidth, closeTo(place.width * 9525, 1));
+      // They are not read twice.
+      expect(SheetShapes.of(book, sheet).single, same(star));
+
+      // Under the chart.
+      final part = sheet.sourceDrawingAttachment!.part;
+      final text = part.readText();
+      final at = text.indexOf('>', text.indexOf('wsDr')) + 1;
+      part.writeText(
+        text.substring(0, at) +
+            _anchor((0, 5), (1, 6), _shape(21, 'Low', 'rect')) +
+            text.substring(at),
+      );
+      expect(
+        [for (final shape in SheetShapes.of(book, sheet)) shape.below],
+        [0, 1],
+      );
+    });
+
+    test('that are hidden or have nothing to be seen are left out', () {
+      final book = _open(
+        _file([
+          _anchor(
+            (3, 1),
+            (5, 5),
+            _shape(
+              20,
+              'It',
+              'rect',
+            ).replaceFirst('id="20"', 'id="20" hidden="1"'),
+          ),
+          _anchor(
+            (3, 1),
+            (5, 5),
+            _shape(21, 'Empty', 'rect').replaceFirst(
+              '<a:solidFill><a:srgbClr val="FFF2CC"/></a:solidFill>',
+              '<a:noFill/>',
+            ),
+          ),
+        ]),
+      );
+      expect(SheetShapes.of(book, book.firstSheet), isEmpty);
+      expect(SheetShapes.of(SmlWorkbook(), SmlWorkbook().firstSheet), isEmpty);
+    });
+
+    test('are found by a cell and a size, or without cells', () {
+      final one = only(
+        '',
+        anchor: _anchor((3, 1), (5, 5), _shape(20, 'It', 'rect'))
+            .replaceAll('twoCellAnchor', 'oneCellAnchor')
+            .replaceFirst(
+              RegExp('<xdr:to>.*</xdr:to>'),
+              '<xdr:ext cx="952500" cy="476250"/>',
+            ),
+      );
+      final sheet = SmlWorkbook().firstSheet;
+      expect(one.end, isNull);
+      expect(one.placeOn(sheet), (
+        left: sheet.columnLeft(3) + 1,
+        top: sheet.rowTop(1) + 1,
+        width: 100.0,
+        height: 50.0,
+      ));
+      expect(one.markersOn(sheet).end.row, sheet.rowAt(sheet.rowTop(1) + 51));
+
+      final free = only(
+        '',
+        anchor: _anchor((3, 1), (5, 5), _shape(20, 'It', 'rect'))
+            .replaceAll('twoCellAnchor', 'absoluteAnchor')
+            .replaceFirst(
+              RegExp('<xdr:from>.*</xdr:to>'),
+              '<xdr:pos x="95250" y="190500"/>'
+              '<xdr:ext cx="952500" cy="476250"/>',
+            ),
+      );
+      expect(free.start, isNull);
+      expect(free.placeOn(sheet), (
+        left: 10.0,
+        top: 20.0,
+        width: 100.0,
+        height: 50.0,
+      ));
+    });
+
+    test('of a group have their part of its place', () {
+      String child(int id, int x) => _shape(
+        id,
+        'Part',
+        'rect',
+      ).replaceFirst('<a:off x="0" y="0"/>', '<a:off x="$x" y="0"/>');
+      final book = _open(
+        _file([
+          _anchor(
+            (0, 0),
+            (2, 4),
+            '<xdr:grpSp><xdr:nvGrpSpPr><xdr:cNvPr id="30" name="All"/>'
+            '<xdr:cNvGrpSpPr/></xdr:nvGrpSpPr><xdr:grpSpPr><a:xfrm>'
+            '<a:off x="0" y="0"/><a:ext cx="400" cy="200"/>'
+            '<a:chOff x="0" y="0"/><a:chExt cx="200" cy="100"/></a:xfrm>'
+            '</xdr:grpSpPr>${child(31, 0)}${child(32, 100)}</xdr:grpSp>',
+          ),
+        ]),
+      );
+      final shapes = SheetShapes.of(book, book.firstSheet);
+      expect([for (final shape in shapes) shape.id], [31, 32]);
+      expect(
+        [for (final shape in shapes) shape.within],
+        [
+          (left: 0.0, top: 0.0, width: 0.5, height: 1.0),
+          (left: 0.5, top: 0.0, width: 0.5, height: 1.0),
+        ],
+      );
+    });
+
+    test('that are turned by a quarter have the cells they cover', () {
+      final turned = only(
+        _shape(
+          20,
+          'It',
+          'rect',
+        ).replaceFirst('<a:xfrm>', '<a:xfrm rot="5400000">'),
+      );
+      expect(turned.box(0, 0, 40, 100), (
+        left: -30.0,
+        top: 30.0,
+        width: 100.0,
+        height: 40.0,
+      ));
+    });
+
+    test('are in PDF files', () {
+      String pdf(List<String> anchors) {
+        final bytes = OfficePdfExport.workbook(
+          _open(_file(anchors, chart: false)),
+        );
+        return RegExp(r'stream\n([\s\S]*?)\nendstream')
+            .allMatches(latin1.decode(bytes))
+            .map(
+              (match) => latin1.decode(zlib.decode(latin1.encode(match[1]!))),
+            )
+            .join();
+      }
+
+      final star = _anchor((3, 1), (5, 5), _shape(20, 'Star', 'star5'));
+      const color = '1 0.949 0.800 rg';
+      expect(pdf([star]), contains(color));
+      expect(
+        pdf([
+          star.replaceFirst(
+            '<xdr:clientData/>',
+            '<xdr:clientData fPrintsWithSheet="0"/>',
+          ),
+        ]),
+        isNot(contains(color)),
+      );
+    });
+  });
 }

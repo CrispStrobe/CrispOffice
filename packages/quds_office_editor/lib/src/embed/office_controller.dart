@@ -17390,6 +17390,7 @@ class SheetEditorController extends OfficeController {
         : viewport.extent;
     viewport.clampTo(
       content: SheetScrollExtent.contentSize(
+        shapes: SheetShapes.of(workbook, sheet),
         sheet: sheet,
         selection: selection,
         scale: scale,

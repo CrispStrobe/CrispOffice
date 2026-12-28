@@ -14,7 +14,9 @@ class OfficeShapePainter with _ShapePainting {
   @override
   Color get _paper => const Color(0xFFFFFFFF);
 
-  void paint(Canvas canvas, PmlShape shape, Rect r) {
+  /// Draws [shape] into [r]. Lines on sheets that go to the left [reflect]
+  /// the others, as they lead from cell to cell.
+  void paint(Canvas canvas, PmlShape shape, Rect r, {bool reflect = false}) {
     canvas.save();
     final degrees = shape.transform.rotationDegrees;
     if (degrees.abs() >= 0.01) {
@@ -34,7 +36,24 @@ class OfficeShapePainter with _ShapePainting {
         shapeRotationDegrees: degrees,
       );
     } else {
-      _paintShapeFill(canvas, shape, r, shape.fillColor);
+      final turned = shape.transform;
+      _paintShapeFill(
+        canvas,
+        shape,
+        r,
+        shape.fillColor,
+        transform: reflect && shape.preset == PmlShapePreset.connector
+            ? PmlTransform(
+                x: turned.x,
+                y: turned.y,
+                cx: turned.cx,
+                cy: turned.cy,
+                rot: turned.rot,
+                flipH: !turned.flipH,
+                flipV: turned.flipV,
+              )
+            : null,
+      );
       _paintShapeText(canvas, shape, r);
     }
     canvas.restore();

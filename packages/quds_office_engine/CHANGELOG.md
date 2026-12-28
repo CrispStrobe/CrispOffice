@@ -17,6 +17,8 @@ All notable changes to `quds_office_engine` are documented here.
 - `SheetChartShape.pricesWithVolumes` makes charts of prices over the columns of their volumes.
 - Prices are drawn over the columns of their volumes (`OfficeLineChart.stock`), also in `.xls`
   and ODS files, and a second axis keeps the limits of its file.
+- `SheetShapes.of` reads the text boxes, arrows and other shapes on a sheet, with their
+  place and order, also those in groups. PDF files of sheets have all of them.
 - Stars, braces, clouds, callouts, bent and curved lines, parts of flowcharts and other
   ready-made shapes of slides have their own outline, not that of a rectangle, and lines
   have their arrows (`PmlShape.lineStart` and `lineEnd`). In PDF files, too, free outlines
