@@ -78,6 +78,7 @@ abstract final class OfficePdfVisuals {
         );
       case OfficeVisualKind.chartColumn:
       case OfficeVisualKind.chartBar:
+      case OfficeVisualKind.chartLine when visual.importedBarChart != null:
         if (visual.importedBarChart == null) {
           (visual.kind == OfficeVisualKind.chartColumn ? _column : _bar)(
             canvas,

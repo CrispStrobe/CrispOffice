@@ -800,6 +800,10 @@ abstract final class PaintOfficeVisual {
     OfficeVisual visual,
     String fontFamily,
   ) {
+    if (visual.importedBarChart != null) {
+      _seriesBars(canvas, rect, visual, fontFamily);
+      return;
+    }
     final imported = visual.importedLineChart;
     if (imported != null && rect.width >= 90 && rect.height >= 70) {
       _importedLine(canvas, rect, visual, imported, fontFamily);

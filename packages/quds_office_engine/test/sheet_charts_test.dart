@@ -412,6 +412,54 @@ void main() {
     }
   });
 
+  test('stacked lines lie on each other', () {
+    final data = book([
+      ['', 'First', 'Second'],
+      ['A', 3, 5],
+      ['B', 4, 4],
+      ['C', 2, null],
+      ['D', 2, 6],
+      ['E', 1, 1],
+    ]);
+    final drawing = insert(
+      data,
+      shape: SheetChartShape.stackedLines,
+      range: 'A1:C6',
+    );
+    for (final visual in [
+      drawing.visual,
+      reopened(data).firstSheet.drawings.single.visual,
+      OdsSheetReader.readBytes(
+        OdsSheetWriter.writeBytes(data),
+      ).firstSheet.drawings.single.visual,
+    ]) {
+      expect(SheetChartShape.of(visual), SheetChartShape.stackedLines);
+      final chart = visual.importedBarChart!;
+      expect(chart.stacking, ChartStacking.stacked);
+      expect(chart.axisTicks.last, 8);
+      final layout = OfficeBarLayout(visual, 400, 300);
+      expect(layout.lines, hasLength(3));
+      final [first, second, _] = layout.lines;
+      expect(first.points, hasLength(5));
+      // The second line has a gap, and lies at 8 of 8 before it.
+      expect(second.points, hasLength(2));
+      expect(second.points.first.y, closeTo(second.points.last.y, 1e-6));
+      expect(second.points.first.y, lessThan(first.points.first.y));
+    }
+    final part = data.package!.getPart(drawing.sourceChartPartUri!)!;
+    part.writeText(
+      part.readText().replaceFirst(
+        '<c:grouping val="stacked"/>',
+        '<c:grouping val="percentStacked"/>',
+      ),
+    );
+    final chart = reopened(
+      data,
+    ).firstSheet.drawings.single.visual.importedBarChart!;
+    expect(chart.stacking, ChartStacking.percent);
+    expect(chart.axisTicks.last, 1);
+  });
+
   test('prices can lie in rows, too', () {
     final data = book([
       ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'],

@@ -654,7 +654,8 @@ abstract final class SheetDrawingIo {
     String Function(SmlWorksheet sheet, SmlCellRef cell, String? format)
     labelAt,
   ) {
-    final lines = element == 'lineChart';
+    final lines =
+        element == 'lineChart' && drawing.visual.importedLineChart != null;
     drawing.seriesCells.removeWhere((key, _) => key.line == lines);
     for (final source in _chartSources(
       workbook,
@@ -1562,6 +1563,9 @@ abstract final class SheetDrawingIo {
     );
     if (visual.kind == OfficeVisualKind.chartLine) {
       _projectLineChart(xml, visual, name, themeColors);
+      if (visual.importedLineChart == null) {
+        _projectBarChart(xml, visual, themeColors, themeTextFamily);
+      }
     } else if (visual.kind == OfficeVisualKind.chartPie) {
       _projectPieChart(xml, visual, themeColors);
     } else if (visual.kind == OfficeVisualKind.chartBar ||
@@ -2019,6 +2023,16 @@ abstract final class SheetDrawingIo {
     final chart = root?.firstChild('chart');
     final plot = chart?.firstChild('plotArea');
     final columns = visual.kind == OfficeVisualKind.chartColumn;
+    final stacks = visual.kind == OfficeVisualKind.chartLine
+        ? plot?.firstChild('lineChart')
+        : null;
+    if (stacks != null &&
+        !const {
+          'stacked',
+          'percentStacked',
+        }.contains(stacks.firstChild('grouping')?.getAttribute('val'))) {
+      return;
+    }
     final area = columns ? plot?.firstChild('areaChart') : null;
     final points = columns
         ? plot?.firstChild('scatterChart') ?? plot?.firstChild('bubbleChart')
@@ -2026,7 +2040,12 @@ abstract final class SheetDrawingIo {
     final round = columns ? plot?.firstChild('radarChart') : null;
     final prices = columns ? plot?.firstChild('stockChart') : null;
     final bar =
-        plot?.firstChild('barChart') ?? area ?? points ?? round ?? prices;
+        stacks ??
+        plot?.firstChild('barChart') ??
+        area ??
+        points ??
+        round ??
+        prices;
     final around = bar != null && bar == round;
     final priced = bar != null && bar == prices;
     final areas = bar != null && bar == area;
@@ -2039,7 +2058,8 @@ abstract final class SheetDrawingIo {
         !areas &&
         !scattered &&
         !around &&
-        !priced) {
+        !priced &&
+        stacks == null) {
       _colorSingleSeries(bar!, native.single, visual, themeColors);
       return;
     }
@@ -2123,13 +2143,25 @@ abstract final class SheetDrawingIo {
       final marker = item.firstChild('marker');
       final stroke = item.firstChild('spPr')?.firstChild('ln');
       final color =
-          (scattered || around && radarStyle != 'filled'
+          (scattered || stacks != null || around && radarStyle != 'filled'
               ? _fillColor(marker?.firstChild('spPr'), themeColors) ??
                     _fillColor(stroke, themeColors)
               : null) ??
           _fillColor(item.firstChild('spPr'), themeColors) ??
           palette[index % palette.length];
       final width = int.tryParse(stroke?.getAttribute('w') ?? '');
+      if (stacks != null) {
+        final symbol = marker?.firstChild('symbol')?.getAttribute('val');
+        final marked = stacks.firstChild('marker')?.getAttribute('val');
+        rounds.add((
+          line: stroke?.firstChild('noFill') != null
+              ? 0
+              : (width == null ? 2 : width / 12700).clamp(.25, 20).toDouble(),
+          dots: symbol == null
+              ? marked == '1' || marked == 'true'
+              : symbol != 'none',
+        ));
+      }
       if (around) {
         final symbol = marker?.firstChild('symbol')?.getAttribute('val');
         rounds.add((
@@ -2251,6 +2283,7 @@ abstract final class SheetDrawingIo {
         : _fillColor(boxes.firstChild(name)?.firstChild('spPr'), themeColors) ??
               standard;
     visual.importedBarChart = OfficeBarChart(
+      stackedLines: stacks == null ? null : List.unmodifiable(rounds),
       stock: !priced
           ? null
           : ChartStock(

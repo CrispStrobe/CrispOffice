@@ -33,6 +33,9 @@ enum SheetChartShape {
   radar(ChartKind.radar),
   filledRadar(ChartKind.radar),
 
+  /// Lines of which each lies on the ones before.
+  stackedLines(ChartKind.line),
+
   /// The highest, lowest and last price, after the first one if there are four.
   prices(ChartKind.line),
 
@@ -69,7 +72,8 @@ enum SheetChartShape {
     if (chart?.stock != null) return prices;
     final stacking = chart?.stacking ?? ChartStacking.none;
     return switch (visual.kind) {
-      OfficeVisualKind.chartLine => lines,
+      OfficeVisualKind.chartLine =>
+        chart?.stackedLines == null ? lines : stackedLines,
       OfficeVisualKind.chartPie => visual.chart.ring ? ring : pie,
       OfficeVisualKind.chartBar => switch (stacking) {
         ChartStacking.none => bars,
@@ -219,6 +223,7 @@ abstract final class SheetCharts {
         kind: shape.kind,
         filled: shape == SheetChartShape.filledRadar,
         prices: shape == SheetChartShape.prices,
+        stacking: shape == SheetChartShape.stackedLines ? 'stacked' : null,
         title: heading,
         series: items,
         looks: [
@@ -394,9 +399,10 @@ abstract final class SheetCharts {
       prices: next == SheetChartShape.prices,
       title: visual.chart.showTitle ? visual.title : '',
       horizontal: next.horizontal,
-      stacking:
-          shape == null &&
-              (stacking == 'stacked' || stacking == 'percentStacked')
+      stacking: shape == SheetChartShape.stackedLines
+          ? 'stacked'
+          : shape == null &&
+                (stacking == 'stacked' || stacking == 'percentStacked')
           ? stacking
           : null,
       display: round
