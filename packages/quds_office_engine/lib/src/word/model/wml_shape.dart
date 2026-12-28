@@ -47,6 +47,19 @@ final class WmlShape {
   /// The name of its form in the file, empty for a free one.
   final String preset;
 
+  /// The adjustments of [preset], also of those that [look] has only as an
+  /// outline.
+  late final Map<String, int> guides = look.guides.isNotEmpty
+      ? look.guides
+      : {
+          for (final match in _guide.allMatches(properties.xml))
+            match[1]!: int.parse(match[2]!),
+        };
+
+  static final _guide = RegExp(
+    r'<\w+:gd\b[^>]*\bname="(\w+)"[^>]*\bfmla="val (-?\d+)"',
+  );
+
   /// What is seen of it, without its text and its place.
   final PmlShape look;
 
@@ -71,7 +84,7 @@ final class WmlShape {
   ({double left, double top, double right, double bottom}) textSpace(
     double width,
     double height,
-  ) => textSpaceOf(preset, look.guides, width, height);
+  ) => textSpaceOf(preset, guides, width, height);
 
   /// That space for a form with the name [preset] and the adjustments [guides].
   static ({double left, double top, double right, double bottom}) textSpaceOf(

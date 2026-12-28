@@ -129,6 +129,20 @@ final class OdtReaderStyles {
   bool _implicitMasterUsed = false;
   int _definitionCount = 0;
 
+  /// All styles by their kind and name, such as `graphic:gr1`, and the default
+  /// ones without a name, for drawings.
+  Map<String, XmlElement> get drawingStyles => {
+    for (final MapEntry(:key, :value) in _styles.entries)
+      key.replaceFirst('/', ':'): value,
+    for (final MapEntry(:key, :value) in _defaults.entries) '$key:': value,
+  };
+
+  /// The families of the fonts by their names.
+  Map<String, String> get fonts => {
+    for (final MapEntry(:key, :value) in _fonts.entries)
+      key: value.replaceAll(RegExp(r"""^["']|["']$"""), ''),
+  };
+
   bool hasParagraphStyle(String name) => _styles.containsKey('paragraph/$name');
 
   bool hasTextStyle(String name) => _styles.containsKey('text/$name');
@@ -790,9 +804,22 @@ final class OdtReaderStyles {
     }
   }
 
-  OdtReaderTextStyle paragraphRunProperties(String? styleName) {
+  /// The look of the letters in a paragraph with the style [styleName]. The
+  /// style of a shape, [around] it, counts before that.
+  OdtReaderTextStyle paragraphRunProperties(
+    String? styleName, {
+    List<XmlElement> around = const [],
+  }) {
     final result = OdtReaderTextStyle.from(WmlRunProps(kerningHalfPoints: 0));
+    for (final definition in around) {
+      final properties = _singleChild(definition, _style, 'text-properties');
+      if (properties != null) _applyRun(result, properties);
+    }
     for (final definition in styleChain('paragraph', styleName)) {
+      // What goes without saying is no more than the style of the shape.
+      if (around.isNotEmpty && definition.localName == 'default-style') {
+        continue;
+      }
       _checkDefinition(definition, 'paragraph');
       final properties = _singleChild(definition, _style, 'text-properties');
       if (properties != null) _applyRun(result, properties);

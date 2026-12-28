@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import '../../builders/image_fit.dart';
+import '../../odf/odf_shape_writer.dart';
 import '../../odf/odf_text.dart';
 import '../../opc/package_part.dart';
 import '../../opc/relationships.dart';
@@ -10,6 +11,8 @@ import '../../opc/zip/zip_writer.dart';
 import '../../sheet/legacy/ods_charts.dart';
 import '../../sheet/serial/native_charts.dart';
 import '../../sheet/serial/sheet_drawing_io.dart';
+import '../../slide/model/pml_presentation.dart';
+import '../../visual/office_drawing.dart';
 import '../../visual/office_media.dart';
 import '../../visual/office_visual.dart';
 import '../../xml/namespaces.dart';
@@ -17,6 +20,7 @@ import '../../xml/xml_node.dart';
 import '../../xml/xml_reader.dart';
 import '../../xml/xml_writer.dart';
 import '../model/wml_document.dart';
+import '../model/wml_shape.dart';
 import '../model/word_bookmarks.dart';
 import '../model/word_fields.dart';
 import '../model/word_notes.dart';
@@ -141,7 +145,7 @@ abstract final class OdtDocumentWriter {
     final w = XmlWriter();
     w.writeStartDocument();
     w.writeStartElement('document-content', prefix: 'office');
-    _namespaces(w);
+    _namespaces(w, shapes: layout.shapes.styles.isNotEmpty);
     w.writeAttribute('office:version', '1.3');
     w.writeStartElement('automatic-styles', prefix: 'office');
     layout.writeContentStyles(w);
@@ -256,7 +260,10 @@ abstract final class OdtDocumentWriter {
     final w = XmlWriter();
     w.writeStartDocument();
     w.writeStartElement('document-styles', prefix: 'office');
-    _namespaces(w);
+    _namespaces(
+      w,
+      shapes: {...layout.shapes.styles, ...stories.shapes.styles}.isNotEmpty,
+    );
     w.writeAttribute('office:version', '1.3');
     w.writeStartElement('styles', prefix: 'office');
     w.writeStartElement('default-style', prefix: 'style');
@@ -322,6 +329,12 @@ abstract final class OdtDocumentWriter {
           },
         );
       }
+    }
+    for (final definition in {
+      ...layout.shapes.definitions,
+      ...stories.shapes.definitions,
+    }) {
+      w.writeRaw(definition);
     }
     if (layout._pageFrameStyles.isNotEmpty ||
         stories._pageFrameStyles.isNotEmpty) {
@@ -611,7 +624,7 @@ abstract final class OdtDocumentWriter {
     return '${normalized.toXml()}|${jsonEncode(commentReferences)}';
   }
 
-  static void _namespaces(XmlWriter w) {
+  static void _namespaces(XmlWriter w, {bool shapes = false}) {
     w.writeNamespace(
       'office',
       'urn:oasis:names:tc:opendocument:xmlns:office:1.0',
@@ -643,6 +656,12 @@ abstract final class OdtDocumentWriter {
     w.writeNamespace('ooow', WordTableOdtFormulas.namespace);
     w.writeNamespace('number', WordTableOdtFormulas.numberNamespace);
     w.writeNamespace('crisp', odtCrispTableNamespace);
+    if (shapes) {
+      w.writeNamespace(
+        'loext',
+        'urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0',
+      );
+    }
   }
 
   static void _writeBlocks(
@@ -2210,7 +2229,186 @@ abstract final class OdtDocumentWriter {
     w.writeEndElement();
   }
 
+  static const _pixels = 96 / 72;
+
+  /// A frame that has the form of a shape. Those can have paragraphs only.
+  static void _writeShape(XmlWriter w, WmlFrame frame, _OdtLayout layout) {
+    final shape = frame.drawn!.copy();
+    // The form keeps its text away from its corners.
+    final space = frame.shape!.textSpace(frame.width, frame.height);
+    shape
+      ..name = layout.pictureName(frame.shape!.name ?? 'Shape')
+      ..textInsets = PmlTextInsets(
+        left: frame.insetLeft,
+        top: frame.insetTop,
+        right: frame.insetRight,
+        bottom: frame.insetBottom,
+      )
+      ..textWrap = true
+      ..textAnchor = switch (frame.textAlignment) {
+        WmlCellVerticalAlignment.center => PmlTextAnchor.center,
+        WmlCellVerticalAlignment.bottom => PmlTextAnchor.bottom,
+        _ => PmlTextAnchor.top,
+      };
+    final place = frame.placeholder?.picture;
+    final fromLine = place?.verticalReference == PictureVerticalReference.line;
+    final words = frame.blocks.any(
+      (block) =>
+          block is WmlParagraph &&
+          (block.text.isNotEmpty ||
+              block.inlines.any((inline) => inline is! WmlRun)),
+    );
+    w.writeRaw(
+      layout.shapes.write(
+        shape,
+        left: place?.horizontalAlignment == null ? frame.x * _pixels : 0,
+        top: place?.verticalAlignment == null
+            ? (fromLine ? -frame.y : frame.y) * _pixels
+            : 0,
+        width: frame.width * _pixels,
+        height: frame.height * _pixels,
+        attributes: {
+          'text:anchor-type': place != null && place.followsAnchorLine
+              ? 'char'
+              : 'paragraph',
+        },
+        more: _attributesOf(layout.framePlace(frame)),
+        space: space,
+        form: (name: frame.shape!.preset, guides: frame.shape!.guides),
+        writeContent: (w) {
+          if (!words) return;
+          final notesAllowed = layout.noteBodiesAllowed;
+          layout.noteBodiesAllowed = false;
+          try {
+            layout.withStory(() => _writeBlocks(w, frame.blocks, layout));
+          } finally {
+            layout.noteBodiesAllowed = notesAllowed;
+          }
+        },
+      ),
+    );
+  }
+
+  static final _attribute = RegExp(r'([\w:-]+)="([^"]*)"');
+
+  /// Attributes that are written after each other, by their names.
+  static Map<String, String> _attributesOf(String text) => {
+    for (final match in _attribute.allMatches(text)) match[1]!: match[2]!,
+  };
+
+  /// The shapes of a group, each with its own place beside the text.
+  static void _writeGroup(
+    XmlWriter w,
+    OfficeVisual visual,
+    OfficeDrawing drawing,
+    _OdtLayout layout,
+  ) {
+    final picture = visual.picture;
+    final floating = picture.wrap != PictureWrap.inline;
+    w.writeStartElement('g', prefix: 'draw');
+    w.writeAttribute(
+      'text:anchor-type',
+      !floating
+          ? 'as-char'
+          : picture.followsAnchorLine
+          ? 'char'
+          : 'paragraph',
+    );
+    w.writeAttribute('draw:name', layout.pictureName(visual.title));
+    w.writeAttribute(
+      'draw:style-name',
+      layout.groupStyle(
+        floating
+            ? layout.floatingPictureProperties(
+                    picture,
+                    contour: false,
+                    inTableCell: layout.inTableCell,
+                    fill: false,
+                  ) ??
+                  'style:horizontal-pos="from-left" '
+                      'style:horizontal-rel="page-content" '
+                      'style:vertical-pos="from-top" '
+                      'style:vertical-rel="paragraph" style:wrap="run-through" '
+                      'style:run-through="foreground"'
+            : 'style:vertical-pos="top" style:vertical-rel="baseline"',
+      ),
+    );
+    for (final (name, text) in [
+      ('title', picture.altTitle),
+      ('desc', picture.altDescription),
+    ]) {
+      if (text.isEmpty) continue;
+      w
+        ..writeStartElement(name, prefix: 'svg')
+        ..writeText(text)
+        ..writeEndElement();
+    }
+    final fromLine = picture.verticalReference == PictureVerticalReference.line;
+    final x = floating && picture.horizontalAlignment == null
+        ? visual.offsetX
+        : 0.0;
+    final y = floating && picture.verticalAlignment == null
+        ? (fromLine ? -visual.offsetY : visual.offsetY)
+        : 0.0;
+    final angle = picture.rotationDeg * math.pi / 180;
+    final (sin, cos) = (math.sin(angle), math.cos(angle));
+    final (cx, cy) = (visual.width / 2, visual.height / 2);
+    for (final (:shape, :box) in drawing.at(
+      0,
+      0,
+      visual.width,
+      visual.height,
+    )) {
+      // Each is turned with the group around the middle of it.
+      final (dx, dy) = (
+        box.left + box.width / 2 - cx,
+        box.top + box.height / 2 - cy,
+      );
+      final own = shape.copy();
+      final place = shape.transform;
+      own.transform = PmlTransform(
+        x: place.x,
+        y: place.y,
+        cx: place.cx,
+        cy: place.cy,
+        rot: (place.rot + picture.rotationDeg * 60000).round() % 21600000,
+        flipH: place.flipH,
+        flipV: place.flipV,
+      );
+      final space = WmlShape.textSpaceOf(
+        own.preset.name,
+        own.guides,
+        box.width,
+        box.height,
+      );
+      final insets = own.textInsets;
+      own.textInsets = PmlTextInsets(
+        left: math.max(0, insets.left - space.left),
+        top: math.max(0, insets.top - space.top),
+        right: math.max(0, insets.right - space.right),
+        bottom: math.max(0, insets.bottom - space.bottom),
+      );
+      w.writeRaw(
+        layout.shapes.write(
+          own,
+          left: (x + cx + dx * cos - dy * sin - box.width / 2) * _pixels,
+          top: (y + cy + dx * sin + dy * cos - box.height / 2) * _pixels,
+          width: box.width * _pixels,
+          height: box.height * _pixels,
+          space: space,
+          form: (name: own.preset.name, guides: own.guides),
+        ),
+      );
+    }
+    w.writeEndElement();
+  }
+
   static void _writeFrame(XmlWriter w, WmlFrame frame, _OdtLayout layout) {
+    if (frame.drawn != null &&
+        frame.blocks.every((block) => block is WmlParagraph)) {
+      _writeShape(w, frame, layout);
+      return;
+    }
     w.writeStartElement('frame', prefix: 'draw');
     final place = frame.placeholder?.picture;
     w.writeAttribute(
@@ -2300,6 +2498,10 @@ abstract final class OdtDocumentWriter {
     String? floatingStyle,
     ({PictureWrapOutline outline, ImageSize raster})? contour,
   }) {
+    if (visual.drawing case final drawing?) {
+      _writeGroup(w, visual, drawing, layout);
+      return;
+    }
     final bytes = visual.imageBytes;
     if (bytes != null && bytes.isNotEmpty) {
       final path = layout.addMedia(bytes);
@@ -4278,6 +4480,24 @@ class _OdtLayout {
       });
     }
 
+    return style(framePlace(frame));
+  }
+
+  /// The styles for the places of groups of shapes.
+  final _groupStyles = <String, String>{};
+
+  String groupStyle(String properties) =>
+      _groupStyles.putIfAbsent(properties, () {
+        final name = 'Group${_groupStyles.length + 1}';
+        _styleBuffers.add(
+          '<style:style style:name="$name" style:family="graphic">'
+          '<style:graphic-properties $properties/></style:style>',
+        );
+        return name;
+      });
+
+  /// The place of [frame] in the words of a graphic style.
+  String framePlace(WmlFrame frame) {
     if (frame.placeholder?.picture case final place?) {
       String? position() => floatingPictureProperties(
         place,
@@ -4286,7 +4506,7 @@ class _OdtLayout {
         fill: false,
       );
       final properties = position();
-      if (properties != null) return style(properties);
+      if (properties != null) return properties;
       place
         ..horizontalReference = PictureHorizontalReference.margin
         ..verticalReference = PictureVerticalReference.paragraph
@@ -4294,7 +4514,7 @@ class _OdtLayout {
         ..wrapDistT = 0
         ..wrapDistR = 0
         ..wrapDistB = 0;
-      return style(position()!);
+      return position()!;
     }
     final relation = switch (frame.anchor) {
       WmlFrameAnchor.page => 'page',
@@ -4308,11 +4528,9 @@ class _OdtLayout {
     final layer = frame.wrap == WmlFrameWrap.none
         ? ' style:run-through="foreground"'
         : '';
-    return style(
-      'style:horizontal-pos="from-left" '
-      'style:horizontal-rel="$relation" style:vertical-pos="from-top" '
-      'style:vertical-rel="$relation" style:wrap="$wrap"$layer',
-    );
+    return 'style:horizontal-pos="from-left" '
+        'style:horizontal-rel="$relation" style:vertical-pos="from-top" '
+        'style:vertical-rel="$relation" style:wrap="$wrap"$layer';
   }
 
   static String? _hexColor(String? color) {
@@ -4872,7 +5090,15 @@ class _OdtLayout {
     });
   }
 
+  /// Those of drawings, in the text or in headers and footers.
+  late final shapes = OdfShapeWriter(
+    font: 'Arial',
+    addMedia: addMedia,
+    stylePrefix: noteBodiesAllowed ? 'Shape' : 'StoryShape',
+  );
+
   void writeContentStyles(XmlWriter w) {
+    shapes.styles.forEach(w.writeRaw);
     for (final buffer in _styleBuffers) {
       w.writeRaw(buffer);
     }

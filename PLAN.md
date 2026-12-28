@@ -20,6 +20,9 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
 - [ ] **Word documents of old versions**
   - Text boxes, WordArt and pictures that text flows around (VML) are kept, but not seen.
   - Embedded objects can be resized, cropped and described. A border, a rotation or a place beside the text is not saved.
+  - Text in turned shapes is not turned with them. Stars and others in a group become free forms in ODT files.
+
+- [ ] **ODT files of LibreOffice** — A file is refused as a whole for one thing that is not known. Of 48 Word files that LibreOffice saved as ODT, none can be opened: most because of a font without a name, letters with the color of the window, tables with more properties, or drawings in headers. Read what matters, and say what was left out.
 
 - [ ] **Portable Zotero libraries** — Qualify the new ZIP picker in installed desktop and web editors, including cancellation, file-provider streaming and collection selection. Check linked user and group items against the original Zotero profile. See [Zotero support](docs/zotero-support.md#portable-crispzotlib-libraries).
 

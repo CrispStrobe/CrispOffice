@@ -10,7 +10,7 @@ import '../serial/shape_anchor.dart';
 import '../shared_strings.dart';
 import 'ods_shape_path.dart';
 
-/// A text box, an arrow or another shape on an OpenDocument sheet.
+/// A text box, an arrow or another shape of an OpenDocument file.
 class OdsShape {
   OdsShape._({
     required this.x,
@@ -18,8 +18,18 @@ class OdsShape {
     required this.width,
     required this.height,
     required this.order,
-    required this._write,
     required this.degrees,
+    required this.flipH,
+    required this.flipV,
+    required this.name,
+    required this.description,
+    required this.textBox,
+    required this.connector,
+    required this.look,
+    required this.body,
+    required this.text,
+    required this._moves,
+    required this._prints,
   });
 
   /// The place in the cell, or on the sheet, before it is turned, in pixels.
@@ -31,17 +41,27 @@ class OdsShape {
   /// How far it is turned clockwise.
   final double degrees;
 
+  /// Whether it is turned over.
+  final bool flipH, flipV;
+
   /// Its place among the shapes, pictures and charts of the sheet.
   final int? order;
 
-  final String Function(
-    int id,
-    SmlDrawingMarker start,
-    SmlDrawingMarker end,
-    double width,
-    double height,
-  )
-  _write;
+  final String name, description;
+
+  /// Whether it is a box for text, or a line between two points.
+  final bool textBox, connector;
+
+  /// Writes its form, its colors and its line in the words of DrawingML.
+  final void Function(DrawingElement a) look;
+
+  /// The place of its text, as attributes of `bodyPr`.
+  final Map<String, String> body;
+
+  final List<ShapeParagraph> text;
+
+  final String _moves;
+  final bool _prints;
 
   /// The anchor for a [sheet], where the cell of the shape begins at [left]
   /// and [top].
@@ -62,7 +82,25 @@ class OdsShape {
       );
     }
 
-    return _write(id, at(x, y), at(x + w, y + h), w, h);
+    return ShapeAnchor.write(
+      id: id,
+      name: name,
+      description: description,
+      start: at(x, y),
+      end: at(x + w, y + h),
+      width: w,
+      height: h,
+      moves: _moves,
+      prints: _prints,
+      textBox: textBox,
+      connector: connector,
+      degrees: degrees,
+      flipH: flipH,
+      flipV: flipV,
+      look: (a, _, _) => look(a),
+      body: body,
+      text: text,
+    );
   }
 }
 
@@ -118,6 +156,46 @@ class OdsShapes {
     return shapes;
   }
 
+  /// The shape in [node] itself, or null for anything else.
+  OdsShape? shapeOf(XmlElement node) => _read(node, null, inCell: true);
+
+  /// What the style of [node] says about the property of drawings [name].
+  String? property(XmlElement node, String name) => _Look(
+    _chain('graphic', _attribute(node, 'style-name', draw)),
+  ).of('graphic', name);
+
+  /// The place of the frame [node] in pixels before it is turned, and how far
+  /// it is turned clockwise.
+  static ({double x, double y, double width, double height, double degrees})
+  boxOf(XmlElement node) {
+    double at(String name) => length(_attribute(node, name, _svg)) ?? 0;
+    final (w, h) = (at('width'), at('height'));
+    final (:x, :y, :degrees) = _turned(node, at('x'), at('y'), w, h);
+    return (x: x, y: y, width: w, height: h, degrees: degrees);
+  }
+
+  static ({double x, double y, double degrees}) _turned(
+    XmlElement node,
+    double x,
+    double y,
+    double w,
+    double h,
+  ) {
+    final transform = _attribute(node, 'transform', draw);
+    if (transform == null) return (x: x, y: y, degrees: 0);
+    final (:angle, :move) = _transform(transform);
+    // The middle stays where it comes to be.
+    final (sin, cos) = (math.sin(angle), math.cos(angle));
+    final (cx, cy) = (x + w / 2, y + h / 2);
+    final to = (cx * cos + cy * sin + move.$1, -cx * sin + cy * cos + move.$2);
+    final degrees = (-angle * 180 / math.pi) % 360;
+    return (
+      x: to.$1 - w / 2,
+      y: to.$2 - h / 2,
+      degrees: degrees < 0.01 || degrees > 359.99 ? 0 : degrees,
+    );
+  }
+
   static String? _attribute(XmlElement node, String name, String namespace) =>
       node.getAttribute(name, namespaceUri: namespace);
 
@@ -151,7 +229,6 @@ class OdsShapes {
     if (kind == 'frame' && box == null) return null;
     double at(String name) => length(_attribute(node, name, _svg)) ?? 0;
     var (x, y, w, h) = (at('x'), at('y'), at('width'), at('height'));
-    var degrees = 0.0;
     var (flipH, flipV) = (false, false);
     String? preset;
     var guides = const <String, int>{};
@@ -287,19 +364,8 @@ class OdsShapes {
     if (w < 0 || h < 0 || w == 0 && h == 0 || !(x + y + w + h).isFinite) {
       return null;
     }
-    if (_attribute(node, 'transform', draw) case final transform?) {
-      final (:angle, :move) = _transform(transform);
-      // The middle stays where it comes to be.
-      final (sin, cos) = (math.sin(angle), math.cos(angle));
-      final (cx, cy) = (x + w / 2, y + h / 2);
-      final to = (
-        cx * cos + cy * sin + move.$1,
-        -cx * sin + cy * cos + move.$2,
-      );
-      (x, y) = (to.$1 - w / 2, to.$2 - h / 2);
-      degrees = (-angle * 180 / math.pi) % 360;
-      if (degrees < 0.01 || degrees > 359.99) degrees = 0;
-    }
+    final turned = _turned(node, x, y, w, h);
+    (x, y) = (turned.x, turned.y);
     final line = connector || kind == 'polyline' || outline != null && !filled;
     final name = _attribute(node, 'name', draw) ?? '';
     final words = {
@@ -329,39 +395,31 @@ class OdsShapes {
       y: y,
       width: w,
       height: h,
-      degrees: degrees,
+      degrees: turned.degrees,
       order: order,
-      write: (id, start, end, width, height) => ShapeAnchor.write(
-        id: id,
-        name: name,
-        description: words['desc'] ?? words['title'] ?? '',
-        start: start,
-        end: end,
-        width: width,
-        height: height,
-        moves: !inCell
-            ? 'absolute'
-            : node.attributes.any((a) => a.localName == 'end-cell-address')
-            ? 'twoCell'
-            : 'oneCell',
-        prints: look.of('graphic', 'print-content') != 'false',
-        textBox: box != null,
-        connector: connector,
-        degrees: degrees,
-        flipH: flipH,
-        flipV: flipV,
-        look: (a, _, _) {
-          if (outline != null) {
-            ShapeAnchor.outline(a, outline);
-          } else {
-            ShapeAnchor.preset(a, preset!, guides);
-          }
-          if (!line) _writeFill(a, look, filled);
-          _writeLine(a, look, stroked, ends: line);
-        },
-        body: _body(look, box: box != null, custom: kind == 'custom-shape'),
-        text: lines,
-      ),
+      name: name,
+      description: words['desc'] ?? words['title'] ?? '',
+      moves: !inCell
+          ? 'absolute'
+          : node.attributes.any((a) => a.localName == 'end-cell-address')
+          ? 'twoCell'
+          : 'oneCell',
+      prints: look.of('graphic', 'print-content') != 'false',
+      textBox: box != null,
+      connector: connector,
+      flipH: flipH,
+      flipV: flipV,
+      look: (a) {
+        if (outline != null) {
+          ShapeAnchor.outline(a, outline);
+        } else {
+          ShapeAnchor.preset(a, preset!, guides);
+        }
+        if (!line) _writeFill(a, look, filled);
+        _writeLine(a, look, stroked, ends: line);
+      },
+      body: _body(look, box: box != null, custom: kind == 'custom-shape'),
+      text: lines,
     );
   }
 

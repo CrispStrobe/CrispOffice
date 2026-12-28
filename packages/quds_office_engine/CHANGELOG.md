@@ -4,6 +4,11 @@ All notable changes to `quds_office_engine` are documented here.
 
 ## Unreleased
 
+- Shapes and groups of shapes are written into ODT files as such, with their form, turn, place and
+  text. Shapes were empty rectangles there, and groups left their name in the text. ODT files with
+  drawn shapes can be opened, also those of LibreOffice; before, such a file was refused as a whole.
+- Shades and tints of theme colors are calculated in linear light, as Office does: slides and text
+  documents had outlines and fills that were too dark.
 - Groups of shapes and drawing canvases of Word documents are seen as one picture
   (`OfficeVisual.drawing`), with their text and pictures, and are saved as the groups that they are.
   They can be resized and turned. Before, they were missing, and saved for old programs only.
