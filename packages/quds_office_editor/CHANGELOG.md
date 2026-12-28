@@ -1077,6 +1077,16 @@ All notable changes to `quds_office_editor` are documented here.
 - Selection highlighting is visible on white pages.
 - Header and footer edits force a full relayout so typed text lands in the
   correct band.
+- Inserting and deleting rows and columns moves everything that refers to them:
+  formulas, filters, rules, names, tables, charts, comments and hidden rows.
+  Before, only the cells moved. All selected rows or columns are deleted, not
+  only one, and rows that a filter hides stay. A protected sheet refuses unless
+  its file allows it.
+- Hidden columns leave no gap in a sheet, and the arrow keys pass over them. The
+  menu of the headers hides and shows rows and columns.
+- Long text in a sheet runs over the empty cells beside it, also while it is
+  typed. A number that is too wide is rounded, or shown as `###` if it cannot be.
+- Double-clicking the edge of a column or row header fits it to its content.
 
 ## 1.6.0
 

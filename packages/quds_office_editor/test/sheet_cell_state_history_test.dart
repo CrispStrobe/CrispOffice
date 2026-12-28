@@ -47,6 +47,11 @@ void main() {
 
   test('row deletion undo restores cell lock and PDF border through redo', () {
     final controller = _controller();
+    // A protected sheet keeps its rows.
+    controller.deleteSheetRows(index: 0);
+    _expectCellState(controller, 'A1');
+    expect(controller.lastValidationError, isNotNull);
+    controller.protectSheet(enabled: false);
     controller.deleteSheetRows(index: 0);
     expect(controller.sheet.cellA1('A1').value, isNull);
     controller.undo();

@@ -449,14 +449,14 @@ void applySheetStep(SmlWorkbook book, Map<String, Object?> values) {
           : SmlWorksheet.excelColumnCount;
       final at = s.integer('at', max: limit - 1);
       final count = s.integer('count', fallback: 1, min: 1, max: limit - at);
-      _shiftStructure(
+      SmlStructureEdit(
         book,
         sheet,
         rows: rows,
         at: at,
         count: count,
         delete: op.endsWith('Delete'),
-      );
+      ).apply();
     case 'sort':
       _sort(sheet, s);
     case 'autoFilter':
@@ -758,7 +758,12 @@ void _deleteSheet(SmlWorkbook book, SmlWorksheet sheet) {
     for (final cell in tab.allCells) {
       final formula = cell.formula;
       if (formula != null && formula.isNotEmpty) {
-        cell.formula = _mapRefs(formula, name, false, (_, _) => null);
+        cell.formula = mapSheetReferences(
+          formula,
+          name,
+          (_, _) => null,
+          unqualified: false,
+        );
       }
     }
   }
@@ -766,7 +771,12 @@ void _deleteSheet(SmlWorkbook book, SmlWorksheet sheet) {
     (named) => named.sheetName.toLowerCase() == name.toLowerCase(),
   );
   for (final named in book.formulaNames) {
-    named.formula = _mapRefs(named.formula, name, false, (_, _) => null);
+    named.formula = mapSheetReferences(
+      named.formula,
+      name,
+      (_, _) => null,
+      unqualified: false,
+    );
   }
   final uri = sheet.sourcePartUri;
   if (uri != null) book.package?.deletePart(uri);
@@ -891,340 +901,6 @@ SmlWorksheet _copySheet(SmlWorksheet source, String name, int sheetId) {
     for (final row in source.rowHeights.keys) row: source.captureRowHeight(row),
   }, authoredAttributes: source.captureAuthoredRowHeights());
   return copy;
-}
-
-/// Rewrites each reference token of [formula] pointing at worksheet [target]
-/// (by name, or unqualified when [onTarget]). [move] receives the address
-/// after any sheet prefix and whether it is a whole row/column range; a null
-/// result replaces the reference with `#REF!`.
-String _mapRefs(
-  String formula,
-  String target,
-  bool onTarget,
-  String? Function(String address, bool axis) move,
-) {
-  final List<FormulaToken> tokens;
-  try {
-    tokens = FormulaLexer(formula).tokenize();
-  } on Object {
-    return formula;
-  }
-  final out = StringBuffer();
-  var last = 0;
-  for (var i = 0; i < tokens.length; i++) {
-    final token = tokens[i];
-    if (token.kind != FormulaTokenKind.cell &&
-        token.kind != FormulaTokenKind.range &&
-        token.kind != FormulaTokenKind.wholeAxisRange) {
-      continue;
-    }
-    if (i + 1 < tokens.length &&
-        tokens[i + 1].kind == FormulaTokenKind.lparen) {
-      continue;
-    }
-    if (token.start < last || token.end > formula.length) continue;
-    final source = formula.substring(token.start, token.end);
-    final bang = source.lastIndexOf('!');
-    var hits = onTarget;
-    if (bang >= 0) {
-      var prefix = source.substring(0, bang);
-      if (prefix.contains('[') || prefix.contains(':')) continue;
-      if (prefix.length >= 2 &&
-          prefix.startsWith("'") &&
-          prefix.endsWith("'")) {
-        prefix = prefix.substring(1, prefix.length - 1).replaceAll("''", "'");
-      }
-      hits = prefix.toLowerCase() == target.toLowerCase();
-    }
-    if (!hits) continue;
-    final address = source.substring(bang + 1);
-    final moved = move(address, token.kind == FormulaTokenKind.wholeAxisRange);
-    if (moved == address) continue;
-    out
-      ..write(formula.substring(last, token.start))
-      ..write(
-        moved == null ? '#REF!' : '${source.substring(0, bang + 1)}$moved',
-      );
-    last = token.end;
-  }
-  if (last == 0) return formula;
-  out.write(formula.substring(last));
-  return out.toString();
-}
-
-/// Moves an inclusive index interval for a structural insert or delete.
-(int, int)? _shiftSpan(
-  int a,
-  int b,
-  int at,
-  int count,
-  bool delete,
-  int limit,
-) {
-  if (!delete) {
-    final na = a >= at ? a + count : a;
-    if (na >= limit) return null;
-    return (na, math.min(b >= at ? b + count : b, limit - 1));
-  }
-  final end = at + count;
-  final na = a < at ? a : (a >= end ? a - count : at);
-  final nb = b < at ? b : (b >= end ? b - count : at - 1);
-  return nb < na ? null : (na, nb);
-}
-
-final _endpoint = RegExp(r'^(\$?)([A-Za-z]{1,3})(\$?)([0-9]+)$');
-
-String? _moveAddress(
-  String address,
-  bool axis,
-  bool rows,
-  int at,
-  int count,
-  bool delete,
-) {
-  final limit = rows
-      ? SmlWorksheet.excelRowCount
-      : SmlWorksheet.excelColumnCount;
-  final parts = address.split(':');
-  if (axis) {
-    final columnAxis = RegExp(r'^\$?[A-Za-z]{1,3}$').hasMatch(parts.first);
-    if (columnAxis == rows) return address;
-    int index(String part) {
-      final bare = part.replaceAll(r'$', '');
-      return columnAxis
-          ? SmlCellRef.parse('${bare}1').col
-          : int.parse(bare) - 1;
-    }
-
-    final a = index(parts.first);
-    final b = index(parts.last);
-    final span = _shiftSpan(
-      math.min(a, b),
-      math.max(a, b),
-      at,
-      count,
-      delete,
-      limit,
-    );
-    if (span == null) return null;
-    String write(String part, int value) {
-      final fixed = part.startsWith(r'$') ? r'$' : '';
-      return '$fixed${columnAxis ? _letters(value) : value + 1}';
-    }
-
-    return parts.length == 1
-        ? write(parts.first, span.$1)
-        : '${write(parts.first, span.$1)}:${write(parts.last, span.$2)}';
-  }
-  final matches = [for (final part in parts) _endpoint.firstMatch(part)];
-  if (matches.any((match) => match == null)) return address;
-  final refs = [
-    for (final match in matches) SmlCellRef.parse(match!.group(0)!),
-  ];
-  final a = rows ? refs.first.row : refs.first.col;
-  final b = rows ? refs.last.row : refs.last.col;
-  final span = _shiftSpan(
-    math.min(a, b),
-    math.max(a, b),
-    at,
-    count,
-    delete,
-    limit,
-  );
-  if (span == null) return null;
-  String write(RegExpMatch match, SmlCellRef ref, int value) {
-    final col = rows ? ref.col : value;
-    final row = rows ? value : ref.row;
-    return '${match.group(1)}${_letters(col)}${match.group(3)}${row + 1}';
-  }
-
-  final first = write(matches.first!, refs.first, span.$1);
-  return parts.length == 1
-      ? first
-      : '$first:${write(matches.last!, refs.last, span.$2)}';
-}
-
-SmlRange? _shiftRange(
-  SmlRange range,
-  bool rows,
-  int at,
-  int count,
-  bool delete,
-) {
-  final span = _shiftSpan(
-    rows ? range.minRow : range.minCol,
-    rows ? range.maxRow : range.maxCol,
-    at,
-    count,
-    delete,
-    rows ? SmlWorksheet.excelRowCount : SmlWorksheet.excelColumnCount,
-  );
-  if (span == null) return null;
-  return rows
-      ? SmlRange(
-          SmlCellRef(range.minCol, span.$1),
-          SmlCellRef(range.maxCol, span.$2),
-        )
-      : SmlRange(
-          SmlCellRef(span.$1, range.minRow),
-          SmlCellRef(span.$2, range.maxRow),
-        );
-}
-
-/// Inserts or deletes rows/columns and keeps references to them consistent:
-/// cell formulas in every sheet, names, merges, rules, filters, comments,
-/// print ranges and drawing anchors.
-void _shiftStructure(
-  SmlWorkbook book,
-  SmlWorksheet sheet, {
-  required bool rows,
-  required int at,
-  required int count,
-  required bool delete,
-}) {
-  if (sheet.tables.isNotEmpty || sheet.pivots.isNotEmpty) {
-    throw ArgumentError(
-      'Row/column insert and delete are not supported on worksheets '
-      'holding tables or pivot tables',
-    );
-  }
-  final limit = rows
-      ? SmlWorksheet.excelRowCount
-      : SmlWorksheet.excelColumnCount;
-  if (!delete) {
-    for (final cell in sheet.allCells) {
-      if ((rows ? cell.ref.row : cell.ref.col) >= limit - count &&
-          cell.hasContent) {
-        throw ArgumentError('Insert would push content off the worksheet');
-      }
-    }
-  }
-  String? move(String address, bool axis) =>
-      _moveAddress(address, axis, rows, at, count, delete);
-  SmlRange? shift(SmlRange range) =>
-      _shiftRange(range, rows, at, count, delete);
-  for (final tab in book.sheets) {
-    for (final cell in tab.allCells) {
-      final formula = cell.formula;
-      if (formula != null && formula.isNotEmpty) {
-        cell.formula = _mapRefs(
-          formula,
-          sheet.name,
-          identical(tab, sheet),
-          move,
-        );
-      }
-    }
-  }
-  for (final named in book.formulaNames) {
-    named.formula = _mapRefs(named.formula, sheet.name, false, move);
-  }
-  book.namedRanges.removeWhere((named) {
-    if (named.sheetName.toLowerCase() != sheet.name.toLowerCase()) {
-      return false;
-    }
-    final moved = shift(named.range);
-    if (moved != null) named.range = moved;
-    return moved == null;
-  });
-  if (rows) {
-    if (delete) {
-      sheet.deleteRows(at, count);
-    } else {
-      sheet.insertRows(at, count);
-    }
-    int? index(int row) {
-      final span = _shiftSpan(row, row, at, count, delete, limit);
-      return span?.$1;
-    }
-
-    final hidden = {for (final row in sheet.hiddenRows) ?index(row)};
-    sheet.hiddenRows
-      ..clear()
-      ..addAll(hidden);
-    final levels = {
-      for (final entry in sheet.rowOutlineLevels.entries)
-        ?index(entry.key): entry.value,
-    };
-    sheet.rowOutlineLevels
-      ..clear()
-      ..addAll(levels);
-  } else {
-    if (delete) {
-      sheet.deleteCols(at, count);
-    } else {
-      sheet.insertCols(at, count);
-    }
-  }
-  sheet.importedSharedFormulas.clear();
-  sheet.comments.removeWhere((comment) {
-    final moved = shift(SmlRange(comment.ref, comment.ref));
-    if (moved != null) comment.ref = moved.start;
-    return moved == null;
-  });
-  final validations = [
-    for (final rule in sheet.validations)
-      if (shift(rule.range) case final range?) _cloneValidation(rule, range),
-  ];
-  sheet.validations
-    ..clear()
-    ..addAll(validations);
-  final rules = <SmlConditionalRule>[];
-  for (final rule in sheet.conditionalFormats) {
-    final areas = [for (final area in rule.ranges) ?shift(area)];
-    if (areas.isNotEmpty) {
-      rules.add(_cloneRule(rule, areas.first, areas.skip(1).toList()));
-    }
-  }
-  sheet.conditionalFormats
-    ..clear()
-    ..addAll(rules);
-  final filter = sheet.autoFilter;
-  if (filter != null) {
-    final moved = shift(filter.range);
-    sheet.autoFilter = moved == null ? null : SmlAutoFilter(range: moved);
-  }
-  sheet.printArea = sheet.printArea == null ? null : shift(sheet.printArea!);
-  if (rows && sheet.printTitleRows != null) {
-    sheet.printTitleRows = shift(sheet.printTitleRows!);
-  }
-  if (!rows && sheet.printTitleCols != null) {
-    sheet.printTitleCols = shift(sheet.printTitleCols!);
-  }
-  for (final drawing in sheet.drawings) {
-    final index = rows ? drawing.row : drawing.col;
-    final moved = _shiftSpan(index, index, at, count, delete, limit)?.$1;
-    final next = moved ?? math.min(at, limit - 1);
-    if (rows) {
-      drawing.row = next;
-    } else {
-      drawing.col = next;
-    }
-  }
-  for (final tab in book.sheets) {
-    for (final drawing in tab.drawings) {
-      final source = drawing.sourceSheetName;
-      if (!(source == null
-          ? identical(tab, sheet)
-          : source.toLowerCase() == sheet.name.toLowerCase())) {
-        continue;
-      }
-      (String?, String?) shiftPair(String? from, String? to) {
-        if (from == null || to == null) return (from, to);
-        final moved = shift(_range('$from:$to'));
-        return moved == null ? (null, null) : (moved.start.a1, moved.end.a1);
-      }
-
-      final source2 = shiftPair(drawing.sourceFromA1, drawing.sourceToA1);
-      drawing
-        ..sourceFromA1 = source2.$1
-        ..sourceToA1 = source2.$2;
-      final labels = shiftPair(drawing.labelsFromA1, drawing.labelsToA1);
-      drawing
-        ..labelsFromA1 = labels.$1
-        ..labelsToA1 = labels.$2;
-    }
-  }
 }
 
 void _sort(SmlWorksheet sheet, StepInput s) {

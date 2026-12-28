@@ -1263,6 +1263,31 @@ class SmlWorksheet {
     (rows ? _importedRowPageBreaks : _importedColumnPageBreaks).add(index);
   }
 
+  /// Moves the breaks before rows or columns to the place that [to] gives.
+  void movePageBreaks(int Function(int index) to, {required bool rows}) {
+    final breaks = rows ? _importedRowPageBreaks : _importedColumnPageBreaks;
+    final moved = {
+      for (final index in breaks)
+        if (to(index) case final index when index > 0) index,
+    };
+    breaks
+      ..clear()
+      ..addAll(moved);
+  }
+
+  /// Restores breaks after undo.
+  void restorePageBreaks({
+    required Iterable<int> rows,
+    required Iterable<int> columns,
+  }) {
+    _importedRowPageBreaks
+      ..clear()
+      ..addAll(rows);
+    _importedColumnPageBreaks
+      ..clear()
+      ..addAll(columns);
+  }
+
   /// protection API.
   SmlSheetProtection? protection;
 
@@ -1582,15 +1607,38 @@ class SmlWorksheet {
         : (col > excelColumnCount ? excelColumnCount : col);
     final defaultWidth = effectiveDefaultColumnWidthPx;
     var x = c * defaultWidth;
-    if (columnWidths.isEmpty) {
-      return x;
-    }
     for (final MapEntry<int, double> e in columnWidths.entries) {
-      if (e.key >= 0 && e.key < c) {
+      if (e.key >= 0 && e.key < c && !isColumnHidden(e.key)) {
         x += e.value - defaultWidth;
       }
     }
+    for (final hidden in columnProperties.keys) {
+      if (hidden >= 0 && hidden < c && isColumnHidden(hidden)) {
+        x -= defaultWidth;
+      }
+    }
     return x;
+  }
+
+  /// Where all columns begin. Hidden ones take no room.
+  SmlAxisOffsets columnOffsets() => SmlAxisOffsets(
+    {
+      ...columnWidths,
+      for (final col in columnProperties.keys)
+        if (isColumnHidden(col)) col: 0,
+    },
+    effectiveDefaultColumnWidthPx,
+    excelColumnCount,
+  );
+
+  /// Hides columns or shows them again.
+  void setColumnHidden(int col, {required bool hidden}) {
+    if (hidden) {
+      (columnProperties[col] ??= <String, String>{})['hidden'] = '1';
+    } else if (columnProperties[col] case final properties?) {
+      properties.remove('hidden');
+      if (properties.isEmpty) columnProperties.remove(col);
+    }
   }
 
   /// Content Y of the top edge of [row] (or the bottom edge when
@@ -1628,37 +1676,8 @@ class SmlWorksheet {
     return SmlAxisOffsets(heights, effectiveDefaultRowHeightPx, excelRowCount);
   }
 
-  /// columnAt API.
-  int columnAt(double x) {
-    if (x <= 0) {
-      return 0;
-    }
-    final defaultWidth = effectiveDefaultColumnWidthPx;
-    if (columnWidths.isEmpty) {
-      return defaultWidth > 0
-          ? (x / defaultWidth).floor().clamp(0, excelColumnCount - 1)
-          : excelColumnCount - 1;
-    }
-    var col = defaultWidth > 0
-        ? (x / defaultWidth).floor().clamp(0, excelColumnCount - 1)
-        : 0;
-    var left = columnLeft(col);
-    var width = columnWidth(col);
-    var guard = 0;
-    while (left > x && col > 0 && guard++ < excelColumnCount) {
-      col--;
-      width = columnWidth(col);
-      left -= width;
-    }
-    while (left + width <= x &&
-        col < excelColumnCount - 1 &&
-        guard++ < excelColumnCount) {
-      left += width;
-      col++;
-      width = columnWidth(col);
-    }
-    return col;
-  }
+  /// The column at [x]. A hidden one is never there.
+  int columnAt(double x) => columnOffsets().indexAt(x);
 
   /// hasContentAt API.
   bool hasContentAt(SmlCellRef ref) {

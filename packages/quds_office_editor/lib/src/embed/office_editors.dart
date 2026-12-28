@@ -2192,6 +2192,23 @@ class _QudsSheetEditorState extends State<QudsSheetEditor> {
 
   void _showSheetContext(OfficeContextHit hit) {
     _dismissContextMenu();
+    // A menu is about what it was opened on, unless that is selected already.
+    if (hit.cell case final cell? when _c.config.allowsSelection) {
+      final selection = _c.selection;
+      if (hit.kind == OfficeContextKind.sheetColHeader) {
+        if (!selection.isFullColumnSelection || !selection.contains(cell)) {
+          selection.selectColumn(cell.col);
+          _c.refresh();
+        }
+      } else if (hit.kind == OfficeContextKind.sheetRowHeader) {
+        if (!selection.isFullRowSelection || !selection.contains(cell)) {
+          selection.selectRow(cell.row);
+          _c.refresh();
+        }
+      } else if (!_c.cellEditor.editing && !selection.contains(cell)) {
+        _c.moveSelectionTo(cell);
+      }
+    }
     _contextMenu = OfficeContextMenu.show(
       context: context,
       globalPosition: hit.globalPosition,
@@ -2290,6 +2307,29 @@ class _QudsSheetEditorState extends State<QudsSheetEditor> {
     }
   }
 
+  RenderSheetGrid? get _grid {
+    final grid = _gridKey.currentContext?.findRenderObject();
+    return grid is RenderSheetGrid ? grid : null;
+  }
+
+  /// Makes a column, or all selected ones, as wide as its longest text.
+  void _fitColumns(int col) {
+    final grid = _grid;
+    if (grid == null) return;
+    _c.resizeColumns({
+      for (final col in _c.columnsForResize(col)) col: grid.contentWidth(col),
+    });
+  }
+
+  /// Makes a row, or all selected ones, as high as its text.
+  void _fitRows(int row) {
+    final grid = _grid;
+    if (grid == null) return;
+    _c.resizeRows({
+      for (final row in _c.rowsForResize(row)) row: grid.contentHeight(row),
+    });
+  }
+
   void _runSheetContext(String id) {
     switch (id) {
       case 'cut':
@@ -2306,6 +2346,16 @@ class _QudsSheetEditorState extends State<QudsSheetEditor> {
         _c.deleteSheetRows();
       case 'deleteSheetCol':
         _c.deleteSheetCols();
+      case 'fitColumns':
+        _fitColumns(_c.selection.focus.col);
+      case 'hideColumns':
+        _c.setColumnsHidden(true);
+      case 'showColumns':
+        _c.setColumnsHidden(false);
+      case 'hideRows':
+        _c.setRowsHidden(true);
+      case 'showRows':
+        _c.setRowsHidden(false);
       case 'clearCells':
         _c.clearSelectedCells();
       case 'mergeAndCenter':
@@ -2873,6 +2923,8 @@ class _QudsSheetEditorState extends State<QudsSheetEditor> {
                         onResizeColumn: _c.previewColumnWidth,
                         onResizeRow: _c.previewRowHeight,
                         onCommitResize: _c.commitResize,
+                        onFitColumn: _fitColumns,
+                        onFitRow: _fitRows,
                         onBeginDrawingTransform: _c.beginDrawingTransform,
                         onMoveDrawing: _c.previewDrawingMove,
                         onResizeDrawing: _c.previewDrawingResize,

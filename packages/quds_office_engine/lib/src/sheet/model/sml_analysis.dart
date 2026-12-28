@@ -365,6 +365,30 @@ class SmlConditionalRule {
   }) : additionalRanges = List.unmodifiable(additionalRanges),
        colorScaleStops = colorScaleStops ?? <SmlColorScaleStop>[];
 
+  /// This rule for other [ranges], and with the formulas for them.
+  SmlConditionalRule copyWith({
+    required List<SmlRange> ranges,
+    required String formula,
+    required String formula2,
+  }) => SmlConditionalRule(
+    range: ranges.first,
+    additionalRanges: ranges.skip(1).toList(),
+    kind: kind,
+    formula: formula,
+    formula2: formula2,
+    fillRgb: fillRgb,
+    fontRgb: fontRgb,
+    rank: rank,
+    colorScaleStops: colorScaleStops,
+    dataBarColor: dataBarColor,
+    iconSetType: iconSetType,
+    priority: priority,
+    stopIfTrue: stopIfTrue,
+    useCombinedFormulaAnchor: useCombinedFormulaAnchor,
+    importedTextCriterion: importedTextCriterion,
+    dxfId: dxfId,
+  );
+
   /// First target in workbook order.
   SmlRange range;
 
@@ -515,6 +539,27 @@ class SmlAutoFilter {
   }
 
   final _importedAllowed = <int, Set<String>>{};
+
+  /// This filter for [range] after rows or columns were inserted or deleted.
+  /// [row] and [column], the latter relative to the range, give the new place
+  /// of one, or null if it is gone.
+  SmlAutoFilter moved(
+    SmlRange range, {
+    required int? Function(int row) row,
+    required int? Function(int column) column,
+  }) {
+    Map<int, Set<String>> lists(Map<int, Set<String>> values) => {
+      for (final entry in values.entries) ?column(entry.key): {...entry.value},
+    };
+    if (!retainsNativeSettings) {
+      return SmlAutoFilter(range: range, hiddenValues: lists(hiddenValues));
+    }
+    return SmlAutoFilter.imported(range)..recordImportedVisibility(
+      {for (final index in _importedFilteredRows) ?row(index)},
+      opaque: _hasOpaqueImportedCriteria,
+      allowed: lists(_importedAllowed),
+    );
+  }
 
   /// The values of a column that the filter hides, those of a native filter
   /// included. A blank cell has the value ''.
@@ -948,6 +993,7 @@ class SmlSheetProtection {
     this.enabled = true,
     this.allowSelectLocked = true,
     this.password = '',
+    this.nativeAttributes = const {},
   });
 
   /// enabled API.
@@ -958,6 +1004,15 @@ class SmlSheetProtection {
 
   /// Optional plaintext password checked by the host before unprotecting.
   String password;
+
+  /// What the file says about its protection: the hash of the password and
+  /// what is allowed all the same.
+  final Map<String, String> nativeAttributes;
+
+  /// Whether the file allows [action], such as `insertRows`, `deleteColumns`
+  /// or `formatRows`, although the sheet is protected.
+  bool allows(String action) =>
+      !enabled || const {'0', 'false'}.contains(nativeAttributes[action]);
 }
 
 /// An Excel Table (ListObject).

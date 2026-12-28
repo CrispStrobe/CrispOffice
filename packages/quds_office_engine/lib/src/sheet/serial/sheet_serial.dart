@@ -633,7 +633,13 @@ class SheetDeserializer {
       }
       if (reader.eventType == XmlEventType.startElement &&
           reader.localName == 'sheetProtection') {
-        sheet.protection = SmlSheetProtection(enabled: true);
+        final attributes = {
+          for (final name in _protectionAttributes)
+            name: ?reader.getAttribute(name),
+        };
+        if (_readBoolean(attributes['sheet'], defaultValue: true)) {
+          sheet.protection = SmlSheetProtection(nativeAttributes: attributes);
+        }
       }
       if (reader.eventType == XmlEventType.startElement &&
           reader.depth == 2 &&
@@ -2941,7 +2947,10 @@ class SheetSerializer {
     if (sheet.protection != null && sheet.protection!.enabled) {
       w.writeEmptyElement(
         'sheetProtection',
-        attributes: <String, String>{'sheet': '1'},
+        attributes: <String, String>{
+          ...sheet.protection!.nativeAttributes,
+          'sheet': '1',
+        },
       );
     }
     if (!preserveValidations && sheet.validations.isNotEmpty) {

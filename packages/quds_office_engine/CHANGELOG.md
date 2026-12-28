@@ -1460,6 +1460,14 @@ All notable changes to `quds_office_engine` are documented here.
 - Watermark text rotates as one marked line on every page.
 - Imported DOCX footnote and endnote reference marks render as superscript.
   Notes attach to the page containing the reference glyph.
+- `SmlStructureEdit` inserts and deletes rows and columns with everything that
+  refers to them, and can be undone. The steps `rowsInsert`, `rowsDelete`,
+  `columnsInsert` and `columnsDelete` use it and now accept sheets with tables.
+- Hidden columns take no room: `columnLeft` and `columnAt` pass over them.
+  `SmlWorksheet.columnOffsets` gives the places of all columns at once, and
+  `setColumnHidden` hides and shows them.
+- Saving a protected sheet keeps the hash of its password and what it allows.
+  Before, both were lost. `sheetProtection` with `sheet="0"` protects nothing.
 
 ## 1.5.0
 
