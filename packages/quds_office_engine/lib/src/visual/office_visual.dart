@@ -1997,6 +1997,30 @@ class ChartRadar {
   final ChartBlanks blanks;
 }
 
+/// What a chart of prices has beside its series, which are the highest, the
+/// lowest and the last price, or the first price and these three.
+class ChartStock {
+  /// ChartStock API.
+  const ChartStock({
+    required this.series,
+    this.range = true,
+    this.rising,
+    this.falling,
+    this.gapWidth = 1.5,
+  });
+
+  final List<ChartRadarSeries> series;
+
+  /// Whether a line joins the highest and the lowest price.
+  final bool range;
+
+  /// The colors of the boxes between the first and the last price, or null for
+  /// charts without boxes.
+  final String? rising;
+  final String? falling;
+  final double gapWidth;
+}
+
 /// Native bars or columns with several series and indexed category slots.
 class OfficeBarChart {
   /// Creates the projection of a worksheet chart.
@@ -2025,6 +2049,7 @@ class OfficeBarChart {
     this.betweenCategories = true,
     this.scatter,
     this.radar,
+    this.stock,
   });
 
   final List<String> categories;
@@ -2042,7 +2067,12 @@ class OfficeBarChart {
   /// The element with the series in the native chart.
   String get element => radar != null
       ? 'radarChart'
+      : stock != null
+      ? 'stockChart'
       : scatter?.element ?? (areas ? 'areaChart' : 'barChart');
+
+  /// Set if the series are prices.
+  final ChartStock? stock;
 
   /// Set if the categories lie around a middle.
   final ChartRadar? radar;
@@ -2068,13 +2098,13 @@ class OfficeBarChart {
 
   /// Grid values enclosing the plotted data, or matching explicit bounds.
   List<double> get axisTicks {
-    if (scatter != null) {
+    if (scatter != null || stock != null) {
       return _pointTicks(
         _extents().toList(),
         minimum,
         maximum,
         majorUnit,
-        roomy: scatter!.element == 'bubbleChart',
+        roomy: scatter?.element != 'scatterChart',
       );
     }
     var lowest = 0.0;
@@ -2267,6 +2297,7 @@ class OfficeBarChart {
   }) => OfficeBarChart(
     scatter: scatter ?? this.scatter,
     radar: radar,
+    stock: stock,
     categories: List.unmodifiable(categories),
     series: List.unmodifiable(series),
     gapWidth: gapWidth,
@@ -2605,13 +2636,17 @@ class OfficeBarLayout {
         final key = legend.fontSize * .6;
         final middle = y + entry.y + legend.rowHeight / 2;
         final line = entry.index >= chart.series.length;
-        bars.add((
-          x: x + entry.x,
-          y: middle - (line ? 1 : key / 2),
-          width: line ? key * 1.3 : key,
-          height: line ? 2 : key,
-          color: color ?? VisualPalette.fills.first,
-        ));
+        final price = chart.stock?.series.elementAtOrNull(entry.index);
+        // Prices are the ends of lines and boxes and have no color.
+        if (price == null || price.dots || price.line > 0) {
+          bars.add((
+            x: x + entry.x,
+            y: middle - (line ? 1 : key / 2),
+            width: line ? key * 1.3 : key,
+            height: line ? 2 : key,
+            color: color ?? VisualPalette.fills.first,
+          ));
+        }
         labels.add((
           text: name,
           x: x + entry.x + 11,
@@ -2914,8 +2949,11 @@ class OfficeBarLayout {
         ));
       }
     }
+    if (chart.stock case final stock?) {
+      _prices(chart, stock, slot, center, y, mirrored: mirrored);
+    }
     for (final span in chart.spans()) {
-      if (chart.areas) break;
+      if (chart.areas || chart.stock != null) break;
       final (from, to) = (y(span.from), y(span.to));
       final order = stacked
           ? 0
@@ -3001,6 +3039,95 @@ class OfficeBarLayout {
         bold: false,
         family: categoryFamily,
       ));
+    }
+  }
+
+  /// Lines from the highest to the lowest price, and boxes from the first to
+  /// the last one.
+  void _prices(
+    OfficeBarChart chart,
+    ChartStock stock,
+    double slot,
+    double Function(int index) center,
+    double Function(double value) y, {
+    required bool mirrored,
+  }) {
+    const black = '404040';
+    final prices = <int, List<double?>>{};
+    for (final (index, series) in chart.series.indexed) {
+      for (final point in series.points) {
+        (prices[point.x!.toInt()] ??= List.filled(
+          chart.series.length,
+          null,
+        ))[index] = point.value;
+      }
+    }
+    final wide = slot / (1 + stock.gapWidth);
+    void box(double x, double from, double to, double width, String color) =>
+        bars.add((
+          x: x,
+          y: math.min(from, to),
+          width: width,
+          height: math.max(.75, (to - from).abs()),
+          color: color,
+        ));
+    for (final MapEntry(key: index, value: all) in prices.entries) {
+      final middle = center(index);
+      final known = all.nonNulls;
+      if (stock.range) {
+        box(
+          middle - .5,
+          y(known.reduce(math.max)),
+          y(known.reduce(math.min)),
+          1,
+          black,
+        );
+      }
+      final (first, last) = (all.first, all.last);
+      if (stock.rising == null) {
+        // Without a point of its own the last price is a short line.
+        if (last != null && !stock.series.last.dots) {
+          final side = math.min(wide / 2, 6.0);
+          box(mirrored ? middle - side : middle, y(last), y(last), side, black);
+        }
+        continue;
+      }
+      if (first == null || last == null) continue;
+      final (from, to) = (y(first), y(last));
+      box(middle - wide / 2, from, to, wide, black);
+      final (top, bottom) = (math.min(from, to), math.max(from, to));
+      if (bottom - top > 2 && wide > 2) {
+        box(
+          middle - wide / 2 + .75,
+          top + .75,
+          bottom - .75,
+          wide - 1.5,
+          (last < first ? stock.falling : null) ?? stock.rising!,
+        );
+      }
+    }
+    for (final (index, series) in chart.series.indexed) {
+      final look = stock.series[index];
+      final points = [
+        for (final point in series.points)
+          (x: center(point.x!.toInt()), y: y(point.value)),
+      ];
+      if (look.line > 0 && points.length > 1) {
+        lines.add((
+          points: points,
+          color: series.color ?? VisualPalette.fills.first,
+          width: look.line,
+        ));
+      }
+      if (!look.dots) continue;
+      for (final (place, point) in points.indexed) {
+        dots.add((
+          x: point.x,
+          y: point.y,
+          radius: 2,
+          color: series.points[place].color,
+        ));
+      }
     }
   }
 

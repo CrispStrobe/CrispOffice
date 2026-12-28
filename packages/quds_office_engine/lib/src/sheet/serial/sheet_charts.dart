@@ -33,6 +33,9 @@ enum SheetChartShape {
   radar(ChartKind.radar),
   filledRadar(ChartKind.radar),
 
+  /// The highest, lowest and last price, after the first one if there are four.
+  prices(ChartKind.line),
+
   /// Columns, with the last series as a line on an axis of its own.
   columnsWithLine(ChartKind.bar);
 
@@ -40,6 +43,16 @@ enum SheetChartShape {
 
   final ChartKind kind;
   final bool horizontal;
+
+  /// Whether the chart [visual] can have this shape.
+  bool suitsVisual(OfficeVisual visual) => suits(
+    (visual.importedBarChart?.series.length ?? 0) +
+        (visual.importedLineChart?.series.length ?? 0) +
+        (visual.importedRings?.length ?? 0),
+  );
+
+  /// Whether a chart with [series] can have this shape.
+  bool suits(int series) => this != prices || series == 3 || series == 4;
 
   /// The shape of [visual], or null for what is no chart.
   static SheetChartShape? of(OfficeVisual visual) {
@@ -53,6 +66,7 @@ enum SheetChartShape {
     if (chart?.radar case final round?) {
       return round.filled ? filledRadar : radar;
     }
+    if (chart?.stock != null) return prices;
     final stacking = chart?.stacking ?? ChartStacking.none;
     return switch (visual.kind) {
       OfficeVisualKind.chartLine => lines,
@@ -143,7 +157,12 @@ abstract final class SheetCharts {
     final rows = range.maxRow - range.minRow + 1;
     final cols = range.maxCol - range.minCol + 1;
     // With [across], what is said of columns goes for rows.
-    final across = rows == 1 || rowsToo && rows > 1 && cols > rows;
+    final across = shape == SheetChartShape.prices
+        // Few days have fewer rows than there are prices.
+        ? !isDate(SmlCellRef(range.minCol, range.maxRow)) &&
+              (isDate(SmlCellRef(range.maxCol, range.minRow)) ||
+                  !shape.suits(cols) && !shape.suits(cols - 1))
+        : rows == 1 || rowsToo && rows > 1 && cols > rows;
     SmlCellRef at(int series, int place) => across
         ? SmlCellRef(range.minCol + place, range.minRow + series)
         : SmlCellRef(range.minCol + series, range.minRow + place);
@@ -174,6 +193,9 @@ abstract final class SheetCharts {
     if (series - first > maxSeries) {
       throw ArgumentError('A chart takes at most $maxSeries series');
     }
+    if (!shape.suits(series - first)) {
+      throw ArgumentError('A chart of prices needs three or four of them');
+    }
     SmlRange cells(int index) =>
         SmlRange(at(index, start), at(index, places - 1));
     String name(int index) => header ? text(at(index, 0)).trim() : '';
@@ -196,6 +218,7 @@ abstract final class SheetCharts {
       DrawingmlCharts.linked(
         kind: shape.kind,
         filled: shape == SheetChartShape.filledRadar,
+        prices: shape == SheetChartShape.prices,
         title: heading,
         series: items,
         looks: [
@@ -211,9 +234,10 @@ abstract final class SheetCharts {
         display: display,
         categoriesRef: categories == null ? null : address(categories),
         categories: [for (final cell in labels) text(cell)],
-        xValues: shape.kind != ChartKind.scatter
-            ? const []
-            : [for (final cell in labels) number(cell)],
+        categoryFormat: categories == null
+            ? null
+            : SheetChartData.labelFormat(book, sheet, categories),
+        xValues: [for (final cell in labels) number(cell)],
       ),
       name: heading,
       col: col,
@@ -255,6 +279,7 @@ abstract final class SheetCharts {
     'doughnutChart',
     'scatterChart',
     'radarChart',
+    'stockChart',
   };
 
   /// Changes the native chart [xml] from the look of [before] to that of
@@ -341,6 +366,7 @@ abstract final class SheetCharts {
       for (final group in groups)
         for (final item in group.childrenNamed('ser')) (group, item),
     ];
+    if (!next.suits(all.length)) return null;
     final labels = [
       for (final (_, item) in all)
         ?item.firstChild('cat') ?? item.firstChild('xVal'),
@@ -365,6 +391,7 @@ abstract final class SheetCharts {
     return DrawingmlCharts.linked(
       kind: next.kind,
       filled: next == SheetChartShape.filledRadar,
+      prices: next == SheetChartShape.prices,
       title: visual.chart.showTitle ? visual.title : '',
       horizontal: next.horizontal,
       stacking:
@@ -385,6 +412,11 @@ abstract final class SheetCharts {
               ),
             ),
       categoriesRef: labels == null ? null : address(labels) ?? '',
+      categoryFormat: labels
+          ?.firstChild('numRef')
+          ?.firstChild('numCache')
+          ?.firstChild('formatCode')
+          ?.text,
       categories: [for (final text in texts(labels)) text ?? ''],
       xValues: [for (final text in texts(labels)) number(text)],
       looks: [

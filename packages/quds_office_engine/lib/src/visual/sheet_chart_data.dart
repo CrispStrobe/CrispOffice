@@ -270,6 +270,23 @@ abstract final class SheetChartData {
     return cell.asNumber;
   }
 
+  /// The format of the numbers in [range], such as that of dates, if there is
+  /// nothing else in it.
+  static String? labelFormat(
+    SmlWorkbook book,
+    SmlWorksheet sheet,
+    SmlRange range,
+  ) {
+    String? format;
+    for (final ref in range.cells) {
+      final cell = sheet.cellOrNull(ref);
+      if (cell == null || !cell.hasContent) continue;
+      if (number(book, sheet, ref) == null) return null;
+      format ??= book.styles?.numberFormatCodeAt(cell.styleIndex);
+    }
+    return format == 'General' || format == '@' ? null : format;
+  }
+
   /// How charts write [value] in the format [code].
   static String numberText(
     double value,

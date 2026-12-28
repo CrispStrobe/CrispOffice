@@ -1927,14 +1927,22 @@ abstract final class SheetDrawingIo {
         ? plot?.firstChild('scatterChart') ?? plot?.firstChild('bubbleChart')
         : null;
     final round = columns ? plot?.firstChild('radarChart') : null;
-    final bar = plot?.firstChild('barChart') ?? area ?? points ?? round;
+    final prices = columns ? plot?.firstChild('stockChart') : null;
+    final bar =
+        plot?.firstChild('barChart') ?? area ?? points ?? round ?? prices;
     final around = bar != null && bar == round;
+    final priced = bar != null && bar == prices;
     final areas = bar != null && bar == area;
     final scattered = bar != null && bar == points;
     final native = bar?.childrenNamed('ser');
     final over = columns ? plot?.firstChild('lineChart') : null;
     if (native == null || native.isEmpty || native.length > 255) return;
-    if (native.length < 2 && over == null && !areas && !scattered && !around) {
+    if (native.length < 2 &&
+        over == null &&
+        !areas &&
+        !scattered &&
+        !around &&
+        !priced) {
       _colorSingleSeries(bar!, native.single, visual, themeColors);
       return;
     }
@@ -2034,6 +2042,15 @@ abstract final class SheetDrawingIo {
           dots: symbol == null ? radarStyle == 'marker' : symbol != 'none',
         ));
       }
+      if (priced) {
+        final symbol = marker?.firstChild('symbol')?.getAttribute('val');
+        rounds.add((
+          line: stroke?.firstChild('solidFill') == null
+              ? 0
+              : (width == null ? 1.5 : width / 12700).clamp(.25, 20).toDouble(),
+          dots: symbol != null && symbol != 'none',
+        ));
+      }
       if (scattered) {
         final bubble = bar.localName == 'bubbleChart';
         looks.add((
@@ -2131,7 +2148,23 @@ abstract final class SheetDrawingIo {
     _applyLegendStyle(chart, visual.chart);
     final pointScale = pointAxis?.firstChild('scaling');
     final pointFormat = pointAxis?.firstChild('numFmt');
+    final boxes = prices?.firstChild('upDownBars');
+    String? boxColor(String name, String standard) => boxes == null
+        ? null
+        : _fillColor(boxes.firstChild(name)?.firstChild('spPr'), themeColors) ??
+              standard;
     visual.importedBarChart = OfficeBarChart(
+      stock: !priced
+          ? null
+          : ChartStock(
+              series: List.unmodifiable(rounds),
+              range: prices?.firstChild('hiLowLines') != null,
+              rising: boxColor('upBars', 'FFFFFF'),
+              falling: boxColor('downBars', '404040'),
+              gapWidth:
+                  (finite(boxes?.firstChild('gapWidth')) ?? 150).clamp(0, 500) /
+                  100,
+            ),
       radar: !around
           ? null
           : ChartRadar(

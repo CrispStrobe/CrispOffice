@@ -4,6 +4,9 @@ All notable changes to `quds_office_engine` are documented here.
 
 ## Unreleased
 
+- `ChartStock` draws charts of prices with lines from the lowest to the highest and
+  boxes from the first to the last one; `SheetChartShape.prices` makes them, also in
+  ODS files.
 - `ChartRadar` draws radar charts with lines, points or areas, in PDF files, too, and
   `SheetChartShape.radar` and `filledRadar` make them. ODS files keep filled ones.
 - Charts with several series take in numbers of cells that were empty before, and leave

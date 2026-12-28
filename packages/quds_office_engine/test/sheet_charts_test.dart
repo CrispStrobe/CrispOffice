@@ -241,12 +241,17 @@ void main() {
 
   test('every shape is saved, read and made of every other one', () {
     for (final from in SheetChartShape.values) {
+      if (from == SheetChartShape.prices) continue;
       final data = book();
       final drawing = insert(data, shape: from);
       expect(SheetChartShape.of(drawing.visual), from);
       final read = reopened(data).firstSheet.drawings.single.visual;
       expect(SheetChartShape.of(read), from, reason: '$from read');
       for (final to in SheetChartShape.values) {
+        if (to == SheetChartShape.prices) {
+          expect(to.suitsVisual(drawing.visual), isFalse);
+          continue;
+        }
         SheetDrawingIo.changeNativeChart(
           data,
           data.firstSheet,
@@ -258,6 +263,93 @@ void main() {
         expect(partOf(data), contains("'My Data'!\$C\$2:\$C\$4"));
       }
     }
+  });
+
+  test('prices are lines from low to high, with boxes from first to last', () {
+    for (final first in [true, false]) {
+      final data = book([
+        ['Day', if (first) 'Open', 'High', 'Low', 'Close'],
+        [46027, if (first) 100, 110, 95, 105],
+        [46034, if (first) 105, 112, 101, 103],
+        [46041, if (first) 103, 108, 99, null],
+      ]);
+      final styles = data.styles = SmlStyleSheet();
+      for (final row in [2, 3, 4]) {
+        data.firstSheet.cellA1('A$row').styleIndex = styles.xfFor(
+          numFmtCode: 'd mmm',
+        );
+      }
+      final range = first ? 'A1:E4' : 'A1:D4';
+      expect(
+        () => insert(
+          data,
+          shape: SheetChartShape.prices,
+          range: 'A1:${first ? 'C' : 'B'}4',
+        ),
+        throwsArgumentError,
+      );
+      final drawing = insert(data, shape: SheetChartShape.prices, range: range);
+      for (final visual in [
+        drawing.visual,
+        reopened(data).firstSheet.drawings.single.visual,
+        OdsSheetReader.readBytes(
+          OdsSheetWriter.writeBytes(data),
+        ).firstSheet.drawings.single.visual,
+      ]) {
+        expect(SheetChartShape.of(visual), SheetChartShape.prices);
+        final chart = visual.importedBarChart!;
+        expect(chart.series.map((series) => series.name), [
+          if (first) 'Open',
+          'High',
+          'Low',
+          'Close',
+        ]);
+        expect(chart.categories, ['5 Jan', '12 Jan', '19 Jan']);
+        expect(chart.stock!.rising, first ? 'FFFFFF' : null);
+        final layout = OfficeBarLayout(visual, 400, 300);
+        final lines = layout.bars.where((bar) => bar.width == 1).toList();
+        expect(lines, hasLength(3));
+        // The first line goes from 95 to 110, and the second from 101 to 112.
+        expect(lines[0].height / lines[1].height, closeTo(15 / 11, 1e-6));
+        expect(lines[0].y, greaterThan(lines[1].y));
+        final boxes = [
+          for (final bar in layout.bars)
+            if (bar.color == 'FFFFFF') bar,
+        ];
+        // The price rose on the first day only, and the last has no end.
+        expect(boxes, hasLength(first ? 1 : 0));
+        expect(layout.lines, isEmpty);
+      }
+      expect(partOf(data), contains('<c:auto val="0"/>'));
+      expect(partOf(data), contains('<c:formatCode>d mmm</c:formatCode>'));
+
+      SheetDrawingIo.changeNativeChart(
+        data,
+        data.firstSheet,
+        drawing,
+        shape: SheetChartShape.columns,
+      );
+      expect(drawing.visual.importedBarChart!.stock, isNull);
+      expect(drawing.visual.importedBarChart!.categories, [
+        '5 Jan',
+        '12 Jan',
+        '19 Jan',
+      ]);
+      expect(SheetChartShape.prices.suitsVisual(drawing.visual), isTrue);
+    }
+  });
+
+  test('prices can lie in rows, too', () {
+    final data = book([
+      ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'],
+      ['High', 9, 8, 9, 7, 9],
+      ['Low', 5, 4, 3, 5, 6],
+      ['Close', 6, 7, 8, 6, 7],
+    ]);
+    final drawing = insert(data, shape: SheetChartShape.prices, range: 'A1:F4');
+    final chart = drawing.visual.importedBarChart!;
+    expect(chart.series.map((series) => series.name), ['High', 'Low', 'Close']);
+    expect(chart.categories, ['Mon', 'Tue', 'Wed', 'Thu', 'Fri']);
   });
 
   test('points lie at their numbers, and years do not begin at zero', () {
@@ -400,7 +492,7 @@ void main() {
 
   test('charts take in new numbers and leave out cleared cells', () {
     for (final shape in SheetChartShape.values) {
-      if (shape == SheetChartShape.pie) continue;
+      if (shape == SheetChartShape.pie || !shape.suits(2)) continue;
       final data = book([
         ['', 'First', 'Second'],
         [1, 3, 5],
@@ -499,6 +591,7 @@ void main() {
 
   test('hidden and filtered rows have no place in a chart', () {
     for (final shape in SheetChartShape.values) {
+      if (!shape.suits(2)) continue;
       final data = book([
         ['City', 'First', 'Second'],
         ['A', 3, 5],
@@ -580,7 +673,7 @@ void main() {
 
   test('dates and prices below a chart look like in their cells', () {
     for (final shape in SheetChartShape.values) {
-      if (shape.kind == ChartKind.scatter) continue;
+      if (shape.kind == ChartKind.scatter || !shape.suits(2)) continue;
       final data = book([
         ['Day', 'First', 'Second'],
         [46027, 3, 5],
@@ -616,7 +709,7 @@ void main() {
       final part = data.package!.getPart(drawing.sourceChartPartUri!)!;
       part.writeText(
         part.readText().replaceFirst(
-          'formatCode="General" sourceLinked="1"',
+          RegExp('formatCode="[^"]*" sourceLinked="1"'),
           'formatCode="yyyy" sourceLinked="0"',
         ),
       );

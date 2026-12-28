@@ -310,6 +310,9 @@ void main() {
     expect(tester.takeException(), isNull);
     await _choose(tester, 'chart-shape', 'Radar');
     expect(shape(), SheetChartShape.radar);
+    // There are only two series, and prices need three or four of them.
+    await _choose(tester, 'chart-shape', 'Prices');
+    expect(shape(), SheetChartShape.radar);
     sheet
       ..undo()
       ..undo()
