@@ -4,6 +4,12 @@ All notable changes to `quds_office_editor` are documented here.
 
 ## Unreleased
 
+- Equations and tables of other programs in Word documents are seen, and are still there after
+  saving. Pictures of old Word documents are seen, too.
+- Several pictures in a paragraph, Chinese and Japanese text and very long words go on in the next
+  line, and no longer run off the page.
+- Old Windows pictures (WMF and EMF) are seen in documents, sheets and slides. Before, only those
+  with a bitmap inside were.
 - Raised and lowered letters on slides, as in x² and H₂O, stand above and below their line on the
   screen, too.
 - Letters of charts on dark slides are light.

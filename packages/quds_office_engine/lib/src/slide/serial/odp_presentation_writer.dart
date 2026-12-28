@@ -8,6 +8,7 @@ import '../../opc/zip/zip_writer.dart';
 import '../../sheet/legacy/ods_charts.dart';
 import '../../sheet/serial/native_charts.dart';
 import '../../sheet/serial/sheet_drawing_io.dart';
+import '../../visual/office_media.dart';
 import '../../xml/xml_writer.dart';
 import '../anim/pml_motion.dart';
 import '../model/pml_presentation.dart';
@@ -628,11 +629,8 @@ abstract final class OdpPresentationWriter {
     w.writeNamespace('meta', 'urn:oasis:names:tc:opendocument:xmlns:meta:1.0');
   }
 
-  static String _mediaType(String path) => path.endsWith('.png')
-      ? 'image/png'
-      : path.endsWith('.jpg')
-      ? 'image/jpeg'
-      : 'application/octet-stream';
+  static String _mediaType(String path) =>
+      OfficeMedia.named(path)?.mime ?? 'application/octet-stream';
 }
 
 class _OdpLayout {
@@ -971,17 +969,6 @@ class _OdpLayout {
     shapes.styles.forEach(w.writeRaw);
   }
 
-  static String _extension(Uint8List bytes) {
-    if (bytes.length >= 4 &&
-        bytes[0] == 0x89 &&
-        bytes[1] == 0x50 &&
-        bytes[2] == 0x4E &&
-        bytes[3] == 0x47) {
-      return 'png';
-    }
-    if (bytes.length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xD8) {
-      return 'jpg';
-    }
-    return 'bin';
-  }
+  static String _extension(Uint8List bytes) =>
+      OfficeMedia.of(bytes)?.extension ?? 'bin';
 }

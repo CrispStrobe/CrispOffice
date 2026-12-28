@@ -4,6 +4,24 @@ All notable changes to `quds_office_engine` are documented here.
 
 ## Unreleased
 
+- Word documents keep their embedded objects, as equations and tables of other programs are. Before,
+  a saved file had only a broken link of them, and other programs did not open it. They are pictures
+  now (`OfficeVisual.object`), seen on pages and in PDF and OpenDocument files, that can be resized,
+  cropped and described. Pictures of old Word documents (`w:pict`) are seen in the same way.
+- A comment that ends between two paragraphs ends there, and no longer goes on to the end of the
+  document and into its headers, which made files that other programs did not open. A comment on
+  several paragraphs is written once.
+- Documents break lines between pictures, between Chinese and Japanese letters, after dashes, and
+  inside of words that are wider than the line. Before, all of them ran off the page. Brackets and
+  punctuation stay with what they belong to.
+- Old Windows pictures (WMF and EMF), as clip art and logos in old files often are, are read as
+  drawings, with shapes, letters, clips and bitmaps, and PDF files draw them so. Instructions that
+  are not known are left out, where before the whole picture was. `OfficeMetafile` has the parts
+  of a drawing and makes an SVG file of it.
+- Old `.xls` files show their WMF, bitmap and TIFF pictures.
+- GIF, BMP, TIFF, WebP, WMF and EMF pictures keep their name and kind in saved files, where some
+  were called PNG or had none. Texts of OpenDocument with such pictures can be opened, and PDF
+  files show them. `OfficeMedia` knows the kinds.
 - Letters of charts on slides and in documents have the color of the file, and one that can be
   read on the slide if it has none. Charts on dark slides lie on the slide itself, without a
   white ground, also in ODP files.

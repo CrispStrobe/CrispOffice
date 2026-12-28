@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 import '../builders/office_markup.dart';
 import '../sheet/serial/sheet_drawing_io.dart' show SmlChartCells;
 import '../sheet/styles/sml_styles.dart' show applyNumberFormat;
+import '../word/model/wml_document.dart' show WmlOpaqueBlock;
 
 /// In-document visual: picture, chart, or SmartArt-style diagram.
 enum OfficeVisualKind {
@@ -3695,6 +3696,26 @@ class OfficeChartSource {
 }
 
 /// An editable visual and its optional native chart projection.
+/// What a picture in a document stands for, as an equation, a table of another
+/// program or a picture of an old document. It is saved again as long as the
+/// picture is the same.
+class OfficeVisualObject {
+  const OfficeVisualObject(
+    this.content,
+    this.preview, {
+    required this.width,
+    required this.height,
+    required this.picture,
+  });
+
+  final WmlOpaqueBlock content;
+  final Uint8List preview;
+
+  /// The size and the look that it has in [content].
+  final double width, height;
+  final PictureAdjust picture;
+}
+
 class OfficeVisual {
   /// OfficeVisual API.
   OfficeVisual({
@@ -3712,6 +3733,7 @@ class OfficeVisual {
     this.importedBarChart,
     this.importedRings,
     this.source,
+    this.object,
   }) : points = points ?? <ChartPoint>[],
        picture = picture ?? PictureAdjust(),
        chart = chart ?? ChartDisplay();
@@ -3736,6 +3758,9 @@ class OfficeVisual {
 
   /// The chart of the file that this one was read from.
   OfficeChartSource? source;
+
+  /// The object that this picture is the preview of.
+  OfficeVisualObject? object;
 
   /// Offset of a title line from the top of the chart frame.
   double chartTitleLineTop(int index, double size) {
@@ -3862,6 +3887,7 @@ class OfficeVisual {
     importedBarChart: importedBarChart,
     importedRings: importedRings,
     source: source,
+    object: object,
   );
 
   /// A chart without some of its [lines] and of its [bars], or what else it has.

@@ -4447,6 +4447,7 @@ class WordLayoutEngine {
         text: fragment,
         sourceOffset: start,
         balanceLines: false,
+        breakLongWordsFrom: math.min(maxWidth, firstLineWidth),
         hyphenationOffsets: hyphenationFor(fragment, sourceOffset: start),
         widthOf: (cp) => widthAt(cp, start),
         widthAt: widthAt,
@@ -4493,7 +4494,7 @@ class WordLayoutEngine {
                 measureLine: measureRun == null && !hasMeasuredTabs
                     ? null
                     : measuredLine,
-                breakLongWords: fitsNarrowPages || !allowBreak && !measureBody,
+                breakLongWords: fitsNarrowPages || onIntrinsicWidth == null,
                 ligate:
                     displayLabels == null &&
                         measureRun == null &&

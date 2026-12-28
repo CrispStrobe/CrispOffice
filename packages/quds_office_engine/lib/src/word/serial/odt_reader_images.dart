@@ -7,6 +7,7 @@ import '../../odf/odf_text.dart';
 import '../../opc/zip/zip_reader.dart';
 import '../../sheet/legacy/ods_charts.dart';
 import '../../sheet/serial/native_charts.dart';
+import '../../visual/office_media.dart';
 import '../../visual/office_visual.dart';
 import '../../xml/xml_node.dart';
 import '../model/word_zotero_note_image.dart';
@@ -292,15 +293,28 @@ final class OdtReaderImages {
       path,
       maxBytes: WordZoteroNoteImageReader.maxImageBytes,
     );
-    final visual = _rasters.decode(
-      bytes,
-      width: width,
-      height: height,
-      title: title ?? '',
-      description: description ?? '',
-    );
+    final kind = OfficeMedia.of(bytes);
+    final raster =
+        kind == null || kind == OfficeMedia.png || kind == OfficeMedia.jpeg;
+    final visual = raster
+        ? _rasters.decode(
+            bytes,
+            width: width,
+            height: height,
+            title: title ?? '',
+            description: description ?? '',
+          )
+        : OfficeVisual(
+            kind: OfficeVisualKind.picture,
+            title: title ?? '',
+            imageBytes: bytes,
+            width: width,
+            height: height,
+            picture: PictureAdjust(altDescription: description ?? ''),
+          );
     final declaredMime = image.getAttribute('mime-type', namespaceUri: _draw);
     if (declaredMime != null &&
+        raster &&
         declaredMime != (bytes[0] == 137 ? 'image/png' : 'image/jpeg')) {
       throw const FormatException(
         'ODT picture MIME type does not match its bytes.',

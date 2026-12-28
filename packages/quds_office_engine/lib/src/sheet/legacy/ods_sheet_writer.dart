@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 
 import '../../odf/odf_text.dart';
 import '../../opc/zip/zip_writer.dart';
+import '../../visual/office_media.dart';
 import '../../xml/xml_writer.dart';
 import '../formula/formula_array_marks.dart';
 import '../formula/formula_ast.dart' show FormulaErrorValue;
@@ -1235,25 +1236,11 @@ abstract final class OdsSheetWriter {
     };
   }
 
-  static String _imageExt(List<int> bytes) {
-    if (bytes.length >= 4 &&
-        bytes[0] == 0x89 &&
-        bytes[1] == 0x50 &&
-        bytes[2] == 0x4E &&
-        bytes[3] == 0x47) {
-      return 'png';
-    }
-    if (bytes.length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xD8) {
-      return 'jpg';
-    }
-    return 'bin';
-  }
+  static String _imageExt(List<int> bytes) =>
+      OfficeMedia.of(Uint8List.fromList(bytes))?.extension ?? 'bin';
 
-  static String _mediaType(String path) => path.endsWith('.png')
-      ? 'image/png'
-      : path.endsWith('.jpg')
-      ? 'image/jpeg'
-      : 'application/octet-stream';
+  static String _mediaType(String path) =>
+      OfficeMedia.named(path)?.mime ?? 'application/octet-stream';
 
   static String _plainSheet(String name) =>
       RegExp(r'[^A-Za-z0-9_]').hasMatch(name) ? _escapeSheet(name) : name;

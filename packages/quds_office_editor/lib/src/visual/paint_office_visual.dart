@@ -31,7 +31,7 @@ class VisualImageCache {
 
   static int _decodedSize(ui.Image image) => image.width * image.height * 4;
 
-  /// Optional bounded converter supplied by the embedding app for metafiles.
+  /// Optional converter for metafiles that is asked before our own.
   static FutureOr<Uint8List?> Function(Uint8List bytes)? metafileAsSvg;
 
   final _ready = LinkedHashMap<Uint8List, ui.Image>.identity();
@@ -158,7 +158,8 @@ class VisualImageCache {
       } else {
         final vector = _looksLikeSvg(bytes)
             ? bytes
-            : await metafileAsSvg?.call(bytes);
+            : await metafileAsSvg?.call(bytes) ??
+                  OfficeMetafile.of(bytes)?.toSvg();
         image = await (vector == null
             ? _decodeRaster(bytes)
             : _rasterizeSvg(vector));

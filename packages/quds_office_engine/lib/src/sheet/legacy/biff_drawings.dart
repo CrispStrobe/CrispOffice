@@ -3,7 +3,10 @@ import 'dart:typed_data';
 
 import '../../opc/zip/deflate_codec.dart';
 import '../../visual/drawingml_visual_io.dart';
+import '../../visual/office_dib.dart';
 import '../../visual/office_emf_bitmap.dart';
+import '../../visual/office_media.dart';
+import '../../visual/office_metafile.dart';
 import '../../visual/office_visual.dart';
 import '../model/sml_workbook.dart';
 import 'biff_formula.dart';
@@ -267,21 +270,29 @@ class BiffDrawings {
       final sums = switch (part.id) {
         0xF01D || 0xF02A => part.instance == 0x46B || part.instance == 0x6E3,
         0xF01E => part.instance == 0x6E1,
+        0xF01F => part.instance == 0x7A9,
+        0xF029 => part.instance == 0x6E5,
         0xF01A => part.instance == 0x3D5,
+        0xF01B => part.instance == 0x217,
         _ => null,
       };
       if (sums == null) return null;
       var start = sums ? 32 : 16;
       final data = part.data;
-      if (part.id != 0xF01A) {
+      if (part.id != 0xF01A && part.id != 0xF01B) {
         start++; // the tag
         if (data.length <= start) return null;
         final bytes = Uint8List.fromList(Uint8List.sublistView(data, start));
-        final png = bytes.length > 8 && bytes[0] == 0x89 && bytes[1] == 0x50;
-        final jpeg = bytes.length > 3 && bytes[0] == 0xFF && bytes[1] == 0xD8;
-        return png || jpeg ? bytes : null;
+        // Other programs do not know bitmaps without the head of their file.
+        if (part.id == 0xF01F) return OfficeDib.decode(bytes)?.png();
+        return switch (OfficeMedia.of(bytes)) {
+          OfficeMedia.png || OfficeMedia.jpeg => bytes,
+          OfficeMedia.tiff => OfficeMedia.asPng(bytes),
+          _ => null,
+        };
       }
       if (data.length < start + 36) return null;
+      final frame = ByteData.sublistView(data, start + 4, start + 20);
       final size = ByteData.sublistView(data).getUint32(start, Endian.little);
       final packed = data[start + 32] == 0;
       start += 34;
@@ -296,7 +307,14 @@ class BiffDrawings {
               maxOutputBytes: size,
             )
           : Uint8List.fromList(Uint8List.sublistView(data, start));
-      return OfficeEmfBitmap.hasSignature(bytes) ? bytes : null;
+      if (part.id == 0xF01A) {
+        return OfficeEmfBitmap.hasSignature(bytes) ? bytes : null;
+      }
+      return OfficeMetafile.isWmf(bytes)
+          ? OfficeMetafile.framed(bytes, [
+              for (var i = 0; i < 4; i++) frame.getInt32(4 * i, Endian.little),
+            ])
+          : null;
     });
   }
 

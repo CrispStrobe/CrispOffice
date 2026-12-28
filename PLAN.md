@@ -17,12 +17,16 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
 
 ## Next
 
+- [ ] **Word documents of old versions**
+  - Text boxes, WordArt and pictures that text flows around (VML) are kept, but not seen.
+  - Embedded objects can be resized, cropped and described. A border, a rotation or a place beside the text is not saved.
+
 - [ ] **Portable Zotero libraries** — Qualify the new ZIP picker in installed desktop and web editors, including cancellation, file-provider streaming and collection selection. Check linked user and group items against the original Zotero profile. See [Zotero support](docs/zotero-support.md#portable-crispzotlib-libraries).
 
 - [ ] **Sheets, as people know them from other programs**
   - Pivot tables have one field for the rows, one for the columns and one for the values. Those from Excel with more fields, filters or groups are kept, but cannot be calculated again here.
   - Surface charts become columns in `.xls` and ODS files.
-  - Old `.xls` files lose pictures of the kinds WMF, DIB, TIFF and PICT.
+  - Old `.xls` files lose pictures of the kind PICT, from old Macs.
   - Charts on slides with a picture behind them have a white ground if their letters are dark.
   - Formulas with a range of cells in another file keep their last value, and only those with single cells are calculated.
 

@@ -10,6 +10,7 @@ import '../../opc/package_part.dart';
 import '../../opc/relationships.dart';
 import '../../sheet/serial/native_charts.dart';
 import '../../visual/drawingml_visual_io.dart';
+import '../../visual/office_media.dart';
 import '../../visual/office_visual.dart';
 import '../../visual/png_bytes.dart';
 import '../../xml/namespaces.dart';
@@ -18,6 +19,7 @@ import '../../xml/xml_reader.dart';
 import '../../xml/xml_writer.dart';
 import '../model/wml_document.dart';
 import '../properties/wml_properties.dart';
+import 'word_object_io.dart';
 
 /// Word inline pictures (`w:drawing` / `wp:inline` / `pic:pic`).
 abstract final class WordDrawingIo {
@@ -33,32 +35,11 @@ abstract final class WordDrawingIo {
       'http://schemas.openxmlformats.org/drawingml/2006/picture';
 
   /// mimeOf API.
-  static String mimeOf(Uint8List bytes) {
-    if (bytes.length > 3 && bytes[0] == 0xFF && bytes[1] == 0xD8) {
-      return 'image/jpeg';
-    }
-    if (bytes.length >= 6 &&
-        bytes[0] == 0x47 &&
-        bytes[1] == 0x49 &&
-        bytes[2] == 0x46 &&
-        bytes[3] == 0x38 &&
-        (bytes[4] == 0x37 || bytes[4] == 0x39) &&
-        bytes[5] == 0x61) {
-      return 'image/gif';
-    }
-    return 'image/png';
-  }
+  static String mimeOf(Uint8List bytes) =>
+      OfficeMedia.of(bytes)?.mime ?? 'image/png';
 
   /// extensionOf API.
-  static String extensionOf(String mime) {
-    if (mime == 'image/jpeg') {
-      return '.jpeg';
-    }
-    if (mime == 'image/gif') {
-      return '.gif';
-    }
-    return '.png';
-  }
+  static String extensionOf(String mime) => OfficeMedia.partExtension(mime);
 
   /// pointsToEmu API.
   static int pointsToEmu(double points) =>
@@ -132,6 +113,7 @@ abstract final class WordDrawingIo {
         ids[visual] = found.id;
         continue;
       }
+      if (WordObjectIo.contentOf(visual, package) != null) continue;
       images.add(
         WmlVisualImage(bytes: PngBytes.fromVisual(visual), visual: visual),
       );
