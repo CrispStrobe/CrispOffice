@@ -2412,12 +2412,13 @@ abstract final class OdtDocumentWriter {
     if (!visual.isChart || (visual.points.isEmpty && visual.source == null)) {
       return null;
     }
-    final source = NativeCharts.chartXml(visual, rtl: false);
+    final source = NativeCharts.portable(visual, rtl: false);
     final xml = OdsCharts.writeAlone(
       SheetDrawingIo.withInheritedLooks(source.xml),
       width: visual.width,
       height: visual.height,
       titled: source.native || visual.title.isNotEmpty,
+      ink: visual.chart.ink,
       framed: visual.chart.ground == null,
     );
     if (xml == null) return null;

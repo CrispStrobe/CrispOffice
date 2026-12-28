@@ -66,12 +66,14 @@ abstract final class OdsCharts {
     required double height,
     bool titled = true,
     bool framed = false,
+    String? ink,
   }) => _write(
     xml,
     width: width,
     height: height,
     titled: titled,
     framed: framed,
+    ink: ink,
   )?.xml;
 
   /// The chart in the document [root] of a text, with its own values.
@@ -106,6 +108,7 @@ abstract final class OdsCharts {
     required double height,
     required bool titled,
     bool framed = true,
+    String? ink,
     SmlWorkbook? book,
     SmlWorksheet? sheet,
   }) {
@@ -135,6 +138,7 @@ abstract final class OdsCharts {
       height: height,
       titled: titled,
       framed: framed,
+      ink: ink,
     ).write();
   }
 
@@ -641,6 +645,7 @@ class _OdsChartWriter {
     required this.height,
     required this.titled,
     required this.framed,
+    this.ink,
   });
 
   final SmlWorkbook? book;
@@ -652,6 +657,9 @@ class _OdsChartWriter {
   final double height;
   final bool titled;
   final bool framed;
+
+  /// The color of letters that have none of their own.
+  final String? ink;
 
   final _styles = <String, String>{};
   static String _escape(String text) =>
@@ -833,7 +841,7 @@ class _OdsChartWriter {
         '</chart:title>';
   }
 
-  static Map<String, String?> _font({
+  Map<String, String?> _font({
     String? size,
     String? bold,
     String? color,
@@ -842,7 +850,7 @@ class _OdsChartWriter {
     final points = (double.tryParse(size ?? '') ?? fallback * 100) / 100;
     final weight = bold == '1' || bold == 'true' ? 'bold' : null;
     return {
-      'fo:color': color,
+      'fo:color': color ?? (ink == null ? null : '#${ink!.toLowerCase()}'),
       for (final script in [
         'fo:font-size',
         'style:font-size-asian',
@@ -1037,7 +1045,7 @@ class _OdsChartWriter {
                 'draw:fill-color': fill,
               },
         if (_defaults(labels)?.getAttribute('sz') case final size?)
-          'text': _font(size: size),
+          'text': _font(size: size, color: _color(_defaults(labels))),
       });
       final literal = _linked && place.title.isEmpty
           ? ' loext:label-string="${_escape('"${name.texts.firstOrNull ?? ''}"')}"'
@@ -1115,7 +1123,7 @@ class _OdsChartWriter {
             _ => 'end',
           }}" chart:style-name="${_styleName({
             'graphic': {'draw:stroke': 'none', 'draw:fill': 'none'},
-            'text': _font(size: _defaults(legend)?.getAttribute('sz')),
+            'text': _font(size: _defaults(legend)?.getAttribute('sz'), color: _color(_defaults(legend))),
           })}"/>';
     final title = titled ? _title(chart.firstChild('title')) : '';
     final frame = _styleName({
@@ -1198,7 +1206,10 @@ class _OdsChartWriter {
         'svg:stroke-color':
             _color(axis?.firstChild('spPr')?.firstChild('ln')) ?? '#878787',
       },
-      'text': _font(size: _defaults(axis)?.getAttribute('sz')),
+      'text': _font(
+        size: _defaults(axis)?.getAttribute('sz'),
+        color: _color(_defaults(axis)),
+      ),
     });
     final grid = [
       for (final (kind, tag) in [
@@ -1207,7 +1218,7 @@ class _OdsChartWriter {
       ])
         if (axis?.firstChild(tag) case final lines? when !hidden)
           '<chart:grid chart:style-name="${_styleName({
-            'graphic': {'svg:stroke-color': _color(lines.firstChild('spPr')?.firstChild('ln')) ?? '#d9d9d9'},
+            'graphic': {'svg:stroke-color': _color(lines.firstChild('spPr')?.firstChild('ln')) ?? '#${ChartDisplay.gridColorFor(ink).toLowerCase()}'},
           })}" chart:class="$kind"/>',
     ].join();
     return '<chart:axis chart:dimension="$dimension" chart:name="$name" '

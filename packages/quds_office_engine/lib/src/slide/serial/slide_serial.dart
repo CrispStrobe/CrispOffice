@@ -207,16 +207,30 @@ class SlideDeserializer {
           layout?.colors ?? templates.defaultColors,
           layout?.fonts ?? templates.defaultFonts,
         );
-        // Charts lie on the slide itself. Their letters are dark, so those on
-        // dark slides or pictures have a ground of their own.
+        // Charts lie on the slide itself.
         final ground = pres.slides[i].background;
-        if (backgroundImage == null &&
-            backgroundGradient == null &&
-            _isLight(ground)) {
-          for (final shape in shapes) {
-            if (shape.visual case final visual? when visual.isChart) {
-              visual.chart.ground = ground;
-            }
+        final plain = backgroundImage == null && backgroundGradient == null;
+        for (final shape in shapes) {
+          final visual = shape.visual;
+          if (visual == null || !visual.isChart) continue;
+          final ink =
+              NativeCharts.inkOf(visual) ??
+              (layout?.colors ?? templates.defaultColors)['tx1'] ??
+              '000000';
+          final light = NativeCharts.isLight(ink);
+          if (plain) {
+            // Letters that nobody could read are of the other kind.
+            visual.chart
+              ..ground = ground
+              ..ink = light != NativeCharts.isLight(ground)
+                  ? ink
+                  : light
+                  ? '000000'
+                  : 'FFFFFF';
+          } else if (light) {
+            visual.chart
+              ..ground = ground
+              ..ink = ink;
           }
         }
         _applyMasterTextStyles(
@@ -752,13 +766,6 @@ class SlideDeserializer {
     return null;
   }
 
-  static bool _isLight(String color) {
-    final rgb = int.tryParse(color, radix: 16);
-    if (rgb == null) return false;
-    return (rgb >> 16 & 255) * .3 + (rgb >> 8 & 255) * .59 + (rgb & 255) * .11 >
-        150;
-  }
-
   static void _bindSlideMedia(
     PmlSlide slide,
     OpcPackage package,
@@ -809,7 +816,7 @@ class SlideDeserializer {
           height: shape.transform.heightPoints,
           themeColors: [
             for (final name in const [
-              ...['lt1', 'dk1', 'lt2', 'dk2', 'accent1', 'accent2'],
+              ...['bg1', 'tx1', 'bg2', 'tx2', 'accent1', 'accent2'],
               ...['accent3', 'accent4', 'accent5', 'accent6'],
             ])
               ?colors[name],

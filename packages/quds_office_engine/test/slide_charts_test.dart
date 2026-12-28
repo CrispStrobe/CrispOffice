@@ -88,11 +88,81 @@ void main() {
     expect(visual.chart.titleSize, closeTo(21.6, .01));
   });
 
-  test('charts on dark slides have a light ground, as their text is dark', () {
+  test('letters of charts can be read on dark and on light slides', () {
     final xml = _chart('barChart', [
       _series(0, 'Share', [1, 2]),
     ]);
-    expect(_opened(xml, background: '102030').visual!.chart.ground, isNull);
+    ({String? ground, String? ink}) look(String xml, String background) {
+      final chart = _opened(xml, background: background).visual!.chart;
+      return (ground: chart.ground, ink: chart.ink);
+    }
+
+    // The theme has dark letters, which are for light slides.
+    expect(look(xml, '102030'), (ground: '102030', ink: 'FFFFFF'));
+    expect(look(xml, 'E6F0FF').ground, 'E6F0FF');
+    String colored(String color) => xml.replaceFirst(
+      '<a:defRPr sz="1800"/>',
+      '<a:defRPr sz="1800"><a:solidFill>$color</a:solidFill></a:defRPr>',
+    );
+    expect(look(colored('<a:srgbClr val="FFEE99"/>'), '102030').ink, 'FFEE99');
+    expect(
+      look(
+        colored('<a:schemeClr val="bg1"><a:lumMod val="85000"/></a:schemeClr>'),
+        '102030',
+      ).ink,
+      'D9D9D9',
+    );
+    expect(look(colored('<a:srgbClr val="800000"/>'), 'E6F0FF').ink, '800000');
+  });
+
+  test('PDF and ODP files have the light letters of dark slides', () {
+    final shape = _opened(
+      _chart('barChart', [
+        _series(0, 'Share', [1, 2]),
+      ]),
+      background: '102030',
+    );
+    final colors = <String>{};
+    OfficePdfVisuals.paint(
+      PdfCanvas(400, 400),
+      0,
+      0,
+      300,
+      200,
+      shape.visual!,
+      [],
+      drawText: (_, _, _, _, color) => colors.add(color),
+    );
+    expect(colors, {'FFFFFF'});
+    final zip = ZipReader.fromBytes(
+      OdpPresentationWriter.writeBytes(
+        PmlPresentation(
+          slides: [
+            PmlSlide(id: 256, background: '102030', shapes: [shape]),
+          ],
+        ),
+      ),
+    );
+    final chart = String.fromCharCodes(zip.read('Object 1/content.xml'));
+    expect(chart, contains('fo:color="#ffffff"'));
+    expect(chart, isNot(contains('#d9d9d9')));
+  });
+
+  test('a chart with one series looks like those with more', () {
+    final plain = _opened(
+      _chart('barChart', [
+        _series(0, 'Share', [1, 2]),
+      ]),
+    ).visual!;
+    final series = plain.importedBarChart!.series.single;
+    expect(series.points.map((point) => point.color).toSet(), {series.color});
+    final varied = _opened(
+      _chart('barChart', [
+        _series(0, 'Share', [1, 2]),
+      ], more: '<c:varyColors/>'),
+    ).visual!;
+    final colors = varied.importedBarChart!.series.single.points;
+    expect(colors.first.color, isNot(colors.last.color));
   });
 
   test('a file that is saved again keeps its native chart', () {

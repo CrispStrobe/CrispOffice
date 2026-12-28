@@ -1939,7 +1939,13 @@ abstract final class SheetDrawingIo {
       _projectPieChart(xml, visual, themeColors);
     } else if (visual.kind == OfficeVisualKind.chartBar ||
         visual.kind == OfficeVisualKind.chartColumn) {
-      _projectBarChart(xml, visual, themeColors, themeTextFamily);
+      _projectBarChart(
+        xml,
+        visual,
+        themeColors,
+        themeTextFamily,
+        onSlide: onSlide,
+      );
     }
     final refs = DrawingmlVisualIo.chartSeriesRefs(xml);
     final values = seriesRange(refs.values);
@@ -2381,6 +2387,13 @@ abstract final class SheetDrawingIo {
     };
   }
 
+  /// Whether each point of a single series in [group] has its own color.
+  static bool variesColors(XmlElement? group) {
+    final vary = group?.firstChild('varyColors');
+    return vary != null &&
+        !const {'0', 'false'}.contains(vary.getAttribute('val'));
+  }
+
   static void _projectBarChart(
     String xml,
     OfficeVisual visual,
@@ -2434,7 +2447,7 @@ abstract final class SheetDrawingIo {
         !priced &&
         stacks == null) {
       _colorSingleSeries(bar!, native.single, visual, themeColors);
-      return;
+      if (!onSlide) return;
     }
     final grouping = bar?.firstChild('grouping')?.getAttribute('val');
     final stacking = switch (grouping) {
@@ -2515,6 +2528,13 @@ abstract final class SheetDrawingIo {
       final tx = item.firstChild('tx');
       final marker = item.firstChild('marker');
       final stroke = item.firstChild('spPr')?.firstChild('ln');
+      // A single series has the color of the next one at each point.
+      final varied =
+          native.length == 1 &&
+          bar?.localName == 'barChart' &&
+          over == null &&
+          variesColors(bar) &&
+          _fillColor(item.firstChild('spPr'), themeColors) == null;
       final color =
           (scattered || stacks != null || around && radarStyle != 'filled'
               ? _fillColor(marker?.firstChild('spPr'), themeColors) ??
@@ -2579,7 +2599,9 @@ abstract final class SheetDrawingIo {
                     label: categories[entry.key] ?? '',
                     value: value,
                     x: entry.key.toDouble(),
-                    color: colors[entry.key] ?? color,
+                    color:
+                        colors[entry.key] ??
+                        (varied ? palette[entry.key % palette.length] : color),
                   ),
           ]),
         ),

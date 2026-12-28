@@ -1144,6 +1144,9 @@ abstract final class WordDrawingIo {
       themeColors: NativeCharts.themeColors(theme),
     );
     if (NativeCharts.isFrameless(visual)) visual.chart.ground = 'FFFFFF';
+    // Light letters are for a ground that is not shown.
+    final ink = NativeCharts.inkOf(visual);
+    if (ink != null && !NativeCharts.isLight(ink)) visual.chart.ink = ink;
     return visual;
   }
 

@@ -60,6 +60,24 @@ abstract final class OfficePdfVisuals {
     bool interpolatePictureAlpha = false,
     Uint8List? alternateSvg,
   }) {
+    if (visual.isChart && visual.chart.ink != null) {
+      final plain = drawText;
+      drawText = (text, x, y, size, color) =>
+          plain(text, x, y, size, visual.chart.inkFor(color));
+      PdfChartText? inked(PdfChartText? draw) => draw == null
+          ? null
+          : (text, x, y, size, color, bold, family) => draw(
+              text,
+              x,
+              y,
+              size,
+              visual.chart.inkFor(color),
+              bold,
+              family,
+            );
+      drawChartText = inked(drawChartText);
+      drawWorksheetPiePercentage = inked(drawWorksheetPiePercentage);
+    }
     switch (visual.kind) {
       case OfficeVisualKind.picture:
         _picture(
@@ -108,7 +126,7 @@ abstract final class OfficePdfVisuals {
                   ? .75
                   : math.max(1.0, stroke.width.roundToDouble()),
             );
-            canvas.setStrokeColor(stroke?.color ?? 'D9D9D9');
+            canvas.setStrokeColor(stroke?.color ?? visual.chart.gridColor);
             if (stroke != null && stroke.dashed) {
               canvas.setDash([stroke.width * 4, stroke.width * 3]);
             } else {
@@ -238,10 +256,18 @@ abstract final class OfficePdfVisuals {
     OfficeVisual visual,
     void Function(String, double, double, double, String) drawText,
   ) {
-    canvas.fillRect(x, y, w, h, 'FFFFFF');
-    canvas.strokeRect(x, y, w, h, '8FAADC');
+    if (!visual.isChart || visual.chart.ground == null) {
+      canvas.fillRect(x, y, w, h, 'FFFFFF');
+      canvas.strokeRect(x, y, w, h, '8FAADC');
+    }
     if (visual.title.isNotEmpty) {
-      drawText(visual.title, x + 6, y + 14, 10, '1F4E79');
+      drawText(
+        visual.title,
+        x + 6,
+        y + 14,
+        10,
+        visual.isChart ? visual.chart.ink ?? '1F4E79' : '1F4E79',
+      );
     }
   }
 

@@ -6,9 +6,11 @@ import '../../opc/content_types.dart';
 import '../../opc/opc_archive.dart';
 import '../../opc/package_part.dart';
 import '../../opc/relationships.dart';
+import '../../slide/shapes/drawingml.dart' show resolveDrawingmlColor;
 import '../../visual/office_visual.dart';
 import '../../xml/namespaces.dart';
 import '../../xml/xml_node.dart';
+import '../../xml/xml_reader.dart';
 import 'sheet_charts.dart';
 import 'sheet_drawing_io.dart';
 
@@ -107,28 +109,102 @@ abstract final class NativeCharts {
           ).root?.firstChild('spPr')?.firstChild('ln')?.firstChild('noFill') !=
           null;
 
+  /// Whether dark letters can be read on [color].
+  static bool isLight(String color) {
+    final rgb = int.tryParse(color, radix: 16);
+    if (rgb == null) return false;
+    return (rgb >> 16 & 255) * .3 + (rgb >> 8 & 255) * .59 + (rgb & 255) * .11 >
+        150;
+  }
+
+  static Map<String, String> _schemeOf(List<String> colors) => {
+    if (colors.length == 10)
+      for (final (index, names) in [
+        ['bg1', 'lt1'],
+        ['tx1', 'dk1'],
+        ['bg2', 'lt2'],
+        ['tx2', 'dk2'],
+        for (var i = 1; i <= 6; i++) ['accent\$i'],
+      ].indexed)
+        for (final name in names) name: colors[index],
+  };
+
+  static String? _colorOf(XmlElement color, Map<String, String> scheme) {
+    final node = color.copy()
+      ..setAttribute('a', OfficeNamespaces.a, prefix: 'xmlns');
+    final reader = XmlPullReader(
+      (XmlDocument()..root = node).toXmlString(declaration: false),
+    );
+    while (reader.next()) {
+      if (reader.eventType == XmlEventType.startElement) {
+        return resolveDrawingmlColor(reader, scheme);
+      }
+    }
+    return null;
+  }
+
+  /// The color that the file gives the letters of the chart of [visual]: of
+  /// all, or else of its axes or its legend.
+  static String? inkOf(OfficeVisual visual) {
+    final source = visual.source;
+    final root = source == null ? null : XmlDocument.parse(source.xml).root;
+    final chart = root?.firstChild('chart');
+    if (source == null || root == null || chart == null) return null;
+    final scheme = _schemeOf(source.colors);
+    for (final node in [
+      root,
+      for (final axis
+          in chart.firstChild('plotArea')?.childElements ??
+              const <XmlElement>[])
+        if (axis.localName.endsWith('Ax')) axis,
+      ?chart.firstChild('legend'),
+    ]) {
+      final color = node
+          .firstChild('txPr')
+          ?.firstChild('p')
+          ?.firstChild('pPr')
+          ?.firstChild('defRPr')
+          ?.firstChild('solidFill')
+          ?.childElements
+          .firstOrNull;
+      if (color == null) continue;
+      if (_colorOf(color, scheme) case final ink?) return ink;
+    }
+    return null;
+  }
+
+  /// The chart of [visual] for files without the theme of this one.
+  static ({String xml, bool native}) portable(
+    OfficeVisual visual, {
+    bool? rtl,
+  }) {
+    final chart = chartXml(visual, rtl: rtl);
+    if (!chart.native) return chart;
+    final document = XmlDocument.parse(chart.xml);
+    if (document.root case final root?) _fixColors(root, visual.source!.colors);
+    return (xml: document.toXmlString(), native: true);
+  }
+
   /// Writes the colors out that the chart [root] has from a theme with
   /// [colors], as the file that it goes to can have another theme or none.
   static void _fixColors(XmlElement root, List<String> colors) {
     if (colors.length != 10) return;
     const a = OfficeNamespaces.a;
+    final scheme = _schemeOf(colors);
     void fix(XmlElement node) {
       if (node.localName == 'schemeClr') {
-        final name = node.getAttribute('val') ?? '';
-        final accent = RegExp(r'^accent([1-6])$').firstMatch(name);
-        final place = accent != null
-            ? 3 + int.parse(accent[1]!)
-            : switch (name) {
-                'bg1' || 'lt1' => 0,
-                'tx1' || 'dk1' => 1,
-                'bg2' || 'lt2' => 2,
-                'tx2' || 'dk2' => 3,
-                _ => null,
-              };
-        if (place != null) {
+        final color = _colorOf(node, scheme);
+        if (color != null) {
           node
             ..localName = 'srgbClr'
-            ..setAttribute('val', colors[place]);
+            ..setAttribute('val', color)
+            ..children.removeWhere(
+              (child) =>
+                  child is XmlElement &&
+                  const {
+                    ...{'lumMod', 'lumOff', 'shade', 'tint'},
+                  }.contains(child.localName),
+            );
         }
       }
       node.childElements.forEach(fix);
@@ -149,9 +225,15 @@ abstract final class NativeCharts {
     final plot = root.firstChild('chart')?.firstChild('plotArea');
     var place = 0;
     for (final group in plot?.childElements ?? const <XmlElement>[]) {
-      final round = group.localName.startsWith(RegExp('pie|dough|ofPie'));
+      final all = group.childrenNamed('ser');
+      final round =
+          group.localName.startsWith(RegExp('pie|dough|ofPie')) ||
+          group.localName == 'barChart' &&
+              all.length == 1 &&
+              all.first.firstChild('spPr') == null &&
+              SheetDrawingIo.variesColors(group);
       final lines = group.localName.startsWith(RegExp('line|scatter|radar'));
-      for (final series in group.childrenNamed('ser')) {
+      for (final series in all) {
         final index =
             int.tryParse(series.firstChild('idx')?.getAttribute('val') ?? '') ??
             place;
@@ -175,6 +257,7 @@ abstract final class NativeCharts {
                   child is XmlElement &&
                   const {
                     ...{'idx', 'order', 'tx', 'spPr', 'explosion'},
+                    'invertIfNegative',
                   }.contains(child.localName),
             );
             series.children.insert(before + 1, node..parent = series);

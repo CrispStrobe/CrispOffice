@@ -559,11 +559,30 @@ class ChartDisplay {
     this.view3d = false,
     this.showHidden = false,
     this.ground,
+    this.ink,
   });
 
   /// The color behind a chart that has no frame and no color of its own, as
   /// those on slides. Null for one with a white ground and a frame.
   String? ground;
+
+  /// The color of the letters, or null for dark ones.
+  String? ink;
+
+  /// The color of grid lines that have none of their own.
+  String get gridColor => gridColorFor(ink);
+
+  /// Those among letters of the color [ink] are darker if these are light.
+  static String gridColorFor(String? ink) {
+    final rgb = int.tryParse(ink ?? '', radix: 16);
+    return rgb != null && (rgb >> 8 & 255) > 150 ? '7F7F7F' : 'D9D9D9';
+  }
+
+  /// The color that letters have which would be of the dark [color].
+  String inkFor(String color) =>
+      const {'000000', '222222', '333333', '595959'}.contains(color)
+      ? ink ?? color
+      : color;
 
   /// Whether a chart of a sheet shows the cells of hidden rows and columns.
   bool showHidden;
@@ -689,6 +708,7 @@ class ChartDisplay {
     view3d: view3d,
     showHidden: showHidden,
     ground: ground,
+    ink: ink,
   );
 }
 

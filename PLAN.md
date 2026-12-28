@@ -23,8 +23,8 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
   - Pivot tables have one field for the rows, one for the columns and one for the values. Those from Excel with more fields, filters or groups are kept, but cannot be calculated again here.
   - Surface charts become columns in `.xls` and ODS files.
   - Old `.xls` files lose pictures of the kinds WMF, DIB, TIFF and PICT.
-  - Letters of charts are dark on every ground; those of dark slides get a white one instead of
-    light letters. Lines with curves are straight on slides.
+  - Lines with curves are straight on slides. Charts on slides with a picture behind them have a
+    white ground if their letters are dark.
   - Raised and lowered letters of slides are drawn as others on screen (PDF files have them).
   - Formulas with a range of cells in another file keep their last value, and only those with single cells are calculated.
 

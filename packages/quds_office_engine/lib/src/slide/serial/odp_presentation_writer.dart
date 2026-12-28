@@ -189,12 +189,13 @@ abstract final class OdpPresentationWriter {
         shape.transform.rot % (360 * 60000) != 0) {
       return null;
     }
-    final source = NativeCharts.chartXml(visual);
+    final source = NativeCharts.portable(visual);
     final xml = OdsCharts.writeAlone(
       SheetDrawingIo.withInheritedLooks(source.xml),
       width: shape.transform.widthPoints,
       height: shape.transform.heightPoints,
       titled: source.native || visual.title.isNotEmpty,
+      ink: visual.chart.ink,
     );
     if (xml == null) return null;
     final path = 'Object ${layout.objects.length + 1}';
