@@ -294,6 +294,54 @@ void main() {
     expect(layout().lines, hasLength(2));
   });
 
+  test('rings lie around each other and follow their cells', () {
+    final data = book();
+    final drawing = insert(data, shape: SheetChartShape.ring);
+    drawing.visual.chart.showDataLabels = true;
+    OfficePieLayout layout() => OfficePieLayout(drawing.visual, 400, 300);
+    final before = layout();
+    expect(before.slices, hasLength(6));
+    // The last series is the outer ring, and drawn first.
+    expect(before.slices.map((slice) => slice.point.value), [5, 4, 9, 3, 7, 2]);
+    expect(before.slices.first.radius, before.radius);
+    expect(before.slices.last.radius, closeTo(before.radius * .75, 1e-6));
+    expect(before.dataLabels.map((label) => label.text), [
+      ...['5', '4', '9', '3', '7', '2'],
+    ]);
+    expect(before.legend, hasLength(3));
+    data.firstSheet.cellA1('C2').value = 6.0;
+    SheetChartData.refreshWorkbook(data);
+    expect(layout().slices.first.point.value, 6);
+    final read = reopened(data).firstSheet.drawings.single.visual;
+    expect(read.importedRings!.map((ring) => ring.name), ['2024', '2025']);
+    expect(read.importedRings!.last.points.first.value, 6);
+    expect(read.copy().importedRings, hasLength(2));
+    SheetDrawingIo.changeNativeChart(
+      data,
+      data.firstSheet,
+      drawing,
+      shape: SheetChartShape.pie,
+    );
+    expect(drawing.visual.importedRings, isNull);
+    expect(layout().slices, hasLength(3));
+  });
+
+  test('a new chart shows the values that were asked for', () {
+    final data = book();
+    final visual = SheetCharts.insert(
+      data,
+      data.firstSheet,
+      SmlRange.parse('A1:C4'),
+      shape: SheetChartShape.ring,
+      rowsToo: true,
+      display: ChartDisplay(showPercent: true),
+      col: 5,
+      row: 1,
+    ).visual;
+    expect(visual.chart.showPercent, isTrue);
+    expect(OfficePieLayout(visual, 400, 300).dataLabels.last.text, '17%');
+  });
+
   test('bubbles have the area of their numbers, small ones in front', () {
     String ref(String name, String cells, List<int> values) =>
         '<c:$name><c:numRef><c:f>Data!$cells</c:f><c:numCache>'

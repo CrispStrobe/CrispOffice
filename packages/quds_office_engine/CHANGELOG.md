@@ -8,7 +8,8 @@ All notable changes to `quds_office_engine` are documented here.
   shares (`ChartStacking`), areas, and lines over columns, in PDF files, too, and
   pies with a hole (`ChartDisplay.ring`). Charts whose file holds no values take
   those of the cells.
-- `ChartScatter` and `OfficeBarLayout.dots` draw points, joined points and bubbles.
+- `ChartScatter` and `OfficeBarLayout.dots` draw points, joined points and bubbles,
+  and `OfficeVisual.importedRings` the rings of charts with several.
 - `SheetCharts.insert` puts a chart with a series for each column or row on a sheet,
   in one of the shapes of `SheetChartShape`.
   `SheetDrawingIo.changeNativeChart` changes the chart of a file to look as its

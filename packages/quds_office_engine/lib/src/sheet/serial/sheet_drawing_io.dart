@@ -180,7 +180,8 @@ abstract final class SheetDrawingIo {
         // A chart that was changed keeps all of its series.
         if (workbook != null &&
             identical(workbook.package, package) &&
-            (visual.importedBarChart?.series.length ??
+            (visual.importedRings?.length ??
+                    visual.importedBarChart?.series.length ??
                     visual.importedLineChart?.series.length ??
                     0) >
                 1) {
@@ -299,6 +300,16 @@ abstract final class SheetDrawingIo {
               chart.nativeSeriesIndices,
               chart.series,
               all: visual.importedBarChart != null,
+            );
+          }
+          if (visual.importedRings case final rings?) {
+            _refreshSecondaryChartCaches(
+              workbook,
+              sheet,
+              part,
+              'doughnutChart',
+              Iterable<int>.generate(rings.length),
+              rings,
             );
           }
           if (visual.importedBarChart case final chart?) {
@@ -515,6 +526,54 @@ abstract final class SheetDrawingIo {
   static bool _lineLabelIsLinked(XmlElement? format) {
     final linked = format?.getAttribute('sourceLinked');
     return format == null || linked == '1' || linked == 'true';
+  }
+
+  /// Refreshes the rings of a chart with several from their cells.
+  static void refreshNativeRings(
+    SmlWorkbook workbook,
+    SmlWorksheet owner,
+    SmlDrawing drawing,
+    double? Function(SmlWorksheet sheet, SmlCellRef cell) valueAt,
+  ) {
+    final rings = drawing.visual.importedRings?.toList();
+    final uri = drawing.sourceChartPartUri;
+    final part = uri == null ? null : workbook.package?.getPart(uri);
+    if (rings == null || part == null) return;
+    for (final source in _chartSources(
+      workbook,
+      owner,
+      XmlDocument.parse(part.readText()),
+      'doughnutChart',
+      Iterable<int>.generate(rings.length),
+    )) {
+      final ring = rings[source.index];
+      final range = source.range;
+      final vertical = range.minCol == range.maxCol;
+      final count = vertical
+          ? range.maxRow - range.minRow + 1
+          : range.maxCol - range.minCol + 1;
+      ChartPoint fresh(ChartPoint point) {
+        final index = point.x!.toInt();
+        if (index >= count) return point;
+        final value = valueAt(
+          source.sheet,
+          SmlCellRef(
+            range.minCol + (vertical ? 0 : index),
+            range.minRow + (vertical ? index : 0),
+          ),
+        );
+        return value == null || !value.isFinite
+            ? point
+            : point.copyWith(value: value);
+      }
+
+      rings[source.index] = ChartSeries(
+        name: ring.name,
+        color: ring.color,
+        points: List.unmodifiable(ring.points.map(fresh)),
+      );
+    }
+    drawing.visual.importedRings = rings;
   }
 
   /// Refreshes the plotted series from their original worksheet references.
@@ -1582,6 +1641,33 @@ abstract final class SheetDrawingIo {
       final color = explicit[i] ?? colors[i % colors.length];
       visual.points[i] = visual.points[i].copyWith(color: color);
     }
+    final rings = ring?.childrenNamed('ser');
+    if (rings == null || rings.length < 2) return;
+    visual.importedRings = [
+      for (final item in rings)
+        ChartSeries(
+          name:
+              _cachePoints(
+                _seriesCache(item.firstChild('tx')),
+              ).values.firstOrNull ??
+              '',
+          points: [
+            for (final (own, values) in [
+              (
+                _pointColors(item, themeColors),
+                _cachePoints(_seriesCache(item.firstChild('val'))),
+              ),
+            ])
+              for (final MapEntry(:key, :value) in values.entries)
+                ChartPoint(
+                  label: visual.points.elementAtOrNull(key)?.label ?? '',
+                  value: double.tryParse(value) ?? 0,
+                  x: key.toDouble(),
+                  color: own[key] ?? colors[key % colors.length],
+                ),
+          ],
+        ),
+    ];
   }
 
   static const _maxChartCategories = 16384;

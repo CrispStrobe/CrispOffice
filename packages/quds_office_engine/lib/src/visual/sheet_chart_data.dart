@@ -113,6 +113,7 @@ abstract final class SheetChartData {
         (source, ref) => _labelText(book, source, ref),
       );
     }
+    SheetDrawingIo.refreshNativeRings(book, sheet, drawing, valueAt);
     SheetDrawingIo.refreshNativeLineSeries(book, sheet, drawing, valueAt);
     final String? fromA1 = drawing.sourceFromA1;
     final String? toA1 = drawing.sourceToA1;

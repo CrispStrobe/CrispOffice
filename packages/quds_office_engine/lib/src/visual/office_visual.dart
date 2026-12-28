@@ -930,6 +930,10 @@ class OfficePieLayout {
       math.min(right - left, bottom - top) * plotFill - plotPadding,
     );
     if (points.isEmpty || radius == 0) return;
+    if (visual.importedRings case final rings? when chart.ring) {
+      _placeRings(visual, rings, measure);
+      return;
+    }
     final largest = points.fold(
       0.0,
       (maximum, point) => math.max(maximum, point.value),
@@ -951,7 +955,13 @@ class OfficePieLayout {
           ? OfficeLineChart.formatTick(point.value)
           : '';
       if (sweep > 0 || label.isNotEmpty) {
-        slices.add((point: point, start: start, sweep: sweep, label: label));
+        slices.add((
+          point: point,
+          start: start,
+          sweep: sweep,
+          label: label,
+          radius: radius,
+        ));
       }
       start += sweep;
     }
@@ -963,6 +973,76 @@ class OfficePieLayout {
       bestFit: nativeBottom,
       percentages: percentages,
     );
+  }
+
+  /// Several rings around each other. The slices of the outer ones come first,
+  /// so that those of the inner ones lie on top of them.
+  void _placeRings(
+    OfficeVisual visual,
+    List<ChartSeries> rings,
+    ChartTextMeasure? measure,
+  ) {
+    final chart = visual.chart;
+    final hole = chart.holeSize.clamp(10, 90) / 100;
+    final size = chart.dataLabelSize ?? 9;
+    for (final (index, ring) in rings.indexed.toList().reversed) {
+      final points = ring.points
+          .where((point) => point.value.isFinite && point.value >= 0)
+          .toList();
+      final largest = points.fold(
+        0.0,
+        (maximum, point) => math.max(maximum, point.value),
+      );
+      if (largest == 0) continue;
+      final total = points.fold(
+        0.0,
+        (sum, point) => sum + point.value / largest,
+      );
+      final shares = [
+        for (final point in points) (point.value / largest) / total,
+      ];
+      final percentages = chart.showPercent
+          ? _wholePercentages(shares)
+          : const <int>[];
+      final width = (1 - hole) / rings.length;
+      final outer = radius * (hole + width * (index + 1));
+      final middle = outer - radius * width / 2;
+      var start = (chart.firstSliceAng - 90) * math.pi / 180;
+      for (final (index, point) in points.indexed) {
+        final sweep = 2 * math.pi * shares[index];
+        final label = chart.showPercent
+            ? '${percentages[index]}%'
+            : chart.showDataLabels
+            ? OfficeLineChart.formatTick(point.value)
+            : '';
+        if (sweep > 0) {
+          slices.add((
+            point: point,
+            start: start,
+            sweep: sweep,
+            label: label,
+            radius: outer,
+          ));
+        }
+        if (sweep > 0 && label.isNotEmpty) {
+          final angle = start + sweep / 2;
+          dataLabels.add((
+            text: label,
+            x: cx + middle * math.cos(angle),
+            y: cy + middle * math.sin(angle),
+            width:
+                measure?.call(
+                  label,
+                  size,
+                  chart.dataLabelBold,
+                  chart.dataLabelFamily,
+                ) ??
+                label.length * size * .5,
+          ));
+        }
+        start += sweep;
+      }
+    }
   }
 
   void _placeDataLabels(
@@ -1240,9 +1320,17 @@ class OfficePieLayout {
     return result;
   }
 
-  /// Drawn slices and labels, in source order.
+  /// Drawn slices and labels, in source order, those of outer rings first.
   final slices =
-      <({ChartPoint point, double start, double sweep, String label})>[];
+      <
+        ({
+          ChartPoint point,
+          double start,
+          double sweep,
+          String label,
+          double radius,
+        })
+      >[];
 
   /// Label centers and measured advances in chart coordinates, in slice order.
   final dataLabels = <({String text, double x, double y, double width})>[];
@@ -2815,6 +2903,7 @@ class OfficeVisual {
     ChartDisplay? chart,
     this.importedLineChart,
     this.importedBarChart,
+    this.importedRings,
   }) : points = points ?? <ChartPoint>[],
        picture = picture ?? PictureAdjust(),
        chart = chart ?? ChartDisplay();
@@ -2833,6 +2922,9 @@ class OfficeVisual {
 
   /// Native clustered horizontal chart data.
   OfficeBarChart? importedBarChart;
+
+  /// The rings of a chart with several, from the inner to the outer one.
+  List<ChartSeries>? importedRings;
 
   /// Offset of a title line from the top of the chart frame.
   double chartTitleLineTop(int index, double size) {
@@ -2957,6 +3049,7 @@ class OfficeVisual {
     chart: chart.copy(),
     importedLineChart: importedLineChart,
     importedBarChart: importedBarChart,
+    importedRings: importedRings,
   );
 
   /// restoreFrom API.
@@ -2977,6 +3070,7 @@ class OfficeVisual {
     chart = source.chart.copy();
     importedLineChart = source.importedLineChart;
     importedBarChart = source.importedBarChart;
+    importedRings = source.importedRings;
   }
 
   /// addSamplePoint API.

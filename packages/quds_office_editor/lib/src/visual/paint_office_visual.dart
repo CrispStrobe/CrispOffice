@@ -718,20 +718,32 @@ abstract final class PaintOfficeVisual {
     }
     final cx = rect.left + layout.cx;
     final cy = rect.top + layout.cy;
-    final pie = Rect.fromCircle(center: Offset(cx, cy), radius: layout.radius);
+    final center = Offset(cx, cy);
     for (final slice in layout.slices) {
       if (slice.sweep == 0) continue;
       canvas.drawArc(
-        pie,
+        Rect.fromCircle(center: center, radius: slice.radius),
         slice.start,
         slice.sweep,
         true,
         Paint()..color = _hex(slice.point.color),
       );
+      // White lines keep several rings apart.
+      if (visual.importedRings == null || !visual.chart.ring) continue;
+      canvas.drawArc(
+        Rect.fromCircle(center: center, radius: slice.radius),
+        slice.start,
+        slice.sweep,
+        true,
+        Paint()
+          ..color = const Color(0xFFFFFFFF)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.2,
+      );
     }
     if (visual.chart.ring) {
       canvas.drawCircle(
-        pie.center,
+        center,
         layout.radius * visual.chart.holeSize.clamp(10, 90) / 100,
         Paint()..color = const Color(0xFFFFFFFF),
       );
