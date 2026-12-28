@@ -121,6 +121,7 @@ export 'src/slide/anim/pml_morph.dart';
 export 'src/slide/anim/pml_motion.dart';
 export 'src/slide/anim/pml_motion_io.dart';
 export 'src/slide/model/pml_arrange.dart';
+export 'src/slide/model/pml_numbering.dart';
 export 'src/slide/model/pml_presentation.dart';
 export 'src/slide/serial/odp_presentation_writer.dart';
 export 'src/slide/serial/slide_serial.dart';

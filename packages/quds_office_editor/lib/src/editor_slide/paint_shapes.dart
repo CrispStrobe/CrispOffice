@@ -432,7 +432,8 @@ mixin _ShapePainting {
     final fullWidth = shape.textInsets.contentWidth(rect.width);
     var top = 0.0;
     var start = 0;
-    for (final paragraph in paragraphs) {
+    final markers = PmlNumbering.markersOf(paragraphs);
+    for (final (paragraphIndex, paragraph) in paragraphs.indexed) {
       final rtl =
           paragraph.definedProperties.contains(PmlParagraphProperty.direction)
           ? paragraph.rightToLeft
@@ -533,7 +534,17 @@ mixin _ShapePainting {
       }
 
       final runs = paragraph.runs;
-      final marker = paragraph.bullet;
+      final marker = markers[paragraphIndex];
+      final symbol =
+          marker == null ||
+              paragraph.numbering != null ||
+              OfficeHostFonts.registeredFamily(paragraph.bulletFont ?? '') !=
+                  null
+          ? null
+          : PmlNumbering.symbol(marker, paragraph.bulletFont);
+      final label = marker == null
+          ? null
+          : symbol ?? _slideBulletText(marker, paragraph.bulletFont);
       final margin = rtl ? paragraph.marginRightPt : paragraph.marginLeftPt;
       final firstIndent = paragraph.indentPt;
       final inlineBullet =
@@ -544,10 +555,13 @@ mixin _ShapePainting {
               PmlTextRun(
                 fontSizePt: runs.first.fontSizePt,
                 color: paragraph.bulletColor ?? runs.first.color,
-                fontFamily: paragraph.bulletFont ?? runs.first.fontFamily,
+                bold: paragraph.numbering != null && runs.first.bold,
+                fontFamily: symbol != null
+                    ? runs.first.fontFamily
+                    : paragraph.bulletFont ?? runs.first.fontFamily,
                 letterSpacingPt: 0,
               ),
-              _slideBulletText(marker, paragraph.bulletFont),
+              label!,
             );
       final paragraphSpans = <TextSpan>[
         if (inlineBullet) bulletSpan!,
@@ -703,9 +717,19 @@ mixin _ShapePainting {
       final bulletOffset = hangingBullet == null
           ? null
           : Offset(
+              // A number that is wider than its place never reaches into the
+              // text.
               alignmentOffset +
                   (rtl
-                      ? fullWidth - margin - firstIndent - hangingBullet.width
+                      ? math.max(
+                          fullWidth - margin,
+                          fullWidth -
+                              margin -
+                              firstIndent -
+                              hangingBullet.width,
+                        )
+                      : firstIndent < 0
+                      ? math.min(left + firstIndent, left - hangingBullet.width)
                       : left + firstIndent),
               top +
                   painter.computeDistanceToActualBaseline(
@@ -721,7 +745,7 @@ mixin _ShapePainting {
           offset: offset,
           start: lineStart,
           length: remaining,
-          prefixLength: inlineBullet ? marker.length : 0,
+          prefixLength: inlineBullet ? label!.length : 0,
           bullet: hangingBullet,
           bulletOffset: bulletOffset,
         ),

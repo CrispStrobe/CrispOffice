@@ -4,6 +4,13 @@ All notable changes to `quds_office_engine` are documented here.
 
 ## Unreleased
 
+- PDF files of slides have the bullets and numbers of lists, right margins, indents of first
+  lines, underlined, struck and raised letters, and titles in the middle of their box if the
+  layout says so. The letters of slide tables and charts are in the embedded fonts, too.
+- `PmlNumbering` reads the numbers of lists on slides, among them Arabic, Hebrew, Chinese and
+  circled ones, and tells what is before each paragraph.
+- PDF files without an embedded font show umlauts, accents, dashes and bullets, also in notes
+  on their pages. Before, these letters were left out.
 - Dashed lines of shapes on slides and sheets (`PmlShape.strokeDashes`) are drawn with their
   gaps in PDF files, and written into PowerPoint and OpenDocument files.
 - `SmlSheets.copy` takes the text boxes, arrows and other shapes of a sheet along.

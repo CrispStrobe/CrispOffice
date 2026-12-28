@@ -24,6 +24,7 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
   - Surface charts become columns in `.xls` and ODS files.
   - Old `.xls` files lose pictures of the kinds WMF, DIB, TIFF and PICT.
   - Slides saved as OpenDocument files have boxes in place of lines, stars and other shapes.
+  - Raised and lowered letters of slides are drawn as others on screen (PDF files have them).
   - Formulas with a range of cells in another file keep their last value, and only those with single cells are calculated.
 
 ## Vowel points and accents by a model (`packages/crisp_marker`)
