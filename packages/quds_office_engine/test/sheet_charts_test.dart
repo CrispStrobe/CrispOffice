@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:quds_office_engine/quds_office_engine.dart';
 import 'package:test/test.dart';
 
@@ -38,6 +39,12 @@ void main() {
     col: 5,
     row: 1,
   );
+
+  /// Those with one column for each series. Bubbles have two.
+  final everyShape = [
+    for (final shape in SheetChartShape.values)
+      if (shape != SheetChartShape.bubbles) shape,
+  ];
 
   /// The fewest series, from two on, that a chart of [shape] can have.
   int fewest(SheetChartShape shape) =>
@@ -246,14 +253,14 @@ void main() {
   });
 
   test('every shape is saved, read and made of every other one', () {
-    for (final from in SheetChartShape.values) {
+    for (final from in everyShape) {
       if (!from.suits(2)) continue;
       final data = book();
       final drawing = insert(data, shape: from);
       expect(SheetChartShape.of(drawing.visual), from);
       final read = reopened(data).firstSheet.drawings.single.visual;
       expect(SheetChartShape.of(read), from, reason: '$from read');
-      for (final to in SheetChartShape.values) {
+      for (final to in everyShape) {
         if (!to.suits(2)) {
           expect(to.suitsVisual(drawing.visual), isFalse);
           continue;
@@ -378,7 +385,7 @@ void main() {
   });
 
   test('whole columns end with what is in use', () {
-    for (final shape in SheetChartShape.values) {
+    for (final shape in everyShape) {
       final many = fewest(shape);
       final data = book([
         ['', 'First', 'Second', if (many > 2) 'Third', if (many > 3) 'Fourth'],
@@ -820,7 +827,7 @@ void main() {
   });
 
   test('charts take in new numbers and leave out cleared cells', () {
-    for (final shape in SheetChartShape.values) {
+    for (final shape in everyShape) {
       if (shape == SheetChartShape.pie || !shape.suits(2)) continue;
       final data = book([
         ['', 'First', 'Second'],
@@ -919,7 +926,7 @@ void main() {
   });
 
   test('hidden and filtered rows have no place in a chart', () {
-    for (final shape in SheetChartShape.values) {
+    for (final shape in everyShape) {
       if (!shape.suits(2)) continue;
       final data = book([
         ['City', 'First', 'Second'],
@@ -1001,7 +1008,7 @@ void main() {
   });
 
   test('dates and prices below a chart look like in their cells', () {
-    for (final shape in SheetChartShape.values) {
+    for (final shape in everyShape) {
       if (shape.kind == ChartKind.scatter || !shape.suits(2)) continue;
       final data = book([
         ['Day', 'First', 'Second'],
@@ -1075,7 +1082,7 @@ void main() {
   });
 
   test('names follow their cells, and hidden columns have no series', () {
-    for (final shape in SheetChartShape.values) {
+    for (final shape in everyShape) {
       final many = fewest(shape);
       final data = book([
         ['', 'First', 'Second', if (many > 2) 'Third', if (many > 3) 'Fourth'],
@@ -1260,6 +1267,107 @@ void main() {
     ).visual;
     expect(visual.chart.showPercent, isTrue);
     expect(OfficePieLayout(visual, 400, 300).dataLabels.last.text, '17%');
+  });
+
+  test('bubbles have a column with places and one with sizes', () {
+    const shape = SheetChartShape.bubbles;
+    final cells = [
+      ['Town', 'Age', 'Bread', 'Weight', 'Milk', 'Mass'],
+      ['A', 3, 5, 10, 6, 1],
+      ['B', 4, 4, 40, 2, 2],
+      ['C', 7, 1, 90, 8, 3],
+    ];
+    final sideways = [
+      for (var i = 1; i < 6; i++) [for (final row in cells) row[i]],
+    ];
+    for (final (rows, range, count) in [
+      (cells, 'A1:D4', 1),
+      (cells, 'B1:D4', 1),
+      (cells, 'A1:F4', 2),
+      (cells, 'B1:F4', 2),
+      (sideways, 'A1:D3', 1),
+      (sideways, 'A1:D5', 2),
+    ]) {
+      final data = book(rows);
+      final drawing = insert(data, shape: shape, range: range);
+      for (final visual in [
+        drawing.visual,
+        reopened(data).firstSheet.drawings.single.visual,
+        OdsSheetReader.readBytes(
+          OdsSheetWriter.writeBytes(data),
+        ).firstSheet.drawings.single.visual,
+      ]) {
+        expect(SheetChartShape.of(visual), shape, reason: range);
+        expect(shape.suitsVisual(visual), isTrue);
+        final chart = visual.importedBarChart!;
+        expect(chart.series.map((item) => item.name), [
+          'Bread',
+          if (count > 1) 'Milk',
+        ]);
+        expect(chart.series.first.points.map((point) => point.value), [
+          5,
+          4,
+          1,
+        ]);
+        for (final item in chart.scatter!.series) {
+          expect(item.x, [3, 4, 7]);
+        }
+        expect(chart.scatter!.series.first.sizes, [10, 40, 90]);
+        expect(OfficeBarLayout(visual, 400, 300).dots, hasLength(3 * count));
+      }
+    }
+    for (final range in ['A1:B4', 'B1:C4', 'B1:E4']) {
+      expect(
+        () => insert(book(cells), shape: shape, range: range),
+        throwsArgumentError,
+        reason: range,
+      );
+    }
+
+    final data = book(cells);
+    final sheet = data.firstSheet;
+    final drawing = insert(data, shape: shape, range: 'B1:F4');
+    sheet.hiddenRows.add(1);
+    final seen = SheetChartData.shown(data, sheet, drawing);
+    expect(seen.importedBarChart!.scatter!.series.first.sizes, [40, 90]);
+    sheet.hiddenRows.clear();
+    void change(SheetChartShape shape) => expect(
+      SheetDrawingIo.changeNativeChart(data, sheet, drawing, shape: shape),
+      isTrue,
+    );
+    // The series stay, and two of them become places and sizes.
+    change(SheetChartShape.joinedPoints);
+    expect(drawing.visual.importedBarChart!.scatter!.series.last.x, [3, 4, 7]);
+    change(SheetChartShape.columns);
+    expect(drawing.visual.importedBarChart!.series, hasLength(2));
+    change(shape);
+    final chart = drawing.visual.importedBarChart!;
+    expect(chart.series.single.name, 'Bread');
+    expect(chart.scatter!.series.single.sizes, [6, 2, 8]);
+    expect(SheetChartShape.columnsWithLine.suitsVisual(drawing.visual), isTrue);
+  });
+
+  test('points keep the places of each series in another look', () {
+    final data = LegacySheetReader.readBytes(
+      File('test/fixtures/fidelity/legacy-bubbles.xls').readAsBytesSync(),
+    );
+    final sheet = data.firstSheet;
+    for (final drawing in sheet.drawings) {
+      SheetDrawingIo.changeNativeChart(
+        data,
+        sheet,
+        drawing,
+        shape: SheetChartShape.points,
+      );
+      expect(SheetChartShape.of(drawing.visual), SheetChartShape.points);
+      expect(
+        drawing.visual.importedBarChart!.scatter!.series.map((item) => item.x),
+        [
+          [1, 4, 6, 9],
+          [2, 3, 5, 8],
+        ],
+      );
+    }
   });
 
   test('bubbles have the area of their numbers, small ones in front', () {

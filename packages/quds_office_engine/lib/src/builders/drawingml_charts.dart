@@ -28,6 +28,16 @@ typedef LinkedChartSeries = ({
   List<double?> values,
 });
 
+/// Where the points of a series are, if they do not share it with the others:
+/// their cells and values on the axis below, and the sizes of bubbles. What is
+/// null is not there, and values without cells have an empty reference.
+typedef LinkedChartPoints = ({
+  String? xRef,
+  List<double?> x,
+  String? sizesRef,
+  List<double?> sizes,
+});
+
 /// How [DrawingmlCharts.linked] draws one series.
 class LinkedSeriesLook {
   /// LinkedSeriesLook API.
@@ -92,6 +102,8 @@ abstract final class DrawingmlCharts {
   /// stackedArea, pie, donut or scatter. [categoriesRef] holds the category
   /// labels ([categories] is its cache); for scatter it holds the x values
   /// ([xValues] is the cache). Without it, points are numbered from 1.
+  /// [points] has other places for the points of some series, and the sizes of
+  /// bubbles.
   static String linked({
     required ChartKind kind,
     required String title,
@@ -110,6 +122,7 @@ abstract final class DrawingmlCharts {
     bool prices = false,
     ChartAxisScale? secondScale,
     String? categoryFormat,
+    List<LinkedChartPoints> points = const [],
   }) {
     const supported = {
       ChartKind.bar,
@@ -171,6 +184,7 @@ abstract final class DrawingmlCharts {
         '<c:spPr><a:ln w="9525">${fill(color)}</a:ln></c:spPr>';
     final pie = kind == ChartKind.pie || kind == ChartKind.donut;
     final scatter = kind == ChartKind.scatter;
+    final bubbles = scatter && points.any((item) => item.sizesRef != null);
     final bar =
         kind == ChartKind.bar ||
         kind == ChartKind.stackedBar ||
@@ -219,7 +233,7 @@ abstract final class DrawingmlCharts {
                       '</c:spPr></c:marker>'
                 : '<c:marker><c:symbol val="none"/></c:marker>',
           );
-      } else if (line || scatter) {
+      } else if (line || scatter && !bubbles) {
         serXml.write(
           look.stroke
               ? '<c:spPr><a:ln w="28575" cap="rnd">${fill(color)}'
@@ -234,7 +248,9 @@ abstract final class DrawingmlCharts {
         );
       } else if (!pie) {
         serXml.write('<c:spPr>${fill(color)}</c:spPr>');
-        if (bar) serXml.write('<c:invertIfNegative val="0"/>');
+        if (bar || bubbles) {
+          serXml.write('<c:invertIfNegative val="0"/>');
+        }
         for (final (i, point) in look.pointColors.indexed) {
           if (point == null || point == color) continue;
           serXml.write(
@@ -264,14 +280,24 @@ abstract final class DrawingmlCharts {
       }
       final categoryRef = categoriesRef;
       if (scatter) {
-        if (categoryRef != null) {
+        final own = points.elementAtOrNull(s);
+        final xRef = own?.xRef ?? categoryRef;
+        if (xRef != null) {
+          final x = own?.xRef == null ? xValues : own!.x;
           serXml.write(
-            '<c:xVal>${numRef(categoryRef, xValues, categoryFormat ?? 'General')}</c:xVal>',
+            '<c:xVal>${numRef(xRef, x, categoryFormat ?? 'General')}</c:xVal>',
+          );
+        }
+        serXml.write('<c:yVal>${numRef(item.valuesRef, item.values)}</c:yVal>');
+        if (own?.sizesRef case final sizes?) {
+          serXml.write(
+            '<c:bubbleSize>${numRef(sizes, own!.sizes)}</c:bubbleSize>',
           );
         }
         serXml.write(
-          '<c:yVal>${numRef(item.valuesRef, item.values)}</c:yVal>'
-          '<c:smooth val="${look.smooth ? 1 : 0}"/>',
+          bubbles
+              ? '<c:bubble3D val="0"/>'
+              : '<c:smooth val="${look.smooth ? 1 : 0}"/>',
         );
       } else {
         if (categoryRef != null) {
@@ -373,6 +399,10 @@ abstract final class DrawingmlCharts {
         ChartKind.area || ChartKind.stackedArea =>
           '<c:areaChart><c:grouping val="$grouping"/><c:varyColors val="0"/>'
               '$serXml$axes</c:areaChart>',
+        ChartKind.scatter when bubbles =>
+          '<c:bubbleChart><c:varyColors val="0"/>$serXml'
+              '<c:bubbleScale val="100"/><c:showNegBubbles val="0"/>'
+              '$axes</c:bubbleChart>',
         ChartKind.scatter =>
           '<c:scatterChart><c:scatterStyle val="lineMarker"/>'
               '<c:varyColors val="0"/>$serXml$axes</c:scatterChart>',

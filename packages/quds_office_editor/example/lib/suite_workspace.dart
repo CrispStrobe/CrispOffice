@@ -12976,6 +12976,11 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
             _t('Points with lines', 'Punkte mit Linien', 'نقاط مع خطوط'),
           ),
           (
+            SheetChartShape.bubbles,
+            Icons.bubble_chart,
+            _t('Bubbles', 'Blasen', 'فقاعات'),
+          ),
+          (
             SheetChartShape.radar,
             Icons.hexagon_outlined,
             _t('Radar', 'Netz', 'رادار'),
@@ -13023,6 +13028,18 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           'Wählen Sie zuerst Höchst-, Tiefst- und Schlusskurse aus, auf Wunsch '
               'nach den Eröffnungskursen.',
           'حدّد أولًا أعلى الأسعار وأدناها وآخرها، وقبلها أولها إن شئت.',
+        ),
+      );
+      return;
+    }
+    if (shape == SheetChartShape.bubbles) {
+      _toast(
+        _t(
+          'Select the places of the bubbles on both axes and then their sizes '
+              'first.',
+          'Wählen Sie zuerst die Orte der Blasen auf beiden Achsen und dahinter '
+              'ihre Größen aus.',
+          'حدّد أولًا مواضع الفقاعات على المحورين ثم أحجامها.',
         ),
       );
       return;

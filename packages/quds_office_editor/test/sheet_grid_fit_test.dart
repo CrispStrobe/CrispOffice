@@ -52,6 +52,29 @@ void main() {
     expect(sheet.columnWidth(0), before);
   });
 
+  testWidgets('wide numbers are shortened, and formatted ones are hidden', (
+    tester,
+  ) async {
+    final (controller, _) = await pump(
+      tester,
+      fill: (sheet) => sheet
+        ..setColumnWidth(0, 100)
+        ..cellA1('A1').value = 123456789012345,
+    );
+    Set<String> texts() =>
+        tester.renderObject<RenderSheetGrid>(find.byType(SheetGrid)).cellTexts;
+    expect(texts(), contains(matches(r'^1\.2\d*E\+14$')));
+    expect(texts(), isNot(contains(contains('#'))));
+
+    final cell = controller.sheet.cellA1('A1');
+    cell.styleIndex = (controller.workbook.styles ??= SmlStyleSheet()).xfFor(
+      numFmtCode: '0',
+    );
+    controller.refresh();
+    await tester.pumpAndSettle();
+    expect(texts(), contains(matches(r'^#{3,}$')));
+  });
+
   testWidgets('the menu of a column header hides and shows columns', (
     tester,
   ) async {

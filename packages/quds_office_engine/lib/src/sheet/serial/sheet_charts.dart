@@ -29,6 +29,9 @@ enum SheetChartShape {
   points(ChartKind.scatter),
   joinedPoints(ChartKind.scatter),
 
+  /// Points as large as the numbers beside theirs.
+  bubbles(ChartKind.scatter),
+
   /// The categories around a middle, with lines or areas between the values.
   radar(ChartKind.radar),
   filledRadar(ChartKind.radar),
@@ -51,16 +54,20 @@ enum SheetChartShape {
   final bool horizontal;
 
   /// Whether the chart [visual] can have this shape.
-  bool suitsVisual(OfficeVisual visual) => suits(
-    (visual.importedBarChart?.series.length ?? 0) +
-        (visual.importedLineChart?.series.length ?? 0) +
-        (visual.importedRings?.length ?? 0),
-  );
+  bool suitsVisual(OfficeVisual visual) =>
+      of(visual) == this ||
+      suits(
+        (visual.importedBarChart?.series.length ?? 0) +
+            (visual.importedLineChart?.series.length ?? 0) +
+            (visual.importedRings?.length ?? 0),
+      );
 
-  /// Whether a chart with [series] can have this shape.
+  /// Whether a chart with [series] can have this shape. The sizes of bubbles
+  /// are a series, too, until they belong to them.
   bool suits(int series) => switch (this) {
     prices => series == 3 || series == 4,
     pricesWithVolumes => series == 4 || series == 5,
+    bubbles => series > 0 && series.isEven,
     _ => true,
   };
 
@@ -70,6 +77,7 @@ enum SheetChartShape {
   static SheetChartShape? of(OfficeVisual visual) {
     final chart = visual.importedBarChart;
     final scatter = chart?.scatter;
+    if (scatter?.element == 'bubbleChart') return bubbles;
     if (scatter != null) {
       return scatter.series.any((item) => item.line > 0)
           ? joinedPoints
@@ -135,7 +143,8 @@ abstract final class SheetCharts {
   /// Puts a chart of [range] on [sheet], with a series for each column. The
   /// first column holds the categories, or the x values of points, and a first
   /// row with text the names. Wide ranges with few rows are read by rows if
-  /// [rowsToo] is set.
+  /// [rowsToo] is set. For bubbles, a column with their sizes follows each one
+  /// with their places, and a first one with words is passed over.
   static SmlDrawing insert(
     SmlWorkbook book,
     SmlWorksheet sheet,
@@ -172,10 +181,24 @@ abstract final class SheetCharts {
         ? '$prefix${absolute(cells.start)}'
         : '$prefix${absolute(cells.start)}:${absolute(cells.end)}';
 
+    final bubbles = shape == SheetChartShape.bubbles;
+    final corner = SmlCellRef(range.minCol, range.maxRow);
+    if (bubbles &&
+        range.maxCol - range.minCol >= 3 &&
+        shape.suits(range.maxCol - range.minCol - 1) &&
+        isHeader(corner) &&
+        isHeader(SmlCellRef(range.maxCol, range.minRow))) {
+      // The bubbles have names, which are not shown.
+      range = SmlRange(SmlCellRef(range.minCol + 1, range.minRow), range.end);
+    }
     final rows = range.maxRow - range.minRow + 1;
     final cols = range.maxCol - range.minCol + 1;
     // With [across], what is said of columns goes for rows.
-    final across = shape._hasPrices
+    final across = bubbles
+        ? shape.suits(rows - 1) &&
+              (!shape.suits(cols - 1) ||
+                  isHeader(SmlCellRef(range.minCol, range.maxRow)))
+        : shape._hasPrices
         // Few days have fewer rows than there are prices.
         ? !isDate(SmlCellRef(range.minCol, range.maxRow)) &&
               (isDate(SmlCellRef(range.maxCol, range.minRow)) ||
@@ -214,7 +237,8 @@ abstract final class SheetCharts {
     if (!shape.suits(series - first)) {
       throw ArgumentError(
         'A chart of prices needs three or four of them, and one of volumes '
-        'the volumes, too',
+        'the volumes, too. Bubbles need their places on both axes and their '
+        'sizes',
       );
     }
     SmlRange cells(int index) =>
@@ -223,9 +247,11 @@ abstract final class SheetCharts {
     final categories = labeled ? cells(0) : null;
     final labels = categories?.cells ?? const <SmlCellRef>[];
     final items = <LinkedChartSeries>[
-      for (var i = first; i < series; i++)
+      for (var i = first; i < series; i += bubbles ? 2 : 1)
         (
-          name: name(i).isEmpty ? 'Series ${i - first + 1}' : name(i),
+          name: name(i).isEmpty
+              ? 'Series ${(i - first) ~/ (bubbles ? 2 : 1) + 1}'
+              : name(i),
           nameRef: header ? address(SmlRange(at(i, 0), at(i, 0))) : null,
           valuesRef: address(cells(i)),
           values: [for (final cell in cells(i).cells) number(cell)],
@@ -260,6 +286,16 @@ abstract final class SheetCharts {
             ? null
             : SheetChartData.labelFormat(book, sheet, categories),
         xValues: [for (final cell in labels) number(cell)],
+        points: [
+          if (bubbles)
+            for (var i = first + 1; i < series; i += 2)
+              (
+                xRef: null,
+                x: const [],
+                sizesRef: address(cells(i)),
+                sizes: [for (final cell in cells(i).cells) number(cell)],
+              ),
+        ],
       ),
       name: heading,
       col: col,
@@ -300,6 +336,7 @@ abstract final class SheetCharts {
     'pieChart',
     'doughnutChart',
     'scatterChart',
+    'bubbleChart',
     'radarChart',
     'stockChart',
   };
@@ -388,7 +425,28 @@ abstract final class SheetCharts {
       for (final group in groups)
         for (final item in group.childrenNamed('ser')) (group, item),
     ];
-    if (!next.suits(all.length)) return null;
+    final bubbles = next == SheetChartShape.bubbles;
+    // Each second series has the sizes of the bubbles before it.
+    final paired = bubbles && groups.first.localName != 'bubbleChart';
+    if ((!bubbles || paired) && !next.suits(all.length)) return null;
+    final shown = [for (var i = 0; i < all.length; i += paired ? 2 : 1) all[i]];
+    XmlElement? values(XmlElement item) =>
+        item.firstChild('val') ?? item.firstChild('yVal');
+    LinkedChartPoints pointsOf(int index) {
+      final x = shown[index].$2.firstChild('xVal');
+      final sizes = paired
+          ? values(all[index * 2 + 1].$2)
+          : bubbles
+          ? shown[index].$2.firstChild('bubbleSize')
+          : null;
+      return (
+        xRef: x == null ? null : address(x) ?? '',
+        x: [for (final text in texts(x)) number(text)],
+        sizesRef: sizes == null ? null : address(sizes) ?? '',
+        sizes: [for (final text in texts(sizes)) number(text)],
+      );
+    }
+
     final labels = [
       for (final (_, item) in all)
         ?item.firstChild('cat') ?? item.firstChild('xVal'),
@@ -447,33 +505,30 @@ abstract final class SheetCharts {
       categories: [for (final text in texts(labels)) text ?? ''],
       xValues: [for (final text in texts(labels)) number(text)],
       looks: [
-        for (final (index, (_, item)) in all.indexed)
+        for (final (index, (_, item)) in shown.indexed)
           next._look(
             index,
-            all.length,
+            shown.length,
             color: _color(item, index, visual),
             showValue: visual.chart.showDataLabels,
             showPercent: visual.chart.showPercent,
           ),
       ],
       series: [
-        for (final (index, (_, item)) in all.indexed)
+        for (final (index, (_, item)) in shown.indexed)
           (
             name:
                 texts(item.firstChild('tx')).firstOrNull ??
                 item.firstChild('tx')?.firstChild('v')?.text ??
                 'Series ${index + 1}',
             nameRef: address(item.firstChild('tx')),
-            valuesRef:
-                address(item.firstChild('val') ?? item.firstChild('yVal')) ??
-                '',
-            values: [
-              for (final text in texts(
-                item.firstChild('val') ?? item.firstChild('yVal'),
-              ))
-                number(text),
-            ],
+            valuesRef: address(values(item)) ?? '',
+            values: [for (final text in texts(values(item))) number(text)],
           ),
+      ],
+      points: [
+        if (next.kind == ChartKind.scatter)
+          for (var i = 0; i < shown.length; i++) pointsOf(i),
       ],
     );
   }

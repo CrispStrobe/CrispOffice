@@ -276,6 +276,9 @@ abstract final class OdsSheetWriter {
     w.writeEndElement();
     w.writeStartElement('body', prefix: 'office');
     w.writeStartElement('spreadsheet', prefix: 'office');
+    if (book.locksStructure) {
+      w.writeAttribute('table:structure-protected', 'true');
+    }
     if (book.uses1904Dates) {
       w.writeRaw(
         '<table:calculation-settings>'

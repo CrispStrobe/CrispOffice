@@ -202,6 +202,7 @@ abstract final class OdsCharts {
     final interpolation = property(plot, 'interpolation');
     final series = <LinkedChartSeries>[];
     final looks = <LinkedSeriesLook>[];
+    final places = <LinkedChartPoints>[];
     _Cells? domain;
     for (final (index, item)
         in (prices ? _pricesSwapped(items) : items).indexed) {
@@ -214,16 +215,25 @@ abstract final class OdsCharts {
         item.getAttribute('values-cell-range-address', namespaceUri: _chart),
       );
       // The values of bubbles are their sizes.
-      final values = class_ == 'bubble' ? domains.firstOrNull ?? own : own;
-      if (domains.isNotEmpty) domain ??= domains.last;
+      final bubble = class_ == 'bubble' && domains.isNotEmpty;
+      final values = bubble ? domains.first : own;
+      // Series without places of their own share those of the first one.
+      final x = domains.length > (bubble ? 1 : 0) ? domains.last : null;
+      domain ??= x;
       if (values == null) continue;
+      places.add((
+        xRef: x == null ? null : x.address ?? '',
+        x: x?.numbers ?? const [],
+        sizesRef: bubble ? own?.address ?? '' : null,
+        sizes: bubble ? own?.numbers ?? const [] : const [],
+      ));
       final name = cells(
         item.getAttribute('label-cell-address', namespaceUri: _chart),
       );
       final itemKind = kindOf(item);
       final line =
           kind == ChartKind.line ||
-          scatter ||
+          class_ == 'scatter' ||
           class_ == 'radar' ||
           bars && (itemKind == 'line' || prices && itemKind != 'bar');
       final points = <String?>[];
@@ -344,6 +354,7 @@ abstract final class OdsCharts {
       categories: labels?.texts ?? const [],
       xValues: labels?.numbers ?? const [],
       looks: looks,
+      points: scatter ? places : const [],
       display: display,
       titleSize: size == null
           ? null
