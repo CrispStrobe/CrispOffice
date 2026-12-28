@@ -315,6 +315,13 @@ void main() {
     expect(tester.takeException(), isNull);
     await _choose(tester, 'chart-shape', 'Radar');
     expect(shape(), SheetChartShape.radar);
+    // The second series becomes the sizes of the bubbles.
+    await _choose(tester, 'chart-shape', 'Bubbles');
+    expect(shape(), SheetChartShape.bubbles);
+    expect(tester.takeException(), isNull);
+    sheet.undo();
+    await _frames(tester);
+    expect(shape(), SheetChartShape.radar);
     // There are only two series, and prices need three or four of them.
     await _choose(tester, 'chart-shape', 'Prices');
     expect(shape(), SheetChartShape.radar);

@@ -21,7 +21,7 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
 
 - [ ] **Sheets, as people know them from other programs**
   - Pivot tables have one field for the rows, one for the columns and one for the values. Those from Excel with more fields, filters or groups are kept, but cannot be calculated again here.
-  - Surface charts become columns in `.xls` and ODS files, and Studio makes no charts with bubbles.
+  - Surface charts become columns in `.xls` and ODS files.
   - Old `.xls` files lose their shapes, pictures of the kinds WMF, DIB, TIFF and PICT, and formulas with cells of other files (which keep their last value).
 
 ## Vowel points and accents by a model (`packages/crisp_marker`)

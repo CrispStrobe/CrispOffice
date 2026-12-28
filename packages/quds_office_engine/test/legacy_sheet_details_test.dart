@@ -259,7 +259,7 @@ void main() {
           SheetChartShape.pie,
           SheetChartShape.lines,
           SheetChartShape.columnsWithLine,
-          SheetChartShape.points,
+          SheetChartShape.bubbles,
         ],
       );
       expect(columns.visual.title, 'Sales & more');
