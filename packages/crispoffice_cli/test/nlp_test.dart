@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:crispoffice_cli/crispnlp.dart';
 import 'package:crispoffice_cli/crispoffice_cli.dart';
+import 'package:path/path.dart' as p;
 import 'package:quds_office_engine/quds_office_engine.dart';
 import 'package:test/test.dart';
 
@@ -89,7 +90,7 @@ void main() {
       '37aa8c6bb3e5b745f17bc8a626c0e55a4aced3a6/arabic-tafsir-encoder/'
       'ar_v3_tafsir-encoder-mixed.gguf',
     );
-    final earlier = File('${dir.path}/${CrispNlpModel.tafsirArabic.filename}')
+    final earlier = File(p.join(dir.path, CrispNlpModel.tafsirArabic.filename))
       ..writeAsStringSync('earlier checkpoint');
     expect(await run(['analyze', '-l', 'ar-tafsir-encoder', '-']), 1);
     expect(errors.toString(), contains('Missing ${encoder.filename}'));
