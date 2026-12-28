@@ -1982,7 +1982,7 @@ class SheetSerializer {
       }
     }
     SheetChartData.refreshWorkbook(book);
-    final bool fresh = book.package == null;
+    final bool fresh = book.takeNewPackage();
     final OpcPackage package =
         book.package ?? OpcPackage.create(OpcPackageKind.sheet);
     final SharedStringTable sst = SharedStringTable();

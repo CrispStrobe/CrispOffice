@@ -4,6 +4,13 @@ All notable changes to `quds_office_engine` are documented here.
 
 ## Unreleased
 
+- ODS files have charts: `OdsSheetWriter` saves them with all of their series, and
+  `OdsSheetReader` reads them as native charts, which XLSX files keep. Pictures keep
+  their place within the cell, and those on the sheet itself are read.
+- `DrawingmlCharts.linked` takes the look of each series (`LinkedSeriesLook`), a
+  second axis, limits, titles of axes and a `ChartDisplay`, and makes radar charts.
+  `SheetDrawingIo.addNativeChart` puts such a chart on a sheet, in new workbooks,
+  too. The titles of axes are no longer added to the title of a chart.
 - `SmlPivotTable` can have a field for its columns, count, average and so on, has
   totals, and knows its `range`. `refresh` calculates it again from its source,
   which can be a table by name, and `problem` says why it cannot. XLSX files have

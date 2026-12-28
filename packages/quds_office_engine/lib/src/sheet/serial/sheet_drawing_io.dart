@@ -11,6 +11,7 @@ import '../../visual/drawingml_visual_io.dart';
 import '../../visual/office_emf_bitmap.dart';
 import '../../visual/office_visual.dart';
 import '../../visual/png_bytes.dart';
+import '../../visual/sheet_chart_data.dart';
 import '../../xml/namespaces.dart';
 import '../../xml/xml_node.dart';
 import '../../xml/xml_reader.dart';
@@ -84,6 +85,9 @@ class _GroupedDrawing {
     return hasGroups ? result : null;
   }
 }
+
+/// Cells of a chart; without a sheet they are on the one with the chart.
+typedef SmlChartCells = ({String? sheet, SmlRange range});
 
 /// SpreadsheetML drawings (`xdr:wsDr` / `xdr:oneCellAnchor`).
 abstract final class SheetDrawingIo {
@@ -580,7 +584,7 @@ abstract final class SheetDrawingIo {
       );
     }
     final category = native.first.firstChild('cat');
-    final source = _seriesRange(
+    final source = seriesRange(
       category?.childElements.firstOrNull?.firstChild('f')?.text,
     );
     if (source != null) {
@@ -687,7 +691,7 @@ abstract final class SheetDrawingIo {
           .firstChild('val')
           ?.firstChild('numRef');
       if (reference == null) continue;
-      final source = _seriesRange(reference.firstChild('f')?.text);
+      final source = seriesRange(reference.firstChild('f')?.text);
       if (source == null) continue;
       final range = source.range;
       if (range.minCol != range.maxCol && range.minRow != range.maxRow) {
@@ -847,8 +851,8 @@ abstract final class SheetDrawingIo {
       OfficeVisual? visual;
       ({Uint8List artwork, Uint8List preview})? svgPicture;
       String? sourceChartUri;
-      ({String? sheet, SmlRange range})? values;
-      ({String? sheet, SmlRange range})? labels;
+      SmlChartCells? values;
+      SmlChartCells? labels;
       final fixedPictureExtent =
           twoCell && editAs == 'oneCell' && embed != null && cx > 0 && cy > 0
           ? (
@@ -896,26 +900,14 @@ abstract final class SheetDrawingIo {
         }
         final String? chartXml = _readChartPart(package, drawingUri, chartRel);
         if (chartXml != null) {
-          visual = DrawingmlVisualIo.parseChart(
+          (visual, values, labels) = _projectChart(
             chartXml,
             name: name,
             width: cx > 0 ? DrawingmlVisualIo.emuToPoints(cx) : 360,
             height: cy > 0 ? DrawingmlVisualIo.emuToPoints(cy) : 180,
+            themeColors: themeColors,
+            themeTextFamily: themeTextFamily,
           );
-          if (visual.kind == OfficeVisualKind.chartLine) {
-            _projectLineChart(chartXml, visual, name);
-          } else if (visual.kind == OfficeVisualKind.chartPie) {
-            _projectPieChart(chartXml, visual, themeColors);
-          } else if (visual.kind == OfficeVisualKind.chartBar) {
-            _projectBarChart(chartXml, visual, themeColors, themeTextFamily);
-          }
-          final ({String? categories, String? values}) refs =
-              DrawingmlVisualIo.chartSeriesRefs(chartXml);
-          values = _seriesRange(refs.values);
-          labels = _seriesRange(refs.categories);
-          if (labels != null && labels.sheet != values?.sheet) {
-            labels = null;
-          }
         }
       } else if (embedRel != null) {
         final link = drawingRels.byId(embedRel);
@@ -1116,6 +1108,99 @@ abstract final class SheetDrawingIo {
       }
     }
     return (drawings: drawings, pictures: pictures);
+  }
+
+  /// What is shown of a native chart, and the cells of its first series.
+  static (OfficeVisual, SmlChartCells?, SmlChartCells?) _projectChart(
+    String xml, {
+    required String name,
+    required double width,
+    required double height,
+    List<String> themeColors = const [],
+    String? themeTextFamily,
+  }) {
+    final visual = DrawingmlVisualIo.parseChart(
+      xml,
+      name: name,
+      width: width,
+      height: height,
+    );
+    if (visual.kind == OfficeVisualKind.chartLine) {
+      _projectLineChart(xml, visual, name);
+    } else if (visual.kind == OfficeVisualKind.chartPie) {
+      _projectPieChart(xml, visual, themeColors);
+    } else if (visual.kind == OfficeVisualKind.chartBar) {
+      _projectBarChart(xml, visual, themeColors, themeTextFamily);
+    }
+    final refs = DrawingmlVisualIo.chartSeriesRefs(xml);
+    final values = seriesRange(refs.values);
+    final labels = seriesRange(refs.categories);
+    return (
+      visual,
+      values,
+      labels != null && labels.sheet != values?.sheet ? null : labels,
+    );
+  }
+
+  /// Puts the native chart [xml] on [sheet], with all of its series.
+  static SmlDrawing addNativeChart(
+    SmlWorkbook book,
+    SmlWorksheet sheet,
+    String xml, {
+    required String name,
+    required int col,
+    required int row,
+    double offsetX = 0,
+    double offsetY = 0,
+    double width = 360,
+    double height = 180,
+  }) {
+    final package = book.ensurePackage();
+    final (visual, values, labels) = _projectChart(
+      xml,
+      name: name,
+      width: width,
+      height: height,
+      themeColors: book.styles?.themeColors ?? const [],
+    );
+    var n = 1;
+    String uri;
+    do {
+      uri = '/xl/charts/linkedChart${n++}.xml';
+    } while (package.getPart(uri) != null);
+    package.createPart(uri, OfficeContentTypes.drawingChart, utf8.encode(xml));
+    final drawing = SmlDrawing(
+      visual: visual,
+      col: col,
+      row: row,
+      offsetX: offsetX,
+      offsetY: offsetY,
+      sourceFromA1: values?.range.start.a1,
+      sourceToA1: values?.range.end.a1,
+      sourceSheetName: values?.sheet == sheet.name ? null : values?.sheet,
+      labelsFromA1: labels?.range.start.a1,
+      labelsToA1: labels?.range.end.a1,
+      sourceChartPartUri: uri,
+    );
+    SheetChartData.refreshDrawing(book, sheet, drawing);
+    drawing.sourceChartState = chartState(drawing, sheet);
+    sheet.drawings.add(drawing);
+    return drawing;
+  }
+
+  /// The chart of [drawing] as it would be saved: the native one with all of
+  /// its series, unless the chart was changed since.
+  static ({String xml, bool native}) chartXml(
+    SmlWorkbook book,
+    SmlWorksheet sheet,
+    SmlDrawing drawing,
+  ) {
+    final uri = drawing.sourceChartPartUri;
+    final part = uri == null ? null : book.package?.getPart(uri);
+    return part != null &&
+            drawing.sourceChartState == chartState(drawing, sheet)
+        ? (xml: part.readText(), native: true)
+        : (xml: chartState(drawing, sheet, includeValues: true), native: false);
   }
 
   static bool? _titleOverlay(XmlElement? title) {
@@ -1353,7 +1438,7 @@ abstract final class SheetDrawingIo {
     final hasValues = series.any((item) => item.points.isNotEmpty);
     final hasReferences = native.any(
       (item) =>
-          _seriesRange(
+          seriesRange(
             item.firstChild('val')?.firstChild('numRef')?.firstChild('f')?.text,
           ) !=
           null,
@@ -1988,7 +2073,7 @@ abstract final class SheetDrawingIo {
 
   /// `'Sheet 1'!$B$1:$B$3` → sheet name and range. Null for multi-area or
   /// unparseable references.
-  static ({String? sheet, SmlRange range})? _seriesRange(String? formula) {
+  static SmlChartCells? seriesRange(String? formula) {
     if (formula == null || formula.isEmpty || formula.contains(',')) {
       return null;
     }

@@ -2279,6 +2279,22 @@ class SmlWorkbook {
   /// package API.
   OpcPackage? package;
 
+  bool _packageIsNew = false;
+
+  /// The package of this workbook, or an empty one for its first parts.
+  OpcPackage ensurePackage() {
+    _packageIsNew = _packageIsNew || package == null;
+    return package ??= OpcPackage.create(OpcPackageKind.sheet);
+  }
+
+  /// Whether [package] has never held the sheets of this workbook. Reading
+  /// this says that they are being written now.
+  bool takeNewPackage() {
+    final isNew = package == null || _packageIsNew;
+    _packageIsNew = false;
+    return isNew;
+  }
+
   /// Stored external workbook values keyed by link index, lowercase sheet
   /// name, and canonical A1 cell address. The entries come from this package.
   final externalCellValues = <(int, String, String), Object>{};

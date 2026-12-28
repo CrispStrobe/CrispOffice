@@ -13,6 +13,7 @@ import '../model/sml_analysis.dart';
 import '../model/sml_table_formats.dart';
 import '../model/sml_workbook.dart';
 import 'ods_cell_style.dart';
+import 'ods_charts.dart';
 import 'ods_formula.dart';
 import 'ods_number_format.dart';
 import 'ods_pivots.dart';
@@ -30,7 +31,10 @@ abstract final class OdsSheetWriter {
     final layout = _OdsLayout(book);
     final content = _contentXml(book, layout);
     final styles = _stylesXml(book, layout);
-    final manifest = _manifestXml(layout.media.keys.toList());
+    final manifest = _manifestXml(
+      layout.media.keys.toList(),
+      layout.objects.keys.toList(),
+    );
     final meta = _metaXml();
 
     final zip = ZipWriter();
@@ -43,10 +47,13 @@ abstract final class OdsSheetWriter {
     for (final entry in layout.media.entries) {
       zip.addFile(entry.key, entry.value);
     }
+    for (final entry in layout.objects.entries) {
+      zip.addFile('${entry.key}/content.xml', utf8.encode(entry.value));
+    }
     return zip.close();
   }
 
-  static String _manifestXml(List<String> media) {
+  static String _manifestXml(List<String> media, List<String> objects) {
     final w = XmlWriter();
     w.writeStartDocument();
     w.writeStartElement(
@@ -70,6 +77,10 @@ abstract final class OdsSheetWriter {
     entry('settings.xml', 'text/xml');
     for (final path in media) {
       entry(path, _mediaType(path));
+    }
+    for (final path in objects) {
+      entry('$path/', OdsCharts.mime);
+      entry('$path/content.xml', 'text/xml');
     }
     w.writeEndElement();
     return w.toXml();
@@ -211,6 +222,14 @@ abstract final class OdsSheetWriter {
       attributes: {'style:name': 'Default', 'style:family': 'table-cell'},
     );
     layout.writeConditionalStyles(w);
+    if (layout.images.isNotEmpty) {
+      // Without this, frames get the outline of new shapes.
+      w.writeRaw(
+        '<style:style style:name="grObject" style:family="graphic">'
+        '<style:graphic-properties draw:stroke="none" draw:fill="none"/>'
+        '</style:style>',
+      );
+    }
     w.writeEndElement();
     w.writeStartElement('automatic-styles', prefix: 'office');
     layout.writePageLayouts(w);
@@ -921,20 +940,20 @@ abstract final class OdsSheetWriter {
       w.writeEndElement();
     }
     for (final image in layout.imagesAt(sheet, col, row)) {
+      String inches(double points) => '${(points / 72).toStringAsFixed(4)}in';
       w.writeStartElement('frame', prefix: 'draw');
       w.writeAttribute('draw:name', image.name);
-      w.writeAttribute(
-        'svg:width',
-        '${(image.width / 72).toStringAsFixed(4)}in',
-      );
-      w.writeAttribute(
-        'svg:height',
-        '${(image.height / 72).toStringAsFixed(4)}in',
-      );
+      w.writeAttribute('draw:style-name', 'grObject');
+      w.writeAttribute('svg:width', inches(image.width));
+      w.writeAttribute('svg:height', inches(image.height));
+      w.writeAttribute('svg:x', inches(image.x));
+      w.writeAttribute('svg:y', inches(image.y));
       w.writeEmptyElement(
-        'image',
+        image.ranges == null ? 'image' : 'object',
         prefix: 'draw',
         attributes: {
+          if (image.ranges case final ranges? when ranges.isNotEmpty)
+            'draw:notify-on-update-of-ranges': ranges,
           'xlink:href': image.path,
           'xlink:type': 'simple',
           'xlink:show': 'embed',
@@ -1188,25 +1207,44 @@ class _OdsLayout {
         '</style:style>',
       );
       for (final drawing in sheet.drawings) {
-        final bytes = drawing.visual.imageBytes;
-        if (bytes == null || bytes.isEmpty) continue;
-        final ext = OdsSheetWriter._imageExt(bytes);
-        final path = 'Pictures/image${media.length + 1}.$ext';
-        media[path] = bytes;
+        final visual = drawing.visual;
+        final chart = visual.isChart
+            ? OdsCharts.write(book, sheet, drawing)
+            : null;
+        final bytes = visual.imageBytes;
+        final String path;
+        if (chart != null) {
+          path = 'Object ${objects.length + 1}';
+          objects[path] = chart.xml;
+        } else if (bytes != null && bytes.isNotEmpty) {
+          path =
+              'Pictures/image${media.length + 1}'
+              '.${OdsSheetWriter._imageExt(bytes)}';
+          media[path] = bytes;
+        } else {
+          continue;
+        }
         _anchors.putIfAbsent(sheet, () => {}).add((drawing.col, drawing.row));
-        images['${sheet.name}:${drawing.col}:${drawing.row}'] =
-            (images['${sheet.name}:${drawing.col}:${drawing.row}'] ??
-                  <_WriterImage>[])
-              ..add(
-                _WriterImage(
-                  path: path,
-                  name: drawing.visual.title.isEmpty
-                      ? 'Picture'
-                      : drawing.visual.title,
-                  width: drawing.visual.width,
-                  height: drawing.visual.height,
-                ),
-              );
+        images
+            .putIfAbsent(
+              '${sheet.name}:${drawing.col}:${drawing.row}',
+              () => [],
+            )
+            .add(
+              _WriterImage(
+                path: chart == null ? path : './$path',
+                ranges: chart?.ranges,
+                name: visual.title.isNotEmpty
+                    ? visual.title
+                    : chart == null
+                    ? 'Picture'
+                    : 'Chart',
+                width: visual.width,
+                height: visual.height,
+                x: drawing.offsetX * .75,
+                y: drawing.offsetY * .75,
+              ),
+            );
       }
       final tables = SmlTableFormats(sheet, book.styles);
       for (final cell in [
@@ -1275,6 +1313,9 @@ class _OdsLayout {
   (SmlWorksheet, int)? _rulesOf;
   List<(SmlRange, String)> _rowRules = const [];
   final Map<String, List<int>> media = {};
+
+  /// The documents of charts by their folder.
+  final Map<String, String> objects = {};
   final Map<String, List<_WriterImage>> images = {};
   var _validationCount = 0;
 
@@ -1697,10 +1738,20 @@ class _WriterImage {
     required this.name,
     required this.width,
     required this.height,
+    required this.x,
+    required this.y,
+    this.ranges,
   });
 
   final String path;
+
+  /// The cells of a chart, or null for a picture.
+  final String? ranges;
   final String name;
   final double width;
   final double height;
+
+  /// The place in the cell, in points.
+  final double x;
+  final double y;
 }

@@ -20,8 +20,10 @@ import '../formula/formula_array_marks.dart';
 import '../formula/formula_refs.dart';
 import '../model/sml_analysis.dart';
 import '../model/sml_workbook.dart';
+import '../serial/sheet_drawing_io.dart';
 import '../styles/sml_styles.dart';
 import 'ods_cell_style.dart';
+import 'ods_charts.dart';
 import 'ods_filter.dart';
 import 'ods_formula.dart';
 import 'ods_number_format.dart';
@@ -30,9 +32,16 @@ import 'ods_pivots.dart';
 typedef _OdsAnnotation = ({String text, String author});
 typedef _OdsImage = ({
   String name,
-  Uint8List bytes,
+
+  /// A picture, or else the document of a chart.
+  Uint8List? bytes,
+  XmlElement? chart,
   double width,
   double height,
+
+  /// The place in the cell, or on the sheet, in pixels.
+  double x,
+  double y,
 });
 
 /// A rule whose range is not known yet, and the cell its references are
@@ -227,6 +236,7 @@ abstract final class OdsSheetReader {
         ? 7.0
         : _odfMaxDigitWidthPx;
     final filteredRows = <SmlWorksheet, Set<int>>{};
+    final charts = <({SmlWorksheet sheet, SmlCellRef at, _OdsImage image})>[];
     final sharedValidations = <String, _OdsValidation>{};
     for (final container in spreadsheet.childrenNamed(
       'content-validations',
@@ -613,20 +623,13 @@ abstract final class OdsSheetReader {
                 }
                 if (entry.images.isNotEmpty && c == 0 && r == 0) {
                   for (final image in entry.images) {
-                    budget.image(image.bytes.length);
-                    sheet.drawings.add(
-                      SmlDrawing(
-                        visual: OfficeVisual(
-                          kind: OfficeVisualKind.picture,
-                          title: image.name,
-                          imageBytes: image.bytes,
-                          width: image.width,
-                          height: image.height,
-                        ),
-                        col: ref.col,
-                        row: ref.row,
-                      ),
-                    );
+                    budget.image(image.bytes?.length ?? 0);
+                    if (image.chart != null) {
+                      // Its cells may come later.
+                      charts.add((sheet: sheet, at: ref, image: image));
+                      continue;
+                    }
+                    sheet.drawings.add(_picture(image, ref));
                   }
                 }
                 if (entry.colSpan > 1 || entry.rowSpan > 1) {
@@ -673,6 +676,26 @@ abstract final class OdsSheetReader {
         if (areas == null) continue;
         _addValidations(sheet, areas, definition.value, budget);
       }
+      if (table.firstChild('shapes', namespaceUri: _table) case final shapes?) {
+        // These are placed on the sheet and not in a cell.
+        for (final image in _readImages(shapes, zip, budget)) {
+          final (at, x, y) = _cellAt(sheet, image.x, image.y);
+          final placed = (
+            name: image.name,
+            bytes: image.bytes,
+            chart: image.chart,
+            width: image.width,
+            height: image.height,
+            x: x,
+            y: y,
+          );
+          if (image.chart == null) {
+            sheet.drawings.add(_picture(placed, at));
+          } else {
+            charts.add((sheet: sheet, at: at, image: placed));
+          }
+        }
+      }
       book.sheets.add(sheet);
     }
     // A list from a sheet that is missing cannot be offered.
@@ -694,6 +717,22 @@ abstract final class OdsSheetReader {
     }
     if (zip.contains('settings.xml')) {
       _readSettings(_readXml(zip, 'settings.xml', budget), book);
+    }
+    for (final (:sheet, :at, :image) in charts) {
+      final chart = OdsCharts.read(image.chart!, book, _odsRangeAddress);
+      if (chart == null) continue;
+      SheetDrawingIo.addNativeChart(
+        book,
+        sheet,
+        chart.xml,
+        name: chart.title,
+        col: at.col,
+        row: at.row,
+        offsetX: image.x,
+        offsetY: image.y,
+        width: image.width,
+        height: image.height,
+      );
     }
     return book;
   }
@@ -1964,28 +2003,99 @@ abstract final class OdsSheetReader {
     return href;
   }
 
+  /// The cell at a place on [sheet] in pixels, and the place within the cell.
+  static (SmlCellRef, double, double) _cellAt(
+    SmlWorksheet sheet,
+    double x,
+    double y,
+  ) {
+    // Sheets from right to left may count from the other side.
+    final (left, top) = (x.abs(), y < 0 ? 0.0 : y);
+    final (col, row) = (sheet.columnAt(left), sheet.rowAt(top));
+    return (
+      SmlCellRef(col, row),
+      left - sheet.columnLeft(col),
+      top - sheet.rowTop(row),
+    );
+  }
+
+  static SmlDrawing _picture(_OdsImage image, SmlCellRef at) => SmlDrawing(
+    visual: OfficeVisual(
+      kind: OfficeVisualKind.picture,
+      title: image.name,
+      imageBytes: image.bytes,
+      width: image.width,
+      height: image.height,
+    ),
+    col: at.col,
+    row: at.row,
+    offsetX: image.x,
+    offsetY: image.y,
+  );
+
+  static bool _isPicture(Uint8List bytes) =>
+      bytes.length > 3 &&
+      (bytes[0] == 0x89 && bytes[1] == 0x50 ||
+          bytes[0] == 0xFF && bytes[1] == 0xD8 ||
+          bytes[0] == 0x47 && bytes[1] == 0x49);
+
   static List<_OdsImage> _readImages(
     XmlElement element,
     ZipReader zip,
     _OdsBudget budget,
   ) {
     final images = <_OdsImage>[];
+    String? path(XmlElement? node) {
+      if (node == null) return null;
+      final href = _attribute(node, 'href', _xlink) ?? '';
+      final path = href.startsWith('./')
+          ? href.substring(2)
+          : href.startsWith('/')
+          ? href.substring(1)
+          : href;
+      return path.isEmpty ? null : path;
+    }
+
     for (final frame in _descendants(element, 'frame', _drawing)) {
-      final image = _descendants(frame, 'image', _drawing).firstOrNull;
-      if (image == null) continue;
-      final href = _attribute(image, 'href', _xlink);
-      if (href == null || href.isEmpty) continue;
-      final path = href.startsWith('/') ? href.substring(1) : href;
-      if (!zip.contains(path)) continue;
+      final object = path(frame.firstChild('object', namespaceUri: _drawing));
+      final picture = path(_descendants(frame, 'image', _drawing).firstOrNull);
+      final place = (
+        name: _attribute(frame, 'name', _drawing) ?? 'Picture',
+        width: _lengthToPoints(_attribute(frame, 'width', _svg)),
+        height: _lengthToPoints(_attribute(frame, 'height', _svg)),
+        x: (_lengthToPoints(_attribute(frame, 'x', _svg)) ?? 0) / .75,
+        y: (_lengthToPoints(_attribute(frame, 'y', _svg)) ?? 0) / .75,
+      );
       try {
-        final bytes = zip.read(path, maxBytes: 8 * 1024 * 1024);
-        if (bytes.isEmpty) continue;
+        if (object != null && zip.contains('$object/content.xml')) {
+          final root = _readXml(zip, '$object/content.xml', budget);
+          if (OdsCharts.isChart(root)) {
+            budget.image(0);
+            images.add((
+              name: place.name,
+              bytes: null,
+              chart: root,
+              width: place.width ?? 360,
+              height: place.height ?? 180,
+              x: place.x,
+              y: place.y,
+            ));
+            continue;
+          }
+        }
+        if (picture == null || !zip.contains(picture)) continue;
+        final bytes = zip.read(picture, maxBytes: 8 * 1024 * 1024);
+        // Other objects come with a picture that may be of a format of its own.
+        if (bytes.isEmpty || object != null && !_isPicture(bytes)) continue;
         budget.image(bytes.length);
         images.add((
-          name: _attribute(frame, 'name', _drawing) ?? 'Picture',
+          name: place.name,
           bytes: bytes,
-          width: _lengthToPoints(_attribute(frame, 'width', _svg)) ?? 120,
-          height: _lengthToPoints(_attribute(frame, 'height', _svg)) ?? 90,
+          chart: null,
+          width: place.width ?? 120,
+          height: place.height ?? 90,
+          x: place.x,
+          y: place.y,
         ));
       } on Object {
         // A missing or oversized picture must not hide readable cell data.
