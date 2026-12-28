@@ -42,6 +42,18 @@ enum CrispNlpModel {
     9336480,
     '5d4a479118fd9a5abfb781f27f88d4767a14e97d498eb6fa57e8778563c2f6f7',
   ),
+  broaderBiblicalHebrew(
+    'he-biblical-broader',
+    'Biblical Hebrew (broader books)',
+    9336480,
+    '00d958169c004096387721fc891222f0fb75de8507d8d6c2d05d5b2eba6d6257',
+  ),
+  libraryBiblicalHebrew(
+    'he-biblical-library',
+    'Biblical Hebrew (31 books)',
+    10949408,
+    '6f9487fd1016bd6200d93e7e9914bcbf1180fa481c4cc3f532155cd34e3ac261',
+  ),
   persian(
     'fa',
     'Persian',
@@ -59,7 +71,7 @@ enum CrispNlpModel {
   final String code;
   final String label;
   String get language => switch (this) {
-    biblicalHebrew => 'he',
+    biblicalHebrew || broaderBiblicalHebrew || libraryBiblicalHebrew => 'he',
     tafsirArabic || tafsirArabicEncoder => 'ar',
     _ => code,
   };
@@ -113,6 +125,16 @@ enum CrispNlpModel {
   ({String variant, int size, String hash})? get _alternative =>
       (switch (this) {
         biblicalHebrew => (variant: 'biblical', size: _bytes, hash: _sha256),
+        broaderBiblicalHebrew => (
+          variant: 'biblical-broader',
+          size: _bytes,
+          hash: _sha256,
+        ),
+        libraryBiblicalHebrew => (
+          variant: 'biblical-library',
+          size: _bytes,
+          hash: _sha256,
+        ),
         tafsirArabic => (variant: 'tafsir', size: _bytes, hash: _sha256),
         tafsirArabicEncoder => (
           variant: 'tafsir-encoder',
@@ -143,6 +165,10 @@ enum CrispNlpModel {
     'tafsir-encoder' =>
       '37aa8c6bb3e5b745f17bc8a626c0e55a4aced3a6/arabic-tafsir-encoder',
     'biblical' => 'a63f88828904e1e6f10325caf844c6f6d5e92772/hebrew-biblical',
+    'biblical-broader' =>
+      'a650cade6273683fc816c88e1c17a358e48e4afc/hebrew-biblical-broader',
+    'biblical-library' =>
+      'e5bacdab0d2fed429e0c82daaf8306572384284b/hebrew-biblical-library',
     _ => _updated,
   };
   Uri get uri => Uri.https(

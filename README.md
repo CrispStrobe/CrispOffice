@@ -103,6 +103,8 @@ vowel signs on the device. See the [guide](docs/scripts.md).
 On desktop, **Review → Language analysis → CrispNLP** analyzes a selected
 passage or paragraph in Arabic, Ancient Greek, Hebrew, Persian or Latin.
 The editor and `crispoffice nlp` select continued Arabic, expanded Greek and distilled Hebrew, Persian and Latin by default.
+The [Biblical Hebrew models](docs/crispnlp.md#biblical-hebrew) offer separate downloads for biblical passages in the desktop app and CLI. Standard Hebrew remains the default.
+
 See [local setup and model downloads](docs/crispnlp.md).
 
 **Review → Language analysis → Arabic metre** scans a vowelled verse in the
