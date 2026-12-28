@@ -1016,7 +1016,8 @@ class RenderSheetGrid extends RenderBox
         } else if (config.allowsSelection &&
             (merge == null
                 ? selection.contains(SmlCellRef(c, r))
-                : _mergeSelected(merge))) {
+                : _mergeSelected(merge)) &&
+            !_activeOfMany(c, r, merge)) {
           canvas.drawRect(cell, ui.Paint()..color = _theme.selectionFill);
         }
         final int findIndex = _findHitIndex(merge?.c0 ?? c, merge?.r0 ?? r);
@@ -1044,9 +1045,9 @@ class RenderSheetGrid extends RenderBox
     if (formulaRefs.isNotEmpty) {
       _paintFormulaRefs(canvas, refs: formulaRefs, borders: false);
       if (editing) {
-        final SmlMerge? editMerge = sheet.mergeAtRef(selection.focus);
+        final SmlMerge? editMerge = sheet.mergeAtRef(selection.active);
         final ui.Rect editCell = editMerge == null
-            ? _cellRect(selection.focus.col, selection.focus.row)
+            ? _cellRect(selection.active.col, selection.active.row)
             : _fullMergeRect(editMerge);
         canvas.drawRect(editCell, ui.Paint()..color = _theme.pageBackground);
         if (config.showGridlines) {
@@ -1080,7 +1081,7 @@ class RenderSheetGrid extends RenderBox
     if (formulaRefs.isNotEmpty) {
       _paintFormulaRefs(canvas, refs: formulaRefs, borders: true);
     }
-    final focus = selection.focus;
+    final focus = selection.active;
     if (editing &&
         (focus.col < _fc) == (c0 < _fc) &&
         (focus.row < _fr) == (r0 < _fr)) {
@@ -1116,7 +1117,7 @@ class RenderSheetGrid extends RenderBox
   void _paintCellEditor(Canvas canvas) {
     final rect = _editRect();
     final cell = sheet.cellOrNull(
-      sheet.mergeAtRef(selection.focus)?.origin ?? selection.focus,
+      sheet.mergeAtRef(selection.active)?.origin ?? selection.active,
     );
     canvas.drawRect(rect, ui.Paint()..color = _theme.pageBackground);
     canvas.drawRect(
@@ -1145,7 +1146,7 @@ class RenderSheetGrid extends RenderBox
   /// Where the text of the edited cell is written. It grows over the cells
   /// beside it, as far as the text needs and the window allows.
   Rect _editRect() {
-    final focus = selection.focus;
+    final focus = selection.active;
     final cell = sheet.cellOrNull(sheet.mergeAtRef(focus)?.origin ?? focus);
     final rect = _displayRect(focus.col, focus.row);
     if (_wraps(cell) || editText.contains('\n')) return rect;
@@ -1286,7 +1287,8 @@ class RenderSheetGrid extends RenderBox
     }
 
     if (config.allowsSelection &&
-        (merge == null ? selection.contains(ref) : _mergeSelected(merge))) {
+        (merge == null ? selection.contains(ref) : _mergeSelected(merge)) &&
+        !_activeOfMany(c, r, merge)) {
       tintBackground(_theme.selectionFill);
     }
     final int findIndex = _findHitIndex(textCol, textRow);
@@ -1405,7 +1407,7 @@ class RenderSheetGrid extends RenderBox
     Color? plain(int col) {
       final ref = SmlCellRef(col, row);
       final cell = sheet.cellOrNull(ref);
-      if (col == selection.focus.col && row == selection.focus.row ||
+      if (col == selection.active.col && row == selection.active.row ||
           cell != null &&
               (cell.fillRgb.isNotEmpty ||
                   workbook?.styles?.bordersAt(cell.styleIndex) != null) ||
@@ -1775,7 +1777,7 @@ class RenderSheetGrid extends RenderBox
         ? functionSuggestions.length
         : 8;
     final double listH = visible * rowH;
-    final Rect edit = _displayRect(selection.focus.col, selection.focus.row);
+    final Rect edit = _displayRect(selection.active.col, selection.active.row);
     var left = edit.left;
     var top = edit.bottom + 2;
     if (top + listH > size.height - 4) {
@@ -2341,7 +2343,7 @@ class RenderSheetGrid extends RenderBox
       OfficeContextHit(
         kind: kind,
         globalPosition: event.position,
-        cell: ref ?? selection.focus,
+        cell: ref ?? selection.active,
       ),
     );
   }
@@ -2497,9 +2499,22 @@ class RenderSheetGrid extends RenderBox
 
   bool _isEditCell(int c, int r, SmlMerge? merge) {
     if (merge != null) {
-      return merge.contains(selection.focus.col, selection.focus.row);
+      return merge.contains(selection.active.col, selection.active.row);
     }
-    return selection.focus.col == c && selection.focus.row == r;
+    return selection.active.col == c && selection.active.row == r;
+  }
+
+  /// Whether the cell is the one that typing goes into, among other selected
+  /// ones. It is not shaded, so that it can be told from them.
+  bool _activeOfMany(int c, int r, SmlMerge? merge) {
+    if (!_isEditCell(c, r, merge)) return false;
+    final range = selection.range;
+    return merge == null
+        ? !range.isSingleCell
+        : range.minCol < merge.c0 ||
+              range.maxCol > merge.c1 ||
+              range.minRow < merge.r0 ||
+              range.maxRow > merge.r1;
   }
 
   void _selectHit(SmlCellRef ref, {required bool extend}) {
@@ -2553,7 +2568,7 @@ class RenderSheetGrid extends RenderBox
   }
 
   int _hitEditIndex(Offset local) {
-    final focus = selection.focus;
+    final focus = selection.active;
     final cell = sheet.cellOrNull(sheet.mergeAtRef(focus)?.origin ?? focus);
     final rect = _indentedTextRect(_editRect(), cell);
     final alignment = cell?.horizontalAlign ?? SmlHAlign.general;

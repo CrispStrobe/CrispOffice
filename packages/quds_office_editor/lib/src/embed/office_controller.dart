@@ -15727,6 +15727,7 @@ class SheetEditorController extends OfficeController {
   List<FormulaFnDoc> functionSuggestions = const <FormulaFnDoc>[];
 
   static const protectedMessage = 'The sheet is protected.';
+  static const occupiedMessage = 'The cells for the result are not empty.';
   static const invalidMessage =
       'This value does not match the data validation restrictions.';
 
@@ -15767,14 +15768,51 @@ class SheetEditorController extends OfficeController {
   /// kind API.
   OpcPackageKind get kind => OpcPackageKind.sheet;
 
-  /// Top-left cell of the selection, or the merge origin when the focus is merged.
-  SmlCellRef get activeCell {
-    final SmlMerge? merge = sheet.mergeAtRef(selection.focus);
-    if (merge != null) {
-      return merge.origin;
+  /// The selected cell that typing goes into, or the origin of its merge.
+  SmlCellRef get activeCell =>
+      sheet.mergeAtRef(selection.active)?.origin ?? selection.active;
+
+  /// Goes to the next cell of the selection, as Enter and Tab do: down its
+  /// columns, or [across] its rows. False if only one cell is selected.
+  bool stepInSelection({required bool across, bool back = false}) {
+    final range = selection.range;
+    final merge = sheet.mergeAt(range.minCol, range.minRow);
+    if (range.isSingleCell ||
+        merge != null && merge.c1 >= range.maxCol && merge.r1 >= range.maxRow) {
+      return false;
     }
-    final SmlRange range = selection.range;
-    return SmlCellRef(range.minCol, range.minRow);
+    final step = back ? -1 : 1;
+    var SmlCellRef(:col, :row) = activeCell;
+    // Everything may be hidden or merged; the selection may be a whole sheet.
+    for (var i = 0; i < 100000; i++) {
+      if (across) {
+        col += step;
+        if (col < range.minCol || col > range.maxCol) {
+          col = back ? range.maxCol : range.minCol;
+          row += step;
+        }
+      } else {
+        row += step;
+        if (row < range.minRow || row > range.maxRow) {
+          row = back ? range.maxRow : range.minRow;
+          col += step;
+        }
+      }
+      if (row < range.minRow) row = range.maxRow;
+      if (row > range.maxRow) row = range.minRow;
+      if (col < range.minCol) col = range.maxCol;
+      if (col > range.maxCol) col = range.minCol;
+      if (sheet.isRowHidden(row) ||
+          sheet.isColumnHidden(col) ||
+          sheet.isCovered(col, row)) {
+        continue;
+      }
+      selection.active = SmlCellRef(col, row);
+      ensureCellVisible(selection.active);
+      notifyListeners();
+      break;
+    }
+    return true;
   }
 
   /// Name-box address: a merged block uses its origin cell only.
@@ -16817,9 +16855,10 @@ class SheetEditorController extends OfficeController {
       return;
     }
     selectedDrawingIndex = null;
-    var col = selection.focus.col + dc;
-    var row = selection.focus.row + dr;
-    final SmlMerge? current = sheet.mergeAtRef(selection.focus);
+    final from = extend ? selection.focus : activeCell;
+    var col = from.col + dc;
+    var row = from.row + dr;
+    final SmlMerge? current = sheet.mergeAtRef(from);
     if (current != null && !extend) {
       if (dc > 0) {
         col = current.c1 + 1;
@@ -16880,7 +16919,11 @@ class SheetEditorController extends OfficeController {
       return;
     }
     selectedDrawingIndex = null;
-    final to = sheet.sameOccupancy(selection.focus, dc, dr);
+    final to = sheet.sameOccupancy(
+      extend ? selection.focus : activeCell,
+      dc,
+      dr,
+    );
     moveSelectionTo(
       dr == 0
           ? SmlCellRef(_shownColumn(to.col, dc), to.row)
@@ -17763,6 +17806,7 @@ class SheetEditorController extends OfficeController {
       deleteSelectedDrawing();
       return;
     }
+    if (_refusesChange(selection.range)) return;
     commands.beginBatch();
     for (final SmlRow row in sheet.rows.values) {
       for (final SmlCell cell in row.cells.values) {
@@ -18338,6 +18382,238 @@ class SheetEditorController extends OfficeController {
     return SmlValidationCheck(workbook, target).broken(cell.ref, value, text);
   }
 
+  /// Fixes the reference at the caret in the next way, as F4 does.
+  void cycleEditReference() {
+    if (!cellEditor.editing) return;
+    final text = cellEditor.formulaBar;
+    if (!text.trimLeft().startsWith('=')) return;
+    final next = FormulaRefShift.cycle(text, cellEditor.caretIndex);
+    if (next == null) return;
+    cellEditor.replaceRange(0, text.length, next.formula);
+    cellEditor.setCaret(next.caret);
+  }
+
+  /// Starts typing today's date in the active cell, or the time.
+  void insertNow({bool time = false, DateTime? now}) {
+    final at = now ?? DateTime.now();
+    final day = DateTime.utc(at.year, at.month, at.day)
+        .difference(
+          workbook.uses1904Dates
+              ? DateTime.utc(1904)
+              : DateTime.utc(1899, 12, 30),
+        )
+        .inDays;
+    final text = writeTypedCell(
+      time ? (at.hour * 60 + at.minute) / 1440 : day,
+      locale: workbook.formulaLocale ?? Intl.getCurrentLocale(),
+      format: time ? 'hh:mm' : 'yyyy-mm-dd',
+      uses1904Dates: workbook.uses1904Dates,
+    );
+    if (cellEditor.editing) {
+      cellEditor.replaceRange(
+        cellEditor.selectionStart,
+        cellEditor.selectionEnd,
+        text,
+      );
+    } else {
+      beginCellEdit(initial: text, replace: true);
+    }
+  }
+
+  /// Writes what is typed into all selected cells, as Ctrl+Enter does.
+  void commitEditToSelection() {
+    if (!cellEditor.editing) return;
+    final text = cellEditor.formulaBar;
+    final origin = _cellEditCell?.ref ?? activeCell;
+    final target = _cellEditSheet ?? sheet;
+    final range = selection.range;
+    if (range.isSingleCell || !identical(target, sheet)) {
+      commitPendingEdits();
+      return;
+    }
+    final used = sheet.usedExtent();
+    final cells = <(SmlCellRef, String)>[
+      for (
+        var row = range.minRow;
+        row <=
+            (selection.isFullColumnSelection
+                ? math.max(used.row, origin.row)
+                : range.maxRow);
+        row++
+      )
+        for (
+          var col = range.minCol;
+          col <=
+              (selection.isFullRowSelection
+                  ? math.max(used.col, origin.col)
+                  : range.maxCol);
+          col++
+        )
+          if (!target.isCovered(col, row) && !_isFilteredOut(row))
+            (
+              SmlCellRef(col, row),
+              text.trimLeft().startsWith('=')
+                  ? FormulaRefShift.shift(
+                      text,
+                      rows: row - origin.row,
+                      columns: col - origin.col,
+                    )
+                  : text,
+            ),
+    ];
+    for (final (ref, text) in cells) {
+      final problem = _cellInputError(
+        target,
+        target.cellOrNull(ref) ?? SmlCell(ref: ref),
+        text,
+      );
+      if (problem != null) {
+        // Nothing is written, and the draft can be corrected.
+        lastValidationError = problem;
+        notifyListeners();
+        return;
+      }
+    }
+    cancelCellEdit();
+    lastValidationError = null;
+    _mutateSheetGrid((sheet) {
+      for (final (ref, text) in cells) {
+        final cell = sheet.cell(ref);
+        FormulaEvaluator.applyInput(workbook, sheet, cell, text);
+        if (cell.formula == null && text.contains('\n')) cell.wrapText = true;
+      }
+    });
+    notifyListeners();
+  }
+
+  /// Puts [function], such as `SUM`, below or beside the numbers that it is
+  /// about. For a single cell, that is the block of numbers above it or before
+  /// it, and the formula can still be changed. For a selection, each of its
+  /// columns gets a result, in its last row if that is empty.
+  void insertTotals([String function = 'SUM']) {
+    if (!config.allowsMutation) return;
+    commitPendingEdits();
+    bool number(int col, int row) {
+      if (col < 0 || row < 0) return false;
+      final cell = sheet.cellOrNull(SmlCellRef(col, row));
+      return cell != null &&
+          (function == 'COUNTA'
+              ? cell.hasContent
+              : FormulaEvaluator.evaluateCell(workbook, sheet, cell) is num);
+    }
+
+    String call(int c0, int r0, int c1, int r1) {
+      final (first, last) = (SmlCellRef(c0, r0).a1, SmlCellRef(c1, r1).a1);
+      return '=$function(${first == last ? first : '$first:$last'})';
+    }
+
+    final range = selection.range;
+    if (range.isSingleCell) {
+      final SmlCellRef(:col, :row) = activeCell;
+      // A gap between the numbers and the total is common.
+      var bottom = row - 1;
+      while (bottom >= 0 && row - bottom < 3 && !number(col, bottom)) {
+        bottom--;
+      }
+      if (number(col, bottom)) {
+        var top = bottom;
+        while (number(col, top - 1)) {
+          top--;
+        }
+        beginCellEdit(initial: call(col, top, col, row - 1), replace: true);
+        return;
+      }
+      var left = col;
+      while (number(left - 1, row)) {
+        left--;
+      }
+      final text = left == col ? '=$function()' : call(left, row, col - 1, row);
+      beginCellEdit(
+        initial: text,
+        replace: true,
+        caret: left == col ? text.length - 1 : null,
+      );
+      return;
+    }
+    final used = sheet.usedExtent();
+    final bottom = math.min(range.maxRow, used.row);
+    final right = math.min(range.maxCol, used.col);
+    final empty = [
+      for (var col = range.minCol; col <= right; col++)
+        if (sheet.cellOrNull(SmlCellRef(col, range.maxRow))?.hasContent ??
+            false)
+          col,
+    ].isEmpty;
+    // A single row of numbers is added up at its end.
+    final across = range.minRow == range.maxRow;
+    final results = <SmlCellRef, String>{};
+    if (across) {
+      final gap =
+          !(sheet
+                  .cellOrNull(SmlCellRef(range.maxCol, range.maxRow))
+                  ?.hasContent ??
+              false);
+      final at = gap ? range.maxCol : range.maxCol + 1;
+      if (at < SmlWorksheet.excelColumnCount) {
+        results[SmlCellRef(at, range.minRow)] = call(
+          range.minCol,
+          range.minRow,
+          at - 1,
+          range.minRow,
+        );
+      }
+    } else {
+      final row = empty && !selection.isFullColumnSelection
+          ? range.maxRow
+          : bottom + 1;
+      for (var col = range.minCol; col <= right; col++) {
+        if (row > range.minRow && row < SmlWorksheet.excelRowCount) {
+          if ([
+            for (var r = range.minRow; r < row; r++)
+              if (number(col, r)) r,
+          ].isNotEmpty) {
+            results[SmlCellRef(col, row)] = call(
+              col,
+              range.minRow,
+              col,
+              row - 1,
+            );
+          }
+        }
+      }
+    }
+    if (results.isEmpty) return;
+    for (final MapEntry(key: ref, value: text) in results.entries) {
+      final cell = sheet.cellOrNull(ref) ?? SmlCell(ref: ref);
+      if (cell.hasContent || _cellInputError(sheet, cell, text) != null) {
+        // Never write over something the user did not select.
+        lastValidationError =
+            _cellInputError(sheet, cell, text) ?? occupiedMessage;
+        notifyListeners();
+        return;
+      }
+    }
+    _mutateSheetGrid((sheet) {
+      for (final MapEntry(key: ref, value: text) in results.entries) {
+        FormulaEvaluator.applyInput(workbook, sheet, sheet.cell(ref), text);
+      }
+    });
+    notifyListeners();
+  }
+
+  /// Whether a protected sheet keeps the content of [range] from changing.
+  bool _refusesChange(SmlRange range) {
+    if (sheet.protection?.enabled != true ||
+        !sheet.allCells.any(
+          (cell) =>
+              cell.locked && cell.hasContent && range.containsRef(cell.ref),
+        )) {
+      return false;
+    }
+    _refuseProtected();
+    return true;
+  }
+
   /// What the selected cells hold: how many have content, how many of those
   /// are numbers, and the sum of these. Null for a single cell.
   ({int filled, int numbers, num sum})? get selectionSummary {
@@ -18500,7 +18776,7 @@ class SheetEditorController extends OfficeController {
     commitPendingEdits();
     final SmlRange rows = range ?? _tableRange;
     // The first selected row is the header; one body row cannot move.
-    if (rows.maxRow - rows.minRow < 2) {
+    if (rows.maxRow - rows.minRow < 2 || _refusesChange(rows)) {
       return;
     }
     _mutateSheetGrid(

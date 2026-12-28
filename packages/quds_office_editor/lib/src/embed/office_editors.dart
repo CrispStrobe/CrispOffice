@@ -2304,6 +2304,9 @@ class _QudsSheetEditorState extends State<QudsSheetEditor> {
     }
   }
 
+  /// The column where Tab was first pressed, and the cell that it led to.
+  ({int column, SmlCellRef end})? _tabStart;
+
   RenderSheetGrid? get _grid {
     final grid = _gridKey.currentContext?.findRenderObject();
     return grid is RenderSheetGrid ? grid : null;
@@ -2410,7 +2413,7 @@ class _QudsSheetEditorState extends State<QudsSheetEditor> {
         HardwareKeyboard.instance.isAltPressed &&
         _c.config.allowsMutation) {
       final grid = _gridKey.currentContext?.findRenderObject();
-      final cell = _c.selection.focus;
+      final cell = _c.activeCell;
       if (grid is RenderSheetGrid && grid.hasList(cell)) {
         grid.openList(cell);
         return KeyEventResult.handled;
@@ -2444,10 +2447,21 @@ class _QudsSheetEditorState extends State<QudsSheetEditor> {
         editor.replaceRange(editor.selectionStart, editor.selectionEnd, '\n');
         return KeyEventResult.handled;
       }
+      if (ctrl && _c.cellEditor.editing) {
+        _c.commitEditToSelection();
+        return KeyEventResult.handled;
+      }
       if (ctrl || !_c.config.allowsSelection) return KeyEventResult.ignored;
       if (_c.cellEditor.editing && _c.functionSuggestions.isNotEmpty) {
         _c.applyFunctionSuggestion();
       } else {
+        if (_stepInSelection(across: false, back: keyboard.isShiftPressed)) {
+          return KeyEventResult.handled;
+        }
+        final start = _tabStart;
+        final row = _c.activeCell.row;
+        final tabbed = start != null && start.end.a1 == _c.activeCell.a1;
+        _tabStart = null;
         _moveSheet(
           0,
           keyboard.isShiftPressed ? -1 : 1,
@@ -2455,6 +2469,13 @@ class _QudsSheetEditorState extends State<QudsSheetEditor> {
           leaveEdit: true,
           startRepeat: false,
         );
+        // Someone who fills in a table with Tab goes on in its next row.
+        if (tabbed &&
+            !keyboard.isShiftPressed &&
+            !_c.cellEditor.editing &&
+            _c.activeCell.row != row) {
+          _c.moveSelectionTo(SmlCellRef(start.column, _c.activeCell.row));
+        }
       }
       return KeyEventResult.handled;
     }
@@ -2502,6 +2523,30 @@ class _QudsSheetEditorState extends State<QudsSheetEditor> {
       );
       return KeyEventResult.handled;
     }
+    if (event.logicalKey == LogicalKeyboardKey.f4 &&
+        _c.cellEditor.editing &&
+        !ctrl) {
+      _c.cycleEditReference();
+      return KeyEventResult.handled;
+    }
+    // AltGr counts as Ctrl and Alt on Windows, and types characters.
+    final alt = HardwareKeyboard.instance.isAltPressed;
+    if (alt && !ctrl && event.logicalKey == LogicalKeyboardKey.equal) {
+      _c.insertTotals();
+      return KeyEventResult.handled;
+    }
+    if (HardwareKeyboard.instance.isControlPressed && !alt) {
+      final key = event.logicalKey;
+      if (key == LogicalKeyboardKey.semicolon ||
+          key == LogicalKeyboardKey.period) {
+        _c.insertNow();
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.colon) {
+        _c.insertNow(time: true);
+        return KeyEventResult.handled;
+      }
+    }
     if (event.logicalKey == LogicalKeyboardKey.f2) {
       if (_c.cellEditor.editing) {
         return KeyEventResult.ignored;
@@ -2544,6 +2589,21 @@ class _QudsSheetEditorState extends State<QudsSheetEditor> {
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
+  }
+
+  /// Keeps what is typed and goes on within the selected cells, if there are
+  /// several.
+  bool _stepInSelection({required bool across, required bool back}) {
+    if (_c.selection.range.isSingleCell) return false;
+    if (_c.cellEditor.editing) {
+      try {
+        _c.commitPendingEdits();
+      } on StateError {
+        if (_c.lastValidationError == null) rethrow;
+        return true;
+      }
+    }
+    return _c.stepInSelection(across: across, back: back);
   }
 
   bool _isSheetNavKey(LogicalKeyboardKey key) {
@@ -2595,6 +2655,11 @@ class _QudsSheetEditorState extends State<QudsSheetEditor> {
     }
     if (key == LogicalKeyboardKey.tab) {
       if (keyboard.isMetaPressed || keyboard.isAltPressed) return false;
+      if (_stepInSelection(across: true, back: extend)) return true;
+      final before = _c.activeCell;
+      final column = _tabStart?.end.a1 == before.a1
+          ? _tabStart!.column
+          : before.col;
       _moveSheet(
         extend ? -1 : 1,
         0,
@@ -2602,6 +2667,7 @@ class _QudsSheetEditorState extends State<QudsSheetEditor> {
         leaveEdit: true,
         startRepeat: false,
       );
+      _tabStart = extend ? null : (column: column, end: _c.activeCell);
       return true;
     }
     if (event.logicalKey == LogicalKeyboardKey.pageDown) {

@@ -1475,6 +1475,8 @@ All notable changes to `quds_office_engine` are documented here.
   rules for times, rules with a message only, and all ranges of a rule. Lists in
   the extension of newer Excel versions are read. ODS files get custom rules as
   they are, where `A1>0` was written before.
+- `FormulaRefShift.cycle` fixes the reference at a place in a formula: `A1`,
+  `$A$1`, `A$1`, `$A1`.
 
 ## 1.5.0
 

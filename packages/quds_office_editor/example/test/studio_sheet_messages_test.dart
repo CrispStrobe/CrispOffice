@@ -110,6 +110,7 @@ void main() {
     for (final message in [
       SheetEditorController.protectedMessage,
       SheetEditorController.invalidMessage,
+      SheetEditorController.occupiedMessage,
       'Incorrect password.',
       for (final problem in SmlStructureProblem.values)
         '${SmlStructureError(problem).message}',

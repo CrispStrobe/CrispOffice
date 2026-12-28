@@ -1092,6 +1092,16 @@ All notable changes to `quds_office_editor` are documented here.
   Rules that only warn let the value in.
 - `SheetEditorController.onInputProblem` tells why a sheet refused something, and
   `selectionSummary` sums up the selected cells. Studio shows both.
+- A selection in a sheet has an active cell, which is not shaded. Before, what was
+  typed went into its first cell, but was shown over its last one. Enter and Tab
+  go on within the selection, and Enter after Tab starts the next row.
+- In sheets, Ctrl+Enter fills the selection with what is typed, F4 fixes the
+  reference at the caret, Alt+= adds up, and Ctrl+; writes the date (Ctrl+. on
+  German keyboards) and Ctrl+Shift+; the time.
+- Delete and sorting leave the locked cells of a protected sheet alone.
+- The function buttons of Studio total the numbers above or beside the cell. The
+  others open an empty call. Before, they wrote ranges that made no sense, or
+  included their own cell.
 
 ## 1.6.0
 

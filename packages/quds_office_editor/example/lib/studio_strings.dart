@@ -357,6 +357,11 @@ String studioSheetProblem(StudioLanguage language, String message) {
       'Diese Zelle lässt den Wert nicht zu.',
       'لا تسمح هذه الخلية بهذه القيمة.',
     ),
+    SheetEditorController.occupiedMessage => strings.choose(
+      message,
+      'Die Zellen für das Ergebnis sind nicht leer.',
+      'خلايا النتيجة ليست فارغة.',
+    ),
     'This would move cells off the end of the sheet.' => strings.choose(
       message,
       'Dadurch würden Zellen über das Ende des Blatts hinausgeschoben.',

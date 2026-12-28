@@ -13968,22 +13968,30 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     _sheet.commitCellEdit();
   }
 
-  String _formulaArgs() {
-    final SmlRange range = _sheet.selection.range;
-    if (range.start.col != range.end.col || range.start.row != range.end.row) {
-      return '${range.start.a1}:${range.end.a1}';
-    }
-    final SmlCellRef focus = _sheet.selection.focus;
-    if (focus.col > 0) {
-      return '${SmlCellRef(0, focus.row).a1}:${SmlCellRef(focus.col - 1, focus.row).a1}';
-    }
-    return '${SmlCellRef(1, focus.row).a1}:${SmlCellRef(4, focus.row).a1}';
-  }
-
+  /// Totals know what they are about. Other functions wait for arguments.
   void _insertFormula(String name) {
-    final String formula = '=$name(${_formulaArgs()})';
-    _sheet.beginCellEdit(initial: formula, replace: true);
-    _sheet.commitCellEdit();
+    if (const {
+      'SUM',
+      'AVERAGE',
+      'MIN',
+      'MAX',
+      'COUNT',
+      'COUNTA',
+    }.contains(name)) {
+      _sheet.insertTotals(name);
+      if (_sheet.cellEditor.editing &&
+          !_sheet.cellEditor.formulaBar.endsWith('()')) {
+        _sheet.commitCellEdit();
+      }
+    } else {
+      final call = '=$name()';
+      _sheet.beginCellEdit(
+        initial: call,
+        replace: true,
+        caret: call.length - 1,
+      );
+    }
+    _sheetFocus.requestFocus();
   }
 
   String _fnCategoryLabel(FormulaFnCategory category) {
@@ -14193,7 +14201,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     final String yes = _t('Yes', StudioStrings.de('Yes'), 'نعم');
     final String no = _t('No', StudioStrings.de('No'), 'لا');
     _sheet.beginCellEdit(initial: '=IF($probe>0,"$yes","$no")', replace: true);
-    _sheet.commitCellEdit();
+    _sheetFocus.requestFocus();
   }
 
   void _toggleWordFormattingMarks() {
