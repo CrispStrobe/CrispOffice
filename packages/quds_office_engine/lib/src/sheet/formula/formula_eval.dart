@@ -4,6 +4,7 @@ import 'dep_graph.dart';
 import 'formula_ast.dart';
 import 'formula_functions.dart';
 import 'formula_spill_placement.dart';
+import 'formula_tables.dart';
 import 'typed_cell_input.dart';
 
 /// Tokenizes an Excel formula (leading `=` optional).
@@ -41,6 +42,18 @@ class FormulaLexer {
       } else if (ch == 0x5B &&
           _externalPrefix.matchAsPrefix(_src, _i) != null) {
         tokens.add(_externalRef());
+      } else if (ch == 0x5B && _tableColumnEnd() != null) {
+        final start = _raw;
+        final from = _i;
+        _i = _tableColumnEnd()!;
+        tokens.add(
+          FormulaToken(
+            FormulaTokenKind.name,
+            _src.substring(from, _i),
+            start: start,
+            end: _raw,
+          ),
+        );
       } else if (_isDigit(ch) || (ch == 0x2E && _peekIsDigit())) {
         tokens.add(_unqualifiedRowRange() ?? _number());
       } else if (_isIdentStart(ch)) {
@@ -215,20 +228,41 @@ class FormulaLexer {
     return _classifyRef(_src.substring(start, _i), start: rawStart, end: _raw);
   }
 
+  /// The place after the brackets at the current one. References to tables have
+  /// brackets within brackets, and an apostrophe before those of a name.
+  int _bracketsEnd() {
+    var depth = 0;
+    var end = _i;
+    while (end < _src.length) {
+      final char = _src[end++];
+      if (char == "'" && end < _src.length) {
+        end++;
+      } else if (char == '[') {
+        depth++;
+      } else if (char == ']' && --depth == 0) {
+        return end;
+      }
+    }
+    return _src.length;
+  }
+
+  /// The end of `[@Price]`, which people type within a table. What a name goes
+  /// on after is a file, as in `[Book.xlsx]Sheet1!A1`.
+  int? _tableColumnEnd() {
+    final end = _bracketsEnd();
+    return _src[end - 1] != ']' ||
+            end < _src.length && _isIdentPart(_src.codeUnitAt(end))
+        ? null
+        : end;
+  }
+
   FormulaToken _nameOrRef() {
     final int start = _i;
     final int rawStart = _raw;
     while (!_done && _isIdentPart(_src.codeUnitAt(_i))) {
       _i++;
     }
-    if (!_done && _src[_i] == '[') {
-      while (!_done && _src[_i] != ']') {
-        _i++;
-      }
-      if (!_done && _src[_i] == ']') {
-        _i++;
-      }
-    }
+    if (!_done && _src[_i] == '[') _i = _bracketsEnd();
     final lexeme = _src.substring(start, _i);
     final token = _classifyRef(lexeme, start: rawStart, end: _raw);
     if (token.kind != FormulaTokenKind.cell ||
@@ -825,7 +859,10 @@ Object? evaluateFormulaForCache(String source, FormulaContext ctx) =>
       ctx.legacyScalar = origin?.arrayMode == (formula: source, scalar: true);
       ctx.evaluatedArray = false;
       try {
-        final formula = parseFormula(source, cellResult: true);
+        final formula = parseFormula(
+          FormulaTables.expand(source, ctx.workbook, ctx.sheet, ctx.origin),
+          cellResult: true,
+        );
         var result = evaluateOperand(formula, ctx);
         if (ctx.legacyScalar &&
             result is FormulaSpill &&

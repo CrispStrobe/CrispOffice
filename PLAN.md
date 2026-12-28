@@ -22,6 +22,7 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
 - [ ] **Sheets, as people know them from other programs**
   - Pivot tables made here are saved as plain cells, and are not calculated again.
   - Charts are not written to ODS files, and old `.xls` files lose which cells are unlocked.
+  - Tables grow as people type below them, but not when cells are pasted there. Only one table of a sheet can be filtered at a time.
 
 ## Vowel points and accents by a model (`packages/crisp_marker`)
 

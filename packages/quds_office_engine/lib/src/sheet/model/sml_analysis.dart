@@ -9,6 +9,8 @@ import '../formula/formula_refs.dart';
 import 'sml_conditional_format.dart';
 import 'sml_workbook.dart';
 
+export 'sml_table.dart';
+
 /// A defined name and its owner. [localSheetId] is a zero-based worksheet
 /// index, not the worksheet's OOXML sheetId. Null denotes workbook scope.
 abstract class SmlDefinedName {
@@ -1226,91 +1228,6 @@ class SmlSheetProtection {
   /// or `formatRows`, although the sheet is protected.
   bool allows(String action) =>
       !enabled || const {'0', 'false'}.contains(nativeAttributes[action]);
-}
-
-/// An Excel Table (ListObject).
-class SmlTable {
-  /// SmlTable API.
-  SmlTable({
-    required this.name,
-    required this.range,
-    this.headerRow = true,
-    this.bandedRows = true,
-  });
-
-  /// name API.
-  String name;
-
-  /// range API.
-  SmlRange range;
-
-  /// headerRow API.
-  bool headerRow;
-
-  /// bandedRows API.
-  bool bandedRows;
-
-  /// headerName API.
-  String headerName(SmlWorksheet sheet, int col) {
-    if (!range.contains(col, range.minRow)) {
-      return '';
-    }
-    return sheet.cell(SmlCellRef(col, range.minRow)).asString;
-  }
-
-  /// dataRangeForColumn API.
-  SmlRange? dataRangeForColumn(SmlWorksheet sheet, String header) {
-    for (int c = range.minCol; c <= range.maxCol; c++) {
-      if (headerName(sheet, c).toUpperCase() == header.toUpperCase()) {
-        final int r0 = headerRow ? range.minRow + 1 : range.minRow;
-        if (r0 > range.maxRow) {
-          return SmlRange(
-            SmlCellRef(c, range.minRow),
-            SmlCellRef(c, range.minRow),
-          );
-        }
-        return SmlRange(SmlCellRef(c, r0), SmlCellRef(c, range.maxRow));
-      }
-    }
-    return null;
-  }
-
-  /// dataRange API.
-  SmlRange get dataRange {
-    final int r0 = headerRow ? range.minRow + 1 : range.minRow;
-    if (r0 > range.maxRow) {
-      return range;
-    }
-    return SmlRange(
-      SmlCellRef(range.minCol, r0),
-      SmlCellRef(range.maxCol, range.maxRow),
-    );
-  }
-
-  /// resolveRef API.
-  static SmlRange? resolveRef(SmlWorksheet sheet, String token) {
-    final int bracket = token.indexOf('[');
-    final String tableName = (bracket < 0 ? token : token.substring(0, bracket))
-        .trim();
-    final String column = bracket < 0
-        ? ''
-        : token
-              .substring(
-                bracket + 1,
-                token.endsWith(']') ? token.length - 1 : token.length,
-              )
-              .trim();
-    for (final SmlTable table in sheet.tables) {
-      if (table.name.toUpperCase() != tableName.toUpperCase()) {
-        continue;
-      }
-      if (column.isEmpty) {
-        return table.dataRange;
-      }
-      return table.dataRangeForColumn(sheet, column);
-    }
-    return null;
-  }
 }
 
 /// A compact pivot cache: one row field, one data field, SUM aggregation.

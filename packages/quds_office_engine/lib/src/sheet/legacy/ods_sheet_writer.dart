@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -7,7 +8,9 @@ import '../../odf/odf_text.dart';
 import '../../opc/zip/zip_writer.dart';
 import '../../xml/xml_writer.dart';
 import '../formula/formula_array_marks.dart';
+import '../formula/formula_tables.dart';
 import '../model/sml_analysis.dart';
+import '../model/sml_table_formats.dart';
 import '../model/sml_workbook.dart';
 import 'ods_cell_style.dart';
 import 'ods_formula.dart';
@@ -286,7 +289,7 @@ abstract final class OdsSheetWriter {
       if (name.localSheetId == null && !name.name.startsWith('_xlnm.')) {
         globals.add(
           '<table:named-expression table:name="${_escapeAttr(name.name)}" '
-          'table:expression="${_escapeAttr(_dropOf(_toOpenFormula(name.formula)))}"/>',
+          'table:expression="${_escapeAttr(_dropOf(_toOpenFormula(name.formula, book)))}"/>',
         );
       }
     }
@@ -589,6 +592,13 @@ abstract final class OdsSheetWriter {
       for (final (_, row) in placed) row,
       for (final merge in sheet.merges)
         for (var row = merge.r0; row <= merge.r1; row++) row,
+      for (final table in sheet.tables)
+        for (
+          var row = table.range.minRow;
+          row <= table.range.maxRow && row <= maxRow;
+          row++
+        )
+          row,
       for (final rule in sheet.validations)
         for (
           var row = rule.range.minRow;
@@ -631,13 +641,14 @@ abstract final class OdsSheetWriter {
               prefix: 'table',
               attributes: {
                 if (cell != null)
-                  'table:style-name': ?layout.cellStyle(sheet, cell),
+                  'table:style-name': ?layout.cellStyle(sheet, col, row),
               },
             );
             continue;
           }
           bool blank(int col) =>
               cells[col] == null &&
+              layout.cellStyle(sheet, col, row) == null &&
               !merges.any((merge) => merge.contains(col, row)) &&
               !placed.contains((col, row));
           if (blank(col)) {
@@ -793,7 +804,7 @@ abstract final class OdsSheetWriter {
       if (name.localSheetId == index && !name.name.startsWith('_xlnm.')) {
         localNames.add(
           '<table:named-expression table:name="${_escapeAttr(name.name)}" '
-          'table:expression="${_escapeAttr(_dropOf(_toOpenFormula(name.formula)))}"/>',
+          'table:expression="${_escapeAttr(_dropOf(_toOpenFormula(name.formula, book)))}"/>',
         );
       }
     }
@@ -818,7 +829,7 @@ abstract final class OdsSheetWriter {
   ) {
     final cell = sheet.cellOrNull(SmlCellRef(col, row));
     w.writeStartElement('table-cell', prefix: 'table');
-    final style = cell == null ? null : layout.cellStyle(sheet, cell);
+    final style = layout.cellStyle(sheet, col, row);
     if (style != null) {
       w.writeAttribute('table:style-name', style);
     }
@@ -849,7 +860,10 @@ abstract final class OdsSheetWriter {
           '${range.maxRow - range.minRow + 1}',
         );
       }
-      w.writeAttribute('table:formula', _toOpenFormula(formula, sheet: sheet));
+      w.writeAttribute(
+        'table:formula',
+        _toOpenFormula(formula, book, sheet, cell.ref),
+      );
     }
     if (value is bool) {
       w.writeAttribute('office:value-type', 'boolean');
@@ -1119,8 +1133,18 @@ abstract final class OdsSheetWriter {
   static String _dropOf(String formula) =>
       formula.startsWith('of:=') ? formula.substring(4) : formula;
 
-  static String _toOpenFormula(String formula, {SmlWorksheet? sheet}) =>
-      OdsFormula.write(formula, sheet: sheet);
+  /// Files of this kind have no tables, so that references to them become those
+  /// of their cells.
+  static String _toOpenFormula(
+    String formula, [
+    SmlWorkbook? book,
+    SmlWorksheet? sheet,
+    SmlCellRef origin = const SmlCellRef(0, 0),
+  ]) => OdsFormula.write(
+    book == null
+        ? formula
+        : FormulaTables.expand(formula, book, sheet ?? book.firstSheet, origin),
+  );
 }
 
 class _OdsLayout {
@@ -1181,11 +1205,27 @@ class _OdsLayout {
                 ),
               );
       }
-      for (final cell in sheet.allCells) {
+      final tables = SmlTableFormats(sheet, book.styles);
+      for (final cell in [
+        ...sheet.allCells,
+        if (!tables.isEmpty)
+          for (final table in sheet.tables)
+            for (final ref in SmlRange(
+              table.range.start,
+              SmlCellRef(
+                table.range.maxCol,
+                math.min(table.range.maxRow, sheet.usedExtent().row),
+              ),
+            ).cells)
+              if (sheet.cellOrNull(ref) == null) SmlCell(ref: ref),
+      ]) {
+        final (col, row) = (cell.ref.col, cell.ref.row);
+        final table = tables.contains(col, row) ? tables : null;
         if (cell.type == SmlCellType.string &&
             cell.value == null &&
             cell.formula == null &&
-            cell.styleIndex == 0) {
+            cell.styleIndex == 0 &&
+            table == null) {
           continue;
         }
         final code = book.styles?.numberFormatCodeAt(cell.styleIndex);
@@ -1197,7 +1237,7 @@ class _OdsLayout {
                 numberStyleBuffers.add(OdsNumberFormat.write(code, name));
                 return name;
               });
-        final look = OdsCellStyle.write(cell, book.styles);
+        final look = OdsCellStyle.write(cell, book.styles, table);
         final key = '$dataStyle|$look';
         cellStyleIds.putIfAbsent(key, () {
           final name = 'ce${cellStyleIds.length + 1}';
@@ -1209,7 +1249,7 @@ class _OdsLayout {
           );
           return name;
         });
-        cellStyles[cellKey(sheetIndex, cell)] = cellStyleIds[key]!;
+        cellStyles[cellKey(sheetIndex, col, row)] = cellStyleIds[key]!;
       }
     }
   }
@@ -1235,7 +1275,7 @@ class _OdsLayout {
   final Map<String, List<_WriterImage>> images = {};
   var _validationCount = 0;
 
-  final Map<String, String> cellStyles = {};
+  final Map<(int, int, int), String> cellStyles = {};
 
   /// The columns and rows of cells with pictures or comments.
   Set<(int, int)> anchored(SmlWorksheet sheet) => {
@@ -1270,10 +1310,11 @@ class _OdsLayout {
     });
   }
 
-  String cellKey(int sheet, SmlCell cell) => '$sheet:${cell.ref.a1}';
+  static (int, int, int) cellKey(int sheet, int col, int row) =>
+      (sheet, col, row);
 
-  String? cellStyle(SmlWorksheet sheet, SmlCell cell) =>
-      cellStyles[cellKey(book.sheets.indexOf(sheet), cell)];
+  String? cellStyle(SmlWorksheet sheet, int col, int row) =>
+      cellStyles[cellKey(book.sheets.indexOf(sheet), col, row)];
 
   List<_WriterImage> imagesAt(SmlWorksheet sheet, int col, int row) =>
       images['${sheet.name}:$col:$row'] ?? const <_WriterImage>[];

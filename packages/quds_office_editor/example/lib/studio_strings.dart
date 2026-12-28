@@ -362,6 +362,31 @@ String studioSheetProblem(StudioLanguage language, String message) {
       'Die Blätter dieser Datei sind geschützt.',
       'أوراق هذا الملف محمية.',
     ),
+    SheetEditorController.noNumbersMessage => strings.choose(
+      message,
+      'Markieren Sie zuerst die Zellen mit den Zahlen.',
+      'حدد أولًا الخلايا التي فيها الأرقام.',
+    ),
+    SheetEditorController.tableOverlapMessage => strings.choose(
+      message,
+      'Tabellen können sich nicht überschneiden.',
+      'لا يمكن أن تتداخل الجداول.',
+    ),
+    SheetEditorController.tableMergedMessage => strings.choose(
+      message,
+      'Eine Tabelle kann keine verbundenen Zellen enthalten.',
+      'لا يمكن أن يحتوي الجدول على خلايا مدمجة.',
+    ),
+    SheetEditorController.tableTooSmallMessage => strings.choose(
+      message,
+      'Eine Tabelle braucht eine Zeile unter der Kopfzeile.',
+      'يحتاج الجدول إلى صف تحت الرأس.',
+    ),
+    SheetEditorController.tableNoRoomMessage => strings.choose(
+      message,
+      'Die Zeile unter der Tabelle ist nicht leer.',
+      'الصف أسفل الجدول ليس فارغًا.',
+    ),
     SheetEditorController.occupiedMessage => strings.choose(
       message,
       'Die Zellen für das Ergebnis sind nicht leer.',

@@ -1149,7 +1149,9 @@ class _SummaryDialogState extends State<_SummaryDialog> {
   /// The selected cells that have something in them.
   SmlRange? _table() {
     final controller = widget.controller;
-    final selected = controller.selection.range;
+    final selected = controller.selection.range.isSingleCell
+        ? controller.activeTable?.filterRange ?? controller.selection.range
+        : controller.selection.range;
     var rows = 0;
     var columns = 0;
     for (final cell in controller.sheet.allCells) {
@@ -1277,4 +1279,311 @@ class _SummaryDialogState extends State<_SummaryDialog> {
       ],
     ],
   );
+}
+
+/// Name, colors and totals of the table that the active cell is in.
+Future<void> showStudioSheetTable(
+  BuildContext context, {
+  required SheetEditorController controller,
+  required StudioLanguage language,
+}) {
+  final table = controller.activeTable;
+  if (table == null) return Future.value();
+  return showStudioKeyboardDialog<void>(
+    context: context,
+    builder: (_) =>
+        _TableDialog(controller: controller, language: language, table: table),
+  );
+}
+
+class _TableDialog extends StatefulWidget {
+  const _TableDialog({
+    required this.controller,
+    required this.language,
+    required this.table,
+  });
+
+  final SheetEditorController controller;
+  final StudioLanguage language;
+  final SmlTable table;
+
+  @override
+  State<_TableDialog> createState() => _TableDialogState();
+}
+
+class _TableDialogState extends State<_TableDialog> {
+  late final _T t = StudioStrings(widget.language).choose;
+  late final _name = TextEditingController(text: widget.table.name);
+  late final _next = widget.table.copy();
+  late var _totals = widget.table.totalsRow;
+  String? _nameError;
+  String? _error;
+
+  late final _styles = {
+    for (final (kind, first) in [('Light', 1), ('Medium', 1), ('Medium', 8)])
+      for (var index = 0; index < 7; index++) 'TableStyle$kind${first + index}',
+    null,
+    // One from the file that is not among these.
+    widget.table.styleName,
+  }.toList();
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  void _apply() {
+    final controller = widget.controller..lastValidationError = null;
+    final table = widget.table;
+    final name = _name.text.trim();
+    setState(() {
+      _error = null;
+      _nameError = SmlTables.isFreeName(controller.workbook, name, table)
+          ? null
+          : SmlTables.isName(name)
+          ? t(
+              'This name is taken.',
+              'Dieser Name ist vergeben.',
+              'هذا الاسم مستخدم.',
+            )
+          : t(
+              'A name begins with a letter, has no spaces, and is no cell '
+                  'such as B4.',
+              'Ein Name beginnt mit einem Buchstaben, hat keine Leerzeichen '
+                  'und ist keine Zelle wie B4.',
+              'يبدأ الاسم بحرف، بلا مسافات، وليس خلية مثل B4.',
+            );
+    });
+    if (_nameError != null) return;
+    if (controller.setTableTotals(
+          table,
+          _totals,
+          label: t('Total', 'Summe', 'المجموع'),
+        ) &&
+        controller.changeTable(
+          table,
+          (copy) => copy
+            ..name = name
+            ..styleName = _next.styleName
+            ..bandedRows = _next.bandedRows
+            ..bandedColumns = _next.bandedColumns
+            ..emphasizesFirstColumn = _next.emphasizesFirstColumn
+            ..emphasizesLastColumn = _next.emphasizesLastColumn,
+        )) {
+      Navigator.pop(context);
+      return;
+    }
+    setState(
+      () => _error = studioSheetProblem(
+        widget.language,
+        controller.lastValidationError ??
+            SheetEditorController.protectedMessage,
+      ),
+    );
+  }
+
+  Widget _check(
+    String id,
+    String label,
+    bool value,
+    ValueChanged<bool> onChanged,
+  ) => CheckboxListTile(
+    key: ValueKey('sheet-table-$id'),
+    contentPadding: EdgeInsets.zero,
+    dense: true,
+    controlAffinity: ListTileControlAffinity.leading,
+    title: Text(label),
+    value: value,
+    onChanged: (value) => setState(() => onChanged(value!)),
+  );
+
+  String _styleLabel(String? style) {
+    if (style == null) return t('No colors', 'Ohne Farben', 'بلا ألوان');
+    final match = RegExp(
+      r'^TableStyle(Light|Medium|Dark)(\d+)$',
+    ).firstMatch(style);
+    if (match == null) return style;
+    final kind = switch (match[1]) {
+      'Light' => t('Light', 'Hell', 'فاتح'),
+      'Medium' => t('Medium', 'Mittel', 'متوسط'),
+      _ => t('Dark', 'Dunkel', 'داكن'),
+    };
+    return '$kind ${match[2]}';
+  }
+
+  Widget _swatch(String? style) {
+    final colors = Theme.of(context).colorScheme;
+    final selected = style == _next.styleName;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: _styleLabel(style),
+      child: Tooltip(
+        message: _styleLabel(style),
+        excludeFromSemantics: true,
+        child: InkWell(
+          key: ValueKey('sheet-table-style-${style ?? 'none'}'),
+          borderRadius: BorderRadius.circular(6),
+          onTap: () => setState(() => _next.styleName = style),
+          child: Container(
+            width: 48,
+            height: 40,
+            padding: const EdgeInsets.all(3),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(
+                color: selected ? colors.primary : colors.outlineVariant,
+                width: selected ? 2 : 1,
+              ),
+            ),
+            child: CustomPaint(
+              painter: _TableStylePainter(
+                SmlTable(
+                  name: '_',
+                  range: SmlRange(
+                    const SmlCellRef(0, 0),
+                    const SmlCellRef(2, 4),
+                  ),
+                  styleName: style,
+                  bandedRows: _next.bandedRows,
+                  bandedColumns: _next.bandedColumns,
+                ),
+                widget.controller.workbook.styles?.themeColors ?? const [],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => _SheetDialog(
+    t: t,
+    title: t('Table', 'Tabelle', 'جدول'),
+    action: t('Apply', 'Anwenden', 'تطبيق'),
+    onAction: _apply,
+    width: 410,
+    remove: TextButton(
+      key: const ValueKey('sheet-table-remove'),
+      onPressed: () {
+        widget.controller.removeTable(widget.table);
+        Navigator.pop(context);
+      },
+      child: Text(
+        t('Turn into cells', 'In Zellen umwandeln', 'تحويل إلى خلايا'),
+      ),
+    ),
+    children: [
+      TextField(
+        key: const ValueKey('sheet-table-name'),
+        controller: _name,
+        maxLength: 255,
+        onSubmitted: (_) => _apply(),
+        decoration: _field(
+          t('Name in formulas', 'Name in Formeln', 'الاسم في الصيغ'),
+          error: _nameError,
+        ),
+      ),
+      Wrap(
+        spacing: 6,
+        runSpacing: 6,
+        children: [for (final style in _styles) _swatch(style)],
+      ),
+      Column(
+        children: [
+          _check(
+            'totals',
+            t('Row with totals', 'Ergebniszeile', 'صف المجموع'),
+            _totals,
+            (value) => _totals = value,
+          ),
+          _check(
+            'rows',
+            t('Banded rows', 'Gebänderte Zeilen', 'صفوف متناوبة'),
+            _next.bandedRows,
+            (value) => _next.bandedRows = value,
+          ),
+          _check(
+            'columns',
+            t('Banded columns', 'Gebänderte Spalten', 'أعمدة متناوبة'),
+            _next.bandedColumns,
+            (value) => _next.bandedColumns = value,
+          ),
+          _check(
+            'first',
+            t('First column bold', 'Erste Spalte fett', 'العمود الأول عريض'),
+            _next.emphasizesFirstColumn,
+            (value) => _next.emphasizesFirstColumn = value,
+          ),
+          _check(
+            'last',
+            t('Last column bold', 'Letzte Spalte fett', 'العمود الأخير عريض'),
+            _next.emphasizesLastColumn,
+            (value) => _next.emphasizesLastColumn = value,
+          ),
+        ],
+      ),
+      if (_error != null)
+        Text(
+          _error!,
+          style: TextStyle(color: Theme.of(context).colorScheme.error),
+        ),
+    ],
+  );
+}
+
+/// A small table with the colors of its style.
+class _TableStylePainter extends CustomPainter {
+  _TableStylePainter(this.table, this.themeColors);
+
+  final SmlTable table;
+  final List<String> themeColors;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    Color? color(String rgb) =>
+        rgb.isEmpty ? null : Color(0xFF000000 | int.parse(rgb, radix: 16));
+    final formats = SmlTableFormats(
+      SmlWorksheet(name: '_', sheetId: 1)..tables.add(table),
+      SmlStyleSheet(themeColors: themeColors.isEmpty ? null : themeColors),
+    );
+    final range = table.range;
+    final width = size.width / (range.maxCol + 1);
+    final height = size.height / (range.maxRow + 1);
+    canvas.drawRect(Offset.zero & size, Paint()..color = Colors.white);
+    for (var row = 0; row <= range.maxRow; row++) {
+      final lines = formats.linesAt(0, row);
+      for (var col = 0; col <= range.maxCol; col++) {
+        final cell = Rect.fromLTWH(col * width, row * height, width, height);
+        if (color(formats.fillAt(col, row)) case final fill?) {
+          canvas.drawRect(cell, Paint()..color = fill);
+        }
+        final text = formats.textOf(SmlCell(ref: SmlCellRef(col, row)));
+        canvas.drawLine(
+          cell.centerLeft + Offset(width * 0.25, 0),
+          cell.centerRight - Offset(width * 0.25, 0),
+          Paint()
+            ..color = color(text?.color ?? '') ?? const Color(0xFF666666)
+            ..strokeWidth = text?.bold ?? false ? 2 : 1,
+        );
+      }
+      for (final (line, y) in [
+        (lines.top, row * height),
+        (lines.bottom, (row + 1) * height),
+      ]) {
+        if (color(line) case final line?) {
+          canvas.drawLine(
+            Offset(0, y),
+            Offset(size.width, y),
+            Paint()..color = line,
+          );
+        }
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_TableStylePainter old) => true;
 }

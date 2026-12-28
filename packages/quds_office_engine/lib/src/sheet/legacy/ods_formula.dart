@@ -1,6 +1,4 @@
 import '../formula/formula_functions.dart';
-import '../model/sml_analysis.dart';
-import '../model/sml_workbook.dart';
 
 /// Formulas of ODS files (OpenFormula). References stand in brackets, arguments
 /// are separated with semicolons, and some functions have other names.
@@ -64,13 +62,11 @@ abstract final class OdsFormula {
     unicode: true,
   );
   static final _name = RegExp(r'[\p{L}_\\][\p{L}\p{N}_.\\?]*', unicode: true);
-  static final _tableColumn = RegExp(r"\[(?:[^\[\]']|'.)*\]");
   static final _numberText = RegExp(r'\d+(?:\.\d*)?(?:[eE][+-]?\d+)?|\.\d+');
   static final _error = RegExp('#(?:N/A|DIV/0!|NAME\\?|[A-Z_]+[!?]?)');
 
-  /// [formula], as in Excel, in the way of ODS files. References to tables of
-  /// [sheet] become those of their cells, as ODS files have no such tables.
-  static String write(String formula, {SmlWorksheet? sheet}) {
+  /// [formula], as in Excel, in the way of ODS files.
+  static String write(String formula) {
     var input = formula.trim();
     if (input.startsWith('of:')) return input;
     if (input.startsWith('=')) input = input.substring(1);
@@ -109,15 +105,6 @@ abstract final class OdsFormula {
       if (_name.matchAsPrefix(input, i) case final match?) {
         i = match.end;
         var name = match[0]!;
-        if (sheet != null) {
-          final column = _tableColumn.matchAsPrefix(input, i);
-          final range = SmlTable.resolveRef(sheet, '$name${column?[0] ?? ''}');
-          if (range != null) {
-            i = column?.end ?? i;
-            out.write(_reference(null, range.start.a1, range.end.a1));
-            continue;
-          }
-        }
         final function = i < input.length && input[i] == '(';
         final upper = name.toUpperCase();
         if (function) {

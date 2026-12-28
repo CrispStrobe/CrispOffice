@@ -11,6 +11,7 @@ import 'formula_ast.dart';
 import 'formula_date_input.dart';
 import 'formula_eval.dart';
 import 'formula_refs.dart';
+import 'formula_tables.dart';
 
 part 'formula_lookups.dart';
 part 'formula_array_text.dart';
@@ -2470,7 +2471,12 @@ abstract final class FormulaFunctions {
         isUnsupported: true,
       );
     }
-    final String ref = formulaString(vals[0]).trim();
+    final String ref = FormulaTables.expand(
+      formulaString(vals[0]).trim(),
+      ctx.workbook,
+      ctx.sheet,
+      ctx.origin,
+    );
     if (ref.contains('[') || ref.contains(']')) {
       return const FormulaErrorValue(
         '#ERROR! External or structured INDIRECT references are not evaluated',

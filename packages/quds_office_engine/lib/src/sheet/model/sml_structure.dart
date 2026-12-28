@@ -9,7 +9,6 @@ import '../formula/formula_ast.dart';
 import '../formula/formula_eval.dart';
 import '../serial/sheet_drawing_io.dart';
 import 'sml_analysis.dart';
-import 'sml_sparkline.dart';
 import 'sml_workbook.dart';
 
 /// Why rows or columns cannot be inserted or deleted.
@@ -63,12 +62,14 @@ class SmlStructureEdit {
 
   final bool _whole;
 
-  /// Tables of a sheet that goes, by which formulas may refer to them.
+  /// Tables that go, by which formulas may refer to them.
   late final RegExp? _tableReference = () {
-    if (!_whole) return null;
     final names = {
-      for (final table in sheet.tables) table.name,
-      for (final (_, root) in _tableParts()) ?root.getAttribute('displayName'),
+      for (final table in sheet.tables)
+        if (_whole || _range(table.range) == null) table.name,
+      if (_whole)
+        for (final (_, root) in _tableParts())
+          ?root.getAttribute('displayName'),
     }..removeWhere((name) => name.isEmpty);
     if (names.isEmpty) return null;
     return RegExp(
@@ -194,9 +195,15 @@ class SmlStructureEdit {
       }
     }
     for (final table in sheet.tables) {
-      _checkTable(table.range, header: table.headerRow, removable: true);
+      _checkTable(
+        table.range,
+        header: table.headerRow,
+        totals: table.totalsRow ? 1 : 0,
+        removable: true,
+      );
     }
-    for (final (_, root) in _tableParts()) {
+    for (final (part, root) in _tableParts()) {
+      if (sheet.importedTableParts.contains(part.uri)) continue;
       _checkTable(
         SmlRange.parse(root.getAttribute('ref')!),
         header: root.getAttribute('headerRowCount') != '0',
@@ -456,9 +463,11 @@ class SmlStructureEdit {
       if (moved == null) return true;
       table.range = moved;
       if (table.headerRow) _nameNewColumns(before, moved);
+      if (!rows) _moveColumnNames(table, before);
       return false;
     });
-    for (final (_, root) in _tableParts()) {
+    for (final (part, root) in _tableParts()) {
+      if (sheet.importedTableParts.contains(part.uri)) continue;
       final before = SmlRange.parse(root.getAttribute('ref')!);
       if (root.getAttribute('headerRowCount') != '0') {
         _nameNewColumns(before, _range(before)!);
@@ -473,15 +482,30 @@ class SmlStructureEdit {
     }
     final sparklines = [
       for (final line in sheet.sparklines)
-        if ((_range(line.source), _ref(line.anchor)) case (
-          final source?,
-          final anchor?,
-        ))
-          SmlSparkline(source: source, anchor: anchor, kind: line.kind),
+        if ((
+              _isSource(sheet, line.sourceSheetName)
+                  ? _range(line.source)
+                  : line.source,
+              _ref(line.anchor),
+            )
+            case (final source?, final anchor?))
+          line.copy(source: source, anchor: anchor),
     ];
     sheet.sparklines
       ..clear()
       ..addAll(sparklines);
+    for (final tab in workbook.sheets) {
+      if (identical(tab, sheet)) continue;
+      tab.sparklines.removeWhere((line) {
+        if (line.sourceSheetName == null ||
+            !_isSource(tab, line.sourceSheetName)) {
+          return false;
+        }
+        final source = _range(line.source);
+        if (source != null) line.source = source;
+        return source == null;
+      });
+    }
   }
 
   SmlAutoFilter? _filter(SmlAutoFilter filter) {
@@ -503,6 +527,20 @@ class SmlStructureEdit {
   }
 
   /// Each column of a table has a name of its own in its header.
+  void _moveColumnNames(SmlTable table, SmlRange before) {
+    final names = table.columnNames;
+    if (delete) {
+      for (var index = names.length - 1; index >= 0; index--) {
+        if (_index(before.minCol + index) == null) names.removeAt(index);
+      }
+    } else if (at > before.minCol && at < before.minCol + names.length) {
+      names.insertAll(at - before.minCol, [
+        for (var col = at; col < at + count; col++)
+          sheet.cellOrNull(SmlCellRef(col, table.range.minRow))?.asString ?? '',
+      ]);
+    }
+  }
+
   void _nameNewColumns(SmlRange before, SmlRange after) {
     if (rows || delete || at <= before.minCol || at > before.maxCol) return;
     final names = {
@@ -646,6 +684,7 @@ class SmlStructureEdit {
         changes.add((part, XmlDocument(root: root).toXmlString()));
     for (final (part, root)
         in _whole ? const <(PackagePart, XmlElement)>[] : _tableParts()) {
+      if (_range(SmlRange.parse(root.getAttribute('ref')!)) == null) continue;
       _moveNativeTable(root);
       add(part, root);
     }
@@ -1152,11 +1191,18 @@ class _StructureState {
       if (filterMode) sheet.rememberImportedFilterMode();
     });
     list(sheet.importedTableFilters);
-    list(sheet.sparklines);
+    for (final tab in workbook.sheets) {
+      list(tab.sparklines);
+      for (final line in tab.sparklines) {
+        final source = line.source;
+        _restore.add(() => line.source = source);
+      }
+    }
     list(sheet.tables);
     for (final table in sheet.tables) {
       final range = table.range;
       _restore.add(() => table.range = range);
+      list(table.columnNames);
     }
     final rowBreaks = {...sheet.importedRowPageBreaks};
     final columnBreaks = {...sheet.importedColumnPageBreaks};

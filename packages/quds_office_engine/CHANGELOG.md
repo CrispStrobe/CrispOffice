@@ -4,6 +4,15 @@ All notable changes to `quds_office_engine` are documented here.
 
 ## Unreleased
 
+- `SmlTable` is saved as a table that Excel knows, with its style, bands, header,
+  totals and filter, and is read from files with all of these. Formulas on every
+  sheet can use `Items[Price]`, `Items[[#Totals],[Price]]` and, within the table,
+  `[@Price]`. They follow renamed headers and tables. `SmlTables` tells what can
+  be a table, and `SmlTableFormats` how its style colors cells.
+- `SmlSparkline` can be a line, columns, or gains and losses, can take its numbers
+  from another sheet, and is saved for Excel and LibreOffice.
+- PDF files show the styles of tables and the sparklines. ODS files have the
+  colors of tables, and formulas with their cells in place of their names.
 - `SmlSheetsEdit` inserts, moves and deletes sheets as one change that can be
   undone: names of single sheets stay with them, and what refers to a deleted one
   becomes `#REF!`. `SmlSheets` has free names and full copies of sheets, with

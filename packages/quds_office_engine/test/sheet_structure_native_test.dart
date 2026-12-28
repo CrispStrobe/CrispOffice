@@ -94,7 +94,7 @@ void main() {
     expect(xml, contains('C6:C8'));
     final again = SheetDeserializer().readBytes(saved).sheets.single;
     expect(again.importedRowPageBreaks, [6]);
-    expect(again.importedTableFilters.single.range.end.a1, 'C8');
+    expect(again.autoFilter!.range.end.a1, 'C8');
 
     step.undo();
     saved = SheetSerializer().writeBytes(book);

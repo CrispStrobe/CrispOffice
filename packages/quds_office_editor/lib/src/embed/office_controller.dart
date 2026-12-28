@@ -15749,6 +15749,11 @@ class SheetEditorController extends OfficeController {
 
   static const protectedMessage = 'The sheet is protected.';
   static const occupiedMessage = 'The cells for the result are not empty.';
+  static const noNumbersMessage = 'Select the cells with numbers first.';
+  static const tableOverlapMessage = 'Tables cannot overlap.';
+  static const tableMergedMessage = 'A table cannot have merged cells.';
+  static const tableTooSmallMessage = 'A table needs a row below its header.';
+  static const tableNoRoomMessage = 'The row below the table is not empty.';
   static const lockedStructureMessage =
       'The sheets of this file are protected.';
   static const invalidMessage =
@@ -18683,6 +18688,17 @@ class SheetEditorController extends OfficeController {
         when rule.showErrorMessage != false) {
       onInputProblem?.call(_ruleMessage(rule), refused: false);
     }
+    if (text.trim().isNotEmpty && !cell.hasContent) {
+      if (_growingTable(target, cell.ref) case (final table, final range)?) {
+        _commitTables(target, () {
+          FormulaEvaluator.applyInput(workbook, target, cell, text);
+          if (cell.formula == null && text.contains('\n')) cell.wrapText = true;
+          _growTable(target, table, range);
+        });
+        _fillTableColumn(target, cell);
+        return;
+      }
+    }
     final before = cell.copy();
     commands.commit(
       _CallbackCommand(
@@ -18696,7 +18712,37 @@ class SheetEditorController extends OfficeController {
       ),
     );
     recalculateWorkbook();
+    _fillTableColumn(target, cell);
     notifyListeners();
+  }
+
+  /// Copies the formula in [cell] to all rows of its table if the column has
+  /// nothing else. This is a step of its own, so that it can be undone alone.
+  void _fillTableColumn(SmlWorksheet sheet, SmlCell cell) {
+    final (row, col) = (cell.ref.row, cell.ref.col);
+    final data = _tableAt(sheet, cell.ref)?.dataRange;
+    if (cell.formula == null ||
+        cell.spillRange != null ||
+        sheet.protection?.enabled == true ||
+        data == null ||
+        !data.contains(col, row) ||
+        data.minRow == data.maxRow) {
+      return;
+    }
+    final others = [
+      for (var other = data.minRow; other <= data.maxRow; other++)
+        if (other != row) SmlCellRef(col, other),
+    ];
+    if (others.any((ref) => sheet.cellOrNull(ref)?.hasContent ?? false)) return;
+    _commitTables(
+      sheet,
+      () => _continueCells(
+        sheet,
+        [cell.ref],
+        [for (final ref in others) (cell: ref, index: ref.row - row)],
+        SmlFillMode.copy,
+      ),
+    );
   }
 
   void _clearCellEditTracking() {
@@ -19158,9 +19204,11 @@ class SheetEditorController extends OfficeController {
   /// The selection, or the block of cells around a single selected one.
   SmlRange get _tableRange {
     final range = selection.range;
-    return range.minRow == range.maxRow && range.minCol == range.maxCol
-        ? SmlAnalysis.region(sheet, range.start)
-        : range;
+    if (range.minRow != range.maxRow || range.minCol != range.maxCol) {
+      return range;
+    }
+    return _tableAt(sheet, range.start)?.filterRange ??
+        SmlAnalysis.region(sheet, range.start);
   }
 
   /// Sorts the rows below the header of [range], or else of the selection.
@@ -19197,7 +19245,13 @@ class SheetEditorController extends OfficeController {
       return;
     }
     commitPendingEdits();
-    if (sheet.autoFilter == null) {
+    if (_tableAt(sheet, activeCell) case final table?
+        when table.headerRow &&
+            !identical(SmlTables.filtered(sheet), table) &&
+            (sheet.autoFilter == null || SmlTables.filtered(sheet) != null)) {
+      if (_refusesOverwrite()) return;
+      _commitTables(sheet, () => SmlTables.shareFilter(sheet, table));
+    } else if (sheet.autoFilter == null) {
       if (_refusesOverwrite()) return;
       final range = _tableRange;
       _commitFilter(
@@ -19589,13 +19643,403 @@ class SheetEditorController extends OfficeController {
     hideFilterValues(relativeCol, hidden);
   }
 
-  /// addTable API.
-  void addTable({String name = 'Table1', SmlRange? range}) {
-    if (!config.allowsMutation || _refusesOverwrite()) {
+  /// The table that the active cell is in.
+  SmlTable? get activeTable => _tableAt(sheet, activeCell);
+
+  static SmlTable? _tableAt(SmlWorksheet sheet, SmlCellRef cell) {
+    for (final table in sheet.tables) {
+      if (table.range.containsRef(cell)) return table;
+    }
+    return null;
+  }
+
+  /// Makes a table of [range], or of the selected cells, or of the block of
+  /// cells around a single one. Without a [name] it is numbered after
+  /// [baseName]. Its first row is the header if it has only texts, or if
+  /// [headerRow] says so. Returns null if the cells cannot be a table.
+  SmlTable? addTable({
+    String? name,
+    SmlRange? range,
+    String baseName = 'Table',
+    bool? headerRow,
+  }) {
+    if (!config.allowsMutation) return null;
+    commitPendingEdits();
+    if (_refusesOverwrite()) return null;
+    var cells = range ?? _usedPart(_tableRange);
+    final header = headerRow ?? _looksLikeHeader(cells);
+    if (cells.minRow == cells.maxRow && header) {
+      cells = SmlRange(cells.start, SmlCellRef(cells.maxCol, cells.maxRow + 1));
+    }
+    final problem = SmlTables.problem(sheet, cells, header: header);
+    if (problem != null || cells.maxRow >= SmlWorksheet.excelRowCount) {
+      _refuseTable(problem);
+      return null;
+    }
+    final table = SmlTable(
+      name: name != null && SmlTables.isFreeName(workbook, name)
+          ? name
+          : SmlTables.newName(workbook, baseName),
+      range: cells,
+      headerRow: header,
+    );
+    _commitTables(sheet, () {
+      sheet.tables.add(table);
+      _settleTable(sheet, table);
+      if (sheet.autoFilter == null) SmlTables.shareFilter(sheet, table);
+    });
+    return table;
+  }
+
+  /// Leaves out what a selection of whole rows or columns has beside its cells.
+  SmlRange _usedPart(SmlRange range) {
+    if (range.maxRow < SmlWorksheet.excelRowCount - 1 &&
+        range.maxCol < SmlWorksheet.excelColumnCount - 1) {
+      return range;
+    }
+    var (row, col) = (range.minRow, range.minCol);
+    for (final cell in sheet.allCells) {
+      if (!cell.hasContent || !range.containsRef(cell.ref)) continue;
+      row = math.max(row, cell.ref.row);
+      col = math.max(col, cell.ref.col);
+    }
+    return SmlRange(range.start, SmlCellRef(col, row));
+  }
+
+  bool _looksLikeHeader(SmlRange range) {
+    for (var col = range.minCol; col <= range.maxCol; col++) {
+      final cell = sheet.cellOrNull(SmlCellRef(col, range.minRow));
+      if (cell?.value != null && cell!.value is! String) return false;
+    }
+    return true;
+  }
+
+  /// Gives the header of [table] the texts that it needs.
+  void _settleTable(SmlWorksheet sheet, SmlTable table) {
+    SmlTables.headerTexts(
+      sheet,
+      table,
+      workbook.shownText,
+    ).forEach((col, text) => SmlTables.setHeader(sheet, table, col, text));
+    table.rememberColumns(sheet);
+  }
+
+  void _refuseTable(SmlTableProblem? problem) {
+    lastValidationError = switch (problem) {
+      SmlTableProblem.overlap => tableOverlapMessage,
+      SmlTableProblem.merged => tableMergedMessage,
+      _ => tableTooSmallMessage,
+    };
+    notifyListeners();
+  }
+
+  /// Changes how [table] is called and looks. Formulas follow a new name.
+  /// False if the name is not free or no name for a table.
+  bool changeTable(SmlTable table, SmlTable Function(SmlTable copy) change) {
+    if (!config.allowsMutation || !sheet.tables.contains(table)) return false;
+    commitPendingEdits();
+    if (_refusesOverwrite()) return false;
+    final next = change(table.copy());
+    if (!SmlTables.isFreeName(workbook, next.name, table)) return false;
+    final renamed = next.name != table.name;
+    _commitTables(sheet, everySheet: renamed, () {
+      if (renamed) {
+        for (final tab in workbook.sheets) {
+          SmlTables.renameIn(tab, {table.name.toLowerCase(): next.name});
+        }
+      }
+      table.assign(next);
+      if (table.headerRow) _settleTable(sheet, table);
+    });
+    return true;
+  }
+
+  /// Adds a row with the sum of the last column below [table], or takes it away.
+  /// [label] is what its first cell says. False if there is no room.
+  bool setTableTotals(SmlTable table, bool totals, {String label = 'Total'}) {
+    if (!config.allowsMutation || !sheet.tables.contains(table)) return false;
+    if (table.totalsRow == totals) return true;
+    commitPendingEdits();
+    if (_refusesOverwrite()) return false;
+    final range = table.range;
+    final row = totals ? range.maxRow + 1 : range.maxRow;
+    final next = SmlRange(
+      range.start,
+      SmlCellRef(range.maxCol, totals ? row : row - 1),
+    );
+    if (totals) {
+      if (row >= SmlWorksheet.excelRowCount ||
+          SmlTables.problem(sheet, next, table: table) != null ||
+          [
+            for (var col = range.minCol; col <= range.maxCol; col++)
+              sheet.cellOrNull(SmlCellRef(col, row)),
+          ].any((cell) => cell?.hasContent ?? false)) {
+        lastValidationError = tableNoRoomMessage;
+        notifyListeners();
+        return false;
+      }
+    }
+    _commitTables(sheet, () {
+      table
+        ..range = next
+        ..totalsRow = totals;
+      if (!totals) {
+        for (var col = range.minCol; col <= range.maxCol; col++) {
+          final cell = sheet.cellOrNull(SmlCellRef(col, row));
+          if (cell == null) continue;
+          cell
+            ..formula = null
+            ..value = null
+            ..type = SmlCellType.string;
+        }
+        return;
+      }
+      if (range.minCol < range.maxCol) {
+        FormulaEvaluator.applyInput(
+          workbook,
+          sheet,
+          sheet.cell(SmlCellRef(range.minCol, row)),
+          label,
+        );
+      }
+      final last = table.dataRange;
+      final numbers = [
+        for (var r = last.minRow; r <= last.maxRow; r++)
+          sheet.cellOrNull(SmlCellRef(range.maxCol, r))?.value,
+      ].nonNulls;
+      // Texts are counted, as they have no sum.
+      final function = numbers.every((value) => value is num) ? 109 : 103;
+      final column = SmlTableReference.escape(
+        table.headerName(sheet, range.maxCol),
+      );
+      final above = sheet.cellOrNull(SmlCellRef(range.maxCol, row - 1));
+      FormulaEvaluator.applyInput(
+        workbook,
+        sheet,
+        sheet.cell(SmlCellRef(range.maxCol, row))
+          ..styleIndex = function == 109 ? above?.styleIndex ?? 0 : 0,
+        '=SUBTOTAL($function,${table.name}[$column])',
+      );
+    });
+    return true;
+  }
+
+  /// Turns [table] into plain cells. Formulas that refer to it get the
+  /// addresses of its cells.
+  void removeTable(SmlTable table) {
+    if (!config.allowsMutation || !sheet.tables.contains(table)) return;
+    commitPendingEdits();
+    if (_refusesOverwrite()) return;
+    _commitTables(sheet, everySheet: true, () {
+      for (final tab in workbook.sheets) {
+        for (final cell in tab.allCells) {
+          final formula = cell.formula;
+          if (formula == null) continue;
+          final plain = FormulaTables.expand(
+            formula,
+            workbook,
+            tab,
+            cell.ref,
+            only: table,
+          );
+          if (plain != formula) cell.moveFormula(plain);
+        }
+      }
+      if (identical(SmlTables.filtered(sheet), table)) {
+        sheet.autoFilter!.hideValues(sheet, 0, const {});
+        sheet.autoFilter = null;
+      }
+      sheet.tables.remove(table);
+    });
+  }
+
+  /// Runs [change], which concerns tables of [sheet], as one step to undo.
+  /// Formulas of other sheets are restored too if it changes [everySheet].
+  void _commitTables(
+    SmlWorksheet sheet,
+    void Function() change, {
+    bool everySheet = false,
+  }) {
+    final before = _TablesSnap.capture(workbook, sheet, everySheet);
+    _TablesSnap? after;
+    commands.commit(
+      _CallbackCommand(
+        executeFn: () {
+          if (after case final after?) {
+            after.restore();
+          } else {
+            change();
+          }
+          recalculateWorkbook();
+        },
+        undoFn: () {
+          after = _TablesSnap.capture(workbook, sheet, everySheet);
+          before.restore();
+          recalculateWorkbook();
+        },
+      ),
+    );
+    notifyListeners();
+  }
+
+  /// The table that takes in [cell] as its next row or column when something is
+  /// typed there, with its new range.
+  (SmlTable, SmlRange)? _growingTable(SmlWorksheet sheet, SmlCellRef cell) {
+    for (final table in sheet.tables) {
+      final range = table.range;
+      final below =
+          !table.totalsRow &&
+          cell.row == range.maxRow + 1 &&
+          cell.col >= range.minCol &&
+          cell.col <= range.maxCol;
+      final beside =
+          cell.col == range.maxCol + 1 &&
+          cell.row >= range.minRow &&
+          cell.row <= range.maxRow;
+      if (!below && !beside) continue;
+      final next = SmlRange(
+        range.start,
+        SmlCellRef(
+          beside ? cell.col : range.maxCol,
+          below ? cell.row : range.maxRow,
+        ),
+      );
+      // Other cells there have their own meaning.
+      final added = below
+          ? SmlRange(SmlCellRef(range.minCol, cell.row), next.end)
+          : SmlRange(SmlCellRef(cell.col, range.minRow), next.end);
+      if (added.cells.any((ref) {
+            final other = sheet.cellOrNull(ref);
+            return (ref.col != cell.col || ref.row != cell.row) &&
+                (other?.hasContent ?? false);
+          }) ||
+          SmlTables.problem(
+                sheet,
+                next,
+                table: table,
+                header: table.headerRow,
+                totals: table.totalsRow,
+              ) !=
+              null) {
+        continue;
+      }
+      return (table, next);
+    }
+    return null;
+  }
+
+  /// Extends [table] to [range], with the formulas of its last row in a new one.
+  void _growTable(SmlWorksheet sheet, SmlTable table, SmlRange range) {
+    final before = table.range;
+    final filter = sheet.autoFilter;
+    final filtered = identical(SmlTables.filtered(sheet), table);
+    table.range = range;
+    if (filtered) {
+      sheet.autoFilter = filter!.moved(
+        table.filterRange,
+        row: (row) => row,
+        column: (column) => column,
+      );
+    }
+    if (range.maxCol > before.maxCol) _settleTable(sheet, table);
+    if (range.maxRow == before.maxRow || before.maxRow <= before.minRow) return;
+    for (var col = range.minCol; col <= range.maxCol; col++) {
+      final above = sheet.cellOrNull(SmlCellRef(col, before.maxRow));
+      if (above == null) continue;
+      final target = SmlCellRef(col, range.maxRow);
+      final now = sheet.cellOrNull(target);
+      if (now?.hasContent ?? false) {
+        // What is typed looks like the cells above it.
+        if (now!.styleIndex == 0) {
+          final typed = now.copy();
+          now
+            ..assignFormat(above)
+            ..hyperlink = typed.hyperlink;
+        }
+        continue;
+      }
+      if (above.formula == null || above.spillRange != null) {
+        sheet.cell(target)
+          ..assignFormat(above)
+          ..hyperlink = null;
+        continue;
+      }
+      _continueCells(
+        sheet,
+        [above.ref],
+        [(cell: target, index: 1)],
+        SmlFillMode.copy,
+      );
+    }
+  }
+
+  /// Draws each selected row in the cell behind it, or a single column in the
+  /// cell below it. False if there are no numbers, or no room.
+  bool addSparklines([SmlSparklineKind kind = SmlSparklineKind.line]) {
+    if (!config.allowsMutation) return false;
+    commitPendingEdits();
+    if (_refusesOverwrite()) return false;
+    final range = _usedPart(_tableRange);
+    final down = range.minCol == range.maxCol;
+    final lines = [
+      if (down)
+        SmlSparkline(
+          source: range,
+          anchor: SmlCellRef(range.minCol, range.maxRow + 1),
+          kind: kind,
+        )
+      else
+        for (var row = range.minRow; row <= range.maxRow; row++)
+          SmlSparkline(
+            source: SmlRange(
+              SmlCellRef(range.minCol, row),
+              SmlCellRef(range.maxCol, row),
+            ),
+            anchor: SmlCellRef(range.maxCol + 1, row),
+            kind: kind,
+          ),
+    ]..removeWhere((line) => line.samples(sheet).isEmpty);
+    if (lines.isEmpty) {
+      lastValidationError = noNumbersMessage;
+      notifyListeners();
+      return false;
+    }
+    if (lines.any(
+      (line) =>
+          line.anchor.col >= SmlWorksheet.excelColumnCount ||
+          line.anchor.row >= SmlWorksheet.excelRowCount ||
+          (sheet.cellOrNull(line.anchor)?.hasContent ?? false),
+    )) {
+      lastValidationError = occupiedMessage;
+      notifyListeners();
+      return false;
+    }
+    _commitList(
+      sheet.sparklines,
+      (all) => all
+        ..removeWhere(
+          (old) => lines.any((line) => line.anchor.a1 == old.anchor.a1),
+        )
+        ..addAll(lines),
+    );
+    return true;
+  }
+
+  /// Whether the selected cells have sparklines.
+  bool get hasSelectedSparklines =>
+      sheet.sparklines.any((line) => selection.contains(line.anchor));
+
+  /// Takes the sparklines out of the selected cells.
+  void removeSparklines() {
+    if (!config.allowsMutation ||
+        !hasSelectedSparklines ||
+        _refusesOverwrite()) {
       return;
     }
-    final table = SmlTable(name: name, range: range ?? selection.range);
-    _commitList(sheet.tables, (tables) => tables.add(table));
+    _commitList(
+      sheet.sparklines,
+      (all) => all.removeWhere((line) => selection.contains(line.anchor)),
+    );
   }
 
   /// addSparkline API.
@@ -22102,6 +22546,99 @@ class _HeadingSnap {
     paragraph.inlines
       ..clear()
       ..addAll(WordEditorController._cloneInlinesFrom(inlines));
+  }
+}
+
+/// The cells of a sheet with its tables, and the formulas of other sheets.
+class _TablesSnap {
+  _TablesSnap._(
+    this.sheet,
+    this.grid,
+    this.tables,
+    this.filter,
+    this.hiddenValues,
+    this.tableFilters,
+    this.hiddenRows,
+    this.formulas,
+  );
+
+  factory _TablesSnap.capture(
+    SmlWorkbook book,
+    SmlWorksheet sheet,
+    bool everySheet,
+  ) => _TablesSnap._(
+    sheet,
+    _SheetGridSnap.capture(sheet),
+    [
+      for (final table in sheet.tables)
+        (table: table, state: table.copy()..sharesFilter = table.sharesFilter),
+    ],
+    sheet.autoFilter,
+    {
+      for (final MapEntry(:key, :value)
+          in (sheet.autoFilter?.hiddenValues ?? const {}).entries)
+        key: {...value},
+    },
+    [...sheet.importedTableFilters],
+    {...sheet.hiddenRows},
+    [
+      if (everySheet)
+        for (final tab in book.sheets) ...[
+          if (!identical(tab, sheet))
+            for (final cell in tab.allCells)
+              if (cell.formula != null) _formula(cell),
+          for (final rule in tab.activeValidations)
+            () {
+              final (first, second) = (rule.formula1, rule.formula2);
+              return () => rule
+                ..formula1 = first
+                ..formula2 = second;
+            }(),
+          for (final rule in tab.conditionalFormats)
+            () {
+              final (first, second) = (rule.formula, rule.formula2);
+              return () => rule
+                ..formula = first
+                ..formula2 = second;
+            }(),
+        ],
+    ],
+  );
+
+  static void Function() _formula(SmlCell cell) {
+    final formula = cell.formula!;
+    return () => cell.moveFormula(formula);
+  }
+
+  final SmlWorksheet sheet;
+  final _SheetGridSnap grid;
+  final List<({SmlTable table, SmlTable state})> tables;
+  final SmlAutoFilter? filter;
+  final Map<int, Set<String>> hiddenValues;
+  final List<SmlAutoFilter> tableFilters;
+  final Set<int> hiddenRows;
+  final List<void Function()> formulas;
+
+  void restore() {
+    grid.restore(sheet);
+    sheet.tables
+      ..clear()
+      ..addAll([for (final (:table, :state) in tables) table..assign(state)]);
+    sheet
+      ..autoFilter = filter
+      ..importedTableFilters.clear()
+      ..importedTableFilters.addAll(tableFilters)
+      ..hiddenRows.clear()
+      ..hiddenRows.addAll(hiddenRows);
+    filter?.hiddenValues
+      ?..clear()
+      ..addAll({
+        for (final MapEntry(:key, :value) in hiddenValues.entries)
+          key: {...value},
+      });
+    for (final restore in formulas) {
+      restore();
+    }
   }
 }
 

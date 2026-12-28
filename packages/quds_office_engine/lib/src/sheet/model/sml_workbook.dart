@@ -1374,6 +1374,9 @@ class SmlWorksheet {
   /// Saved filter visibility from native XLSX table parts.
   final List<SmlAutoFilter> importedTableFilters = <SmlAutoFilter>[];
 
+  /// The parts of the file with tables that [tables] has, or had.
+  final Set<String> importedTableParts = {};
+
   /// printArea API.
   SmlRange? printArea;
 

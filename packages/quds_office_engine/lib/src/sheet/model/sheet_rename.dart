@@ -100,6 +100,7 @@ class SheetRenameEdit {
         pivot.rowField,
         pivot.dataField,
       ],
+      for (final line in sheet.sparklines) ...[line, line.sourceSheetName],
       for (final drawing in sheet.drawings) ...[
         drawing,
         drawing.sourceSheetName,
@@ -348,6 +349,11 @@ abstract final class SheetRename {
       for (final pivot in tab.pivots) {
         if (matches(pivot.sourceSheetName)) {
           change(pivot.sourceSheetName, name, (v) => pivot.sourceSheetName = v);
+        }
+      }
+      for (final line in tab.sparklines) {
+        if (matches(line.sourceSheetName)) {
+          change(line.sourceSheetName, name, (v) => line.sourceSheetName = v);
         }
       }
       for (final drawing in tab.drawings) {

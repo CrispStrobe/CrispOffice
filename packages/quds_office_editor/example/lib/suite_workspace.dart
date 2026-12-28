@@ -8911,10 +8911,13 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
             Icons.table_chart_outlined,
             _t('Table', StudioStrings.de('Table'), 'جدول'),
             _canMutate
-                ? () => _sheet.addTable(
-                    name: 'Table${_sheet.sheet.tables.length + 1}',
-                  )
+                ? () => _sheet.activeTable == null
+                      ? _sheet.addTable(
+                          baseName: _t('Table', 'Tabelle', 'جدول'),
+                        )
+                      : _sheetDialog(showStudioSheetTable)
                 : null,
+            selected: _sheet.activeTable != null,
           ),
           _cmd(
             Icons.checklist,
@@ -8931,10 +8934,47 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
             _t('Fill', StudioStrings.de('Fill'), 'تعبئة'),
             _canMutate ? () => _sheet.fillSeries() : null,
           ),
-          _cmd(
+          _ribbonMenu(
+            'sheet-sparkline',
             Icons.show_chart,
             _t('Sparkline', StudioStrings.de('Sparkline'), 'شرارة'),
-            _canMutate ? () => _sheet.addSparkline() : null,
+            <StudioCmd>[
+              for (final (kind, icon, label) in [
+                (
+                  SmlSparklineKind.line,
+                  Icons.show_chart,
+                  _t('Line', 'Linie', 'خط'),
+                ),
+                (
+                  SmlSparklineKind.column,
+                  Icons.bar_chart,
+                  _t('Columns', 'Säulen', 'أعمدة'),
+                ),
+                (
+                  SmlSparklineKind.winLoss,
+                  Icons.unfold_more,
+                  _t('Gains and losses', 'Gewinn und Verlust', 'ربح وخسارة'),
+                ),
+              ])
+                StudioCmd(
+                  icon: icon,
+                  label: label,
+                  accent: _accent,
+                  foreground: _officeTheme.chromeText,
+                  onPressed: _canMutate
+                      ? () => _sheet.addSparklines(kind)
+                      : null,
+                ),
+              StudioCmd(
+                icon: Icons.delete_outline,
+                label: _t('Remove', 'Entfernen', 'إزالة'),
+                accent: _accent,
+                foreground: _officeTheme.chromeText,
+                onPressed: _canMutate && _sheet.hasSelectedSparklines
+                    ? _sheet.removeSparklines
+                    : null,
+              ),
+            ],
           ),
           _cmd(
             Icons.adjust,

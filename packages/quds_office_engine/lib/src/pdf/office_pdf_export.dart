@@ -13,12 +13,13 @@ import '../fonts/office_typeface.dart';
 import '../fonts/sbix_bitmap_font.dart';
 import '../fonts/sfnt_parser.dart';
 import '../opc/opc_archive.dart';
-import '../opc/relationships.dart';
 import '../opc/repair/office_repair.dart';
 import '../opc/zip/crc32.dart';
 import '../sheet/formula/formula_eval.dart';
 import '../sheet/model/sml_analysis.dart' show SmlConditionalKind;
 import '../sheet/model/sml_conditional_format.dart';
+import '../sheet/model/sml_sparkline.dart';
+import '../sheet/model/sml_table_formats.dart';
 import '../sheet/model/sml_workbook.dart';
 import '../sheet/serial/sheet_print_controls.dart';
 import '../sheet/serial/sheet_print_pictures.dart';
@@ -40,7 +41,6 @@ import '../word/model/word_toc.dart';
 import '../word/model/word_tree.dart';
 import '../word/properties/wml_properties.dart';
 import '../word/serial/word_deserializer.dart';
-import '../xml/namespaces.dart';
 import '../xml/xml_node.dart';
 import 'file/text/pdf_std14.dart';
 import 'office_pdf_visuals.dart';
@@ -1571,7 +1571,25 @@ abstract final class OfficePdfExport {
         firstRowStyle != null &&
         book.styles?.familyAt(firstRowStyle)?.trim().toLowerCase() == 'arial' &&
         book.styles?.sizeAt(firstRowStyle) == 14;
-    final tables = _printTables(book.package, sheet.sourcePartUri, book.styles);
+    final tables = _printTables(sheet, book.package, book.styles);
+    final tableFormats = SmlTableFormats(sheet, book.styles);
+    final tableCells = <SmlCell, SmlCell>{};
+    final sparklines = {
+      for (final line in sheet.sparklines.reversed)
+        (line.anchor.col, line.anchor.row): line,
+    };
+    // The cell as a table colors its text.
+    SmlCell? inTable(SmlCell? cell) {
+      if (cell == null || tableFormats.isEmpty) return cell;
+      final text = tableFormats.textOf(cell);
+      if (text == null) return cell;
+      return tableCells[cell] ??= () {
+        final copy = cell.copy()..fontBold = text.bold;
+        if (text.color.isNotEmpty) copy.fontRgb = text.color;
+        return copy;
+      }();
+    }
+
     final themeColors = book.styles?.themeColors ?? const <String>[];
     final mediumAccent = SmlStyleSheet.resolveColor(
       theme: '4',
@@ -1767,6 +1785,9 @@ abstract final class OfficePdfExport {
             control.end.row - (control.end.rowEmu == 0 ? 1 : 0),
           ),
         );
+      }
+      for (final (col, row) in sparklines.keys) {
+        include(col, row, col, row);
       }
       for (final table in tables) {
         include(
@@ -2385,11 +2406,13 @@ abstract final class OfficePdfExport {
           return table.medium ? mediumAccent : '';
         }
         final bodyOffset = offset - (table.hasHeader ? 1 : 0);
+        if (table.hasTotals && row == range.maxRow) return '';
         if (table.stripeRows && bodyOffset.isEven) {
           return table.medium ? mediumStripe : 'D9D9D9';
         }
+        return '';
       }
-      return '';
+      return tableFormats.fillAt(col, row);
     }
 
     String cellFill(int col, int row, SmlCell? cell) =>
@@ -6494,6 +6517,9 @@ abstract final class OfficePdfExport {
           mark(merge.c1, merge.r1);
         }
       }
+      for (final (col, row) in sparklines.keys) {
+        mark(col, row);
+      }
       for (final table in tables) {
         mark(table.range.maxCol, table.lastMarkedRow);
       }
@@ -7273,6 +7299,50 @@ abstract final class OfficePdfExport {
 
         final overflowBoundaries = <int, Set<int>>{};
 
+        void paintSparkline(
+          SmlSparkline line,
+          double x,
+          double y,
+          double width,
+          double height,
+        ) {
+          final shape = line.shape(line.samples(sheet, book));
+          final inset = 2 * scale;
+          final (left, foot) = (x + inset, y + height - inset);
+          final (w, h) = (width - 2 * inset, height - 2 * inset);
+          if (w <= 0 || h <= 0) return;
+          for (final bar in shape.bars) {
+            sink.canvas.fillRect(
+              left + bar.left * w,
+              foot - bar.top * h,
+              (bar.right - bar.left) * w,
+              (bar.top - bar.bottom) * h,
+              bar.below ? line.negativeRgb ?? line.colorRgb : line.colorRgb,
+            );
+          }
+          if (shape.points.isEmpty) return;
+          sink.canvas
+            ..setStrokeColor(line.colorRgb)
+            ..setLineWidth(0.75 * scale);
+          for (final (index, point) in shape.points.indexed) {
+            final (px, py) = (left + point.x * w, foot - point.y * h);
+            index == 0
+                ? sink.canvas.moveTo(px, py)
+                : sink.canvas.lineTo(px, py);
+          }
+          sink.canvas.stroke();
+          if (!line.markers && shape.points.length > 1) return;
+          for (final point in shape.points) {
+            sink.canvas.fillRect(
+              left + point.x * w - scale,
+              foot - point.y * h - scale,
+              2 * scale,
+              2 * scale,
+              line.colorRgb,
+            );
+          }
+        }
+
         void paintTableRules(int firstRow, int lastRow, double originY) {
           for (final style in tables) {
             final table = style.range;
@@ -7370,7 +7440,31 @@ abstract final class OfficePdfExport {
                 }
               }
             }
-            if (!style.hasBuiltInRules) continue;
+            if (!style.hasBuiltInRules) {
+              if (!style.hasRules || continuesRule) continue;
+              var y = originY;
+              for (
+                var row = firstRow;
+                row <= math.min(lastRow, table.maxRow);
+                row++
+              ) {
+                final height = rowHAt(row);
+                if (height <= 0) continue;
+                if (row >= table.minRow) {
+                  final lines = tableFormats.linesAt(table.minCol, row);
+                  for (final (color, at) in [
+                    (lines.top, y),
+                    (lines.bottom, y + height),
+                  ]) {
+                    if (color.isNotEmpty && at < pageH - bottom) {
+                      sink.canvas.fillRect(x, at, endX - x, scale, color);
+                    }
+                  }
+                }
+                y += height;
+              }
+              continue;
+            }
             if (style.medium) {
               if (continuesRule) continue;
               var y = originY;
@@ -7634,7 +7728,7 @@ abstract final class OfficePdfExport {
               final x = rtl
                   ? colX(anchor) + colWAt(anchor) - spanW
                   : colX(anchor);
-              final SmlCell? stored = sheet.rows[anchorRow]?.cells[anchor];
+              final stored = inTable(sheet.rows[anchorRow]?.cells[anchor]);
               final conditional = conditionalFormats.resolve(
                 SmlCellRef(anchor, anchorRow),
               );
@@ -7689,6 +7783,9 @@ abstract final class OfficePdfExport {
                     (merge?.c1 ?? c) + 1,
                   ),
                 );
+                if (sparklines[(anchor, anchorRow)] case final line?) {
+                  paintSparkline(line, x, y, spanW, spanH);
+                }
               }
               if (splitMerge || splitMergeRows) sink.canvas.restore();
               final shown = stored == null
@@ -11250,68 +11347,55 @@ abstract final class OfficePdfExport {
   static final _invalidSheetUrlCharacter = RegExp(r'[\x00-\x20\x7f\\]');
 
   static List<_WorksheetPrintTable> _printTables(
+    SmlWorksheet sheet,
     OpcPackage? package,
-    String? sheetUri,
     SmlStyleSheet? styles,
   ) {
-    if (package == null || sheetUri == null) return const [];
-    final relationships = package.relationshipsFor(sheetUri);
-    final ranges = <_WorksheetPrintTable>[];
-    for (final link in relationships.byType('${OfficeNamespaces.r}/table')) {
-      if (link.targetMode != RelationshipTargetMode.internal) continue;
-      final part = package.getPart(relationships.resolve(link));
-      if (part == null || part.length > 1024 * 1024) continue;
-      final table = XmlDocument.parse(part.readText()).root;
-      final style = table?.firstChild(
-        'tableStyleInfo',
-        namespaceUri: OfficeNamespaces.x,
-      );
-      final reference = table?.getAttribute('ref');
-      final name = style?.getAttribute('name');
-      final hasBuiltInRules =
-          name == 'TableStyleLight1' || name == 'TableStyleMedium2';
-      final borderId = int.tryParse(
-        table?.getAttribute('tableBorderDxfId') ?? '',
-      );
+    final tables = <_WorksheetPrintTable>[];
+    for (final table in sheet.tables) {
+      final uri = table.sourcePartUri;
+      final part = uri == null ? null : package?.getPart(uri);
+      final borderId = part == null || part.length > 1024 * 1024
+          ? null
+          : int.tryParse(
+              XmlDocument.parse(
+                    part.readText(),
+                  ).root?.getAttribute('tableBorderDxfId') ??
+                  '',
+            );
       final outline = borderId == null
           ? null
           : styles?.differentialBordersAt(borderId);
-      if (reference == null ||
-          (!hasBuiltInRules &&
-              outline?.top == null &&
-              outline?.bottom == null &&
-              outline?.left == null &&
-              outline?.right == null)) {
+      final hasRules = table.look(styles?.themeColors ?? const []) != null;
+      if (!hasRules &&
+          outline?.top == null &&
+          outline?.bottom == null &&
+          outline?.left == null &&
+          outline?.right == null) {
         continue;
       }
-      try {
-        final range = SmlRange.parse(reference);
-        if (range.minCol >= 0 &&
-            range.minRow >= 0 &&
-            range.maxCol < SmlWorksheet.excelColumnCount &&
-            range.maxRow < SmlWorksheet.excelRowCount) {
-          final stripes = style?.getAttribute('showRowStripes');
-          ranges.add((
-            range: range,
-            hasBuiltInRules: hasBuiltInRules,
-            outline: outline,
-            lastMarkedRow:
-                hasBuiltInRules ||
-                    outline?.bottom != null ||
-                    outline?.left != null ||
-                    outline?.right != null
-                ? range.maxRow
-                : range.minRow,
-            hasHeader: table?.getAttribute('headerRowCount') != '0',
-            medium: name == 'TableStyleMedium2',
-            stripeRows: stripes == '1' || stripes == 'true',
-          ));
-        }
-      } on FormatException {
-        // Ignore the rule of an optional table with an invalid range.
-      }
+      final range = table.range;
+      tables.add((
+        range: range,
+        hasBuiltInRules:
+            table.styleName == 'TableStyleLight1' ||
+            table.styleName == 'TableStyleMedium2',
+        hasRules: hasRules,
+        outline: outline,
+        lastMarkedRow:
+            hasRules ||
+                outline?.bottom != null ||
+                outline?.left != null ||
+                outline?.right != null
+            ? range.maxRow
+            : range.minRow,
+        hasHeader: table.headerRow,
+        hasTotals: table.totalsRow,
+        medium: table.styleName == 'TableStyleMedium2',
+        stripeRows: table.bandedRows,
+      ));
     }
-    return ranges;
+    return tables;
   }
 
   static String? _worksheetWebLink(String? target) {
@@ -12738,7 +12822,9 @@ abstract final class OfficePdfExport {
 typedef _WorksheetPrintTable = ({
   SmlRange range,
   bool hasHeader,
+  bool hasTotals,
   bool hasBuiltInRules,
+  bool hasRules,
   bool medium,
   bool stripeRows,
   SmlCellBorders? outline,

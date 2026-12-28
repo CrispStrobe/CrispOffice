@@ -4,6 +4,12 @@ All notable changes to `quds_office_editor` are documented here.
 
 ## Unreleased
 
+- `addTable` takes the block of cells around the active one, finds its header and
+  refuses what cannot be a table. `changeTable`, `setTableTotals` and
+  `removeTable` are new. Tables grow with what is typed below or beside them, and
+  the first formula in a column fills it. All of that can be undone.
+- `addSparklines` draws the numbers of each selected row or of a column, and
+  `removeSparklines` takes them away.
 - `addSheet`, `duplicateSheet`, `moveSheet`, `deleteSheet`, `setSheetHidden` and
   `setSheetTabColor` can be undone. Ctrl+Page Up and Page Down pass over hidden
   sheets. Files that protect their sheets refuse all of that.

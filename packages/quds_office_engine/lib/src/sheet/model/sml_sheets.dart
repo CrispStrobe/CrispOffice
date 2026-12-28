@@ -2,7 +2,7 @@ import 'dart:math' as math;
 
 import '../../visual/office_visual.dart';
 import 'sml_analysis.dart';
-import 'sml_sparkline.dart';
+import 'sml_tables.dart';
 import 'sml_workbook.dart';
 
 /// Names, numbers and copies of the sheets of a workbook.
@@ -124,22 +124,10 @@ abstract final class SmlSheets {
                   author: comment.author,
                 ),
             ],
-            sparklines: [
-              for (final line in source.sparklines)
-                SmlSparkline(
-                  source: line.source,
-                  anchor: line.anchor,
-                  kind: line.kind,
-                ),
-            ],
+            sparklines: [for (final line in source.sparklines) line.copy()],
             tables: [
               for (final table in source.tables)
-                SmlTable(
-                  name: _freeTableName(book, table.name),
-                  range: table.range,
-                  headerRow: table.headerRow,
-                  bandedRows: table.bandedRows,
-                ),
+                table.copy(name: _freeTableName(book, table.name)),
             ],
             drawings: [
               for (final drawing in source.drawings)
@@ -171,6 +159,10 @@ abstract final class SmlSheets {
           ..spillRange = cell.currentSpillRange;
       }
     }
+    SmlTables.renameIn(copy, {
+      for (final (index, table) in source.tables.indexed)
+        table.name.toLowerCase(): copy.tables[index].name,
+    });
     return copy
       ..restoreColumns(source.captureColumns())
       ..restoreRowHeights({
