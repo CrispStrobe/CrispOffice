@@ -241,12 +241,17 @@ void main() {
 
   test('every shape is saved, read and made of every other one', () {
     for (final from in SheetChartShape.values) {
+      if (from == SheetChartShape.prices) continue;
       final data = book();
       final drawing = insert(data, shape: from);
       expect(SheetChartShape.of(drawing.visual), from);
       final read = reopened(data).firstSheet.drawings.single.visual;
       expect(SheetChartShape.of(read), from, reason: '$from read');
       for (final to in SheetChartShape.values) {
+        if (to == SheetChartShape.prices) {
+          expect(to.suitsVisual(drawing.visual), isFalse);
+          continue;
+        }
         SheetDrawingIo.changeNativeChart(
           data,
           data.firstSheet,
@@ -258,6 +263,93 @@ void main() {
         expect(partOf(data), contains("'My Data'!\$C\$2:\$C\$4"));
       }
     }
+  });
+
+  test('prices are lines from low to high, with boxes from first to last', () {
+    for (final first in [true, false]) {
+      final data = book([
+        ['Day', if (first) 'Open', 'High', 'Low', 'Close'],
+        [46027, if (first) 100, 110, 95, 105],
+        [46034, if (first) 105, 112, 101, 103],
+        [46041, if (first) 103, 108, 99, null],
+      ]);
+      final styles = data.styles = SmlStyleSheet();
+      for (final row in [2, 3, 4]) {
+        data.firstSheet.cellA1('A$row').styleIndex = styles.xfFor(
+          numFmtCode: 'd mmm',
+        );
+      }
+      final range = first ? 'A1:E4' : 'A1:D4';
+      expect(
+        () => insert(
+          data,
+          shape: SheetChartShape.prices,
+          range: 'A1:${first ? 'C' : 'B'}4',
+        ),
+        throwsArgumentError,
+      );
+      final drawing = insert(data, shape: SheetChartShape.prices, range: range);
+      for (final visual in [
+        drawing.visual,
+        reopened(data).firstSheet.drawings.single.visual,
+        OdsSheetReader.readBytes(
+          OdsSheetWriter.writeBytes(data),
+        ).firstSheet.drawings.single.visual,
+      ]) {
+        expect(SheetChartShape.of(visual), SheetChartShape.prices);
+        final chart = visual.importedBarChart!;
+        expect(chart.series.map((series) => series.name), [
+          if (first) 'Open',
+          'High',
+          'Low',
+          'Close',
+        ]);
+        expect(chart.categories, ['5 Jan', '12 Jan', '19 Jan']);
+        expect(chart.stock!.rising, first ? 'FFFFFF' : null);
+        final layout = OfficeBarLayout(visual, 400, 300);
+        final lines = layout.bars.where((bar) => bar.width == 1).toList();
+        expect(lines, hasLength(3));
+        // The first line goes from 95 to 110, and the second from 101 to 112.
+        expect(lines[0].height / lines[1].height, closeTo(15 / 11, 1e-6));
+        expect(lines[0].y, greaterThan(lines[1].y));
+        final boxes = [
+          for (final bar in layout.bars)
+            if (bar.color == 'FFFFFF') bar,
+        ];
+        // The price rose on the first day only, and the last has no end.
+        expect(boxes, hasLength(first ? 1 : 0));
+        expect(layout.lines, isEmpty);
+      }
+      expect(partOf(data), contains('<c:auto val="0"/>'));
+      expect(partOf(data), contains('<c:formatCode>d mmm</c:formatCode>'));
+
+      SheetDrawingIo.changeNativeChart(
+        data,
+        data.firstSheet,
+        drawing,
+        shape: SheetChartShape.columns,
+      );
+      expect(drawing.visual.importedBarChart!.stock, isNull);
+      expect(drawing.visual.importedBarChart!.categories, [
+        '5 Jan',
+        '12 Jan',
+        '19 Jan',
+      ]);
+      expect(SheetChartShape.prices.suitsVisual(drawing.visual), isTrue);
+    }
+  });
+
+  test('prices can lie in rows, too', () {
+    final data = book([
+      ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'],
+      ['High', 9, 8, 9, 7, 9],
+      ['Low', 5, 4, 3, 5, 6],
+      ['Close', 6, 7, 8, 6, 7],
+    ]);
+    final drawing = insert(data, shape: SheetChartShape.prices, range: 'A1:F4');
+    final chart = drawing.visual.importedBarChart!;
+    expect(chart.series.map((series) => series.name), ['High', 'Low', 'Close']);
+    expect(chart.categories, ['Mon', 'Tue', 'Wed', 'Thu', 'Fri']);
   });
 
   test('points lie at their numbers, and years do not begin at zero', () {
@@ -324,6 +416,500 @@ void main() {
     );
     expect(drawing.visual.importedRings, isNull);
     expect(layout().slices, hasLength(3));
+  });
+
+  test('a radar chart has its categories around a middle', () {
+    final data = book([
+      ['Subject', 'Anna', 'Ben'],
+      ['North', 8, 4],
+      ['East', 6, 5],
+      ['South', 4, null],
+      ['West', 2, 8],
+    ]);
+    final drawing = insert(data, shape: SheetChartShape.radar, range: 'A1:C5');
+    OfficeBarLayout layout([SmlDrawing? of]) =>
+        OfficeBarLayout((of ?? drawing).visual, 400, 300);
+    expect(SheetChartShape.of(drawing.visual), SheetChartShape.radar);
+    final before = layout();
+    expect(before.bars, hasLength(2), reason: 'only the legend');
+    expect(before.dots, hasLength(7));
+    // North, east, south and west lie where they do on a map.
+    final [north, east, south, west] = before.dots.take(4).toList();
+    final (x, y) = (north.x, east.y);
+    expect(north.y, lessThan(y));
+    expect(east.x, greaterThan(x));
+    expect(south.y, greaterThan(y));
+    expect(west.x, lessThan(x));
+    expect(south.x, closeTo(x, 1e-6));
+    expect(west.y, closeTo(y, 1e-6));
+    expect((y - north.y) / (x - west.x), closeTo(4, 1e-6));
+    // The first line is closed, and the second one open where a mark is
+    // missing.
+    final [whole, open] = before.lines;
+    expect(whole.points, hasLength(5));
+    expect(whole.points.first, whole.points.last);
+    expect(open.points, hasLength(3));
+    final labels = {for (final label in before.labels) label.text: label};
+    expect(labels['North']!.y, lessThan(north.y));
+    expect(labels['East']!.x, greaterThan(east.x));
+    expect(labels['East']!.alignment, 0);
+    expect(labels['West']!.alignment, 1);
+    expect(labels, contains('0'));
+
+    data.firstSheet.cellA1('B2').value = 4.0;
+    SheetChartData.refreshWorkbook(data);
+    final again = reopened(data).firstSheet.drawings.single;
+    for (final changed in [layout(), layout(again)]) {
+      expect(changed.dots.first.y, closeTo(2 * y - changed.dots[2].y, 1e-6));
+    }
+    expect(SheetChartShape.of(again.visual.copy()), SheetChartShape.radar);
+
+    expect(
+      SheetDrawingIo.changeNativeChart(
+        data,
+        data.firstSheet,
+        drawing,
+        shape: SheetChartShape.filledRadar,
+      ),
+      isTrue,
+    );
+    expect(partOf(data), contains('<c:radarStyle val="filled"/>'));
+    expect(layout().areas.map((area) => area.points.length), [4, 4]);
+    expect(layout().lines, isEmpty);
+    expect(layout().dots, isEmpty);
+    final filled = reopened(data).firstSheet.drawings.single.visual;
+    expect(SheetChartShape.of(filled), SheetChartShape.filledRadar);
+
+    SheetDrawingIo.changeNativeChart(
+      data,
+      data.firstSheet,
+      drawing,
+      shape: SheetChartShape.columns,
+    );
+    expect(drawing.visual.importedBarChart!.radar, isNull);
+    expect(layout().bars, hasLength(7 + 2));
+  });
+
+  test('charts take in new numbers and leave out cleared cells', () {
+    for (final shape in SheetChartShape.values) {
+      if (shape == SheetChartShape.pie || !shape.suits(2)) continue;
+      final data = book([
+        ['', 'First', 'Second'],
+        [1, 3, 5],
+        [2, null, 4],
+        [3, 2, null],
+        [4, 6, 9],
+      ]);
+      final sheet = data.firstSheet;
+      final drawing = insert(data, shape: shape, range: 'A1:C5');
+      List<List<(int, double)>> points(SmlDrawing drawing) {
+        final visual = drawing.visual;
+        return [
+          for (final series in [
+            ...?visual.importedBarChart?.series,
+            ...?visual.importedLineChart?.series,
+            ...?visual.importedRings,
+          ])
+            [
+              for (final point in series.points)
+                (point.x!.toInt(), point.value),
+            ],
+        ];
+      }
+
+      List<List<(int, double)>> after(void Function() change) {
+        change();
+        SheetChartData.refreshWorkbook(data);
+        final now = points(drawing);
+        expect(OfficePdfExport.workbook(data), isNotEmpty);
+        expect(
+          points(reopened(data).firstSheet.drawings.single),
+          now,
+          reason: '$shape',
+        );
+        // What the file says is the same, for programs that do not calculate.
+        final plot = XmlDocument.parse(
+          partOf(data),
+        ).root!.firstChild('chart')!.firstChild('plotArea')!;
+        expect(
+          [
+            for (final group in plot.childElements)
+              for (final item in group.childrenNamed('ser'))
+                [
+                  for (final point
+                      in (item.firstChild('val') ?? item.firstChild('yVal'))!
+                          .firstChild('numRef')!
+                          .firstChild('numCache')!
+                          .childrenNamed('pt'))
+                    (
+                      int.parse(point.getAttribute('idx')!),
+                      double.parse(point.firstChild('v')!.text),
+                    ),
+                ],
+          ],
+          now,
+          reason: '$shape',
+        );
+        return now;
+      }
+
+      expect(points(drawing), [
+        [(0, 3), (2, 2), (3, 6)],
+        [(0, 5), (1, 4), (3, 9)],
+      ], reason: '$shape');
+      expect(
+        after(() {
+          sheet.cellA1('B3')
+            ..value = 7.0
+            ..type = SmlCellType.number;
+          sheet.cellA1('C4').formula = 'B4*4';
+          sheet.cellA1('C2').value = null;
+        }),
+        [
+          [(0, 3), (1, 7), (2, 2), (3, 6)],
+          [(1, 4), (2, 8), (3, 9)],
+        ],
+        reason: '$shape',
+      );
+      expect(
+        after(() {
+          for (var row = 2; row < 6; row++) {
+            sheet.cellA1('C$row')
+              ..value = null
+              ..formula = null;
+          }
+          sheet.cellA1('B2').value = null;
+        }),
+        [
+          [(1, 7), (2, 2), (3, 6)],
+          <(int, double)>[],
+        ],
+        reason: '$shape',
+      );
+    }
+  });
+
+  test('hidden and filtered rows have no place in a chart', () {
+    for (final shape in SheetChartShape.values) {
+      if (!shape.suits(2)) continue;
+      final data = book([
+        ['City', 'First', 'Second'],
+        ['A', 3, 5],
+        ['B', 4, 4],
+        ['C', 2, 1],
+        ['D', 6, 8],
+      ]);
+      final sheet = data.firstSheet;
+      final drawing = insert(data, shape: shape, range: 'A1:C5');
+      List<Object> seen([SmlWorkbook? of]) {
+        final tab = (of ?? data).firstSheet;
+        final visual = SheetChartData.shown(
+          of ?? data,
+          tab,
+          tab.drawings.single,
+        );
+        final labels = (visual.importedLineChart ?? visual.importedBarChart);
+        return [
+          for (final series in [
+            ...?visual.importedBarChart?.series,
+            ...?visual.importedLineChart?.series,
+            ...?visual.importedRings,
+          ])
+            [for (final point in series.points) (point.x!, point.value)],
+          visual.points.map((point) => point.value).toList(),
+          if (shape == SheetChartShape.pie || shape == SheetChartShape.ring)
+            visual.points.map((point) => point.label).join()
+          else if (labels case final OfficeLineChart chart)
+            chart.categories.join()
+          else if (labels case final OfficeBarChart chart
+              when chart.scatter == null)
+            chart.categories.join(),
+        ];
+      }
+
+      final points = shape.kind == ChartKind.scatter;
+      expect(
+        identical(SheetChartData.shown(data, sheet, drawing), drawing.visual),
+        isTrue,
+      );
+      final all = seen();
+      sheet.hiddenRows.add(2);
+      expect(seen(), [
+        if (shape != SheetChartShape.pie) ...[
+          [(0.0, 3.0), (1.0, 2.0), (2.0, 6.0)],
+          [(0.0, 5.0), (1.0, 1.0), (2.0, 8.0)],
+        ],
+        [
+          if (!points) ...[3.0, 2.0, 6.0],
+        ],
+        if (!points) 'ACD',
+      ], reason: '$shape');
+      expect(OfficePdfExport.workbook(data), isNotEmpty);
+      sheet
+        ..hiddenRows.clear()
+        ..autoFilter = SmlAutoFilter(range: SmlRange.parse('A1:C5'));
+      sheet.autoFilter!.hideValues(sheet, 0, {'A', 'C'});
+      expect(seen(), [
+        if (shape != SheetChartShape.pie) ...[
+          [(0.0, 4.0), (1.0, 6.0)],
+          [(0.0, 4.0), (1.0, 8.0)],
+        ],
+        [
+          if (!points) ...[4.0, 6.0],
+        ],
+        if (!points) 'BD',
+      ], reason: '$shape');
+      // The saved file still has all of the numbers.
+      final again = reopened(data);
+      again.firstSheet
+        ..autoFilter = null
+        ..hiddenRows.clear();
+      expect(seen(again), all, reason: '$shape');
+
+      drawing.visual.chart.showHidden = true;
+      expect(seen(), all, reason: '$shape');
+    }
+  });
+
+  test('dates and prices below a chart look like in their cells', () {
+    for (final shape in SheetChartShape.values) {
+      if (shape.kind == ChartKind.scatter || !shape.suits(2)) continue;
+      final data = book([
+        ['Day', 'First', 'Second'],
+        [46027, 3, 5],
+        [46034, 4, 4],
+      ]);
+      final sheet = data.firstSheet;
+      final styles = data.styles = SmlStyleSheet();
+      final day = styles.xfFor(numFmtCode: 'd mmm yyyy');
+      final price = styles.xfFor(numFmtCode: '0.00');
+      for (final row in [2, 3]) {
+        sheet.cellA1('A$row').styleIndex = day;
+      }
+      final drawing = insert(data, shape: shape, range: 'A1:C3');
+      List<String> labels(SmlWorkbook book) {
+        final visual = book.firstSheet.drawings.single.visual;
+        return visual.importedLineChart?.categories ??
+            visual.importedBarChart?.categories ??
+            [for (final point in visual.points) point.label];
+      }
+
+      expect(labels(data), ['5 Jan 2026', '12 Jan 2026'], reason: '$shape');
+      expect(labels(reopened(data)), labels(data), reason: '$shape');
+      sheet.cellA1('A2')
+        ..value = 2.5
+        ..styleIndex = price;
+      SheetChartData.refreshWorkbook(data);
+      expect(labels(data), ['2.50', '12 Jan 2026'], reason: '$shape');
+
+      // An axis can have a format of its own.
+      if (shape.kind == ChartKind.pie || shape.kind == ChartKind.donut) {
+        continue;
+      }
+      final part = data.package!.getPart(drawing.sourceChartPartUri!)!;
+      part.writeText(
+        part.readText().replaceFirst(
+          RegExp('formatCode="[^"]*" sourceLinked="1"'),
+          'formatCode="yyyy" sourceLinked="0"',
+        ),
+      );
+      expect(labels(reopened(data)).last, '2026', reason: '$shape');
+    }
+  });
+
+  test('dates over the numbers are labels or names, and no numbers', () {
+    for (final wide in [true, false]) {
+      final data = book([
+        ['', 46023, 46054, 46082, if (wide) 46113],
+        ['Bonn', 3, 5, 7, if (wide) 9],
+        ['Cairo', 4, 4, 2, if (wide) 1],
+        if (!wide) ...[
+          ['Rome', 1, 2, 3],
+          ['Oslo', 6, 2, 3],
+          ['Lima', 6, 2, 3],
+        ],
+      ]);
+      final styles = data.styles = SmlStyleSheet();
+      final month = styles.xfFor(numFmtCode: 'mmm yyyy');
+      for (final column in ['B', 'C', 'D', if (wide) 'E']) {
+        data.firstSheet.cellA1('${column}1').styleIndex = month;
+      }
+      final chart = insert(
+        data,
+        range: wide ? 'A1:E3' : 'A1:D6',
+      ).visual.importedBarChart!;
+      final months = ['Jan 2026', 'Feb 2026', 'Mar 2026', if (wide) 'Apr 2026'];
+      final names = chart.series.map((series) => series.name);
+      expect(wide ? chart.categories : names, months);
+      expect(wide ? names : chart.categories, contains('Cairo'));
+    }
+  });
+
+  test('names follow their cells, and hidden columns have no series', () {
+    for (final shape in SheetChartShape.values) {
+      final data = book([
+        ['', 'First', 'Second', if (!shape.suits(2)) 'Third'],
+        ['A', 3, 5, if (!shape.suits(2)) 4],
+        ['B', 4, 4, if (!shape.suits(2)) 4],
+        ['C', 2, 1, if (!shape.suits(2)) 1],
+      ]);
+      final sheet = data.firstSheet;
+      final range = shape.suits(2) ? 'A1:C4' : 'A1:D4';
+      final drawing = insert(data, shape: shape, range: range);
+      List<String> names(OfficeVisual visual) => [
+        for (final series in [
+          ...?visual.importedBarChart?.series,
+          ...?visual.importedLineChart?.series,
+          ...?visual.importedRings,
+        ])
+          series.name,
+      ];
+      OfficeVisual shown() => SheetChartData.shown(data, sheet, drawing);
+      if (shape == SheetChartShape.pie) {
+        sheet.setColumnHidden(1, hidden: true);
+        expect(shown().points, isEmpty);
+        expect(drawing.visual.points, hasLength(3));
+        continue;
+      }
+      sheet.cellA1('B1').value = 'Renamed';
+      SheetChartData.refreshWorkbook(data);
+      expect(names(shown()), [
+        'Renamed',
+        'Second',
+        if (!shape.suits(2)) 'Third',
+      ]);
+      expect(names(reopened(data).firstSheet.drawings.single.visual), [
+        'Renamed',
+        'Second',
+        if (!shape.suits(2)) 'Third',
+      ], reason: '$shape');
+      sheet.setColumnHidden(1, hidden: true);
+      expect(names(shown()), [
+        'Second',
+        if (!shape.suits(2)) 'Third',
+      ], reason: '$shape');
+      if (shown().importedBarChart != null) {
+        OfficeBarLayout(shown(), 400, 300);
+      }
+      sheet.setColumnHidden(2, hidden: true);
+      sheet.setColumnHidden(3, hidden: true);
+      expect(names(shown()), isEmpty);
+      if (shown().importedBarChart != null) {
+        final layout = OfficeBarLayout(shown(), 400, 300);
+        expect(layout.dots, isEmpty);
+        expect(
+          layout.lines.length,
+          shape.kind == ChartKind.radar ? anything : 0,
+        );
+      }
+      drawing.visual.chart.showHidden = true;
+      expect(names(shown()), hasLength(shape.suits(2) ? 2 : 3));
+    }
+  });
+
+  test('a file can say that its chart shows hidden cells', () {
+    final data = book();
+    final drawing = insert(data);
+    final part = data.package!.getPart(drawing.sourceChartPartUri!)!;
+    part.writeText(
+      part.readText().replaceFirst(
+        'plotVisOnly val="1"',
+        'plotVisOnly val="0"',
+      ),
+    );
+    final read = reopened(data);
+    final ods = OdsSheetReader.readBytes(OdsSheetWriter.writeBytes(read));
+    for (final book in [read, ods, reopened(ods)]) {
+      expect(book.firstSheet.drawings.single.visual.chart.showHidden, isTrue);
+    }
+    expect(drawing.visual.chart.showHidden, isFalse);
+  });
+
+  test('empty cells count as zero in lines whose file says so', () {
+    final data = book([
+      ['', 'First', 'Second'],
+      ['A', 3, 5],
+      ['B', 4, 4],
+      ['C', 2, 1],
+    ]);
+    final drawing = insert(data, shape: SheetChartShape.lines, range: 'A1:C4');
+    final part = data.package!.getPart(drawing.sourceChartPartUri!)!;
+    part.writeText(part.readText().replaceFirst('val="gap"', 'val="zero"'));
+    data.firstSheet.cellA1('B3').value = null;
+    data.firstSheet.cellA1('C3').value = null;
+    SheetChartData.refreshWorkbook(data);
+    for (final each in [drawing, reopened(data).firstSheet.drawings.single]) {
+      expect(
+        each.visual.importedLineChart!.series.map(
+          (series) => series.points.map((point) => point.value).toList(),
+        ),
+        [
+          [3, 0, 2],
+          [5, 0, 1],
+        ],
+      );
+    }
+    expect(partOf(data), isNot(contains('idx="1"><c:v>0')));
+  });
+
+  test('a radar chart joins or fills what is missing as its file says', () {
+    final data = book([
+      ['', 'Marks'],
+      ['A', 8],
+      ['B', null],
+      ['C', 4],
+      ['D', 2],
+      ['E', null],
+    ]);
+    final drawing = insert(data, shape: SheetChartShape.radar, range: 'A1:B6');
+    final part = data.package!.getPart(drawing.sourceChartPartUri!)!;
+    final xml = part.readText();
+    List<int> stretches(String blanks) {
+      part.writeText(xml.replaceFirst('val="gap"', 'val="$blanks"'));
+      final visual = reopened(data).firstSheet.drawings.single.visual;
+      return [
+        for (final line in OfficeBarLayout(visual, 400, 300).lines)
+          line.points.length,
+      ];
+    }
+
+    expect(xml, contains('<c:dispBlanksAs val="gap"/>'));
+    expect(stretches('gap'), [2]);
+    expect(stretches('span'), [4]);
+    expect(stretches('zero'), [6]);
+  });
+
+  test('radar charts stay inside their frame', () {
+    for (final count in [1, 2, 3, 24, 400]) {
+      final data = book([
+        ['Name', 'First', 'Second'],
+        for (var i = 0; i < count; i++)
+          ['A long name with many words $i', i % 7 - 2, 3],
+      ]);
+      final drawing = insert(
+        data,
+        shape: SheetChartShape.radar,
+        range: 'A1:C${count + 1}',
+      );
+      for (final (width, height) in [
+        (400.0, 300.0),
+        (120.0, 200.0),
+        (30.0, 20.0),
+      ]) {
+        final layout = OfficeBarLayout(drawing.visual, width, height);
+        for (final (x, y) in [
+          for (final dot in layout.dots) (dot.x, dot.y),
+          for (final line in layout.gridlines) ...[
+            (line.x1, line.y1),
+            (line.x2, line.y2),
+          ],
+          for (final label in layout.labels) (label.x, label.y),
+        ]) {
+          expect(x, inInclusiveRange(0, width), reason: '$count $width');
+          expect(y, inInclusiveRange(0, height), reason: '$count $width');
+        }
+      }
+    }
   });
 
   test('a new chart shows the values that were asked for', () {

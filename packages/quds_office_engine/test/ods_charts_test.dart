@@ -187,6 +187,40 @@ void main() {
     }
   });
 
+  test('radar charts keep their lines, points or areas', () {
+    for (final shape in [SheetChartShape.radar, SheetChartShape.filledRadar]) {
+      final book = _book();
+      SheetCharts.insert(
+        book,
+        book.firstSheet,
+        SmlRange.parse('A1:C4'),
+        shape: shape,
+        col: 4,
+        row: 1,
+      );
+      final bytes = _ods(book);
+      expect(
+        _part(bytes, 'Object 1/content.xml'),
+        contains(
+          shape == SheetChartShape.radar
+              ? 'chart:class="chart:radar"'
+              : 'chart:class="chart:filled-radar"',
+        ),
+      );
+      OfficeVisual visual(SmlWorkbook book) =>
+          book.firstSheet.drawings.single.visual;
+      final (before, after) = (visual(book), visual(_again(book)));
+      expect(SheetChartShape.of(after), shape);
+      final [a, b] = [
+        for (final each in [before, after]) OfficeBarLayout(each, 400, 300),
+      ];
+      expect(b.dots.length, a.dots.length);
+      expect(a.dots.isEmpty, shape == SheetChartShape.filledRadar);
+      expect(b.areas.map((area) => area.color), a.areas.map((e) => e.color));
+      expect(b.lines.map((line) => line.color), a.lines.map((e) => e.color));
+    }
+  });
+
   test('columns with a line on a second axis, labels and titles', () {
     final book = _book();
     _add(

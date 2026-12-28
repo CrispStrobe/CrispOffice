@@ -1,9 +1,11 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:characters/characters.dart';
 import 'package:intl/intl.dart';
 
 import '../builders/office_markup.dart';
+import '../sheet/serial/sheet_drawing_io.dart' show SmlChartCells;
 import '../sheet/styles/sml_styles.dart' show applyNumberFormat;
 
 /// In-document visual: picture, chart, or SmartArt-style diagram.
@@ -554,7 +556,11 @@ class ChartDisplay {
     this.ring = false,
     this.rtl = false,
     this.view3d = false,
+    this.showHidden = false,
   });
+
+  /// Whether a chart of a sheet shows the cells of hidden rows and columns.
+  bool showHidden;
 
   /// showLegend API.
   bool showLegend;
@@ -670,6 +676,7 @@ class ChartDisplay {
     ring: ring,
     rtl: rtl,
     view3d: view3d,
+    showHidden: showHidden,
   );
 }
 
@@ -1570,8 +1577,9 @@ class OfficeLineChart {
     List<ChartSeries> series, {
     List<Map<int, LinkedLinePointLabel>>? linkedPointLabels,
     String? axisLocale,
+    List<String>? categories,
   }) => OfficeLineChart(
-    categories: categories,
+    categories: categories ?? this.categories,
     series: series,
     connectGaps: connectGaps,
     labelFormats: labelFormats,
@@ -1594,6 +1602,72 @@ class OfficeLineChart {
     nativeSeriesIndices: nativeSeriesIndices,
     linkedPointLabels: linkedPointLabels ?? _linkedPointLabels,
   );
+
+  /// This without the categories at [places], which leave no gap.
+  OfficeLineChart without(Set<int> places) {
+    final next = _placesWithout(places, categories.length);
+    return OfficeLineChart(
+      categories: [
+        for (final (index, label) in categories.indexed)
+          if (next.containsKey(index)) label,
+      ],
+      series: [for (final item in series) _seriesAt(item, next)],
+      connectGaps: connectGaps,
+      labelFormats: labelFormats,
+      labelStyles: labelStyles,
+      labelPositions: labelPositions,
+      locale: locale,
+      betweenCategories: betweenCategories,
+      labelsAtZero: labelsAtZero,
+      spreadsheetAxis: spreadsheetAxis,
+      minimum: minimum,
+      maximum: maximum,
+      majorUnit: majorUnit,
+      axisFormat: axisFormat,
+      axisLocale: axisLocale,
+      axisLabelSize: axisLabelSize,
+      axisLabelFamily: axisLabelFamily,
+      lineWidths: lineWidths,
+      markerSizes: markerSizes,
+      smoothSeries: smoothSeries,
+      nativeSeriesIndices: nativeSeriesIndices,
+      linkedPointLabels: [
+        for (final labels in _linkedPointLabels)
+          {
+            for (final MapEntry(:key, :value) in labels.entries)
+              ?next[key]: value,
+          },
+      ],
+    );
+  }
+
+  /// This without the series at [places].
+  OfficeLineChart withoutSeries(Set<int> places) => places.isEmpty
+      ? this
+      : OfficeLineChart(
+          categories: categories,
+          series: _listWithout(series, places),
+          connectGaps: connectGaps,
+          labelFormats: _listWithout(labelFormats, places),
+          labelStyles: _listWithout(labelStyles, places),
+          labelPositions: _listWithout(labelPositions, places),
+          locale: locale,
+          betweenCategories: betweenCategories,
+          labelsAtZero: labelsAtZero,
+          spreadsheetAxis: spreadsheetAxis,
+          minimum: minimum,
+          maximum: maximum,
+          majorUnit: majorUnit,
+          axisFormat: axisFormat,
+          axisLocale: axisLocale,
+          axisLabelSize: axisLabelSize,
+          axisLabelFamily: axisLabelFamily,
+          lineWidths: _listWithout(lineWidths, places),
+          markerSizes: _listWithout(markerSizes, places),
+          smoothSeries: _listWithout(smoothSeries, places),
+          nativeSeriesIndices: _listWithout(nativeSeriesIndices, places),
+          linkedPointLabels: _listWithout(_linkedPointLabels, places),
+        );
 
   /// Trace a line in display coordinates with gaps and authored smoothing.
   void traceSeries(
@@ -1850,6 +1924,31 @@ class OfficeLineChart {
   }
 }
 
+/// [list] without what is at [places], for lists that go with the series.
+List<T> _listWithout<T>(List<T> list, Set<int> places) => [
+  for (final (index, item) in list.indexed)
+    if (!places.contains(index)) item,
+];
+
+/// Where the places below [count] go when those of [hidden] are left out.
+Map<int, int> _placesWithout(Set<int> hidden, int count) {
+  final next = <int, int>{};
+  for (var i = 0; i < count; i++) {
+    if (!hidden.contains(i)) next[i] = next.length;
+  }
+  return next;
+}
+
+ChartSeries _seriesAt(ChartSeries series, Map<int, int> places) => ChartSeries(
+  name: series.name,
+  color: series.color,
+  points: List.unmodifiable([
+    for (final point in series.points)
+      if (places[point.x!.toInt()] case final place?)
+        point.copyWith(x: place.toDouble()),
+  ]),
+);
+
 /// Native DrawingML major gridline styling.
 typedef ChartGridStroke = ({String color, double width, bool dashed});
 
@@ -1909,6 +2008,69 @@ class ChartScatter {
   );
 }
 
+/// What happens in a chart where a cell has no number.
+enum ChartBlanks { gap, zero, span }
+
+/// How one series around a middle is drawn: the width of its line, or 0 for
+/// none, and whether its points are shown.
+typedef ChartRadarSeries = ({double line, bool dots});
+
+/// What a chart with its categories around a middle has beside its series.
+class ChartRadar {
+  /// ChartRadar API.
+  const ChartRadar({
+    required this.series,
+    this.filled = false,
+    this.blanks = ChartBlanks.gap,
+  });
+
+  final List<ChartRadarSeries> series;
+
+  /// Whether the series are areas and not lines.
+  final bool filled;
+  final ChartBlanks blanks;
+
+  /// This without the series at [places].
+  ChartRadar withoutSeries(Set<int> places) => ChartRadar(
+    series: _listWithout(series, places),
+    filled: filled,
+    blanks: blanks,
+  );
+}
+
+/// What a chart of prices has beside its series, which are the highest, the
+/// lowest and the last price, or the first price and these three.
+class ChartStock {
+  /// ChartStock API.
+  const ChartStock({
+    required this.series,
+    this.range = true,
+    this.rising,
+    this.falling,
+    this.gapWidth = 1.5,
+  });
+
+  final List<ChartRadarSeries> series;
+
+  /// Whether a line joins the highest and the lowest price.
+  final bool range;
+
+  /// The colors of the boxes between the first and the last price, or null for
+  /// charts without boxes.
+  final String? rising;
+  final String? falling;
+  final double gapWidth;
+
+  /// This without the series at [places].
+  ChartStock withoutSeries(Set<int> places) => ChartStock(
+    series: _listWithout(series, places),
+    range: range,
+    rising: rising,
+    falling: falling,
+    gapWidth: gapWidth,
+  );
+}
+
 /// Native bars or columns with several series and indexed category slots.
 class OfficeBarChart {
   /// Creates the projection of a worksheet chart.
@@ -1936,6 +2098,8 @@ class OfficeBarChart {
     this.areas = false,
     this.betweenCategories = true,
     this.scatter,
+    this.radar,
+    this.stock,
   });
 
   final List<String> categories;
@@ -1951,7 +2115,17 @@ class OfficeBarChart {
   final bool betweenCategories;
 
   /// The element with the series in the native chart.
-  String get element => scatter?.element ?? (areas ? 'areaChart' : 'barChart');
+  String get element => radar != null
+      ? 'radarChart'
+      : stock != null
+      ? 'stockChart'
+      : scatter?.element ?? (areas ? 'areaChart' : 'barChart');
+
+  /// Set if the series are prices.
+  final ChartStock? stock;
+
+  /// Set if the categories lie around a middle.
+  final ChartRadar? radar;
 
   /// Set if the series are points and not bars.
   final ChartScatter? scatter;
@@ -1974,13 +2148,13 @@ class OfficeBarChart {
 
   /// Grid values enclosing the plotted data, or matching explicit bounds.
   List<double> get axisTicks {
-    if (scatter != null) {
+    if (scatter != null || stock != null) {
       return _pointTicks(
         _extents().toList(),
         minimum,
         maximum,
         majorUnit,
-        roomy: scatter!.element == 'bubbleChart',
+        roomy: scatter?.element != 'scatterChart',
       );
     }
     var lowest = 0.0;
@@ -2000,7 +2174,7 @@ class OfficeBarChart {
       maximum,
       majorUnit,
       false,
-      targetIntervals: 6,
+      targetIntervals: radar == null ? 6 : 4,
     );
   }
 
@@ -2139,13 +2313,54 @@ class OfficeBarChart {
     ];
   }
 
+  /// This without the categories at [places], which leave no gap.
+  OfficeBarChart without(Set<int> places) {
+    final next = _placesWithout(places, categories.length);
+    List<double?> kept(List<double?> values) => [
+      for (final (index, value) in values.indexed)
+        if (next.containsKey(index)) value,
+    ];
+    return withSeries(
+      [for (final item in series) _seriesAt(item, next)],
+      categories: [
+        for (final (index, label) in categories.indexed)
+          if (next.containsKey(index)) label,
+      ],
+      scatter: scatter?.withSeries([
+        for (final look in scatter!.series)
+          (
+            x: kept(look.x),
+            sizes: kept(look.sizes),
+            line: look.line,
+            smooth: look.smooth,
+            dots: look.dots,
+          ),
+      ]),
+    );
+  }
+
+  /// This without the series at [places].
+  OfficeBarChart withoutSeries(Set<int> places) => places.isEmpty
+      ? this
+      : withSeries(
+          _listWithout(series, places),
+          categories: categories,
+          scatter: scatter?.withSeries(_listWithout(scatter!.series, places)),
+          radar: radar?.withoutSeries(places),
+          stock: stock?.withoutSeries(places),
+        );
+
   /// Copies the chart after refreshing the referenced worksheet values.
   OfficeBarChart withSeries(
     List<ChartSeries> series, {
     required List<String> categories,
     ChartScatter? scatter,
+    ChartRadar? radar,
+    ChartStock? stock,
   }) => OfficeBarChart(
     scatter: scatter ?? this.scatter,
+    radar: radar ?? this.radar,
+    stock: stock ?? this.stock,
     categories: List.unmodifiable(categories),
     series: List.unmodifiable(series),
     gapWidth: gapWidth,
@@ -2484,13 +2699,17 @@ class OfficeBarLayout {
         final key = legend.fontSize * .6;
         final middle = y + entry.y + legend.rowHeight / 2;
         final line = entry.index >= chart.series.length;
-        bars.add((
-          x: x + entry.x,
-          y: middle - (line ? 1 : key / 2),
-          width: line ? key * 1.3 : key,
-          height: line ? 2 : key,
-          color: color ?? VisualPalette.fills.first,
-        ));
+        final price = chart.stock?.series.elementAtOrNull(entry.index);
+        // Prices are the ends of lines and boxes and have no color.
+        if (price == null || price.dots || price.line > 0) {
+          bars.add((
+            x: x + entry.x,
+            y: middle - (line ? 1 : key / 2),
+            width: line ? key * 1.3 : key,
+            height: line ? 2 : key,
+            color: color ?? VisualPalette.fills.first,
+          ));
+        }
         labels.add((
           text: name,
           x: x + entry.x + 11,
@@ -2551,6 +2770,20 @@ class OfficeBarLayout {
       (most, text) =>
           math.max(most, widthOf(text, chart.valueLabelSize, valueFamily)),
     );
+    if (chart.radar case final radar?) {
+      _around(
+        chart,
+        radar,
+        display,
+        (left: left, top: top, right: right, bottom: bottom),
+        ticks: ticks,
+        tickLabels: axisLabels,
+        textsOf: (value) =>
+            chart.axisLabels([value], localeOverride: locale).single,
+        widthOf: widthOf,
+      );
+      return;
+    }
     if (showAxes) {
       _BarLabel heading(String text, double x, double y, double alignment) => (
         text: text,
@@ -2779,8 +3012,11 @@ class OfficeBarLayout {
         ));
       }
     }
+    if (chart.stock case final stock?) {
+      _prices(chart, stock, slot, center, y, mirrored: mirrored);
+    }
     for (final span in chart.spans()) {
-      if (chart.areas) break;
+      if (chart.areas || chart.stock != null) break;
       final (from, to) = (y(span.from), y(span.to));
       final order = stacked
           ? 0
@@ -2867,6 +3103,345 @@ class OfficeBarLayout {
         family: categoryFamily,
       ));
     }
+  }
+
+  /// Lines from the highest to the lowest price, and boxes from the first to
+  /// the last one.
+  void _prices(
+    OfficeBarChart chart,
+    ChartStock stock,
+    double slot,
+    double Function(int index) center,
+    double Function(double value) y, {
+    required bool mirrored,
+  }) {
+    const black = '404040';
+    final prices = <int, List<double?>>{};
+    for (final (index, series) in chart.series.indexed) {
+      for (final point in series.points) {
+        (prices[point.x!.toInt()] ??= List.filled(
+          chart.series.length,
+          null,
+        ))[index] = point.value;
+      }
+    }
+    final wide = slot / (1 + stock.gapWidth);
+    void box(double x, double from, double to, double width, String color) =>
+        bars.add((
+          x: x,
+          y: math.min(from, to),
+          width: width,
+          height: math.max(.75, (to - from).abs()),
+          color: color,
+        ));
+    for (final MapEntry(key: index, value: all) in prices.entries) {
+      final middle = center(index);
+      final known = all.nonNulls;
+      if (stock.range) {
+        box(
+          middle - .5,
+          y(known.reduce(math.max)),
+          y(known.reduce(math.min)),
+          1,
+          black,
+        );
+      }
+      final (first, last) = (all.first, all.last);
+      if (stock.rising == null) {
+        // Without a point of its own the last price is a short line.
+        if (last != null && !stock.series.last.dots) {
+          final side = math.min(wide / 2, 6.0);
+          box(mirrored ? middle - side : middle, y(last), y(last), side, black);
+        }
+        continue;
+      }
+      if (first == null || last == null) continue;
+      final (from, to) = (y(first), y(last));
+      box(middle - wide / 2, from, to, wide, black);
+      final (top, bottom) = (math.min(from, to), math.max(from, to));
+      if (bottom - top > 2 && wide > 2) {
+        box(
+          middle - wide / 2 + .75,
+          top + .75,
+          bottom - .75,
+          wide - 1.5,
+          (last < first ? stock.falling : null) ?? stock.rising!,
+        );
+      }
+    }
+    for (final (index, series) in chart.series.indexed) {
+      final look = stock.series[index];
+      final points = [
+        for (final point in series.points)
+          (x: center(point.x!.toInt()), y: y(point.value)),
+      ];
+      if (look.line > 0 && points.length > 1) {
+        lines.add((
+          points: points,
+          color: series.color ?? VisualPalette.fills.first,
+          width: look.line,
+        ));
+      }
+      if (!look.dots) continue;
+      for (final (place, point) in points.indexed) {
+        dots.add((
+          x: point.x,
+          y: point.y,
+          radius: 2,
+          color: series.points[place].color,
+        ));
+      }
+    }
+  }
+
+  /// The categories around a middle, with the values as the way from it.
+  void _around(
+    OfficeBarChart chart,
+    ChartRadar radar,
+    ChartDisplay display,
+    ({double left, double top, double right, double bottom}) place, {
+    required List<double> ticks,
+    required List<String> tickLabels,
+    required String Function(double value) textsOf,
+    required double Function(String text, double size, String family) widthOf,
+  }) {
+    final (:left, :top, :right, :bottom) = place;
+    final count = chart.categories.length;
+    var cx = (left + right) / 2;
+    final cy = (top + bottom) / 2;
+    final (halfWidth, halfHeight) = ((right - left) / 2, (bottom - top) / 2);
+    final room = math.min(halfWidth, halfHeight);
+    if (room < 4) {
+      labels.clear();
+      bars.clear();
+      return;
+    }
+    final categoryFamily = chart.categoryLabelFamily ?? chart.labelFamily;
+    final valueFamily = chart.valueLabelFamily ?? chart.labelFamily;
+    final size = chart.categoryLabelSize;
+    const gap = 5.0;
+    // From the top on, like a clock, or against it.
+    final turn = (chart.reverseCategories ? 2 : -2) * math.pi / count;
+    ({double x, double y}) way(int index) =>
+        (x: math.sin(turn * index), y: -math.cos(turn * index));
+
+    // Labels of several words take two lines, as they lie beside the chart.
+    final texts = [
+      for (final (index, text) in chart.categories.indexed)
+        way(index).x.abs() < .1
+            ? [text]
+            : _halves(text, (part) => widthOf(part, size, categoryFamily)),
+    ];
+    final wide = [
+      for (final lines in texts)
+        lines.fold(
+          0.0,
+          (most, line) => math.max(most, widthOf(line, size, categoryFamily)),
+        ),
+    ];
+    var most = double.infinity;
+    var radius = room;
+    if (display.showAxes) {
+      radius = math.max(0, halfHeight - gap - size * 1.2);
+      // What is needed to the left and to the right of the middle.
+      (double, double) beside(double radius) {
+        var (before, after) = (radius, radius);
+        for (var i = 0; i < count; i++) {
+          final x = way(i).x;
+          if (x.abs() < .1) continue;
+          final need = x.abs() * (radius + gap) + math.min(wide[i], most);
+          x < 0
+              ? before = math.max(before, need)
+              : after = math.max(after, need);
+        }
+        return (before, after);
+      }
+
+      bool fits() {
+        final (before, after) = beside(radius);
+        return before + after <= right - left;
+      }
+
+      // The longest labels are cut short before the chart gets too small.
+      final least = math.min(radius, room * .6);
+      while (radius > least && !fits()) {
+        radius = math.max(least, radius * .97);
+      }
+      most = wide.fold(0.0, math.max);
+      while (most > size && !fits()) {
+        most *= .95;
+      }
+      final (before, after) = beside(radius);
+      final spare = right - left - before - after;
+      cx = spare >= 0
+          ? left + before + spare / 2
+          : left + (right - left) * before / (before + after);
+    }
+    final limits = (min: ticks.first, max: ticks.last);
+    double far(double value) =>
+        radius * OfficeLineChart.valueFraction(value, limits).clamp(0, 1);
+    ({double x, double y}) at(int index, double distance) {
+      final (:x, :y) = way(index);
+      return (x: cx + x * distance, y: cy + y * distance);
+    }
+
+    void line(
+      ({double x, double y}) a,
+      ({double x, double y}) b,
+      ChartGridStroke? stroke,
+    ) => gridlines.add((x1: a.x, y1: a.y, x2: b.x, y2: b.y, stroke: stroke));
+
+    if (display.showGridlines && chart.valueGridlines) {
+      for (final value in ticks.skip(1)) {
+        for (var i = 0; i < count; i++) {
+          line(
+            at(i, far(value)),
+            at((i + 1) % count, far(value)),
+            chart.valueStroke,
+          );
+        }
+      }
+    }
+    final slot = 2 * math.pi * radius / count;
+    if (display.showAxes || display.showGridlines && chart.categoryGridlines) {
+      final step = math.max(1, (3 / slot).ceil());
+      for (var i = 0; i < count; i += step) {
+        line(
+          (x: cx, y: cy),
+          at(i, radius),
+          chart.categoryStroke ??
+              const (color: 'BFBFBF', width: .75, dashed: false),
+        );
+      }
+    }
+
+    for (final (index, series) in chart.series.indexed) {
+      final look = radar.series[index];
+      final color = series.color ?? VisualPalette.fills.first;
+      final known = <int, ({double x, double y})>{
+        if (radar.filled || radar.blanks == ChartBlanks.zero)
+          for (var i = 0; i < count; i++) i: at(i, far(0)),
+      };
+      for (final point in series.points) {
+        final i = point.x!.toInt();
+        if (i >= count) continue;
+        final spot = known[i] = at(i, far(point.value));
+        if (look.dots && !radar.filled) {
+          dots.add((x: spot.x, y: spot.y, radius: 2.5, color: point.color));
+        }
+        if (display.showDataLabels) {
+          labels.add((
+            text: textsOf(point.value),
+            x: spot.x,
+            y: spot.y - 8,
+            size: 8,
+            alignment: .5,
+            bold: false,
+            family: valueFamily,
+          ));
+        }
+      }
+      final places = known.keys.toList()..sort();
+      if (radar.filled) {
+        areas.add((points: [for (final i in places) known[i]!], color: color));
+        continue;
+      }
+      if (look.line <= 0 || places.length < 2) continue;
+      // One line for each stretch without a gap. Where there is none, it goes
+      // back to its start.
+      var stretch = <({double x, double y})>[];
+      final first = places.indexWhere(
+        (i) => !known.containsKey((i - 1 + count) % count),
+      );
+      final whole = first < 0 || radar.blanks == ChartBlanks.span;
+      final ordered = whole
+          ? [...places, places.first]
+          : [...places.skip(first), ...places.take(first)];
+      void finish() {
+        if (stretch.length > 1) {
+          lines.add((points: stretch, color: color, width: look.line));
+        }
+        stretch = [];
+      }
+
+      int? last;
+      for (final i in ordered) {
+        if (!whole && last != null && i != (last + 1) % count) finish();
+        stretch.add(known[i]!);
+        last = i;
+      }
+      finish();
+    }
+    if (!display.showAxes) return;
+
+    final every = math.max(
+      1,
+      (chart.valueLabelSize * 1.2 * ticks.length / math.max(1, radius)).ceil(),
+    );
+    for (var i = 0; i < ticks.length; i += every) {
+      labels.add((
+        text: tickLabels[i],
+        x: cx - 5,
+        y: cy - far(ticks[i]),
+        size: chart.valueLabelSize,
+        alignment: 1,
+        bold: false,
+        family: valueFamily,
+      ));
+    }
+    final step = math.max(
+      1,
+      (size * (texts.any((text) => text.length > 1) ? 2.4 : 1.2) / slot).ceil(),
+    );
+    for (var i = 0; i < count; i += step) {
+      final (:x, :y) = way(i);
+      final beside = x.abs() >= .1;
+      final space = beside
+          ? (x < 0 ? cx - left : right - cx) - (radius + gap) * x.abs() + .01
+          : 2 * halfWidth;
+      for (final (index, full) in texts[i].indexed) {
+        var text = full;
+        if (widthOf(text, size, categoryFamily) > space) {
+          final signs = text.characters.toList();
+          do {
+            if (signs.isNotEmpty) signs.removeLast();
+            text = '${signs.join().trimRight()}…';
+          } while (signs.isNotEmpty &&
+              widthOf(text, size, categoryFamily) > space);
+        }
+        labels.add((
+          text: text,
+          x: cx + x * (radius + gap),
+          y:
+              cy +
+              y * (radius + gap + size * .6) +
+              (index - (texts[i].length - 1) / 2) * size * 1.15,
+          size: size,
+          alignment: !beside
+              ? .5
+              : x > 0
+              ? 0
+              : 1,
+          bold: false,
+          family: categoryFamily,
+        ));
+      }
+    }
+  }
+
+  /// [text] in two lines that are as equal as can be, or in one if it is a
+  /// short one or a single word.
+  static List<String> _halves(String text, double Function(String) widthOf) {
+    final words = text.split(' ').where((word) => word.isNotEmpty).toList();
+    if (words.length < 2 || text.length < 12) return [text];
+    var best = [text];
+    var width = double.infinity;
+    for (var i = 1; i < math.min(words.length, 40); i++) {
+      final lines = [words.take(i).join(' '), words.skip(i).join(' ')];
+      final wide = math.max(widthOf(lines[0]), widthOf(lines[1]));
+      if (wide < width) (best, width) = (lines, wide);
+    }
+    return best;
   }
 
   /// The outlines of areas, those in front last.
@@ -3051,6 +3626,39 @@ class OfficeVisual {
     importedBarChart: importedBarChart,
     importedRings: importedRings,
   );
+
+  /// A chart without some of its [lines] and of its [bars], or what else it has.
+  OfficeVisual withoutSeries({
+    Set<int> bars = const {},
+    Set<int> lines = const {},
+  }) => copy()
+    ..importedLineChart = importedLineChart?.withoutSeries(lines)
+    ..importedBarChart = importedBarChart?.withoutSeries(bars)
+    ..importedRings = importedRings == null
+        ? null
+        : _listWithout(importedRings!, bars);
+
+  /// A chart without the categories at [places], which leave no gap.
+  OfficeVisual without(Set<int> places) {
+    final next = _placesWithout(
+      places,
+      [
+        points.length,
+        for (final ring in importedRings ?? const <ChartSeries>[])
+          for (final point in ring.points) point.x!.toInt() + 1,
+      ].fold(0, math.max),
+    );
+    return copy()
+      ..points = [
+        for (final (index, point) in points.indexed)
+          if (next.containsKey(index)) point,
+      ]
+      ..importedLineChart = importedLineChart?.without(places)
+      ..importedBarChart = importedBarChart?.without(places)
+      ..importedRings = importedRings == null
+          ? null
+          : [for (final ring in importedRings!) _seriesAt(ring, next)];
+  }
 
   /// restoreFrom API.
   void restoreFrom(OfficeVisual source) {
@@ -3314,4 +3922,16 @@ class SmlDrawing {
   /// charts retain all series/title references and native chart metadata.
   String? sourceChartPartUri;
   String? sourceChartState;
+
+  /// Whether cells of the chart had something in them. Until then it keeps the
+  /// values of its file, and from then on it leaves out empty cells.
+  bool followsCells = false;
+
+  /// The cells with the values of the series, when the chart was last
+  /// refreshed.
+  final seriesCells = <({bool line, int index}), SmlChartCells>{};
+
+  /// The cells with the values of the first series of points, which have no
+  /// [sourceFromA1], when the chart was last refreshed.
+  SmlChartCells? pointCells;
 }

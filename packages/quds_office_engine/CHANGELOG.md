@@ -4,6 +4,20 @@ All notable changes to `quds_office_engine` are documented here.
 
 ## Unreleased
 
+- `ChartStock` draws charts of prices with lines from the lowest to the highest and
+  boxes from the first to the last one; `SheetChartShape.prices` makes them, also in
+  ODS files.
+- `ChartRadar` draws radar charts with lines, points or areas, in PDF files, too, and
+  `SheetChartShape.radar` and `filledRadar` make them. ODS files keep filled ones.
+- Charts with several series take in numbers of cells that were empty before, and leave
+  out cells that were cleared, also in the saved file. Hidden and filtered rows and
+  columns have no place in them (`SheetChartData.shown`), unless
+  `ChartDisplay.showHidden` is set, as files can say.
+- The names of series follow their cells, and `SheetChartData.shown` leaves out series
+  in hidden columns.
+- The labels of charts have the formats of their cells or axis, so that dates are
+  dates, and lines follow changed labels. New charts take a column of dates for
+  labels, not for numbers.
 - `OfficeBarChart` and `OfficeBarLayout` draw columns with several series, stacks,
   shares (`ChartStacking`), areas, and lines over columns, in PDF files, too, and
   pies with a hole (`ChartDisplay.ring`). Charts whose file holds no values take

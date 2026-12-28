@@ -12970,6 +12970,21 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
             Icons.polyline,
             _t('Points with lines', 'Punkte mit Linien', 'نقاط مع خطوط'),
           ),
+          (
+            SheetChartShape.radar,
+            Icons.hexagon_outlined,
+            _t('Radar', 'Netz', 'رادار'),
+          ),
+          (
+            SheetChartShape.filledRadar,
+            Icons.hexagon,
+            _t('Filled radar', 'Gefülltes Netz', 'رادار ممتلئ'),
+          ),
+          (
+            SheetChartShape.prices,
+            Icons.candlestick_chart,
+            _t('Prices', 'Kurse', 'أسعار'),
+          ),
         ])
           StudioCmd(
             icon: icon,
@@ -12977,7 +12992,8 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
             accent: _accent,
             foreground: _officeTheme.chromeText,
             selected: now == shape,
-            onPressed: _canMutate
+            onPressed:
+                _canMutate && (visual == null || shape.suitsVisual(visual))
                 ? () => change
                       ? _sheet.changeChartShape(shape)
                       : _insertSheetShape(shape)
@@ -12989,6 +13005,18 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
 
   void _insertSheetShape(SheetChartShape shape) {
     if (_sheet.insertChart(shape)) return;
+    if (shape == SheetChartShape.prices) {
+      _toast(
+        _t(
+          'Select the highest, lowest and last prices first, after the first '
+              'ones if you like.',
+          'Wählen Sie zuerst Höchst-, Tiefst- und Schlusskurse aus, auf Wunsch '
+              'nach den Eröffnungskursen.',
+          'حدّد أولًا أعلى الأسعار وأدناها وآخرها، وقبلها أولها إن شئت.',
+        ),
+      );
+      return;
+    }
     _toast(
       _t(
         'Select cells with numbers for the chart first.',

@@ -106,6 +106,9 @@ abstract final class DrawingmlCharts {
     String? stacking,
     String blanks = 'gap',
     double? titleSize,
+    bool filled = false,
+    bool prices = false,
+    String? categoryFormat,
   }) {
     const supported = {
       ChartKind.bar,
@@ -128,11 +131,15 @@ abstract final class DrawingmlCharts {
         value == value.roundToDouble() && value.abs() < 1e15
         ? value.toInt().toString()
         : value.toString();
-    String numRef(String ref, List<double?> values) {
+    String numRef(
+      String ref,
+      List<double?> values, [
+      String format = 'General',
+    ]) {
       final cache = ref.isEmpty ? 'numLit' : 'numCache';
       final buf = StringBuffer(
         '${ref.isEmpty ? '' : '<c:numRef><c:f>${escape(ref)}</c:f>'}<c:$cache>'
-        '<c:formatCode>General</c:formatCode>'
+        '<c:formatCode>${escape(format)}</c:formatCode>'
         '<c:ptCount val="${values.length}"/>',
       );
       for (var i = 0; i < values.length; i++) {
@@ -176,7 +183,9 @@ abstract final class DrawingmlCharts {
       final item = series[s];
       final look = lookOf(s);
       final line =
-          kind == ChartKind.line || kind == ChartKind.radar || look.line;
+          kind == ChartKind.line ||
+          kind == ChartKind.radar && !filled ||
+          look.line;
       final secondary =
           look.secondary && !pie && !scatter && kind != ChartKind.radar;
       final serXml = groups.putIfAbsent((
@@ -190,7 +199,19 @@ abstract final class DrawingmlCharts {
         '${nameRef == null ? '<c:v>${escape(item.name)}</c:v>' : strRef(nameRef, [item.name])}'
         '</c:tx>',
       );
-      if (line || scatter) {
+      if (prices) {
+        // Without boxes the last price needs a mark.
+        final mark = s == series.length - 1 && series.length < 4;
+        serXml
+          ..write('<c:spPr><a:ln w="28575"><a:noFill/></a:ln></c:spPr>')
+          ..write(
+            mark
+                ? '<c:marker><c:symbol val="dot"/><c:size val="5"/><c:spPr>'
+                      '${fill('404040')}<a:ln w="9525">${fill('404040')}</a:ln>'
+                      '</c:spPr></c:marker>'
+                : '<c:marker><c:symbol val="none"/></c:marker>',
+          );
+      } else if (line || scatter) {
         serXml.write(
           look.stroke
               ? '<c:spPr><a:ln w="28575" cap="rnd">${fill(color)}'
@@ -244,7 +265,9 @@ abstract final class DrawingmlCharts {
         );
       } else {
         if (categoryRef != null) {
-          serXml.write('<c:cat>${strRef(categoryRef, categories)}</c:cat>');
+          serXml.write(
+            '<c:cat>${categoryFormat == null ? strRef(categoryRef, categories) : numRef(categoryRef, xValues, categoryFormat)}</c:cat>',
+          );
         }
         serXml.write('<c:val>${numRef(item.valuesRef, item.values)}</c:val>');
         if (line && kind != ChartKind.radar) {
@@ -293,12 +316,12 @@ abstract final class DrawingmlCharts {
           '<c:delete val="${hidden || second && !value ? 1 : 0}"/>'
           '<c:axPos val="$position"/>'
           '${lines ? '<c:majorGridlines>${outline('D9D9D9')}</c:majorGridlines>' : ''}${heading(text)}'
-          '${value && grouping == 'percentStacked' ? '<c:numFmt formatCode="0%" sourceLinked="0"/>' : '<c:numFmt formatCode="General" sourceLinked="1"/>'}'
+          '${value && grouping == 'percentStacked' ? '<c:numFmt formatCode="0%" sourceLinked="0"/>' : '<c:numFmt formatCode="${escape(value ? 'General' : categoryFormat ?? 'General')}" sourceLinked="1"/>'}'
           '<c:majorTickMark val="out"/><c:minorTickMark val="none"/>'
           '<c:tickLblPos val="nextTo"/>${outline('BFBFBF')}'
           '<c:crossAx val="$cross"/>'
           '<c:crosses val="${second && value ? 'max' : 'autoZero'}"/>'
-          '${tag == 'catAx' ? '<c:auto val="1"/><c:lblAlgn val="ctr"/>'
+          '${tag == 'catAx' ? '<c:auto val="${categoryFormat == null ? 1 : 0}"/><c:lblAlgn val="ctr"/>'
                     '<c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/>' : '<c:crossBetween val="${scatter ? 'midCat' : 'between'}"/>'}'
           '${limits?.unit == null ? '' : '<c:majorUnit val="${number(limits!.unit!)}"/>'}'
           '</c:$tag>';
@@ -310,7 +333,15 @@ abstract final class DrawingmlCharts {
       final axes =
           '<c:axId val="50000000${second ? 3 : 1}"/>'
           '<c:axId val="50000000${second ? 4 : 2}"/>';
+      final edge = '<a:ln w="9525">${fill('404040')}<a:round/></a:ln></c:spPr>';
       plot.write(switch (kind) {
+        _ when prices =>
+          '<c:stockChart>$serXml<c:hiLowLines><c:spPr>$edge</c:hiLowLines>'
+              '${series.length < 4 ? '' : '<c:upDownBars><c:gapWidth val="150"/>'
+                        '<c:upBars><c:spPr>${fill('FFFFFF')}$edge</c:upBars>'
+                        '<c:downBars><c:spPr>${fill('404040')}$edge</c:downBars>'
+                        '</c:upDownBars>'}'
+              '$axes</c:stockChart>',
         _ when asLine =>
           '<c:lineChart><c:grouping val="standard"/><c:varyColors val="0"/>'
               '$serXml<c:marker val="1"/>$axes</c:lineChart>',
@@ -327,8 +358,8 @@ abstract final class DrawingmlCharts {
           '<c:lineChart><c:grouping val="$grouping"/><c:varyColors val="0"/>'
               '$serXml<c:marker val="1"/>$axes</c:lineChart>',
         ChartKind.radar =>
-          '<c:radarChart><c:radarStyle val="marker"/><c:varyColors val="0"/>'
-              '$serXml$axes</c:radarChart>',
+          '<c:radarChart><c:radarStyle val="${filled ? 'filled' : 'marker'}"/>'
+              '<c:varyColors val="0"/>$serXml$axes</c:radarChart>',
         ChartKind.area || ChartKind.stackedArea =>
           '<c:areaChart><c:grouping val="$grouping"/><c:varyColors val="0"/>'
               '$serXml$axes</c:areaChart>',
@@ -395,7 +426,8 @@ abstract final class DrawingmlCharts {
         '<c:date1904 val="0"/><c:lang val="en-US"/><c:roundedCorners val="0"/>'
         '<c:chart>$titleXml<c:autoTitleDeleted val="${hasTitle ? 0 : 1}"/>'
         '<c:plotArea><c:layout/>$plot</c:plotArea>$legend'
-        '<c:plotVisOnly val="1"/><c:dispBlanksAs val="$blanks"/></c:chart>'
+        '<c:plotVisOnly val="${display?.showHidden ?? false ? 0 : 1}"/>'
+        '<c:dispBlanksAs val="$blanks"/></c:chart>'
         '</c:chartSpace>';
   }
 
