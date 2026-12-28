@@ -1,5 +1,6 @@
 import 'package:intl/intl.dart';
 
+import '../model/sml_workbook.dart';
 import '../styles/sml_styles.dart';
 import 'formula_date_input.dart';
 
@@ -40,6 +41,31 @@ SmlTypedInput readTypedCell(
   return region.number(plain) ??
       region.date(plain, uses1904Dates) ??
       (value: text, format: null);
+}
+
+/// The formula of [cell], or its value as someone would type it in the region of
+/// [book]. An apostrophe comes before text that looks like something else.
+String typedCellText(SmlWorkbook book, SmlCell cell, {String? locale}) {
+  final formula = cell.formula;
+  if (formula != null && formula.isNotEmpty) {
+    return formula.startsWith('=') ? formula : '=$formula';
+  }
+  final value = cell.value;
+  final region = locale ?? book.formulaLocale;
+  if (region == null) {
+    // Without a region, numbers are written as in formulas.
+    return value is String && num.tryParse(value.trim()) != null
+        ? "'$value"
+        : cell.asString;
+  }
+  final format = book.styles?.numberFormatCodeAt(cell.styleIndex);
+  if (format == '@' && value is String) return value;
+  return writeTypedCell(
+    value,
+    locale: region,
+    format: format ?? 'General',
+    uses1904Dates: book.uses1904Dates,
+  );
 }
 
 /// [value] as [readTypedCell] reads it again, for editing a cell that has the

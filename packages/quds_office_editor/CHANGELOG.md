@@ -4,6 +4,12 @@ All notable changes to `quds_office_editor` are documented here.
 
 ## Unreleased
 
+- Replacing in sheets and slides can be undone, asks rules and locked cells, and
+  goes on behind the replaced place.
+- Protected sheets refuse formats, sorting, filters, pictures, comments and other
+  changes that their file does not allow. Pasted cells keep the format and the
+  lock of the cells they go into.
+- `addSlide`, `deleteSlide`, `addShape` and `addDrawing` can be undone.
 - Numbers, percentages, amounts, dates and times can be typed and pasted into
   sheets as they are shown in the region. In German, `1,5` was text before. The
   formula bar shows them in the same way.

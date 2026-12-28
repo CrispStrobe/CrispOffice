@@ -927,6 +927,16 @@ class FormulaEvaluator {
       _applyTyped(book, cell, text, locale);
       return;
     }
+    // An apostrophe keeps what looks like a number or a formula a text.
+    final marked = text.startsWith("'") ? text.substring(1) : null;
+    if (marked != null &&
+        (marked.trimLeft().startsWith('=') ||
+            double.tryParse(marked.trim()) != null)) {
+      cell.formula = null;
+      cell.type = SmlCellType.string;
+      cell.value = marked;
+      return;
+    }
     if (text.contains('\n')) {
       cell.formula = null;
       cell.type = SmlCellType.string;

@@ -4,6 +4,12 @@ All notable changes to `quds_office_engine` are documented here.
 
 ## Unreleased
 
+- `OfficeFind` finds the cells of a sheet by what they show, or by what was typed,
+  and with `inFormulas` by their formulas. Replacing keeps numbers and dates what
+  they are, passes over hidden sheets and results of formulas, and changes one
+  cell of a table on a slide instead of all. `workbookReplacements` lists the
+  changes first.
+- `PmlSections.insertSlide` and `removeSlide` keep sections with their slides.
 - Formulas calculate with every cell of a range. `SUM(A1:A4*B1:B4)`,
   `SUM(IF(A1:A9>2,A1:A9))` and `SUMPRODUCT(A1:A4*2)` took only the first cell and
   gave a wrong number. Operators and the functions of one value do so too, and

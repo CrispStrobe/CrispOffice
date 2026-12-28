@@ -44,6 +44,10 @@ class _StudioFindPaneState extends State<StudioFindPane> {
   var _matchMarks = false;
   var _wholeWord = false;
   var _wildcards = false;
+  var _inFormulas = false;
+
+  /// How many were replaced, until something else is looked for.
+  int? _replaced;
   var _more = false;
 
   OfficeController get _c => widget.controller;
@@ -59,6 +63,7 @@ class _StudioFindPaneState extends State<StudioFindPane> {
     _matchMarks = _c.findSession.options?.matchMarks ?? false;
     _wholeWord = _c.findSession.options?.wholeWord ?? false;
     _wildcards = _c.findSession.options?.wildcards ?? false;
+    _inFormulas = _c.findSession.options?.inFormulas ?? false;
     _c.addListener(_onController);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
@@ -112,6 +117,7 @@ class _StudioFindPaneState extends State<StudioFindPane> {
       matchMarks: _matchMarks,
       wholeWord: _wholeWord,
       wildcards: _wildcards,
+      inFormulas: _inFormulas && _c is SheetEditorController,
     );
   }
 
@@ -144,6 +150,7 @@ class _StudioFindPaneState extends State<StudioFindPane> {
     if (!mounted) {
       return;
     }
+    _replaced = null;
     final String q = _query.text;
     if (q.isEmpty) {
       _c.findSession.clear();
@@ -158,20 +165,42 @@ class _StudioFindPaneState extends State<StudioFindPane> {
   void _stepFind({bool forward = true}) {
     if (_query.text.isEmpty) return;
     _debounce?.cancel();
-    final current = _c.findSession.options;
-    if (current == null ||
-        current.query != _query.text ||
-        current.matchCase != _matchCase ||
-        current.matchMarks != _matchMarks ||
-        current.wholeWord != _wholeWord ||
-        current.wildcards != _wildcards ||
-        _c.findSession.hits.isEmpty) {
+    if (!_isCurrent) {
       // A blocked search keeps the old session. Retry the visible query and
       // options before stepping through results from that older session.
       _runFind();
       return;
     }
+    _replaced = null;
     _navigate(forward ? _c.findNext : _c.findPrevious);
+  }
+
+  /// Whether the results are those of what the pane shows.
+  bool get _isCurrent {
+    final current = _c.findSession.options;
+    final wanted = _options();
+    return current != null &&
+        current.query == wanted.query &&
+        current.matchCase == wanted.matchCase &&
+        current.matchMarks == wanted.matchMarks &&
+        current.wholeWord == wanted.wholeWord &&
+        current.wildcards == wanted.wildcards &&
+        current.inFormulas == wanted.inFormulas &&
+        _c.findSession.hits.isNotEmpty;
+  }
+
+  void _replaceOne() {
+    _debounce?.cancel();
+    if (!_isCurrent) return _runFind();
+    // The new text is often typed after the search.
+    _c.findSession.options = _options();
+    _replaced = null;
+    _navigate(_c.replaceCurrent);
+  }
+
+  void _replaceAll() {
+    _debounce?.cancel();
+    _navigate(() => _replaced = _c.replaceAll(_options()));
   }
 
   String get _status {
@@ -189,6 +218,9 @@ class _StudioFindPaneState extends State<StudioFindPane> {
         'Suchbegriff eingeben',
         'اكتب للبحث في المستند',
       );
+    }
+    if (_replaced case final count? when count > 0) {
+      return _t('$count replaced', '$count ersetzt', 'تم استبدال $count');
     }
     if (session.hits.isEmpty) {
       return _t('No matches', 'Keine Treffer', 'لا نتائج');
@@ -414,22 +446,12 @@ class _StudioFindPaneState extends State<StudioFindPane> {
           _cmd(
             Icons.find_replace,
             _t('Replace', 'Ersetzen', 'استبدال'),
-            hasHits && _c.config.allowsMutation
-                ? () {
-                    _navigate(_c.replaceCurrent);
-                    setState(() {});
-                  }
-                : null,
+            hasHits && _c.config.allowsMutation ? _replaceOne : null,
           ),
           _cmd(
             Icons.done_all,
             _t('Replace all', 'Alle ersetzen', 'استبدال الكل'),
-            hasQuery && _c.config.allowsMutation
-                ? () {
-                    _navigate(() => _c.replaceAll(_options()));
-                    setState(() {});
-                  }
-                : null,
+            hasQuery && _c.config.allowsMutation ? _replaceAll : null,
           ),
         ],
       ],
@@ -508,6 +530,15 @@ class _StudioFindPaneState extends State<StudioFindPane> {
               _runFind();
             },
           ),
+          if (_c is SheetEditorController)
+            _check(
+              _t('Look in formulas', 'In Formeln suchen', 'البحث في الصيغ'),
+              _inFormulas,
+              (bool v) {
+                setState(() => _inFormulas = v);
+                _runFind();
+              },
+            ),
         ],
       ),
     );

@@ -6737,7 +6737,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           _icon(
             Icons.image_outlined,
             _t('Picture', StudioStrings.de('Picture'), 'صورة'),
-            _canMutate ? () => _insertWordPicture(fromFile: true) : null,
+            _canMutate ? _insertWordPicture : null,
           ),
           _icon(
             Icons.bar_chart,
@@ -7224,7 +7224,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           _cmd(
             Icons.image_outlined,
             _t('Picture', StudioStrings.de('Picture'), 'صورة'),
-            _canMutate ? () => _insertWordPicture(fromFile: true) : null,
+            _canMutate ? _insertWordPicture : null,
           ),
         ],
       ),
@@ -8594,7 +8594,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           _cmd(
             Icons.image_outlined,
             _t('Picture', StudioStrings.de('Picture'), 'صورة'),
-            _canMutate ? () => _insertSheetPicture(fromFile: true) : null,
+            _canMutate ? _insertSheetPicture : null,
           ),
           _cmd(
             Icons.bar_chart,
@@ -8625,7 +8625,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           _cmd(
             Icons.image_outlined,
             _t('Picture', StudioStrings.de('Picture'), 'صورة'),
-            _canMutate ? () => _insertSheetPicture(fromFile: true) : null,
+            _canMutate ? _insertSheetPicture : null,
           ),
           _cmd(
             Icons.bar_chart,
@@ -9440,7 +9440,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           _cmd(
             Icons.image_outlined,
             _t('Picture', StudioStrings.de('Picture'), 'صورة'),
-            _canMutate ? () => _insertSlidePicture(fromFile: true) : null,
+            _canMutate ? _insertSlidePicture : null,
           ),
           _cmd(
             Icons.bar_chart,
@@ -12593,33 +12593,34 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     );
   }
 
-  Future<Uint8List> _pictureBytes({required bool fromFile}) async {
-    if (fromFile) {
-      final Uint8List? picked = await StudioFiles.pickImage();
-      if (picked != null) {
-        return picked;
-      }
-    }
-    return PngBytes.studioCard();
+  /// Lets the user choose a picture, which is made smaller if it does not fit
+  /// into [width] and [height] in points. Null if they chose none.
+  Future<OfficeVisual?> _pickPicture({
+    required double width,
+    required double height,
+  }) async {
+    final bytes = await StudioFiles.pickImage();
+    if (bytes == null || !mounted) return null;
+    final pixels = ImageFit.readSize(bytes) ?? const ImageSize(400, 300);
+    final (w, h) = (pixels.widthPx * 0.75, pixels.heightPx * 0.75);
+    final scale = [1.0, width / w, height / h].reduce(math.min);
+    return OfficeVisual(
+      kind: OfficeVisualKind.picture,
+      title: _t('Picture', StudioStrings.de('Picture'), 'صورة'),
+      imageBytes: bytes,
+      width: w * scale,
+      height: h * scale,
+    );
   }
 
-  Future<void> _insertWordPicture({bool fromFile = false}) async {
+  Future<void> _insertWordPicture() async {
     if (_word.isEditingComment) {
       await _insertCommentPicture();
       return;
     }
-    final Uint8List bytes = await _pictureBytes(fromFile: fromFile);
-    _insertWordVisualBlock(
-      WmlVisual(
-        visual: OfficeVisual(
-          kind: OfficeVisualKind.picture,
-          title: _t('Picture', StudioStrings.de('Picture'), 'صورة'),
-          imageBytes: bytes,
-          width: 280,
-          height: 160,
-        ),
-      ),
-    );
+    final picture = await _pickPicture(width: 450, height: 500);
+    if (picture == null || !_canMutate) return;
+    _insertWordVisualBlock(WmlVisual(visual: picture));
   }
 
   void _insertWordEquation({String id = 'blank'}) {
@@ -12846,29 +12847,18 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     return points.isEmpty ? OfficeVisual.sampleSeries(arabic: _arabic) : points;
   }
 
-  Future<void> _insertSheetPicture({bool fromFile = false}) async {
-    final Uint8List bytes = await _pictureBytes(fromFile: fromFile);
-    _sheet.sheet.drawings.add(
-      SmlDrawing(
-        visual: OfficeVisual(
-          kind: OfficeVisualKind.picture,
-          title: _t('Picture', StudioStrings.de('Picture'), 'صورة'),
-          imageBytes: bytes,
-          width: 240,
-          height: 140,
-        ),
-        col: (_sheet.selection.focus.col + 2).clamp(0, 20),
-        row: _sheet.selection.focus.row,
-      ),
-    );
-    _sheet.selectDrawing(_sheet.sheet.drawings.length - 1);
+  Future<void> _insertSheetPicture() async {
+    final picture = await _pickPicture(width: 400, height: 300);
+    if (picture == null) return;
+    final at = _sheet.selection.focus;
+    _sheet.addDrawing(SmlDrawing(visual: picture, col: at.col, row: at.row));
   }
 
   void _insertSheetChart(OfficeVisualKind kind) {
     final SmlRange range = _sheet.selection.range;
     final bool linked =
         range.start.col != range.end.col || range.start.row != range.end.row;
-    _sheet.sheet.drawings.add(
+    _sheet.addDrawing(
       SmlDrawing(
         visual: OfficeVisual(
           kind: kind,
@@ -12883,40 +12873,41 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         sourceToA1: linked ? range.end.a1 : null,
       ),
     );
-    _sheet.selectDrawing(_sheet.sheet.drawings.length - 1);
   }
 
-  Future<void> _insertSlidePicture({bool fromFile = false}) async {
-    final Uint8List bytes = await _pictureBytes(fromFile: fromFile);
-    final PmlSlide slide = _slides.slide;
-    final PmlShape shape = PmlShape(
-      id: _nextShapeId(slide),
-      name: 'Picture',
-      fillColor: 'FFFFFF',
-      transform: const PmlTransform(
-        x: 2200000,
-        y: 1200000,
-        cx: 4700000,
-        cy: 2600000,
-      ),
-      visual: OfficeVisual(
-        kind: OfficeVisualKind.picture,
-        title: _t('Picture', StudioStrings.de('Picture'), 'صورة'),
-        imageBytes: bytes,
+  Future<void> _insertSlidePicture() async {
+    const emu = 12700;
+    final deck = _slides.presentation;
+    final picture = await _pickPicture(
+      width: deck.slideWidth * 0.8 / emu,
+      height: deck.slideHeight * 0.8 / emu,
+    );
+    if (picture == null) return;
+    final cx = (picture.width * emu).round();
+    final cy = (picture.height * emu).round();
+    _slides.addShape(
+      PmlShape(
+        id: 0,
+        name: 'Picture',
+        fillColor: '',
+        transform: PmlTransform(
+          x: (deck.slideWidth - cx) ~/ 2,
+          y: (deck.slideHeight - cy) ~/ 2,
+          cx: cx,
+          cy: cy,
+        ),
+        visual: picture,
       ),
     );
-    slide.shapes.add(shape);
-    _slides.selectShape(shape);
   }
 
   void _insertSlideVisual(OfficeVisualKind kind) {
-    final PmlSlide slide = _slides.slide;
     final bool diagram =
         kind == OfficeVisualKind.diagramProcess ||
         kind == OfficeVisualKind.diagramCycle ||
         kind == OfficeVisualKind.diagramHierarchy;
     final PmlShape shape = PmlShape(
-      id: _nextShapeId(slide),
+      id: 0,
       name: kind.name,
       fillColor: 'FFFFFF',
       transform: const PmlTransform(
@@ -12933,8 +12924,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
             : OfficeVisual.sampleSeries(arabic: _arabic),
       ),
     );
-    slide.shapes.add(shape);
-    _slides.selectShape(shape);
+    _slides.addShape(shape);
   }
 
   Future<void> _openDocumentUri(String raw, {String? displayedText}) async {
@@ -13420,17 +13410,9 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     if (id == null || !_canMutate) {
       return;
     }
-    final Uint8List bytes = await _pictureBytes(fromFile: true);
-    _word.insertCommentVisual(
-      id,
-      OfficeVisual(
-        kind: OfficeVisualKind.picture,
-        title: _t('Picture', StudioStrings.de('Picture'), 'صورة'),
-        imageBytes: bytes,
-        width: 180,
-        height: 100,
-      ),
-    );
+    final picture = await _pickPicture(width: 180, height: 180);
+    if (picture == null || !_canMutate) return;
+    _word.insertCommentVisual(id, picture);
   }
 
   String _commentDateLabel(WmlComment comment) {
@@ -14278,68 +14260,32 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     _slides.setActiveSlide(0);
   }
 
-  int _nextSlideId() {
-    var maxId = 255;
-    for (final PmlSlide slide in _slides.presentation.slides) {
-      if (slide.id > maxId) {
-        maxId = slide.id;
-      }
-    }
-    return maxId + 1;
-  }
-
-  int _nextShapeId(PmlSlide slide) {
-    var maxId = 1;
-    for (final PmlShape shape in slide.shapes) {
-      if (shape.id > maxId) {
-        maxId = shape.id;
-      }
-    }
-    return maxId + 1;
-  }
-
   void _addSlide() {
-    _slides.presentation.slides.add(
-      PmlSlide(
-        id: _nextSlideId(),
-        shapes: <PmlShape>[
-          PmlShape(
-            id: 2,
-            name: 'Title',
-            text: _t('New slide', StudioStrings.de('New slide'), 'شريحة جديدة'),
-            fillColor: '2B579A',
-            transform: const PmlTransform(
-              x: 800000,
-              y: 1800000,
-              cx: 7500000,
-              cy: 1200000,
-            ),
+    _slides.addSlide(
+      shapes: [
+        PmlShape(
+          id: 2,
+          name: 'Title',
+          text: _t('New slide', StudioStrings.de('New slide'), 'شريحة جديدة'),
+          fillColor: '2B579A',
+          transform: const PmlTransform(
+            x: 800000,
+            y: 1800000,
+            cx: 7500000,
+            cy: 1200000,
           ),
-        ],
-      ),
+        ),
+      ],
     );
-    _slides.setActiveSlide(_slides.presentation.slides.length - 1);
   }
 
-  void _duplicateSlide() {
-    final PmlSlide src = _slides.slide;
-    _slides.presentation.slides.add(src.copy(id: _nextSlideId()));
-    _slides.setActiveSlide(_slides.presentation.slides.length - 1);
-  }
+  void _duplicateSlide() => _slides.duplicateSlide(_slides.activeSlideIndex);
 
-  void _deleteSlide() {
-    if (_slides.presentation.slides.length <= 1) {
-      return;
-    }
-    final int index = _slides.activeSlideIndex;
-    _slides.presentation.slides.removeAt(index);
-    _slides.setActiveSlide(index - 1);
-  }
+  void _deleteSlide() => _slides.deleteSlide(_slides.activeSlideIndex);
 
   void _addCardShape() {
-    final PmlSlide slide = _slides.slide;
     final PmlShape shape = PmlShape(
-      id: _nextShapeId(slide),
+      id: 0,
       name: 'Card',
       text: _t('New card', StudioStrings.de('New card'), 'بطاقة جديدة'),
       fillColor: '217346',
@@ -14350,14 +14296,12 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         cy: 1600000,
       ),
     );
-    slide.shapes.add(shape);
-    _slides.selectShape(shape);
+    _slides.addShape(shape);
   }
 
   void _addTitleShape() {
-    final PmlSlide slide = _slides.slide;
     final PmlShape shape = PmlShape(
-      id: _nextShapeId(slide),
+      id: 0,
       name: 'Title',
       text: _t('Slide title', StudioStrings.de('Slide title'), 'عنوان الشريحة'),
       fillColor: 'B7472A',
@@ -14368,14 +14312,12 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         cy: 900000,
       ),
     );
-    slide.shapes.add(shape);
-    _slides.selectShape(shape);
+    _slides.addShape(shape);
   }
 
   void _addAccentShape() {
-    final PmlSlide slide = _slides.slide;
     final PmlShape shape = PmlShape(
-      id: _nextShapeId(slide),
+      id: 0,
       name: 'Accent',
       text: _t('Accent shape', StudioStrings.de('Accent shape'), 'شكل تمييز'),
       fillColor: '7030A0',
@@ -14386,8 +14328,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         cy: 1400000,
       ),
     );
-    slide.shapes.add(shape);
-    _slides.selectShape(shape);
+    _slides.addShape(shape);
   }
 
   static const List<String> _shapeFills = <String>[

@@ -1218,6 +1218,10 @@ class SmlSheetProtection {
   /// what is allowed all the same.
   final Map<String, String> nativeAttributes;
 
+  /// Whether pictures, charts and comments are protected, too.
+  bool get protectsObjects =>
+      enabled && const {'1', 'true'}.contains(nativeAttributes['objects']);
+
   /// Whether the file allows [action], such as `insertRows`, `deleteColumns`
   /// or `formatRows`, although the sheet is protected.
   bool allows(String action) =>

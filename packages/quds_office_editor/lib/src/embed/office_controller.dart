@@ -518,8 +518,17 @@ abstract class OfficeController extends ChangeNotifier {
 
   /// find API.
   List<OfficeFindHit> find(OfficeFindOptions options) {
-    final List<OfficeFindHit> hits = collectFindHits(options);
-    final OfficeFindHit? hit = hits.isEmpty ? null : hits.first;
+    final hits = collectFindHits(options);
+    _showHits(options, hits, 0);
+    return hits;
+  }
+
+  void _showHits(
+    OfficeFindOptions options,
+    List<OfficeFindHit> hits,
+    int index,
+  ) {
+    final hit = hits.elementAtOrNull(index);
     if (hit != null) {
       revealFindHit(hit);
     }
@@ -529,10 +538,9 @@ abstract class OfficeController extends ChangeNotifier {
       ..active = true
       ..options = options
       ..hits = hits
-      ..index = hits.isEmpty ? -1 : 0;
+      ..index = hit == null ? -1 : index;
     onFindResult?.call(hit);
     notifyListeners();
-    return hits;
   }
 
   /// findNext API.
@@ -596,9 +604,14 @@ abstract class OfficeController extends ChangeNotifier {
     if (!config.allowsMutation) {
       return 0;
     }
+    final before = findSession.hits;
+    final at = only == null ? -1 : before.indexOf(only);
     final int count = applyReplace(options, only: only);
     if (count > 0) {
-      find(options);
+      final hits = collectFindHits(options);
+      // Goes on behind the new text, which may have what was looked for, too.
+      final next = at < 0 ? 0 : at + 1 + hits.length - before.length;
+      _showHits(options, hits, next < hits.length ? math.max(0, next) : 0);
     }
     return count;
   }
@@ -654,7 +667,15 @@ abstract class OfficeController extends ChangeNotifier {
     if (hit == null || options == null) {
       return 0;
     }
-    return replace(options, only: hit);
+    final count = replace(options, only: hit);
+    // Such as the result of a formula. The others can still be replaced.
+    if (count == 0 &&
+        config.allowsMutation &&
+        identical(findSession.current, hit) &&
+        hit.kind != OpcPackageKindHint.word) {
+      findNext();
+    }
+    return count;
   }
 
   void _onCommands() {
@@ -15883,21 +15904,11 @@ class SheetEditorController extends OfficeController {
   }
 
   /// The formula of [cell], or its value as someone would type it here.
-  String _editableCellText(SmlCell cell) {
-    final formula = cell.formula;
-    if (formula != null && formula.isNotEmpty) {
-      return formula.startsWith('=') ? formula : '=$formula';
-    }
-    final format = workbook.styles?.numberFormatCodeAt(cell.styleIndex);
-    final value = cell.value;
-    if (format == '@' && value is String) return value;
-    return writeTypedCell(
-      value,
-      locale: workbook.formulaLocale ?? Intl.getCurrentLocale(),
-      format: format ?? 'General',
-      uses1904Dates: workbook.uses1904Dates,
-    );
-  }
+  String _editableCellText(SmlCell cell) => typedCellText(
+    workbook,
+    cell,
+    locale: workbook.formulaLocale ?? Intl.getCurrentLocale(),
+  );
 
   /// cellDisplayText API.
   String cellDisplayText(SmlCell cell) {
@@ -16321,7 +16332,7 @@ class SheetEditorController extends OfficeController {
 
   /// Excel Merge & Center.
   void mergeAndCenter() {
-    if (!canMergeAndCenter) {
+    if (!canMergeAndCenter || _refusesOverwrite()) {
       return;
     }
     final SmlRange range = selection.range;
@@ -16341,7 +16352,7 @@ class SheetEditorController extends OfficeController {
 
   /// unmergeCells API.
   void unmergeCells() {
-    if (!canUnmergeCells) {
+    if (!canUnmergeCells || _refusesOverwrite()) {
       return;
     }
     final SmlRange range = selection.range;
@@ -16457,7 +16468,7 @@ class SheetEditorController extends OfficeController {
     void Function(SmlCell) update, {
     bool Function(SmlCell?)? needsChange,
   }) {
-    if (!config.allowsMutation) {
+    if (!config.allowsMutation || _protectionForbids('formatCells')) {
       return;
     }
     final SmlWorksheet target = sheet;
@@ -16483,7 +16494,7 @@ class SheetEditorController extends OfficeController {
 
   /// setSelectionFillRgb API.
   void setSelectionFillRgb(String rgb) {
-    if (!config.allowsMutation) {
+    if (!config.allowsMutation || _protectionForbids('formatCells')) {
       return;
     }
     final String next = SmlStyleSheet.normalizeRgb(rgb);
@@ -16501,7 +16512,7 @@ class SheetEditorController extends OfficeController {
 
   /// setSelectionFontRgb API.
   void setSelectionFontRgb(String rgb) {
-    if (!config.allowsMutation) {
+    if (!config.allowsMutation || _protectionForbids('formatCells')) {
       return;
     }
     final String next = SmlStyleSheet.normalizeRgb(rgb);
@@ -16549,10 +16560,30 @@ class SheetEditorController extends OfficeController {
     notifyListeners();
   }
 
+  /// Puts [drawing] on the sheet and selects it.
+  void addDrawing(SmlDrawing drawing) {
+    if (_refusesObjects()) return;
+    commitPendingEdits();
+    final target = sheet;
+    commands.commit(
+      _CallbackCommand(
+        executeFn: () {
+          target.drawings.add(drawing);
+          selectDrawing(target.drawings.length - 1);
+        },
+        undoFn: () {
+          target.drawings.remove(drawing);
+          selectedDrawingIndex = null;
+        },
+      ),
+    );
+    notifyListeners();
+  }
+
   /// deleteSelectedDrawing API.
   void deleteSelectedDrawing() {
     final int? index = selectedDrawingIndex;
-    if (index == null || !config.allowsMutation) {
+    if (index == null || _refusesObjects()) {
       return;
     }
     if (index < 0 || index >= sheet.drawings.length) {
@@ -16582,7 +16613,7 @@ class SheetEditorController extends OfficeController {
   /// nudgeSelectedDrawing API.
   void nudgeSelectedDrawing(int dc, int dr) {
     final SmlDrawing? drawing = selectedDrawing;
-    if (drawing == null || !config.allowsMutation) {
+    if (drawing == null || _refusesObjects()) {
       return;
     }
     if (dc == 0 && dr == 0) {
@@ -16610,7 +16641,7 @@ class SheetEditorController extends OfficeController {
   /// beginDrawingTransform API.
   void beginDrawingTransform() {
     final SmlDrawing? drawing = selectedDrawing;
-    if (drawing == null) {
+    if (drawing == null || _refusesObjects()) {
       return;
     }
     _drawingSnap = (
@@ -16626,7 +16657,7 @@ class SheetEditorController extends OfficeController {
   /// previewDrawingMove API.
   void previewDrawingMove(double dx, double dy) {
     final SmlDrawing? drawing = selectedDrawing;
-    if (drawing == null || !config.allowsMutation) {
+    if (drawing == null || !_allowsObjects) {
       return;
     }
     _placeDrawing(
@@ -16645,7 +16676,7 @@ class SheetEditorController extends OfficeController {
     required double height,
   }) {
     final SmlDrawing? drawing = selectedDrawing;
-    if (drawing == null || !config.allowsMutation) {
+    if (drawing == null || !_allowsObjects) {
       return;
     }
     drawing.visual.width = width.clamp(40, 1200);
@@ -16724,7 +16755,7 @@ class SheetEditorController extends OfficeController {
     double? height,
   }) {
     final SmlDrawing? drawing = selectedDrawing;
-    if (drawing == null || !config.allowsMutation) {
+    if (drawing == null || _refusesObjects()) {
       return;
     }
     final OfficeVisual visual = drawing.visual;
@@ -16772,7 +16803,7 @@ class SheetEditorController extends OfficeController {
   /// mutateSelectedDrawing API.
   void mutateSelectedDrawing(void Function(OfficeVisual visual) edit) {
     final SmlDrawing? drawing = selectedDrawing;
-    if (drawing == null || !config.allowsMutation) {
+    if (drawing == null || _refusesObjects()) {
       return;
     }
     final OfficeVisual visual = drawing.visual;
@@ -17727,8 +17758,15 @@ class SheetEditorController extends OfficeController {
             : SmlCellType.string
         ..sourceRichString = formulas ? source.sourceRichString : null;
     }
-    if (!formulas) return;
+    // Cells of a protected sheet keep their format, unless it allows others,
+    // and always their lock.
+    final protection = target.protection;
+    if (!formulas || protection != null && !protection.allows('formatCells')) {
+      return;
+    }
+    final locked = into.locked;
     into.assignFormat(source);
+    if (protection?.enabled ?? false) into.locked = locked;
     if (from == null || identical(from, workbook)) return;
     // The number of a style means something else in another workbook.
     into
@@ -18030,6 +18068,17 @@ class SheetEditorController extends OfficeController {
   /// Refuses [action] if the sheet is protected and does not allow it.
   bool _protectionForbids(String action) {
     if (sheet.protection?.allows(action) ?? true) return false;
+    _refuseProtected();
+    return true;
+  }
+
+  bool get _allowsObjects =>
+      config.allowsMutation && sheet.protection?.protectsObjects != true;
+
+  /// Refuses changes of pictures, charts and comments if they are protected.
+  bool _refusesObjects() {
+    if (!config.allowsMutation) return true;
+    if (_allowsObjects) return false;
     _refuseProtected();
     return true;
   }
@@ -18849,12 +18898,39 @@ class SheetEditorController extends OfficeController {
   @override
   /// applyReplace API.
   int applyReplace(OfficeFindOptions options, {OfficeFindHit? only}) {
-    final int count = OfficeFind.replaceWorkbook(workbook, options, only: only);
-    if (count > 0) {
-      recalculateWorkbook();
-      notifyListeners();
+    if (!config.allowsMutation) return 0;
+    commitPendingEdits();
+    String? error;
+    final edits = OfficeFind.workbookReplacements(workbook, options, only: only)
+      ..removeWhere((edit) {
+        final problem = _cellInputError(edit.sheet, edit.cell, edit.text);
+        error ??= problem;
+        return problem != null;
+      });
+    lastValidationError = error;
+    if (edits.isEmpty) {
+      if (error != null) notifyListeners();
+      return 0;
     }
-    return count;
+    final before = [for (final edit in edits) edit.cell.copy()];
+    commands.commit(
+      _CallbackCommand(
+        executeFn: () {
+          for (final (:sheet, :cell, :text) in edits) {
+            FormulaEvaluator.applyInput(workbook, sheet, cell, text);
+          }
+          recalculateWorkbook();
+        },
+        undoFn: () {
+          for (final (index, edit) in edits.indexed) {
+            edit.cell.assign(before[index]);
+          }
+          recalculateWorkbook();
+        },
+      ),
+    );
+    notifyListeners();
+    return edits.length;
   }
 
   @override
@@ -18914,7 +18990,9 @@ class SheetEditorController extends OfficeController {
     commitPendingEdits();
     final SmlRange rows = range ?? _tableRange;
     // The first selected row is the header; one body row cannot move.
-    if (rows.maxRow - rows.minRow < 2 || _refusesChange(rows)) {
+    if (rows.maxRow - rows.minRow < 2 ||
+        _protectionForbids('sort') ||
+        _refusesChange(rows)) {
       return;
     }
     _mutateSheetGrid(
@@ -18939,6 +19017,7 @@ class SheetEditorController extends OfficeController {
     }
     commitPendingEdits();
     if (sheet.autoFilter == null) {
+      if (_refusesOverwrite()) return;
       final range = _tableRange;
       _commitFilter(
         (target) => target.autoFilter = SmlAutoFilter(range: range),
@@ -18949,7 +19028,11 @@ class SheetEditorController extends OfficeController {
 
   /// Hides the rows with [values] in a column of the filter, and shows others.
   void hideFilterValues(int relativeCol, Set<String> values) {
-    if (!config.allowsMutation || sheet.autoFilter == null) return;
+    if (!config.allowsMutation ||
+        sheet.autoFilter == null ||
+        _protectionForbids('autoFilter')) {
+      return;
+    }
     _commitFilter(
       (target) => target.autoFilter!.hideValues(target, relativeCol, values),
     );
@@ -18957,7 +19040,11 @@ class SheetEditorController extends OfficeController {
 
   /// clearFilter API.
   void clearFilter() {
-    if (!config.allowsMutation || sheet.autoFilter == null) return;
+    if (!config.allowsMutation ||
+        sheet.autoFilter == null ||
+        _refusesOverwrite()) {
+      return;
+    }
     _commitFilter((target) {
       // Shows the rows that a filter from a file has hidden, too.
       target.autoFilter!.hideValues(target, 0, const {});
@@ -19026,7 +19113,7 @@ class SheetEditorController extends OfficeController {
 
   /// addValidation API.
   void addValidation(SmlDataValidation rule) {
-    if (!config.allowsMutation) {
+    if (!config.allowsMutation || _refusesOverwrite()) {
       return;
     }
     _commitList(sheet.validations, (rules) => rules.add(rule));
@@ -19121,7 +19208,7 @@ class SheetEditorController extends OfficeController {
 
   /// addConditionalFormat API.
   void addConditionalFormat(SmlConditionalRule rule) {
-    if (!config.allowsMutation) {
+    if (!config.allowsMutation || _protectionForbids('formatCells')) {
       return;
     }
     commands.beginBatch();
@@ -19173,6 +19260,7 @@ class SheetEditorController extends OfficeController {
       return 0;
     }
     commitPendingEdits();
+    if (_refusesOverwrite()) return 0;
     final SmlRange range = _tableRange;
     final int removed = SmlAnalysis.duplicateRows(sheet, range).length;
     if (removed > 0) {
@@ -19187,7 +19275,7 @@ class SheetEditorController extends OfficeController {
     SmlCellRef? ref,
     String author = 'CrispOffice',
   }) {
-    if (!config.allowsMutation) {
+    if (_refusesObjects()) {
       return;
     }
     final SmlCellRef at = ref ?? activeCell;
@@ -19322,7 +19410,7 @@ class SheetEditorController extends OfficeController {
 
   /// addTable API.
   void addTable({String name = 'Table1', SmlRange? range}) {
-    if (!config.allowsMutation) {
+    if (!config.allowsMutation || _refusesOverwrite()) {
       return;
     }
     final table = SmlTable(name: name, range: range ?? selection.range);
@@ -19331,7 +19419,7 @@ class SheetEditorController extends OfficeController {
 
   /// addSparkline API.
   void addSparkline({SmlRange? source, SmlCellRef? anchor}) {
-    if (!config.allowsMutation) {
+    if (!config.allowsMutation || _refusesOverwrite()) {
       return;
     }
     final spark = SmlSparkline(
@@ -19764,27 +19852,118 @@ class SlideEditorController extends OfficeController {
     if (!config.allowsMutation) {
       return;
     }
-    final List<PmlSlide> slides = presentation.slides;
-    final int dest = (afterIndex + 1).clamp(0, slides.length);
-    final int previousActive = _activeSlide;
-    final PmlSlide clone = source.copy(id: _allocateSlideId());
+    _insertSlide(source.copy(id: _allocateSlideId()), afterIndex + 1);
+  }
+
+  /// Puts a new slide with [shapes] behind the active one, and shows it.
+  void addSlide({List<PmlShape>? shapes}) {
+    if (!config.allowsMutation) return;
+    _insertSlide(
+      PmlSlide(id: _allocateSlideId(), shapes: shapes),
+      _activeSlide + 1,
+    );
+  }
+
+  /// Deletes a slide. The last one of a presentation stays.
+  void deleteSlide(int index) {
+    if (!config.allowsMutation ||
+        presentation.slides.length < 2 ||
+        index < 0 ||
+        index >= presentation.slides.length) {
+      return;
+    }
+    _commitSlides(
+      () => PmlSections.removeSlide(presentation, index),
+      active: _activeSlide > index
+          ? _activeSlide - 1
+          : math.min(_activeSlide, presentation.slides.length - 2),
+    );
+  }
+
+  void _insertSlide(PmlSlide slide, int index) {
+    final at = index.clamp(0, presentation.slides.length);
+    _commitSlides(
+      () => PmlSections.insertSlide(presentation, at, slide),
+      active: at,
+    );
+  }
+
+  /// Changes which slides there are as one step that can be undone. [active] is
+  /// the slide to show afterwards.
+  void _commitSlides(void Function() change, {required int active}) {
+    commitPendingEdits();
+    final deck = presentation;
+    ({List<PmlSlide> slides, List<int> starts}) capture() => (
+      slides: [...deck.slides],
+      starts: [for (final section in deck.sections) section.startIndex],
+    );
+    void restore(({List<PmlSlide> slides, List<int> starts}) state) {
+      deck.slides
+        ..clear()
+        ..addAll(state.slides);
+      for (final (index, start) in state.starts.indexed) {
+        deck.sections.elementAtOrNull(index)?.startIndex = start;
+      }
+    }
+
+    void show(int index) {
+      _activeSlide = index.clamp(0, deck.slides.length - 1);
+      selected = null;
+      _selectedAnimationIndex = null;
+    }
+
+    final before = capture();
+    final previous = _activeSlide;
+    ({List<PmlSlide> slides, List<int> starts})? after;
     commands.commit(
       _CallbackCommand(
         executeFn: () {
-          if (!slides.contains(clone)) {
-            slides.insert(dest.clamp(0, slides.length), clone);
+          if (after case final after?) {
+            restore(after);
+          } else {
+            change();
+            after = capture();
           }
-          _activeSlide = dest.clamp(0, slides.length - 1);
+          show(active);
         },
         undoFn: () {
-          slides.remove(clone);
-          _activeSlide = previousActive.clamp(0, slides.length - 1);
+          restore(before);
+          show(previous);
         },
       ),
     );
-    selected = null;
-    _selectedAnimationIndex = null;
     notifyListeners();
+  }
+
+  /// Adds [shape] to the active slide and selects it. It gets a number of its
+  /// own there.
+  void addShape(PmlShape shape) {
+    if (!config.allowsMutation) return;
+    commitPendingEdits();
+    final target = slide;
+    if (shape.id < 2 || target.shapes.any((other) => other.id == shape.id)) {
+      shape.id = _nextSlideShapeId();
+    }
+    commands.commit(
+      _CallbackCommand(
+        executeFn: () {
+          target.shapes.add(shape);
+          _showSlide(target);
+          selectShape(shape);
+        },
+        undoFn: () {
+          target.shapes.remove(shape);
+          _showSlide(target);
+          if (identical(selected, shape)) selectShape(null);
+        },
+      ),
+    );
+    notifyListeners();
+  }
+
+  void _showSlide(PmlSlide target) {
+    final index = presentation.slides.indexOf(target);
+    if (index >= 0) _activeSlide = index;
   }
 
   int _allocateSlideId() {
@@ -21441,14 +21620,54 @@ class SlideEditorController extends OfficeController {
   @override
   /// applyReplace API.
   int applyReplace(OfficeFindOptions options, {OfficeFindHit? only}) {
-    final int count = OfficeFind.replacePresentation(
+    if (!config.allowsMutation) return 0;
+    commitPendingEdits();
+    final slides = [...presentation.slides];
+    List<String> texts() => [
+      for (final slide in slides) ...[
+        slide.notes,
+        for (final shape in slide.shapes) ...[
+          shape.text,
+          for (final row in shape.table?.rows ?? const <List<PmlTableCell>>[])
+            for (final cell in row) cell.text,
+        ],
+      ],
+    ];
+    void write(List<String> texts) {
+      final next = texts.iterator;
+      void set(String old, void Function(String text) change) {
+        next.moveNext();
+        if (next.current != old) change(next.current);
+      }
+
+      for (final slide in slides) {
+        set(slide.notes, (text) => slide.notes = text);
+        for (final shape in slide.shapes) {
+          set(shape.text, (text) => shape.text = text);
+          for (final row in shape.table?.rows ?? const <List<PmlTableCell>>[]) {
+            for (final cell in row) {
+              set(cell.text, (text) => cell.text = text);
+            }
+          }
+        }
+      }
+    }
+
+    final before = texts();
+    final count = OfficeFind.replacePresentation(
       presentation,
       options,
       only: only,
     );
-    if (count > 0) {
-      notifyListeners();
-    }
+    if (count == 0) return 0;
+    final after = texts();
+    commands.commit(
+      _CallbackCommand(
+        executeFn: () => write(after),
+        undoFn: () => write(before),
+      ),
+    );
+    notifyListeners();
     return count;
   }
 
