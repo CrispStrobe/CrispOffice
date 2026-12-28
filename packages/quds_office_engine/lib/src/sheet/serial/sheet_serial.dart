@@ -633,7 +633,13 @@ class SheetDeserializer {
       }
       if (reader.eventType == XmlEventType.startElement &&
           reader.localName == 'sheetProtection') {
-        sheet.protection = SmlSheetProtection(enabled: true);
+        final attributes = {
+          for (final name in _protectionAttributes)
+            name: ?reader.getAttribute(name),
+        };
+        if (_readBoolean(attributes['sheet'], defaultValue: true)) {
+          sheet.protection = SmlSheetProtection(nativeAttributes: attributes);
+        }
       }
       if (reader.eventType == XmlEventType.startElement &&
           reader.depth == 2 &&
@@ -675,61 +681,41 @@ class SheetDeserializer {
         }
       }
       if (reader.eventType == XmlEventType.startElement &&
-          reader.localName == 'dataValidation') {
-        final String? sqref = reader.getAttribute('sqref');
-        final String type = reader.getAttribute('type') ?? 'custom';
-        if (sqref != null && sqref.isNotEmpty) {
-          sheet.validations.add(
-            SmlDataValidation(
-              range: SmlRange.parse(sqref.split(' ').first),
-              kind: switch (type) {
-                'list' => SmlValidationKind.list,
-                'whole' => SmlValidationKind.whole,
-                'decimal' => SmlValidationKind.decimal,
-                'date' => SmlValidationKind.date,
-                'textLength' => SmlValidationKind.textLength,
-                _ => SmlValidationKind.custom,
-              },
-              formula1: '',
-              operator: switch (reader.getAttribute('operator')) {
-                'notBetween' => SmlValidationOperator.notBetween,
-                'equal' => SmlValidationOperator.equal,
-                'notEqual' => SmlValidationOperator.notEqual,
-                'greaterThan' => SmlValidationOperator.greaterThan,
-                'lessThan' => SmlValidationOperator.lessThan,
-                'greaterThanOrEqual' =>
-                  SmlValidationOperator.greaterThanOrEqual,
-                'lessThanOrEqual' => SmlValidationOperator.lessThanOrEqual,
-                _ => SmlValidationOperator.between,
-              },
-              allowBlank: _readBoolean(
-                reader.getAttribute('allowBlank'),
-                defaultValue: true,
-              ),
-              promptTitle: reader.getAttribute('promptTitle') ?? '',
-              prompt: reader.getAttribute('prompt') ?? '',
-              errorTitle: reader.getAttribute('errorTitle') ?? '',
-              error: reader.getAttribute('error') ?? '',
-              errorStyle: reader.getAttribute('errorStyle') ?? 'stop',
-              showInputMessage: _readOptionalBoolean(
-                reader.getAttribute('showInputMessage'),
-              ),
-              showErrorMessage: _readOptionalBoolean(
-                reader.getAttribute('showErrorMessage'),
-              ),
+          reader.depth == 4 &&
+          reader.namespaceUri == OfficeNamespaces.x14 &&
+          reader.localName == 'dataValidations') {
+        for (final native in XmlDocument.readElement(
+          reader,
+        ).childrenNamed('dataValidation', namespaceUri: OfficeNamespaces.x14)) {
+          String? text(String name) => native
+              .firstChild(name, namespaceUri: OfficeNamespaces.x14)
+              ?.firstChild('f', namespaceUri: OfficeNamespaces.xm)
+              ?.text;
+          sheet.importedExtendedValidations.addAll(
+            _validations(
+              native.getAttribute,
+              native
+                  .firstChild('sqref', namespaceUri: OfficeNamespaces.xm)
+                  ?.text,
+              text('formula1') ?? '',
+              text('formula2') ?? '',
             ),
           );
         }
+        continue;
       }
       if (reader.eventType == XmlEventType.startElement &&
-          reader.localName == 'formula1' &&
-          sheet.validations.isNotEmpty) {
-        sheet.validations.last.formula1 = _readText(reader);
-      }
-      if (reader.eventType == XmlEventType.startElement &&
-          reader.localName == 'formula2' &&
-          sheet.validations.isNotEmpty) {
-        sheet.validations.last.formula2 = _readText(reader);
+          reader.localName == 'dataValidation') {
+        final native = XmlDocument.readElement(reader);
+        sheet.validations.addAll(
+          _validations(
+            native.getAttribute,
+            native.getAttribute('sqref'),
+            native.firstChild('formula1')?.text ?? '',
+            native.firstChild('formula2')?.text ?? '',
+          ),
+        );
+        continue;
       }
       if (reader.eventType == XmlEventType.startElement &&
           reader.localName == 'formula' &&
@@ -1466,6 +1452,77 @@ class SheetDeserializer {
     _readSheetExtras(sheet, package, sheetUri);
     sheet.sourceValidationState = sheet.validationState();
     sheet.sourceConditionalFormatState = sheet.conditionalFormatState();
+  }
+
+  /// The rules of a `dataValidation`, one for each of its ranges.
+  static List<SmlDataValidation> _validations(
+    String? Function(String name) attribute,
+    String? sqref,
+    String formula1,
+    String formula2,
+  ) {
+    final ranges = _conditionalRanges(sqref);
+    if (ranges.isEmpty) return const [];
+    final kind = switch (attribute('type')) {
+      'list' => SmlValidationKind.list,
+      'whole' => SmlValidationKind.whole,
+      'decimal' => SmlValidationKind.decimal,
+      'date' => SmlValidationKind.date,
+      'textLength' => SmlValidationKind.textLength,
+      'time' => SmlValidationKind.time,
+      'custom' => SmlValidationKind.custom,
+      _ => SmlValidationKind.any,
+    };
+    final rule = SmlDataValidation(
+      range: ranges.first,
+      kind: kind,
+      formula1: formula1,
+      formula2: formula2,
+      operator: switch (attribute('operator')) {
+        'notBetween' => SmlValidationOperator.notBetween,
+        'equal' => SmlValidationOperator.equal,
+        'notEqual' => SmlValidationOperator.notEqual,
+        'greaterThan' => SmlValidationOperator.greaterThan,
+        'lessThan' => SmlValidationOperator.lessThan,
+        'greaterThanOrEqual' => SmlValidationOperator.greaterThanOrEqual,
+        'lessThanOrEqual' => SmlValidationOperator.lessThanOrEqual,
+        _ => SmlValidationOperator.between,
+      },
+      allowBlank: _readBoolean(attribute('allowBlank'), defaultValue: true),
+      promptTitle: attribute('promptTitle') ?? '',
+      prompt: attribute('prompt') ?? '',
+      errorTitle: attribute('errorTitle') ?? '',
+      error: attribute('error') ?? '',
+      errorStyle: attribute('errorStyle') ?? 'stop',
+      showInputMessage: _readOptionalBoolean(attribute('showInputMessage')),
+      showErrorMessage: _readOptionalBoolean(attribute('showErrorMessage')),
+    );
+    // Items are quoted here, so anything else is a reference or formula.
+    if (kind == SmlValidationKind.list &&
+        formula1.trim().isNotEmpty &&
+        !formula1.trimLeft().startsWith('"') &&
+        !rule.hasListFormula) {
+      rule.formula1 = '=$formula1';
+    }
+    if (ranges.length == 1) return [rule];
+    // Formulas are written for the first cell of all ranges together.
+    final row = ranges.map((range) => range.minRow).reduce(math.min);
+    final column = ranges.map((range) => range.minCol).reduce(math.min);
+    String moved(String formula, SmlRange range) => formula.isEmpty
+        ? formula
+        : FormulaRefShift.shift(
+            formula,
+            rows: range.minRow - row,
+            columns: range.minCol - column,
+          );
+    return [
+      for (final range in ranges)
+        rule.copyWith(
+          range: range,
+          formula1: moved(rule.formula1, range),
+          formula2: moved(formula2, range),
+        ),
+    ];
   }
 
   static Iterable<SmlConditionalRule> _readExtendedConditionalFormats(
@@ -2273,17 +2330,12 @@ class SheetSerializer {
     }
   }
 
-  static final _listReference = RegExp(
-    r"^=?(?:(?:'(?:[^']|'')+'|[A-Za-z_][A-Za-z0-9_.]*)!)?"
-    r'\$?[A-Za-z]{1,3}\$?[0-9]{1,7}(?::\$?[A-Za-z]{1,3}\$?[0-9]{1,7})?$',
-  );
-
   /// A list rule's formula1: a cell-range source stays a reference, while
   /// literal items (including ranges an importer already resolved) are
   /// written quoted and comma-separated.
   static String _listValidationFormula(SmlDataValidation rule) {
     final raw = rule.formula1.trim();
-    if (_listReference.hasMatch(raw)) {
+    if (rule.hasListFormula) {
       return raw.startsWith('=') ? raw.substring(1) : raw;
     }
     return '"${rule.listItems.join(',')}"';
@@ -2941,7 +2993,10 @@ class SheetSerializer {
     if (sheet.protection != null && sheet.protection!.enabled) {
       w.writeEmptyElement(
         'sheetProtection',
-        attributes: <String, String>{'sheet': '1'},
+        attributes: <String, String>{
+          ...sheet.protection!.nativeAttributes,
+          'sheet': '1',
+        },
       );
     }
     if (!preserveValidations && sheet.validations.isNotEmpty) {
@@ -2956,6 +3011,8 @@ class SheetSerializer {
           SmlValidationKind.date => 'date',
           SmlValidationKind.textLength => 'textLength',
           SmlValidationKind.custom => 'custom',
+          SmlValidationKind.time => 'time',
+          SmlValidationKind.any => 'none',
         });
         w.writeAttribute(
           'sqref',
@@ -3278,6 +3335,9 @@ class SheetSerializer {
                   properties.removeAttribute('filterMode');
                 }
               }
+              if (sheet.replacesExtendedValidations) {
+                _removeExtendedValidations(root);
+              }
               _updateWorksheetHyperlinks(
                 root,
                 sheet,
@@ -3286,6 +3346,21 @@ class SheetSerializer {
             }
           : null,
     );
+  }
+
+  static void _removeExtendedValidations(XmlElement root) {
+    final list = root.firstChild('extLst');
+    if (list == null) return;
+    for (final extension in list.childElements.toList()) {
+      final rules = extension.firstChild(
+        'dataValidations',
+        namespaceUri: OfficeNamespaces.x14,
+      );
+      if (rules == null) continue;
+      extension.children.remove(rules);
+      if (extension.childElements.isEmpty) list.children.remove(extension);
+    }
+    if (list.childElements.isEmpty) root.children.remove(list);
   }
 
   static void _writeHeaderFooterText(XmlWriter w, String name, String text) {

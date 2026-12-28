@@ -1460,6 +1460,33 @@ All notable changes to `quds_office_engine` are documented here.
 - Watermark text rotates as one marked line on every page.
 - Imported DOCX footnote and endnote reference marks render as superscript.
   Notes attach to the page containing the reference glyph.
+- `SmlStructureEdit` inserts and deletes rows and columns with everything that
+  refers to them, and can be undone. The steps `rowsInsert`, `rowsDelete`,
+  `columnsInsert` and `columnsDelete` use it and now accept sheets with tables.
+- Hidden columns take no room: `columnLeft` and `columnAt` pass over them.
+  `SmlWorksheet.columnOffsets` gives the places of all columns at once, and
+  `setColumnHidden` hides and shows them.
+- Saving a protected sheet keeps the hash of its password and what it allows.
+  Before, both were lost. `sheetProtection` with `sheet="0"` protects nothing.
+- `SmlValidationCheck` checks input against data validation with the workbook at
+  hand: lists, limits and rules may be references, names and formulas. What
+  cannot be calculated refuses nothing.
+- Data validation of XLSX files keeps names and formulas as the source of a list,
+  rules for times, rules with a message only, and all ranges of a rule. Lists in
+  the extension of newer Excel versions are read. ODS files get custom rules as
+  they are, where `A1>0` was written before.
+- `FormulaRefShift.cycle` fixes the reference at a place in a formula: `A1`,
+  `$A$1`, `A$1`, `$A1`.
+- `SmlSheetProtection.withPassword`, `needsPassword` and `isPassword` hash and
+  check the passwords of sheets, in the way before Excel 2013 too.
+- `SmlWorksheet.setValidation` replaces the rules of some cells and keeps those of
+  the cells around them, also if they are in the extension of an XLSX file.
+- `SmlSolver.goalSeek` finds falling, curved and touching results, takes the
+  solution next to the present value, and changes nothing if there is none.
+- `OfficeTextEncoding` reads texts of Windows in Western European languages,
+  Greek, Hebrew, Arabic and Persian.
+- `SmlFillSeries` continues cells: numbers with their trend, dates, times, names
+  of days and months in many languages, and numbers within texts.
 
 ## 1.5.0
 
