@@ -100,7 +100,8 @@ class _QudsOfficeStudioAppState extends State<QudsOfficeStudioApp> {
       home:
           widget.home ??
           SuiteWorkspace(
-            demoData: Platform.environment['CRISPOFFICE_DEMO_DATA'] == '1',
+            demoData:
+                !kIsWeb && Platform.environment['CRISPOFFICE_DEMO_DATA'] == '1',
           ),
     );
   }

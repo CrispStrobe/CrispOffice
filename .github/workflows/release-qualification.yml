@@ -39,6 +39,7 @@ jobs:
         run: |
           node --test tool/custom_service_worker_test.mjs
           dart test -p chrome tool/recovery_browser_test.dart
+          flutter test --no-pub --platform chrome test/widget_test.dart --plain-name 'starts in the Word workspace'
           flutter test --no-pub test/studio_{atomic_save,checkpoints,command_search,phone_window,document_session,document_tabs,mail_offline_inbox,mail_mailbox_sync_session,live_productivity,calendar_combined,zotero_odt_export}_test.dart
       - name: Measure typing and enforce budgets
         working-directory: packages/quds_office_editor/example
