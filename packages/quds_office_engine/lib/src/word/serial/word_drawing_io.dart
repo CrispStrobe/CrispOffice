@@ -21,7 +21,15 @@ import '../model/wml_document.dart';
 import '../properties/wml_properties.dart';
 import 'word_frame_io.dart';
 import 'word_object_io.dart';
+import 'word_shape_group.dart';
 import 'word_shape_io.dart';
+
+/// What is in the `a:graphic` of a drawing in place of a picture, and the
+/// prefix of what a program [requires] to show it.
+typedef DrawingGraphic = ({
+  String requires,
+  void Function(XmlWriter writer) write,
+});
 
 /// Word inline pictures (`w:drawing` / `wp:inline` / `pic:pic`).
 abstract final class WordDrawingIo {
@@ -116,6 +124,11 @@ abstract final class WordDrawingIo {
         continue;
       }
       if (WordObjectIo.contentOf(visual, package) != null) continue;
+      if (WordShapeGroup.contentOf(visual, package) != null) {
+        // It names its pictures itself.
+        ids[visual] = '';
+        continue;
+      }
       images.add(
         WmlVisualImage(bytes: PngBytes.fromVisual(visual), visual: visual),
       );
@@ -223,6 +236,7 @@ abstract final class WordDrawingIo {
     required OfficeVisual visual,
     required int docPrId,
     double? docxHorizontalOffset,
+    DrawingGraphic? graphic,
   }) {
     w.writeStartElement('p', prefix: 'w');
     w.writeStartElement('r', prefix: 'w');
@@ -232,13 +246,15 @@ abstract final class WordDrawingIo {
       visual: visual,
       docPrId: docPrId,
       docxHorizontalOffset: docxHorizontalOffset,
+      graphic: graphic,
     );
     w.writeEndElement(); // w:r
     w.writeEndElement(); // w:p
   }
 
   /// The `w:drawing` element of a picture, for use inside an existing run
-  /// (inline pictures in a line of text) or by [writeInline].
+  /// (inline pictures in a line of text) or by [writeInline]. What is in its
+  /// `a:graphic` can come from [graphic].
   static void writeInlineDrawing(
     XmlWriter w, {
     required String relationshipId,
@@ -247,6 +263,7 @@ abstract final class WordDrawingIo {
     double paragraphLeftIndent = 0,
     double? paragraphMarginOffset,
     double? docxHorizontalOffset,
+    DrawingGraphic? graphic,
   }) {
     if (visual.isChart) {
       _writeChartDrawing(
@@ -266,6 +283,16 @@ abstract final class WordDrawingIo {
     final String descr = adj.altDescription.isNotEmpty
         ? adj.altDescription
         : (adj.altTitle.isNotEmpty ? adj.altTitle : name);
+    if (graphic != null) {
+      w.writeStartElement('AlternateContent', prefix: 'mc');
+      w.writeNamespace('mc', OfficeNamespaces.mc);
+      w.writeStartElement('Choice', prefix: 'mc');
+      w.writeAttribute('Requires', graphic.requires);
+      w.writeNamespace(
+        graphic.requires,
+        OfficeNamespaces.prefixToUri[graphic.requires]!,
+      );
+    }
     w.writeStartElement('drawing', prefix: 'w');
     _writeAnchorOrInline(
       w,
@@ -307,6 +334,16 @@ abstract final class WordDrawingIo {
     );
     w.writeEndElement();
     w.writeStartElement('graphic', prefix: 'a');
+    if (graphic != null) {
+      graphic.write(w);
+      w.writeEndElement(); // a:graphic
+      writeRelativeSize(w, adj, visual.width, visual.height);
+      w.writeEndElement(); // wp:inline or wp:anchor
+      w.writeEndElement(); // w:drawing
+      w.writeEndElement(); // mc:Choice
+      w.writeEndElement(); // mc:AlternateContent
+      return;
+    }
     w.writeStartElement('graphicData', prefix: 'a');
     w.writeAttribute('uri', pictureUri);
     w.writeStartElement('pic', prefix: 'pic');
@@ -432,6 +469,32 @@ abstract final class WordDrawingIo {
     w.writeText(verticalAlignment?.name ?? '${offsetToEmu(visual.offsetY)}');
     w.writeEndElement();
     w.writeEndElement();
+  }
+
+  /// Writes the parts of the page that [adjust] has as the size, as long as it
+  /// still is [width] and [height]. They come after `a:graphic`.
+  static void writeRelativeSize(
+    XmlWriter w,
+    PictureAdjust adjust,
+    double width,
+    double height,
+  ) {
+    final size = adjust.relativeSize;
+    if (size == null || adjust.wrap == PictureWrap.inline) return;
+    void write(String name, String child, String of, double part) => w
+      ..writeStartElement(name, prefix: 'wp14')
+      ..writeNamespace('wp14', OfficeNamespaces.wp14)
+      ..writeAttribute('relativeFrom', of)
+      ..writeStartElement(child, prefix: 'wp14')
+      ..writeText('${(part * 100000).round()}')
+      ..writeEndElement()
+      ..writeEndElement();
+    if (size.widthOf case final of? when (width - size.width).abs() < .01) {
+      write('sizeRelH', 'pctWidth', of, size.widthPart);
+    }
+    if (size.heightOf case final of? when (height - size.height).abs() < .01) {
+      write('sizeRelV', 'pctHeight', of, size.heightPart);
+    }
   }
 
   static void _writeWrap(XmlWriter w, PictureAdjust adj) {
@@ -665,7 +728,9 @@ abstract final class WordDrawingIo {
     WmlParagraph Function(XmlPullReader reader)? readParagraph,
     List<WmlBlock> Function(XmlPullReader reader)? readBlockContent,
     void Function(WmlVisual picture)? onParagraphPicture,
+    void Function(WordShapeGroup group)? onGroup,
     bool pictureInTableCell = false,
+    bool shapesAsPictures = false,
   }) {
     if (reader.localName != 'drawing') {
       return null;
@@ -719,6 +784,7 @@ abstract final class WordDrawingIo {
     XmlElement? shapeProperties;
     XmlElement? shapeStyle;
     var connector = false;
+    XmlElement? group;
     final PictureAdjust adj = PictureAdjust();
     if (!reader.isEmptyElement) {
       final int depth = reader.depth;
@@ -732,6 +798,28 @@ abstract final class WordDrawingIo {
           continue;
         }
         if (reader.eventType != XmlEventType.startElement) {
+          continue;
+        }
+        if (WordShapeGroup.isGroup(reader) ||
+            shapesAsPictures &&
+                reader.localName == 'wsp' &&
+                reader.namespaceUri == OfficeNamespaces.wps) {
+          group = XmlDocument.readElement(reader);
+          continue;
+        }
+        if (reader.namespaceUri == OfficeNamespaces.wp14 &&
+            const {'sizeRelH', 'sizeRelV'}.contains(reader.localName)) {
+          final across = reader.localName == 'sizeRelH';
+          final of = reader.getAttribute('relativeFrom');
+          final part = (int.tryParse(_elementText(reader)) ?? 0) / 100000;
+          if (of == null || part <= 0) continue;
+          final other = adj.relativeSize;
+          adj.relativeSize = PictureRelativeSize(
+            widthOf: across ? of : other?.widthOf,
+            widthPart: across ? part : other?.widthPart ?? 0,
+            heightOf: across ? other?.heightOf : of,
+            heightPart: across ? other?.heightPart ?? 0 : part,
+          );
           continue;
         }
         if (reader.localName == 'wsp' ||
@@ -750,7 +838,9 @@ abstract final class WordDrawingIo {
           final line = shapeProperties.firstChild('ln');
           frameLineProperties = line == null
               ? ''
-              : XmlDocument(root: line).toXmlString(declaration: false);
+              : XmlDocument(
+                  root: line.standalone(),
+                ).toXmlString(declaration: false);
           if (!sawTextBox) {
             // A form filled with a picture is that picture, if it has no text.
             embed = shapeProperties
@@ -950,32 +1040,53 @@ abstract final class WordDrawingIo {
         ..offsetY = offsetY;
       return WmlVisual(visual: chart);
     }
-    if (embed != null) {
-      final PackageRelationship? rel = package
-          .relationshipsFor(docUri)
-          .byId(embed);
-      if (rel != null && rel.targetMode == RelationshipTargetMode.internal) {
-        final String target = package.relationshipsFor(docUri).resolve(rel);
-        final PackagePart? part = package.getPart(target);
-        if (part != null) {
-          final Uint8List bytes = part.readBytes();
-          if (bytes.isNotEmpty) {
-            final ImageSize? size = ImageFit.readSize(bytes);
+    WordShapeGroup? shapes;
+    if (group != null) {
+      shapes = WordShapeGroup.read(
+        group,
+        package,
+        docUri,
+        width: cx > 0 ? emuToPoints(cx) : 240,
+        height: cy > 0 ? emuToPoints(cy) : 140,
+        picture: adj,
+      );
+      if (shapes != null) onGroup?.call(shapes);
+    }
+    if (embed != null || shapes != null) {
+      final PackageRelationship? rel = embed == null
+          ? null
+          : package.relationshipsFor(docUri).byId(embed);
+      if (shapes != null ||
+          rel != null && rel.targetMode == RelationshipTargetMode.internal) {
+        final PackagePart? part = rel == null
+            ? null
+            : package.getPart(package.relationshipsFor(docUri).resolve(rel));
+        if (shapes != null || part != null) {
+          final bytes = part?.readBytes();
+          if (shapes != null || bytes!.isNotEmpty) {
+            final ImageSize? size = bytes == null
+                ? null
+                : ImageFit.readSize(bytes);
             final picture = WmlVisual(
-              visual: OfficeVisual(
-                kind: OfficeVisualKind.picture,
-                title: name,
-                imageBytes: bytes,
-                width: cx > 0
-                    ? emuToPoints(cx)
-                    : (size?.widthPx.toDouble() ?? 240),
-                height: cy > 0
-                    ? emuToPoints(cy)
-                    : (size?.heightPx.toDouble() ?? 140),
-                offsetX: offsetX,
-                offsetY: offsetY,
-                picture: adj,
-              ),
+              visual: shapes != null
+                  ? (shapes.visual
+                      ..title = name
+                      ..offsetX = offsetX
+                      ..offsetY = offsetY)
+                  : OfficeVisual(
+                      kind: OfficeVisualKind.picture,
+                      title: name,
+                      imageBytes: bytes,
+                      width: cx > 0
+                          ? emuToPoints(cx)
+                          : (size?.widthPx.toDouble() ?? 240),
+                      height: cy > 0
+                          ? emuToPoints(cy)
+                          : (size?.heightPx.toDouble() ?? 140),
+                      offsetX: offsetX,
+                      offsetY: offsetY,
+                      picture: adj,
+                    ),
             );
             final pageRelative =
                 wrap == PictureWrap.behind || wrap == PictureWrap.inFront;

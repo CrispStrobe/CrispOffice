@@ -9,8 +9,10 @@ import 'package:flutter/painting.dart';
 import 'package:flutter_svg/flutter_svg.dart' show SvgBytesLoader, vg;
 import 'package:quds_office_engine/quds_office_engine.dart';
 
+import '../editor_slide/render_slide_stage.dart' show OfficeShapePainter;
 import '../editor_word/paint_run_text.dart';
 import '../embed/office_host_fonts.dart';
+import '../embed/office_theme.dart' show OfficeSurfaceConfig;
 
 typedef VisualImageDecoder =
     void Function(Uint8List bytes, void Function(ui.Image image) onDecoded);
@@ -327,6 +329,34 @@ abstract final class PaintOfficeVisual {
     required double shapeRotationDegrees,
   }) {
     final Uint8List? bytes = visual.imageBytes;
+    if (visual.drawing case final drawing? when images != null) {
+      final picture = visual.picture;
+      final painter = OfficeShapePainter(
+        const OfficeSurfaceConfig(),
+        images: images,
+        onImageReady: onImageReady,
+      );
+      canvas
+        ..save()
+        ..translate(rect.center.dx, rect.center.dy)
+        ..rotate(picture.rotationDeg * math.pi / 180)
+        ..scale(picture.flipH ? -1 : 1, picture.flipV ? -1 : 1)
+        ..translate(-rect.center.dx, -rect.center.dy);
+      for (final (:shape, :box) in drawing.at(
+        rect.left,
+        rect.top,
+        rect.width,
+        rect.height,
+      )) {
+        painter.paint(
+          canvas,
+          shape,
+          Rect.fromLTWH(box.left, box.top, box.width, box.height),
+        );
+      }
+      canvas.restore();
+      return;
+    }
     if (bytes == null || bytes.isEmpty) {
       canvas.drawRRect(
         RRect.fromRectAndRadius(rect, const Radius.circular(4)),

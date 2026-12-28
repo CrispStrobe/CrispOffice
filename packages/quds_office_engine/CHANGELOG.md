@@ -4,6 +4,14 @@ All notable changes to `quds_office_engine` are documented here.
 
 ## Unreleased
 
+- Groups of shapes and drawing canvases of Word documents are seen as one picture
+  (`OfficeVisual.drawing`), with their text and pictures, and are saved as the groups that they are.
+  They can be resized and turned. Before, they were missing, and saved for old programs only.
+- Shapes, text boxes and pictures in headers and footers stand where Word puts them, in their own
+  size, and do not push the text down. Page numbers in shapes are those of their pages. Before,
+  shapes there were lost, and pictures were at most 120 points high.
+- Drawings have the size that a Word file gives as a part of the page (`PictureRelativeSize`).
+- The first and the even pages show the pictures of their own headers and footers only.
 - Shapes of Word documents (`WmlFrame.shape`) are seen with their form, their lines and the colors of
   the theme, and keep them: ellipses, triangles, stars, lines with arrows and others were saved as
   rectangles without a color. Text stands within the form, at its top, middle or bottom, in the color

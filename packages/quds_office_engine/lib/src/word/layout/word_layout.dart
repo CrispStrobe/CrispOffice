@@ -1810,6 +1810,13 @@ class WordLayoutEngine {
     var maxH = 0.0;
     void consider(Iterable<WmlVisual> visuals) {
       for (final WmlVisual item in visuals) {
+        // Text runs over and under pictures that do not keep it away.
+        final picture = item.visual.picture;
+        if (picture.isPlaced &&
+            (picture.wrap == PictureWrap.behind ||
+                picture.wrap == PictureWrap.inFront)) {
+          continue;
+        }
         maxH = math.max(maxH, item.visual.height);
       }
     }
@@ -7560,6 +7567,31 @@ class WordLayoutEngine {
       // coordinates do not identify distinct authored nodes, even with alpha.
       if (!placed.add(item)) continue;
       final OfficeVisual visual = item.visual;
+      if (visual.picture.isPlaced) {
+        final (left, across) = _pictureHorizontalBounds(
+          visual,
+          section,
+          section.margins.left,
+          section.contentWidth,
+          pageNumber - 1,
+        );
+        final (top, down) = _pictureVerticalBounds(
+          visual,
+          section,
+          bandTop,
+          visual.height,
+        );
+        frames.add(
+          _visualBox(
+            visual.onPage(pageNumber),
+            _pictureX(visual, left, across, visual.width, pageNumber - 1),
+            _pictureY(visual, top, down, visual.height),
+            visual.width,
+            visual.height,
+          ),
+        );
+        continue;
+      }
       final double width = visual.width.clamp(16, section.pageSize.width);
       final double height = visual.height.clamp(12, 120);
       final double vx = visual.offsetX != 0

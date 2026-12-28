@@ -1468,15 +1468,25 @@ class WmlSection {
   /// Pictures / drawings from the even-page footer part.
   List<WmlVisual> evenFooterVisuals;
 
+  // Text and pictures of a page come from the same header and footer.
+  bool get _hasFirstHeader =>
+      firstHeader.isNotEmpty || firstHeaderVisuals.isNotEmpty;
+  bool get _hasEvenHeader =>
+      evenHeader.isNotEmpty || evenHeaderVisuals.isNotEmpty;
+  bool get _hasFirstFooter =>
+      firstFooter.isNotEmpty || firstFooterVisuals.isNotEmpty;
+  bool get _hasEvenFooter =>
+      evenFooter.isNotEmpty || evenFooterVisuals.isNotEmpty;
+
   /// headerForPage API.
   List<WmlParagraph> headerForPage(
     int pageNumber, {
     required bool firstInSection,
   }) {
-    if (differentFirstPage && firstInSection && firstHeader.isNotEmpty) {
+    if (differentFirstPage && firstInSection && _hasFirstHeader) {
       return firstHeader;
     }
-    if (differentOddEven && pageNumber.isEven && evenHeader.isNotEmpty) {
+    if (differentOddEven && pageNumber.isEven && _hasEvenHeader) {
       return evenHeader;
     }
     return header;
@@ -1487,10 +1497,10 @@ class WmlSection {
     int pageNumber, {
     required bool firstInSection,
   }) {
-    if (differentFirstPage && firstInSection && firstHeaderVisuals.isNotEmpty) {
+    if (differentFirstPage && firstInSection && _hasFirstHeader) {
       return firstHeaderVisuals;
     }
-    if (differentOddEven && pageNumber.isEven && evenHeaderVisuals.isNotEmpty) {
+    if (differentOddEven && pageNumber.isEven && _hasEvenHeader) {
       return evenHeaderVisuals;
     }
     return headerVisuals;
@@ -1501,10 +1511,10 @@ class WmlSection {
     int pageNumber, {
     required bool firstInSection,
   }) {
-    if (differentFirstPage && firstInSection && firstFooter.isNotEmpty) {
+    if (differentFirstPage && firstInSection && _hasFirstFooter) {
       return firstFooter;
     }
-    if (differentOddEven && pageNumber.isEven && evenFooter.isNotEmpty) {
+    if (differentOddEven && pageNumber.isEven && _hasEvenFooter) {
       return evenFooter;
     }
     return footer;
@@ -1515,10 +1525,10 @@ class WmlSection {
     int pageNumber, {
     required bool firstInSection,
   }) {
-    if (differentFirstPage && firstInSection && firstFooterVisuals.isNotEmpty) {
+    if (differentFirstPage && firstInSection && _hasFirstFooter) {
       return firstFooterVisuals;
     }
-    if (differentOddEven && pageNumber.isEven && evenFooterVisuals.isNotEmpty) {
+    if (differentOddEven && pageNumber.isEven && _hasEvenFooter) {
       return evenFooterVisuals;
     }
     return footerVisuals;

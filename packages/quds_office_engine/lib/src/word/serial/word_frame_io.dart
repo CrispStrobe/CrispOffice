@@ -403,11 +403,14 @@ abstract final class WordFrameIo {
       w.writeEndElement();
     }
     _writeBodyProperties(w, frame);
-    w.writeEndElement();
-    w.writeEndElement();
-    w.writeEndElement();
-    w.writeEndElement();
-    w.writeEndElement();
+    w.writeEndElement(); // wps:wsp
+    w.writeEndElement(); // a:graphicData
+    w.writeEndElement(); // a:graphic
+    if (frame.place case final place?) {
+      WordDrawingIo.writeRelativeSize(w, place, frame.width, frame.height);
+    }
+    w.writeEndElement(); // wp:anchor
+    w.writeEndElement(); // w:drawing
   }
 
   /// A box with these colors.

@@ -1007,6 +1007,18 @@ abstract final class OfficePdfExport {
         );
       }
     }
+    if (visual.drawing case final drawing?) {
+      for (final (:shape, :box) in drawing.at(
+        frame.x,
+        frame.y,
+        frame.width,
+        frame.height,
+      )) {
+        _paintDrawnShape(sink, shape, box, 1, reflect: false);
+      }
+      if (rotate || flip) sink.canvas.restore();
+      return;
+    }
     OfficePdfVisuals.paint(
       sink.canvas,
       frame.x,

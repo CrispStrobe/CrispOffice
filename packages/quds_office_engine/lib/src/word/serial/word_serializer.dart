@@ -40,6 +40,7 @@ import 'word_opaque_io.dart';
 import 'word_property_io.dart';
 import 'word_section_io.dart';
 import 'word_settings_io.dart';
+import 'word_shape_group.dart';
 import 'word_table_property_io.dart';
 import 'word_watermark_io.dart';
 
@@ -431,6 +432,7 @@ class WordSerializer {
               visual: block.visual,
               docPrId: _docPrId++,
               docxHorizontalOffset: _docxPictureHorizontalOffsets[block.visual],
+              graphic: _graphicOf(block.visual),
             );
           }
         } else {
@@ -829,6 +831,7 @@ class WordSerializer {
     String? noteReferencePropertiesXml,
     bool nativeTocBoundary = false,
     bool keepTableWithNext = false,
+    List<OfficeVisual> pictures = const [],
   }) {
     final paragraphShells = <XmlElement>[
       for (final control in paragraph.contentControlWrappers)
@@ -848,6 +851,17 @@ class WordSerializer {
         paragraph,
       ).where((r) => r.kind == WmlRevisionKind.paragraphFormat).firstOrNull,
     );
+    for (final picture in pictures) {
+      w.writeStartElement('r', prefix: 'w');
+      WordDrawingIo.writeInlineDrawing(
+        w,
+        relationshipId: _inlineImageIds[picture]!,
+        visual: picture,
+        docPrId: _docPrId++,
+        graphic: _graphicOf(picture),
+      );
+      w.writeEndElement();
+    }
     if (noteReference) {
       // Word displays the automatic note number from this marker in the note
       // body. Without it, Word shows the note text but no number.
@@ -1323,6 +1337,7 @@ class WordSerializer {
         docPrId: _docPrId++,
         paragraphLeftIndent: paragraphLeftIndent,
         docxHorizontalOffset: _docxPictureHorizontalOffsets[picture.visual],
+        graphic: _graphicOf(picture.visual),
       );
     } else if (inline.noteRefId != null) {
       w.writeEmptyElement(
@@ -2203,6 +2218,18 @@ class WordSerializer {
     );
   }
 
+  /// Writes the shapes of [visual], if it is a group of them.
+  DrawingGraphic? _graphicOf(OfficeVisual visual) {
+    final group = WordShapeGroup.contentOf(visual, _package!);
+    return group == null
+        ? null
+        : (
+            requires: WordShapeGroup.requirementOf(group),
+            write: (w) =>
+                WordShapeGroup.write(w, group, _package!, _activePartUri),
+          );
+  }
+
   /// The form of a frame, with the pictures that fill it. A document that
   /// lacks them gets it without them.
   void _writeFrameSource(XmlWriter w, WmlOpaqueBlock source) {
@@ -2593,11 +2620,21 @@ class WordSerializer {
     w.writeNamespace('a', OfficeNamespaces.a);
     w.writeNamespace('pic', OfficeNamespaces.pic);
     w.writeNamespace('c', OfficeNamespaces.c);
-    for (final WmlParagraph paragraph in story) {
-      _writeParagraph(w, paragraph);
+    // Pictures that stand beside the text need no line of their own.
+    final placed = [
+      if (story.isNotEmpty)
+        for (final item in visuals)
+          if (item.visual.picture.isPlaced &&
+              item.visual.isPicture &&
+              imageIds.containsKey(item.visual) &&
+              WordObjectIo.contentOf(item.visual, package) == null)
+            item.visual,
+    ];
+    for (final (index, paragraph) in story.indexed) {
+      _writeParagraph(w, paragraph, pictures: index == 0 ? placed : const []);
     }
     for (final WmlVisual visual in visuals) {
-      _writeBlock(w, visual, imageIds);
+      if (!placed.contains(visual.visual)) _writeBlock(w, visual, imageIds);
     }
     w.writeEndElement();
     _activePartUri = previousPart;

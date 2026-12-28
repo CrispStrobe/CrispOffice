@@ -16,6 +16,8 @@ final class WordMarkupCompatibilityReader extends XmlPullReader {
     OfficeNamespaces.a,
     OfficeNamespaces.wp,
     OfficeNamespaces.wps,
+    OfficeNamespaces.wpg,
+    OfficeNamespaces.wpc,
     OfficeNamespaces.pic,
     OfficeNamespaces.c,
   };

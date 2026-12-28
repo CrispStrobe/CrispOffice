@@ -41,9 +41,11 @@ import 'word_markup_compatibility.dart';
 import 'word_object_io.dart';
 import 'word_opaque_io.dart';
 import 'word_property_io.dart';
+import 'word_relative_sizes.dart';
 import 'word_section_io.dart';
 import 'word_serializer.dart';
 import 'word_settings_io.dart';
+import 'word_shape_group.dart';
 import 'word_table_property_io.dart';
 import 'word_watermark_io.dart';
 
@@ -302,12 +304,28 @@ class WordDeserializer {
       styles.colors,
     );
     _applyDocumentStyles(document, styles: styles);
+    for (final group in _shapeGroups) {
+      for (final (:paragraphs, :color) in group.texts) {
+        styles.walk(
+          paragraphs,
+          [if (color != null) _StyleCascade._inkOf(color)],
+          false,
+        );
+      }
+    }
     _notBold.clear();
     _notItalic.clear();
     for (final table in styledTables) {
       _normalizeStyledTableParagraphSpacing(table);
     }
     _applyNumbering(document, package, docUri);
+    for (final group in _shapeGroups) {
+      group.settle();
+    }
+    _shapeGroups.clear();
+    for (final section in document.sections) {
+      WordRelativeSizes.apply(section);
+    }
     // Repair the actual paragraphs before TOC ranges are copied into a cache.
     if (_hasImportedBookmarks) WordBookmarks.repairUnpaired(document);
     _collapseTocFields(document);
@@ -850,6 +868,28 @@ class WordDeserializer {
     }
   }
 
+  /// Headers and footers have paragraphs and pictures only. Shapes there are
+  /// seen as pictures, which keep them.
+  bool _inHeaderOrFooter = false;
+
+  /// Names what the place of [item] in a header or footer is measured from.
+  /// It stays in the list of pictures there.
+  static void _placeOnPage(WmlVisual item) {
+    final place = item.visual.picture;
+    final free =
+        place.wrap == PictureWrap.behind || place.wrap == PictureWrap.inFront;
+    place
+      ..horizontalReference ??= free
+          ? PictureHorizontalReference.page
+          : PictureHorizontalReference.column
+      ..verticalReference ??= free
+          ? PictureVerticalReference.page
+          : PictureVerticalReference.paragraph;
+  }
+
+  /// Groups of shapes, whose text gets its styles after all else is read.
+  final _shapeGroups = <WordShapeGroup>[];
+
   bool _takeDrawing(
     XmlPullReader reader,
     OpcPackage package,
@@ -887,7 +927,11 @@ class WordDeserializer {
             _readParagraph(inner, package, docUri),
         readBlockContent: (XmlPullReader inner) =>
             _readBlockContent(inner, package, docUri),
-        onParagraphPicture: onParagraphPicture,
+        onParagraphPicture: _inHeaderOrFooter
+            ? _placeOnPage
+            : onParagraphPicture,
+        onGroup: _shapeGroups.add,
+        shapesAsPictures: _inHeaderOrFooter,
         pictureInTableCell: pictureInTableCell,
       );
     } finally {
@@ -4391,6 +4435,8 @@ class WordDeserializer {
     final fields = List<(WmlFieldBoundary, bool)>.of(_openFields);
     final toc = Map<WmlFieldBoundary, bool>.identity()..addAll(_tocBoundaries);
     final comments = List<int>.of(_openCommentIds);
+    final outer = _inHeaderOrFooter;
+    _inHeaderOrFooter = true;
     _openCommentIds.clear();
     _openFields.clear();
     _tocBoundaries.clear();
@@ -4403,6 +4449,7 @@ class WordDeserializer {
         preserveInto: preserveInto,
       )..removeWhere(WordWatermarkIo.isGenerated);
     } finally {
+      _inHeaderOrFooter = outer;
       _openCommentIds
         ..clear()
         ..addAll(comments);
@@ -4568,7 +4615,9 @@ class WordDeserializer {
         // A drawing-only paragraph is represented by the separate story
         // visual, just as in the body. Retaining both adds a blank paragraph
         // on every save/reopen cycle.
-        if (paragraph.inlines.isNotEmpty || _pendingVisuals.isEmpty) {
+        // One that stands elsewhere leaves the blank line where it is.
+        if (paragraph.inlines.isNotEmpty ||
+            _pendingVisuals.every((item) => item.visual.picture.isPlaced)) {
           paragraphs.add(paragraph);
         }
         if (visualsOut != null && _pendingVisuals.isNotEmpty) {
@@ -4699,6 +4748,11 @@ class WordDeserializer {
     applyStory(document.paragraphs);
     for (final note in [...document.footnotes, ...document.endnotes]) {
       applyStory(note.allParagraphs);
+    }
+    for (final group in _shapeGroups) {
+      for (final text in group.texts) {
+        applyStory(text.paragraphs);
+      }
     }
   }
 

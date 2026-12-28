@@ -4,6 +4,7 @@ All notable changes to `quds_office_editor` are documented here.
 
 ## Unreleased
 
+- Groups of shapes in Word documents are seen, and so are lines and shapes in headers and footers.
 - Shapes in Word documents, as ellipses, arrows and stars, are seen on the screen. Before, they were
   missing.
 - Text boxes of Word documents stand beside their paragraph and move with it while you write. Enter,

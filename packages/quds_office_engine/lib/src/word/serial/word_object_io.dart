@@ -93,8 +93,10 @@ abstract final class WordObjectIo {
   /// An object stays what it is, without that look.
   static WmlOpaqueBlock? contentOf(OfficeVisual visual, OpcPackage package) {
     final object = visual.object;
+    final preview = object?.preview;
     if (object == null ||
-        !_same(object.preview, visual.imageBytes) ||
+        preview == null ||
+        !_same(preview, visual.imageBytes) ||
         !WordOpaqueIo.fits(object.content, package)) {
       return null;
     }

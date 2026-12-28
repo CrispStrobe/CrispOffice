@@ -20,6 +20,20 @@ final class WmlShape {
     this.description,
   });
 
+  /// The same shape with its [properties] for another document.
+  WmlShape withProperties(WmlOpaqueBlock properties) => WmlShape(
+    properties: properties,
+    look: look,
+    preset: preset,
+    styleXml: styleXml,
+    connector: connector,
+    fill: fill,
+    stroke: stroke,
+    textColor: textColor,
+    name: name,
+    description: description,
+  );
+
   /// `wps:spPr` of the file with the pictures that it names. It is saved
   /// again, as far as the frame did not get other colors.
   final WmlOpaqueBlock properties;
@@ -57,6 +71,14 @@ final class WmlShape {
   ({double left, double top, double right, double bottom}) textSpace(
     double width,
     double height,
+  ) => textSpaceOf(preset, look.guides, width, height);
+
+  /// That space for a form with the name [preset] and the adjustments [guides].
+  static ({double left, double top, double right, double bottom}) textSpaceOf(
+    String preset,
+    Map<String, int> guides,
+    double width,
+    double height,
   ) {
     ({double left, double top, double right, double bottom}) part(
       double left,
@@ -70,7 +92,7 @@ final class WmlShape {
       bottom: bottom * height,
     );
     double adjust(String name, double other) =>
-        (look.guides[name]?.toDouble() ?? other) / 100000;
+        (guides[name]?.toDouble() ?? other) / 100000;
     final side = math.min(width, height);
     // Text goes into the head as far as the shaft is wide.
     (double, double) arrow(double length, double across) {

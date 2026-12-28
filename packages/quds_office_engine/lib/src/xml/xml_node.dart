@@ -201,6 +201,27 @@ class XmlElement extends XmlNode {
       ..add(XmlText(value)..parent = this);
   }
 
+  /// A copy that has the namespaces declared around this element, so that it
+  /// can be read without its parents.
+  XmlElement standalone() {
+    final result = copy();
+    String? declared(XmlAttribute attribute) => attribute.prefix == 'xmlns'
+        ? attribute.localName
+        : attribute.prefix.isEmpty && attribute.localName == 'xmlns'
+        ? ''
+        : null;
+    final names = {for (final own in attributes) ?declared(own)};
+    for (var outer = parent; outer != null; outer = outer.parent) {
+      for (final attribute in outer.attributes) {
+        final name = declared(attribute);
+        if (name != null && names.add(name)) {
+          result.attributes.add(attribute.copy());
+        }
+      }
+    }
+    return result;
+  }
+
   @override
   /// copy API.
   XmlElement copy() {

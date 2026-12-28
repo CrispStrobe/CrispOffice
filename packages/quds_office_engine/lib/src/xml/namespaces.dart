@@ -85,6 +85,18 @@ abstract final class OfficeNamespaces {
   static const String wps =
       'http://schemas.microsoft.com/office/word/2010/wordprocessingShape';
 
+  /// Sizes of drawings as parts of the page in Word 2010 (`wp14:`).
+  static const String wp14 =
+      'http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing';
+
+  /// Groups of shapes in Word 2010 (`wpg:`).
+  static const String wpg =
+      'http://schemas.microsoft.com/office/word/2010/wordprocessingGroup';
+
+  /// Drawing canvases in Word 2010 (`wpc:`).
+  static const String wpc =
+      'http://schemas.microsoft.com/office/word/2010/wordprocessingCanvas';
+
   /// DrawingML Chart (`c:`).
   static const String c =
       'http://schemas.openxmlformats.org/drawingml/2006/chart';
@@ -143,6 +155,8 @@ abstract final class OfficeNamespaces {
     'w14': w14,
     'wp': wp,
     'wps': wps,
+    'wpg': wpg,
+    'wpc': wpc,
     'c': c,
     'pic': pic,
     'xdr': xdr,
@@ -168,6 +182,8 @@ abstract final class OfficeNamespaces {
     w14: 'w14',
     wp: 'wp',
     wps: 'wps',
+    wpg: 'wpg',
+    wpc: 'wpc',
     c: 'c',
     pic: 'pic',
     xdr: 'xdr',
