@@ -197,6 +197,12 @@ class SheetDeserializer {
         final setting = reader.getAttribute('date1904');
         book.uses1904Dates = setting == '1' || setting == 'true';
       }
+      if (reader.eventType == XmlEventType.startElement &&
+          reader.localName == 'workbookProtection' &&
+          reader.namespaceUri == OfficeNamespaces.x) {
+        final lock = reader.getAttribute('lockStructure');
+        book.locksStructure = lock == '1' || lock == 'true';
+      }
       if (reader.eventType != XmlEventType.startElement ||
           reader.localName != 'sheet') {
         continue;
@@ -683,13 +689,17 @@ class SheetDeserializer {
       }
       if (reader.eventType == XmlEventType.startElement &&
           reader.localName == 'tabColor') {
-        final rgb = reader.getAttribute('rgb');
-        if (rgb != null) {
-          final hex = rgb.length == 8 ? rgb.substring(2) : rgb;
-          if (RegExp(r'^[0-9A-Fa-f]{6}$').hasMatch(hex)) {
-            sheet.tabColorRgb = hex.toUpperCase();
-          }
-        }
+        final rgb = SmlStyleSheet.resolveColor(
+          rgb: reader.getAttribute('rgb'),
+          theme: reader.getAttribute('theme'),
+          indexed: reader.getAttribute('indexed'),
+          tint: reader.getAttribute('tint'),
+          themeColors: styles?.themeColors ?? const [],
+          indexedColors: styles?.indexedColors ?? const [],
+        );
+        sheet
+          ..tabColorRgb = rgb.isEmpty ? null : rgb.toUpperCase()
+          ..importedTabColorRgb = sheet.tabColorRgb;
       }
       if (reader.eventType == XmlEventType.startElement &&
           reader.depth == 4 &&
@@ -2080,8 +2090,11 @@ class SheetSerializer {
           );
     }
     for (final rel in rels.byType(RelationshipTypes.worksheet).toList()) {
-      if (!sheetIds.contains(rel.id)) rels.removeById(rel.id);
+      if (sheetIds.contains(rel.id)) continue;
+      package.detachedParts.add(rels.resolve(rel));
+      rels.removeById(rel.id);
     }
+    package.detachedParts.removeAll(used);
     package
         .getPart('/xl/workbook.xml')!
         .writeText(_workbookXml(book, package, sheetIds));
@@ -2776,6 +2789,27 @@ class SheetSerializer {
       w.toXml(),
       {'sheets', if (!preserveNames) 'definedNames'},
       _workbookOrder,
+      update: (root) {
+        for (final view
+            in root.firstChild('bookViews')?.childrenNamed('workbookView') ??
+                const <XmlElement>[]) {
+          void clamp(String name, int? wanted) {
+            final saved = int.tryParse(view.getAttribute(name) ?? '');
+            final next = wanted ?? saved;
+            if (next == null || next == saved && next < book.sheets.length) {
+              return;
+            }
+            view.setAttribute(name, '${next.clamp(0, book.sheets.length - 1)}');
+          }
+
+          final first = identical(
+            view,
+            root.firstChild('bookViews')!.childrenNamed('workbookView').first,
+          );
+          clamp('activeTab', first ? book.importedActiveSheetIndex : null);
+          clamp('firstSheet', null);
+        }
+      },
     );
   }
 
@@ -3332,6 +3366,32 @@ class SheetSerializer {
       }
       w.writeEndElement();
     }
+    // The breaks of a sheet from a file are still in its XML.
+    void breaks(String name, Iterable<int> places, int max) {
+      if (places.isEmpty || sourceXml?.trim().isNotEmpty == true) return;
+      w
+        ..writeStartElement(name)
+        ..writeAttribute('count', '${places.length}')
+        ..writeAttribute('manualBreakCount', '${places.length}');
+      for (final place in places.toList()..sort()) {
+        w.writeEmptyElement(
+          'brk',
+          attributes: {'id': '$place', 'max': '$max', 'man': '1'},
+        );
+      }
+      w.writeEndElement();
+    }
+
+    breaks(
+      'rowBreaks',
+      sheet.importedRowPageBreaks,
+      SmlWorksheet.excelColumnCount - 1,
+    );
+    breaks(
+      'colBreaks',
+      sheet.importedColumnPageBreaks,
+      SmlWorksheet.excelRowCount - 1,
+    );
     if (drawingId != null && !preserveOpaqueDrawing) {
       w.writeEmptyElement(
         'drawing',
@@ -3363,6 +3423,7 @@ class SheetSerializer {
       _worksheetOrder,
       update: updateWorksheet
           ? (root) {
+              _updateSheetProperties(root, sheet);
               if (!filterMode) {
                 final properties = root.firstChild(
                   'sheetPr',
@@ -3386,6 +3447,43 @@ class SheetSerializer {
             }
           : null,
     );
+  }
+
+  /// Puts the color of the tab and whether to fit the pages into the
+  /// properties of a sheet from a file, which have more than that.
+  static void _updateSheetProperties(XmlElement root, SmlWorksheet sheet) {
+    final properties = root.firstChild(
+      'sheetPr',
+      namespaceUri: OfficeNamespaces.x,
+    );
+    if (properties == null) return;
+    XmlElement child(String name) => XmlElement(
+      localName: name,
+      prefix: root.prefix,
+      namespaceUri: root.namespaceUri,
+    )..parent = properties;
+    if (sheet.tabColorRgb != sheet.importedTabColorRgb) {
+      properties.children.removeWhere(
+        (node) => node is XmlElement && node.localName == 'tabColor',
+      );
+      if (sheet.tabColorRgb case final color?) {
+        properties.children.insert(
+          0,
+          child('tabColor')..setAttribute('rgb', 'FF$color'),
+        );
+      }
+    }
+    final setup = sheet.pageSetup;
+    var fit = properties.firstChild('pageSetUpPr');
+    if (setup == null ||
+        setup.fitToPage ==
+            SheetDeserializer._readBoolean(fit?.getAttribute('fitToPage'))) {
+      return;
+    }
+    if (fit == null) properties.children.add(fit = child('pageSetUpPr'));
+    setup.fitToPage
+        ? fit.setAttribute('fitToPage', '1')
+        : fit.removeAttribute('fitToPage');
   }
 
   static void _removeExtendedValidations(XmlElement root) {

@@ -76,6 +76,7 @@ import 'studio_notes_unavailable.dart' if (dart.library.io) 'studio_notes.dart';
 import 'studio_mail_compose_request.dart';
 import 'studio_connections_unavailable.dart'
     if (dart.library.io) 'studio_connections_dialog.dart';
+import 'studio_sheet_tabs.dart';
 import 'studio_strings.dart';
 import 'studio_tasks_unavailable.dart' if (dart.library.io) 'studio_tasks.dart';
 import 'studio_pdf_gallery.dart';
@@ -8780,12 +8781,12 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           _cmd(
             Icons.post_add,
             _t('Insert', StudioStrings.de('Insert'), 'ورقة'),
-            _canMutate ? _addSheet : null,
+            _canMutate && _sheet.allowsSheetChanges ? _addSheet : null,
           ),
           _cmd(
             Icons.delete_outline,
             _t('Delete', StudioStrings.de('Delete'), 'حذف'),
-            _canMutate && _sheet.workbook.sheets.length > 1
+            _canMutate && _sheet.canRemoveSheet(_sheet.activeSheetIndex)
                 ? _deleteSheet
                 : null,
           ),
@@ -15223,86 +15224,25 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     );
   }
 
-  Widget _excelSheetTabs(bool dark) {
-    return Material(
-      color: dark ? const Color(0xFF252525) : const Color(0xFFEEEEEE),
-      child: SizedBox(
-        height: 28,
-        child: ListView(
-          scrollDirection: Axis.horizontal,
-          children: <Widget>[
-            for (int i = 0; i < _sheet.workbook.sheets.length; i++)
-              InkWell(
-                onTap: () =>
-                    _navigateOffice(_sheet, () => _sheet.setActiveSheet(i)),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: i == _sheet.activeSheetIndex
-                        ? (dark ? const Color(0xFF1E1E1E) : Colors.white)
-                        : Colors.transparent,
-                    border: Border(
-                      top: BorderSide(
-                        color: i == _sheet.activeSheetIndex
-                            ? _accent
-                            : Colors.transparent,
-                        width: 2,
-                      ),
-                    ),
-                  ),
-                  child: Text(
-                    _sheet.workbook.sheets[i].name,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: i == _sheet.activeSheetIndex
-                          ? _accent
-                          : _officeTheme.chromeText,
-                      fontWeight: i == _sheet.activeSheetIndex
-                          ? FontWeight.w600
-                          : FontWeight.w400,
-                    ),
-                  ),
-                ),
-              ),
-            InkWell(
-              onTap: _canMutate ? _addSheet : null,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                child: Icon(Icons.add, size: 16, color: _accent),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget _excelSheetTabs(bool dark) => StudioSheetTabs(
+    controller: _sheet,
+    strings: _strings,
+    accent: _accent,
+    foreground: _officeTheme.chromeText,
+    dark: dark,
+    enabled: _canMutate,
+    run: (operation) => _navigateOffice(_sheet, operation),
+  );
 
-  void _addSheet() {
-    _navigateOffice(_sheet, () {
-      _sheet.commitPendingEdits();
-      _sheet.workbook.sheets.add(
-        SmlWorksheet(
-          name: 'Sheet${_sheet.workbook.sheets.length + 1}',
-          sheetId: _sheet.workbook.sheets.length + 1,
-        ),
-      );
-      _sheet.setActiveSheet(_sheet.workbook.sheets.length - 1);
-    });
-  }
+  void _addSheet() => _navigateOffice(
+    _sheet,
+    () => _sheet.addSheet(baseName: _t('Sheet', 'Tabelle', 'ورقة')),
+  );
 
-  void _deleteSheet() {
-    if (_sheet.workbook.sheets.length <= 1) {
-      return;
-    }
-    _navigateOffice(_sheet, () {
-      _sheet.commitPendingEdits();
-      final int index = _sheet.activeSheetIndex;
-      _sheet.workbook.sheets.removeAt(index);
-      _sheet.setActiveSheet(index - 1);
-      _resetSheetSelection();
-    });
-  }
+  void _deleteSheet() => _navigateOffice(
+    _sheet,
+    () => _sheet.deleteSheet(_sheet.activeSheetIndex),
+  );
 
   OfficeVisual? get _selectedOfficeVisual {
     return switch (_app) {
@@ -16549,18 +16489,26 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           accent: _accent,
         ),
         for (int i = 0; i < _sheet.workbook.sheets.length; i++)
-          ListTile(
-            dense: true,
-            leading: Icon(Icons.table_chart_outlined, color: _accent, size: 18),
-            selected: i == _sheet.activeSheetIndex,
-            selectedTileColor: _accent.withValues(alpha: 0.12),
-            title: Text(_sheet.workbook.sheets[i].name),
-            subtitle: Text(
-              studioCells(_language, _sheet.workbook.sheets[i].allCells.length),
+          if (!_sheet.workbook.sheets[i].hidden)
+            ListTile(
+              dense: true,
+              leading: Icon(
+                Icons.table_chart_outlined,
+                color: _accent,
+                size: 18,
+              ),
+              selected: i == _sheet.activeSheetIndex,
+              selectedTileColor: _accent.withValues(alpha: 0.12),
+              title: Text(_sheet.workbook.sheets[i].name),
+              subtitle: Text(
+                studioCells(
+                  _language,
+                  _sheet.workbook.sheets[i].allCells.length,
+                ),
+              ),
+              onTap: () =>
+                  _navigateOffice(_sheet, () => _sheet.setActiveSheet(i)),
             ),
-            onTap: () =>
-                _navigateOffice(_sheet, () => _sheet.setActiveSheet(i)),
-          ),
         const Divider(height: 1),
         Padding(
           padding: const EdgeInsets.all(12),

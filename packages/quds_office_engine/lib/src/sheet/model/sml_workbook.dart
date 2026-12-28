@@ -577,6 +577,39 @@ class SmlPageSetup {
     this.draft = false,
   });
 
+  SmlPageSetup copy() =>
+      SmlPageSetup(
+          orientation: orientation,
+          paperSize: paperSize,
+          paperWidthIn: paperWidthIn,
+          paperHeightIn: paperHeightIn,
+          marginLeftIn: marginLeftIn,
+          marginRightIn: marginRightIn,
+          marginTopIn: marginTopIn,
+          marginBottomIn: marginBottomIn,
+          headerMarginIn: headerMarginIn,
+          footerMarginIn: footerMarginIn,
+          scale: scale,
+          fitToPage: fitToPage,
+          fitToWidth: fitToWidth,
+          fitToHeight: fitToHeight,
+          printGridlines: printGridlines,
+          printHeadings: printHeadings,
+          printAcrossThenDown: printAcrossThenDown,
+          centerHorizontally: centerHorizontally,
+          centerVertically: centerVertically,
+          firstPageNumber: firstPageNumber,
+          useFirstPageNumber: useFirstPageNumber,
+          blackAndWhite: blackAndWhite,
+          draft: draft,
+        )
+        ..importedWithoutPageSetup = importedWithoutPageSetup
+        ..importedWithoutPaperSize = importedWithoutPaperSize
+        ..importedPrintScalingAttributes = importedPrintScalingAttributes
+        ..importedPrinterPreferences = importedPrinterPreferences
+        ..importedHorizontalDpi = importedHorizontalDpi
+        ..importedVerticalDpi = importedVerticalDpi;
+
   /// Page orientation.
   SmlPageOrientation orientation;
 
@@ -806,6 +839,9 @@ class SmlWorksheet {
 
   /// Optional six-digit RGB tab colour, without alpha.
   String? tabColorRgb;
+
+  /// The color of the tab in the file, which may be one of its theme there.
+  String? importedTabColorRgb;
 
   /// Imported native rule groups remain intact while their editable projection
   /// is unchanged. A reference-only rename rebases these snapshots atomically.
@@ -2220,6 +2256,10 @@ class SmlWorkbook {
 
   /// Whether Excel serial zero denotes January 1, 1904.
   bool uses1904Dates;
+
+  /// Whether the file does not allow to add, delete, rename, move, hide or show
+  /// sheets.
+  bool locksStructure = false;
 
   /// The value of [cell] as text in its number format, as files have it.
   String shownText(SmlCell cell) =>

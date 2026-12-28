@@ -15749,6 +15749,8 @@ class SheetEditorController extends OfficeController {
 
   static const protectedMessage = 'The sheet is protected.';
   static const occupiedMessage = 'The cells for the result are not empty.';
+  static const lockedStructureMessage =
+      'The sheets of this file are protected.';
   static const invalidMessage =
       'This value does not match the data validation restrictions.';
 
@@ -16165,11 +16167,190 @@ class SheetEditorController extends OfficeController {
     notifyListeners();
   }
 
+  /// Shows the next sheet that is not hidden, or the one before.
+  void showNextSheet({bool previous = false}) {
+    final next = _visibleSheetFrom(_activeSheet, previous ? -1 : 1);
+    if (next != null) setActiveSheet(next);
+  }
+
+  int? _visibleSheetFrom(int index, int step) {
+    for (
+      var at = index + step;
+      at >= 0 && at < workbook.sheets.length;
+      at += step
+    ) {
+      if (!workbook.sheets[at].hidden) return at;
+    }
+    return null;
+  }
+
+  /// Whether sheets can be added, moved, renamed, hidden and deleted.
+  bool get allowsSheetChanges =>
+      config.allowsMutation && !workbook.locksStructure;
+
+  bool _refusesSheetChanges() {
+    if (!config.allowsMutation) return true;
+    if (!workbook.locksStructure) return false;
+    lastValidationError = lockedStructureMessage;
+    notifyListeners();
+    return true;
+  }
+
+  /// Adds an empty sheet behind the active one, or at [index], and shows it.
+  /// Without a [name] it is numbered, after [baseName] if no other sheet is.
+  void addSheet({String? name, String baseName = 'Sheet', int? index}) {
+    if (_refusesSheetChanges()) return;
+    final sheet = SmlWorksheet(
+      name: name ?? SmlSheets.newName(workbook, base: baseName),
+      sheetId: SmlSheets.nextId(workbook),
+      rightToLeft: this.sheet.rightToLeft,
+    );
+    commitPendingEdits();
+    _commitSheets(
+      SmlSheetsEdit.insert(workbook, sheet, index ?? _activeSheet + 1),
+      show: sheet,
+    );
+  }
+
+  /// Puts a copy of a sheet behind it, and shows the copy.
+  void duplicateSheet(int index) {
+    if (_refusesSheetChanges()) return;
+    commitPendingEdits();
+    final source = workbook.sheets[index];
+    final copy = SmlSheets.copy(
+      workbook,
+      source,
+      SmlSheets.copyName(workbook, source),
+    );
+    _commitSheets(
+      SmlSheetsEdit.insert(
+        workbook,
+        copy,
+        index + 1,
+        localNames: SmlSheets.copyLocalNames(workbook, source, copy),
+      ),
+      show: copy,
+    );
+  }
+
+  /// Moves the sheet at [from] so that it is at [to] afterwards.
+  void moveSheet(int from, int to) {
+    if (from == to || _refusesSheetChanges()) return;
+    commitPendingEdits();
+    final moved = workbook.sheets[from];
+    _commitSheets(
+      SmlSheetsEdit.move(
+        workbook,
+        moved,
+        to.clamp(0, workbook.sheets.length - 1),
+      ),
+      show: moved,
+    );
+  }
+
+  /// Whether the sheet at [index] is not the only one that can be seen.
+  bool canRemoveSheet(int index) =>
+      allowsSheetChanges &&
+      workbook.sheets.indexed.any((it) => it.$1 != index && !it.$2.hidden);
+
+  /// Deletes a sheet. What referred to it becomes `#REF!`.
+  void deleteSheet(int index) {
+    if (_refusesSheetChanges() || !canRemoveSheet(index)) return;
+    commitPendingEdits();
+    final next = index == _activeSheet
+        ? _visibleSheetFrom(index, 1) ?? _visibleSheetFrom(index, -1)!
+        : _activeSheet;
+    _commitSheets(
+      SmlSheetsEdit.delete(workbook, workbook.sheets[index]),
+      show: workbook.sheets[next],
+    );
+  }
+
+  void _commitSheets(SmlSheetsEdit edit, {required SmlWorksheet show}) {
+    final before = sheet;
+    commands.commit(
+      _CallbackCommand(
+        executeFn: () {
+          final shown = sheet;
+          edit.apply();
+          recalculateWorkbook();
+          _showSheet(show, shown: shown);
+        },
+        undoFn: () {
+          final shown = sheet;
+          edit.undo();
+          recalculateWorkbook();
+          _showSheet(before, shown: shown);
+        },
+      ),
+    );
+    notifyListeners();
+  }
+
+  /// Shows [target] after the list of sheets changed. Its number may be that of
+  /// another one before.
+  void _showSheet(SmlWorksheet target, {required SmlWorksheet shown}) {
+    final index = workbook.sheets.indexOf(target);
+    if (index < 0) return;
+    if (!identical(shown, target)) {
+      selectedDrawingIndex = null;
+      selection.selectCell(const SmlCellRef(0, 0));
+      viewport.origin = Offset.zero;
+    }
+    _activeSheet = index;
+  }
+
+  /// Hides a sheet or shows it again. One always stays visible.
+  void setSheetHidden(int index, bool hidden) {
+    final target = workbook.sheets[index];
+    if (target.hidden == hidden ||
+        _refusesSheetChanges() ||
+        hidden && !canRemoveSheet(index)) {
+      return;
+    }
+    commitPendingEdits();
+    final before = sheet;
+    final next = !hidden
+        ? target
+        : !identical(before, target)
+        ? before
+        : workbook.sheets[_visibleSheetFrom(index, 1) ??
+              _visibleSheetFrom(index, -1)!];
+    commands.commit(
+      _CallbackCommand(
+        executeFn: () {
+          target.hidden = hidden;
+          _showSheet(next, shown: sheet);
+        },
+        undoFn: () {
+          target.hidden = !hidden;
+          _showSheet(before, shown: sheet);
+        },
+      ),
+    );
+    notifyListeners();
+  }
+
+  /// Colors the tab of a sheet with an `RRGGBB` color, or takes it away.
+  void setSheetTabColor(int index, String? rgb) {
+    final target = workbook.sheets[index];
+    final before = target.tabColorRgb;
+    if (before == rgb || _refusesSheetChanges()) return;
+    commitPendingEdits();
+    commands.commit(
+      _CallbackCommand(
+        executeFn: () => target.tabColorRgb = rgb,
+        undoFn: () => target.tabColorRgb = before,
+      ),
+    );
+    notifyListeners();
+  }
+
   /// Renames a worksheet and all supported local references as one history
   /// entry. Invalid/unsupported renames leave pending cell input untouched.
   /// A valid pending formula is committed before its references are rewritten.
   bool renameSheet(String name, {int? sheetIndex}) {
-    if (!config.allowsMutation) return false;
+    if (_refusesSheetChanges()) return false;
     final index = sheetIndex ?? _activeSheet;
     if (index < 0 || index >= workbook.sheets.length) {
       throw RangeError.index(index, workbook.sheets, 'sheetIndex');

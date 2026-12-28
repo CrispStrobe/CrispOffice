@@ -357,6 +357,11 @@ String studioSheetProblem(StudioLanguage language, String message) {
       'Diese Zelle lässt den Wert nicht zu.',
       'لا تسمح هذه الخلية بهذه القيمة.',
     ),
+    SheetEditorController.lockedStructureMessage => strings.choose(
+      message,
+      'Die Blätter dieser Datei sind geschützt.',
+      'أوراق هذا الملف محمية.',
+    ),
     SheetEditorController.occupiedMessage => strings.choose(
       message,
       'Die Zellen für das Ergebnis sind nicht leer.',

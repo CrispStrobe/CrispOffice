@@ -100,6 +100,7 @@ export 'src/sheet/model/sml_axis_offsets.dart';
 export 'src/sheet/model/sml_conditional_format.dart';
 export 'src/sheet/model/sml_fill_series.dart';
 export 'src/sheet/model/sml_power_query.dart';
+export 'src/sheet/model/sml_sheets.dart';
 export 'src/sheet/model/sml_solver.dart';
 export 'src/sheet/model/sml_sparkline.dart';
 export 'src/sheet/model/sml_structure.dart';

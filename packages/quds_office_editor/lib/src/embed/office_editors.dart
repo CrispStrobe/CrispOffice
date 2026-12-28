@@ -2653,7 +2653,7 @@ class _QudsSheetEditorState extends State<QudsSheetEditor> {
           key == LogicalKeyboardKey.pageUp ||
           key == LogicalKeyboardKey.tab && extend;
       try {
-        _c.setActiveSheet(_c.activeSheetIndex + (previous ? -1 : 1));
+        _c.showNextSheet(previous: previous);
       } on StateError {
         if (_c.lastValidationError == null) rethrow;
       }

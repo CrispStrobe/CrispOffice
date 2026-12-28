@@ -4,6 +4,9 @@ All notable changes to `quds_office_editor` are documented here.
 
 ## Unreleased
 
+- `addSheet`, `duplicateSheet`, `moveSheet`, `deleteSheet`, `setSheetHidden` and
+  `setSheetTabColor` can be undone. Ctrl+Page Up and Page Down pass over hidden
+  sheets. Files that protect their sheets refuse all of that.
 - Replacing in sheets and slides can be undone, asks rules and locked cells, and
   goes on behind the replaced place.
 - Protected sheets refuse formats, sorting, filters, pictures, comments and other

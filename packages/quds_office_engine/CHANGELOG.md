@@ -4,6 +4,13 @@ All notable changes to `quds_office_engine` are documented here.
 
 ## Unreleased
 
+- `SmlSheetsEdit` inserts, moves and deletes sheets as one change that can be
+  undone: names of single sheets stay with them, and what refers to a deleted one
+  becomes `#REF!`. `SmlSheets` has free names and full copies of sheets, with
+  charts, pictures, tables, filters, protection and page setup.
+- Saved XLSX files no longer have the content of deleted sheets in them.
+- The color of a tab and fitting on pages can be changed in files that have more
+  properties of the sheet, and colors of the theme are read.
 - `OfficeFind` finds the cells of a sheet by what they show, or by what was typed,
   and with `inFormulas` by their formulas. Replacing keeps numbers and dates what
   they are, passes over hidden sheets and results of formulas, and changes one

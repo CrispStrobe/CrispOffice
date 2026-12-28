@@ -632,11 +632,11 @@ void _writePivots(
   XmlElement? caches = workbook.root!.firstChild('pivotCaches');
   final wbRels = package.relationshipsFor('/xl/workbook.xml');
   for (final pivot in sheet.pivots) {
-    final sourceSheet =
-        book.sheets
-            .where((s) => s.name == (pivot.sourceSheetName ?? sheet.name))
-            .firstOrNull ??
-        sheet;
+    final wanted = pivot.sourceSheetName ?? sheet.name;
+    final found = book.sheets.where((s) => s.name == wanted).firstOrNull;
+    // One without a file cannot be made up without its source.
+    if (found == null && pivot.sourcePartUri == null) continue;
+    final sourceSheet = found ?? sheet;
     final range = '${pivot.source.start.a1}:${pivot.source.end.a1}';
     String? uri = pivot.sourcePartUri;
     String? cacheUri = pivot.cachePartUri;
@@ -777,9 +777,14 @@ void _writePivots(
       final source = cache.root!
           .firstChild('cacheSource')
           ?.firstChild('worksheetSource');
-      source?.setAttribute('ref', range);
-      source?.setAttribute('sheet', sourceSheet.name);
-      cache.root!.setAttribute('refreshOnLoad', '1');
+      // Its source may be in another file, or a sheet that was deleted.
+      if (found != null) {
+        source?.setAttribute('ref', range);
+        source?.setAttribute('sheet', sourceSheet.name);
+        cache.root!.setAttribute('refreshOnLoad', '1');
+      } else {
+        cache.root!.removeAttribute('refreshOnLoad');
+      }
       package.getPart(cacheUri)!.writeText(cache.toXmlString());
     }
     final rel =
