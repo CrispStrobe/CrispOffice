@@ -25,7 +25,6 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
   - Old `.xls` files lose pictures of the kinds WMF, DIB, TIFF and PICT.
   - Lines with curves are straight on slides. Charts on slides with a picture behind them have a
     white ground if their letters are dark.
-  - Raised and lowered letters of slides are drawn as others on screen (PDF files have them).
   - Formulas with a range of cells in another file keep their last value, and only those with single cells are calculated.
 
 ## Vowel points and accents by a model (`packages/crisp_marker`)

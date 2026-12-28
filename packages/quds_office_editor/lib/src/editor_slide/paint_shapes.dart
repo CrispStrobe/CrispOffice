@@ -465,7 +465,10 @@ mixin _ShapePainting {
             : shape.fontSizePt > 0
             ? shape.fontSizePt
             : 16.0;
-        final size = _displayFontSize(shape, base);
+        final fullSize = _displayFontSize(shape, base);
+        // Raised and lowered letters are smaller, in a line of full height.
+        final shift = fullSize * run.baseline;
+        final size = shift == 0 ? fullSize : fullSize * 2 / 3;
         final lineHeight = _normalLineHeight(shape, base);
         final authoredColor = run.color.isEmpty
             ? color
@@ -513,8 +516,9 @@ mixin _ShapePainting {
           naturalLineHeight = math.max(naturalLineHeight, lineHeight);
         }
         if (fixed != null && fixed.isFinite) {
-          return TextSpan(
+          return _SlideSpan(
             text: text,
+            shift: shift,
             style: style.copyWith(
               height: _flutterLineHeight(
                 size > 0 ? math.max(0, fixed) / size : 0,
@@ -525,8 +529,9 @@ mixin _ShapePainting {
         if (size <= 0) {
           return TextSpan(text: text, style: style);
         }
-        return TextSpan(
+        return _SlideSpan(
           text: text,
+          shift: shift,
           style: style.copyWith(
             height: _flutterLineHeight(lineHeight * percentage / size),
           ),
@@ -616,9 +621,21 @@ mixin _ShapePainting {
         fullWidth - paragraph.marginLeftPt - paragraph.marginRightPt,
       );
       final left = paragraph.marginLeftPt;
-      TextPainter layout(List<TextSpan> content, double width, int maxLines) =>
+      TextPainter layout(
+        List<TextSpan> content,
+        double width,
+        int maxLines, [
+        double shift = 0,
+      ]) =>
           TextPainter(
-            text: TextSpan(children: content),
+            text: TextSpan(
+              children: content.any((span) => _shiftOf(span) != shift)
+                  ? [
+                      for (final span in content)
+                        _shiftOf(span) == shift ? span : _hidden(span),
+                    ]
+                  : content,
+            ),
             textDirection: direction,
             textAlign: alignment,
             maxLines: maxLines,
@@ -633,6 +650,15 @@ mixin _ShapePainting {
             minWidth: width,
             maxWidth: shape.wrapsText ? width : double.infinity,
           );
+
+      List<(TextPainter, double)> raised(
+        List<TextSpan> content,
+        double width,
+        int maxLines,
+      ) => [
+        for (final shift in {for (final span in content) _shiftOf(span)})
+          if (shift != 0) (layout(content, width, maxLines, shift), shift),
+      ];
 
       double advance(TextPainter painter) {
         final lines = painter.computeLineMetrics();
@@ -686,6 +712,7 @@ mixin _ShapePainting {
                 start: start,
                 length: split,
                 prefixLength: 0,
+                raised: raised(head, firstWidth, 1),
               ),
             );
             top += advance(headPainter);
@@ -748,6 +775,9 @@ mixin _ShapePainting {
           prefixLength: inlineBullet ? label!.length : 0,
           bullet: hangingBullet,
           bulletOffset: bulletOffset,
+          raised: identical(painter, firstLine)
+              ? raised(spans, painterWidth, 32)
+              : raised(bodySpans, layoutWidth, lineCount),
         ),
       );
       start = lineStart + remaining + 1;
@@ -841,6 +871,7 @@ mixin _ShapePainting {
                 : null,
             length: paragraph.length,
             prefix: paragraph.prefixLength,
+            raised: paragraph.raised,
           );
         }
       } finally {
@@ -882,6 +913,7 @@ mixin _ShapePainting {
     int? selectionEnd,
     int? caret,
     int prefix = 0,
+    List<(TextPainter, double)> raised = const [],
   }) {
     if (selectionStart != null && selectionEnd != null) {
       final begin = selectionStart.clamp(0, length);
@@ -903,6 +935,9 @@ mixin _ShapePainting {
       }
     }
     painter.paint(canvas, origin);
+    for (final (letters, shift) in raised) {
+      letters.paint(canvas, origin.translate(0, -shift));
+    }
     if (caret != null) {
       final offset = painter.getOffsetForCaret(
         TextPosition(offset: caret.clamp(0, length) + prefix),
@@ -954,6 +989,23 @@ double _overflowAlignment(TextPainter painter, double width) {
   };
 }
 
+/// Letters that stand [shift] points above their line, or below it.
+class _SlideSpan extends TextSpan {
+  const _SlideSpan({super.text, super.style, this.shift = 0});
+
+  final double shift;
+}
+
+double _shiftOf(TextSpan span) => span is _SlideSpan ? span.shift : 0;
+
+TextSpan _hidden(TextSpan span) => TextSpan(
+  text: span.text,
+  style: span.style!.copyWith(
+    color: const Color(0x00000000),
+    decorationColor: const Color(0x00000000),
+  ),
+);
+
 (List<TextSpan>, List<TextSpan>) _splitSlideSpans(
   List<TextSpan> spans,
   int length,
@@ -967,8 +1019,10 @@ double _overflowAlignment(TextPainter painter, double width) {
     } else if (length >= text.length) {
       head.add(span);
     } else {
-      head.add(TextSpan(text: text.substring(0, length), style: span.style));
-      tail.add(TextSpan(text: text.substring(length), style: span.style));
+      TextSpan part(String text) =>
+          _SlideSpan(text: text, style: span.style, shift: _shiftOf(span));
+      head.add(part(text.substring(0, length)));
+      tail.add(part(text.substring(length)));
     }
     length -= text.length;
   }
@@ -987,6 +1041,7 @@ Iterable<TextSpan> _quantizedSlideAdvances(TextSpan span) {
   if (family == null ||
       !size.isFinite ||
       size <= 0 ||
+      _shiftOf(span) != 0 ||
       (style.letterSpacing ?? 0) != 0 ||
       !_simpleLatin.hasMatch(text)) {
     return [span];

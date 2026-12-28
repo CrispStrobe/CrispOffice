@@ -772,6 +772,46 @@ void main() {
     expect(await _inkBounds(tester, 0xFF0000), isNull);
   });
 
+  testWidgets('raised and lowered letters stand above and below the line', (
+    WidgetTester tester,
+  ) async {
+    Future<Rect> small(double baseline) async {
+      final shape = _shape()
+        ..text = 'xHx'
+        ..fontSizePt = 40;
+      shape.richText
+        ..clear()
+        ..add(
+          PmlTextParagraph(
+            runs: [
+              PmlTextRun(text: 'x', fontSizePt: 40, color: 'FF0000'),
+              PmlTextRun(
+                text: 'H',
+                fontSizePt: 40,
+                color: '0000FF',
+                baseline: baseline,
+              ),
+              PmlTextRun(text: 'x', fontSizePt: 40, color: 'FF0000'),
+            ],
+          ),
+        );
+      await _mount(tester, shape);
+      return (await _inkBounds(tester, 0x0000FF))!;
+    }
+
+    final plain = await small(0);
+    final raised = await small(.3);
+    final lowered = await small(-.25);
+    expect(raised.height, closeTo(plain.height * 2 / 3, 2));
+    expect(lowered.height, closeTo(plain.height * 2 / 3, 2));
+    // The letters of the test font are as high as their size.
+    expect(
+      lowered.bottom - raised.bottom,
+      closeTo(plain.height * (.3 + .25), 1.5),
+    );
+    expect(raised.bottom, lessThan(plain.bottom - 5));
+  });
+
   testWidgets('rich runs without explicit size or ink inherit shape values', (
     WidgetTester tester,
   ) async {
