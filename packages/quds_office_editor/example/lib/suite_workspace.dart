@@ -12959,6 +12959,11 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
             Icons.area_chart,
             _t('Stacked areas', 'Gestapelte Flächen', 'مساحات مكدسة'),
           ),
+          (
+            SheetChartShape.stackedLines,
+            Icons.stacked_line_chart,
+            _t('Stacked lines', 'Gestapelte Linien', 'خطوط مكدسة'),
+          ),
           (SheetChartShape.ring, Icons.donut_large, _t('Ring', 'Ring', 'حلقي')),
           (
             SheetChartShape.points,

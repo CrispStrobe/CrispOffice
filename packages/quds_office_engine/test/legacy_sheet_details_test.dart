@@ -3,6 +3,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:quds_office_engine/quds_office_engine.dart';
+import 'package:quds_office_engine/src/sheet/legacy/biff_charts.dart';
 import 'package:quds_office_engine/src/sheet/legacy/biff_drawings.dart';
 import 'package:quds_office_engine/src/sheet/legacy/biff_formula.dart';
 import 'package:quds_office_engine/src/sheet/legacy/biff_sheet_details.dart';
@@ -194,6 +195,156 @@ void main() {
     }
   });
 
+  test('charts stay, with their looks and their cells on another sheet', () {
+    final read = LegacySheetReader.readBytes(file('legacy-charts.xls'));
+    for (final book in [read, saved(read)]) {
+      final sheet = book.sheets[1];
+      final [columns, pie, lines, mixed, bubbles] = sheet.drawings;
+      expect((mixed.col, mixed.row), (7, 14));
+      expect(
+        sheet.drawings.map((drawing) => SheetChartShape.of(drawing.visual)),
+        [
+          SheetChartShape.columns,
+          SheetChartShape.pie,
+          SheetChartShape.lines,
+          SheetChartShape.columnsWithLine,
+          SheetChartShape.points,
+        ],
+      );
+      expect(columns.visual.title, 'Sales & more');
+      final look = columns.visual.chart;
+      expect((look.categoryTitle, look.valueTitle), ('Cities', 'Tons'));
+      expect((look.legendPos, look.gapWidth), (ChartLegendPos.top, 40));
+      expect(look.showDataLabels, isTrue);
+      final chart = columns.visual.importedBarChart!;
+      expect(chart.categories, ['Bonn', 'Rome', 'Kairo', 'Köln']);
+      expect((chart.minimum, chart.maximum, chart.majorUnit), (-5, 15, 5));
+      expect(chart.series.map((series) => series.name), ['Bread', 'Milk']);
+      expect(chart.series.last.points.map((point) => (point.x, point.value)), [
+        (0, 5),
+        (1, 9),
+        (3, 4),
+      ]);
+      expect(pie.visual.points[1].color, 'FF0000');
+      expect(pie.visual.chart.firstSliceAng, 90);
+      expect(pie.visual.chart.showPercent, isTrue);
+      expect(lines.visual.chart.showLegend, isFalse);
+      expect(lines.visual.chart.showAxes, isFalse);
+      expect(lines.visual.chart.showGridlines, isFalse);
+      expect(lines.visual.importedLineChart!.series.last.color, '00AA00');
+      expect(mixed.visual.importedBarChart!.linesOnSecondAxis, isTrue);
+      expect(mixed.visual.importedLineChart!.series.single.name, 'Rate');
+      final points = bubbles.visual.importedBarChart!;
+      expect(points.scatter!.series.single.x, [3, 2, 7, -1]);
+      expect(points.series.single.color, '4F81BD');
+
+      book.sheets.first.cellA1('B2').value = 12.0;
+      SheetChartData.refreshWorkbook(book);
+      expect(
+        columns.visual.importedBarChart!.series.first.points.first.value,
+        12,
+      );
+    }
+  });
+
+  test('a chart that is a sheet of its own lies on an empty one', () {
+    final bytes = file('legacy-charts.xls');
+    int find(List<int> pattern, [int from = 0]) {
+      for (var i = from; i < bytes.length - pattern.length; i++) {
+        var j = 0;
+        while (j < pattern.length && bytes[i + j] == pattern[j]) {
+          j++;
+        }
+        if (j == pattern.length) return i;
+      }
+      throw StateError('Not found');
+    }
+
+    final start = find([0x09, 0x08, 0x10, 0, 0, 6, 5, 0]);
+    final chart = find([0x09, 0x08, 0x10, 0, 0, 6, 0x20, 0]);
+    final first = find([0x85, 0], start);
+    final second = find([0x85, 0], first + 4 + bytes[first + 2]);
+    ByteData.sublistView(
+      bytes,
+    ).setUint32(second + 4, chart - start, Endian.little);
+    final read = LegacySheetReader.readBytes(bytes);
+    final drawing = read.sheets[1].drawings.single;
+    expect(drawing.visual.title, 'Sales & more');
+    expect(drawing.visual.width, 720);
+    expect(drawing.visual.importedBarChart!.series, hasLength(2));
+  });
+
+  test('old charts have the colors and values that go without saying', () {
+    List<int> u16(int value) => [value & 0xFF, value >> 8 & 0xFF];
+    BiffRecord record(int id, [List<int> data = const []]) =>
+        (id: id, data: Uint8List.fromList(data));
+    BiffRecord number(int point, int series, double value) => record(0x0203, [
+      ...u16(point),
+      ...u16(series),
+      0,
+      0,
+      ...Uint8List.sublistView(
+        ByteData(8)..setFloat64(0, value, Endian.little),
+      ),
+    ]);
+    List<BiffRecord> series(int group) => [
+      record(0x1003, List.filled(12, 0)),
+      record(0x1033),
+      for (var kind = 0; kind < 3; kind++)
+        record(0x1051, [kind, 1, 0, 0, 0, 0, 0, 0]),
+      record(0x1045, u16(group)),
+      record(0x1034),
+    ];
+    final read = BiffCharts.read(
+      [
+        record(0x0809),
+        record(0x1002, List.filled(16, 0)),
+        record(0x1033),
+        ...series(0),
+        ...series(0),
+        record(0x1041, List.filled(18, 0)),
+        record(0x1033),
+        record(0x1014, List.filled(20, 0)),
+        record(0x1033),
+        record(0x1017, [...u16(0xFF9C), ...u16(150), ...u16(3)]),
+        record(0x1034),
+        record(0x1034),
+        record(0x1034),
+        record(0x1065, u16(1)),
+        number(0, 0, 3),
+        number(2, 0, 4.5),
+        number(0, 1, 7),
+        record(0x1065, u16(2)),
+        record(0x0204, [0, 0, 0, 0, 0, 0, 3, 0, 0, ...'one'.codeUnits]),
+        number(1, 0, 2),
+        record(0x000A),
+      ],
+      SmlWorkbook(),
+      BiffNames(),
+      (index) => switch (index) {
+        24 => '9999FF',
+        25 => '993366',
+        _ => null,
+      },
+    )!;
+    expect(read.xml, contains('<c:barDir val="bar"/>'));
+    expect(read.xml, contains('<c:grouping val="stacked"/>'));
+    expect(read.xml, contains('9999FF'));
+    expect(read.xml, contains('993366'));
+    expect(read.xml, contains('<c:pt idx="2"><c:v>4.5</c:v>'));
+    expect(read.xml, contains('<c:v>one</c:v>'));
+    expect(read.xml, contains('Series 2'));
+    expect(
+      BiffCharts.read(
+        [record(0x1002)],
+        SmlWorkbook(),
+        BiffNames(),
+        (_) => null,
+      ),
+      isNull,
+    );
+  });
+
   test('packed drawings of Windows are read', () {
     List<int> u16(int value) => [value & 0xFF, value >> 8 & 0xFF];
     List<int> u32(int value) => [...u16(value), ...u16(value >> 16)];
@@ -326,6 +477,7 @@ void main() {
       'legacy-shared-formula.xls',
       'legacy-pictures.xls',
       'legacy-rich-text.xls',
+      'legacy-charts.xls',
     ]) {
       final original = file(name);
       for (var round = 0; round < 150; round++) {

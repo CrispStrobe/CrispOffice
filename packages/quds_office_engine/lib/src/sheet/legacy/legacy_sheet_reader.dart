@@ -20,8 +20,10 @@ import '../formula/formula_array_marks.dart';
 import '../formula/formula_eval.dart';
 import '../model/sml_analysis.dart';
 import '../model/sml_workbook.dart';
+import '../serial/sheet_drawing_io.dart';
 import '../shared_strings.dart';
 import '../styles/sml_styles.dart';
+import 'biff_charts.dart';
 import 'biff_drawings.dart';
 import 'biff_formula.dart';
 import 'biff_sheet_details.dart';
@@ -466,6 +468,7 @@ class _BiffWorkbookParser {
       throw const LegacySheetFormatException('Workbook has no readable sheets');
     }
     _defineNames(book);
+    _addCharts(book);
     book.locksStructure = _locksStructure;
     final active = _activeSheet;
     if (active != null &&
@@ -590,6 +593,50 @@ class _BiffWorkbookParser {
 
   final Set<int> _filtered = <int>{};
 
+  final _charts =
+      <({SmlWorksheet sheet, BiffChartPlace place, List<_Record> records})>[];
+
+  /// Whether the records of a chart begin at [position].
+  bool _isChart(int position) =>
+      position >= 0 &&
+      position + 8 <= bytes.length &&
+      bytes[position] == 0x09 &&
+      bytes[position + 1] == 0x08 &&
+      bytes[position + 6] == 0x20 &&
+      bytes[position + 7] == 0;
+
+  /// Puts the charts among the pictures, now that all cells are known.
+  void _addCharts(SmlWorkbook book) {
+    final before = <SmlWorksheet, int>{};
+    for (final (:sheet, :place, :records) in _charts) {
+      final chart = BiffCharts.read(
+        records.map((record) => (id: record.id, data: record.data)),
+        book,
+        _formulaNames,
+        _paletteColor,
+      );
+      if (chart == null) continue;
+      final drawing = SheetDrawingIo.addNativeChart(
+        book,
+        sheet,
+        chart.xml,
+        name: chart.title,
+        col: place.col,
+        row: place.row,
+        offsetX: place.x,
+        offsetY: place.y,
+        width: place.width,
+        height: place.height,
+        endMarker: place.end,
+        twoCellEditAs: place.moves,
+      );
+      final added = before[sheet] = (before[sheet] ?? 0) + 1;
+      sheet.drawings
+        ..removeLast()
+        ..insert(place.at + added - 1, drawing);
+    }
+  }
+
   final BytesBuilder _drawingGroup = BytesBuilder(copy: false);
   late final BiffDrawings _drawings = BiffDrawings(_drawingGroup.takeBytes());
 
@@ -651,6 +698,26 @@ class _BiffWorkbookParser {
       return sheet;
     }
     final records = _records(bound.position, bytes.length);
+    if (_isChart(bound.position)) {
+      // A chart that takes a whole sheet lies on an empty one here.
+      _charts.add((
+        sheet: sheet,
+        place: (
+          object: 0,
+          at: 0,
+          col: 0,
+          row: 0,
+          x: 0,
+          y: 0,
+          width: 720,
+          height: 450,
+          end: null,
+          moves: null,
+        ),
+        records: records,
+      ));
+      return sheet;
+    }
     final hasPrinterSettings = records.any(
       (record) => record.id == 0x004d && record.data.length > 2,
     );
@@ -672,6 +739,8 @@ class _BiffWorkbookParser {
     final members = <(SmlCell, (int, int))>[];
     (int, int)? group;
     final drawing = BytesBuilder(copy: false);
+    var objects = 0;
+    final charts = <int, List<_Record>>{};
     final details = BiffSheetDetails(
       sheet,
       (tokens, origin) =>
@@ -716,9 +785,26 @@ class _BiffWorkbookParser {
             );
           }
           details.finish();
-          if (drawing.isNotEmpty) _drawings.read(drawing.takeBytes(), sheet);
+          if (drawing.isNotEmpty) {
+            final places = _drawings.read(
+              drawing.takeBytes(),
+              sheet,
+              charts: charts.keys.toSet(),
+            );
+            for (final place in places) {
+              _charts.add((
+                sheet: sheet,
+                place: place,
+                records: charts[place.object]!,
+              ));
+            }
+          }
           if (details.hasFilter) _filtered.add(sheetId - 1);
           return sheet;
+        case 0x005D: // OBJ, which the records of a chart can follow
+          final chart = record.offset + 4 + record.data.length;
+          if (_isChart(chart)) charts[objects] = _records(chart, bytes.length);
+          objects++;
         case 0x00EC: // MSODRAWING
           drawing.add(_joined(records, index));
         case 0x002A: // PrintRowCol

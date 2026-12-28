@@ -476,7 +476,8 @@ abstract final class SheetDrawingIo {
           !first ||
           (source.sheet.name == (drawing.sourceSheetName ?? owner.name) &&
               range.start.a1 == drawing.sourceFromA1 &&
-              range.end.a1 == drawing.sourceToA1);
+              (range.end.a1 == drawing.sourceToA1 ||
+                  source.whole.end.a1 == drawing.sourceToA1));
       final linkLabels =
           styles != null &&
           chart.labelFormats.elementAtOrNull(source.index) != null &&
@@ -653,7 +654,8 @@ abstract final class SheetDrawingIo {
     String Function(SmlWorksheet sheet, SmlCellRef cell, String? format)
     labelAt,
   ) {
-    final lines = element == 'lineChart';
+    final lines =
+        element == 'lineChart' && drawing.visual.importedLineChart != null;
     drawing.seriesCells.removeWhere((key, _) => key.line == lines);
     for (final source in _chartSources(
       workbook,
@@ -879,7 +881,7 @@ abstract final class SheetDrawingIo {
             ? owner
             : workbook.sheetByName(source!.sheet!);
         if (source == null || sheet == null) return before;
-        final range = source.range;
+        final range = SheetChartData.usedPart(sheet, source.range);
         if (range.minCol != range.maxCol && range.minRow != range.maxRow ||
             range.maxCol - range.minCol + range.maxRow - range.minRow >=
                 _maxChartCategories) {
@@ -932,11 +934,9 @@ abstract final class SheetDrawingIo {
     final sheet = source.sheet == null
         ? owner
         : workbook.sheetByName(source.sheet!);
-    final range = source.range;
-    if (sheet == null ||
-        range.minCol != range.maxCol && range.minRow != range.maxRow) {
-      return;
-    }
+    if (sheet == null) return;
+    final range = SheetChartData.usedPart(sheet, source.range);
+    if (range.minCol != range.maxCol && range.minRow != range.maxRow) return;
     final format = _categoryFormat(plot);
     final cells = _cellsOf(range);
     if (cells.length > categories.length) {
@@ -1095,6 +1095,7 @@ abstract final class SheetDrawingIo {
       int nativeIndex,
       SmlWorksheet sheet,
       SmlRange range,
+      SmlRange whole,
       XmlElement reference,
       XmlElement? seriesLabels,
       XmlElement? sharedLabels,
@@ -1135,7 +1136,8 @@ abstract final class SheetDrawingIo {
           index: index,
           nativeIndex: nativeIndex,
           sheet: sheet,
-          range: range,
+          range: SheetChartData.usedPart(sheet, range),
+          whole: range,
           reference: reference,
           seriesLabels: native[nativeIndex].firstChild('dLbls'),
           sharedLabels: sharedLabels,
@@ -1561,6 +1563,9 @@ abstract final class SheetDrawingIo {
     );
     if (visual.kind == OfficeVisualKind.chartLine) {
       _projectLineChart(xml, visual, name, themeColors);
+      if (visual.importedLineChart == null) {
+        _projectBarChart(xml, visual, themeColors, themeTextFamily);
+      }
     } else if (visual.kind == OfficeVisualKind.chartPie) {
       _projectPieChart(xml, visual, themeColors);
     } else if (visual.kind == OfficeVisualKind.chartBar ||
@@ -1677,6 +1682,8 @@ abstract final class SheetDrawingIo {
     double offsetY = 0,
     double width = 360,
     double height = 180,
+    SmlDrawingMarker? endMarker,
+    String? twoCellEditAs,
   }) {
     final package = book.ensurePackage();
     final (visual, values, labels) = _projectChart(
@@ -1700,6 +1707,8 @@ abstract final class SheetDrawingIo {
       labelsFromA1: labels?.range.start.a1,
       labelsToA1: labels?.range.end.a1,
       sourceChartPartUri: uri,
+      importedEndMarker: endMarker,
+      twoCellEditAs: twoCellEditAs,
     );
     SheetChartData.refreshDrawing(book, sheet, drawing);
     drawing.sourceChartState = chartState(drawing, sheet);
@@ -1976,7 +1985,7 @@ abstract final class SheetDrawingIo {
     ];
   }
 
-  static const _maxChartCategories = 16384;
+  static const _maxChartCategories = SheetChartData.maxPoints;
 
   static Map<int, String> _cachePoints(XmlElement? cache) {
     final result = <int, String>{};
@@ -2014,6 +2023,16 @@ abstract final class SheetDrawingIo {
     final chart = root?.firstChild('chart');
     final plot = chart?.firstChild('plotArea');
     final columns = visual.kind == OfficeVisualKind.chartColumn;
+    final stacks = visual.kind == OfficeVisualKind.chartLine
+        ? plot?.firstChild('lineChart')
+        : null;
+    if (stacks != null &&
+        !const {
+          'stacked',
+          'percentStacked',
+        }.contains(stacks.firstChild('grouping')?.getAttribute('val'))) {
+      return;
+    }
     final area = columns ? plot?.firstChild('areaChart') : null;
     final points = columns
         ? plot?.firstChild('scatterChart') ?? plot?.firstChild('bubbleChart')
@@ -2021,7 +2040,12 @@ abstract final class SheetDrawingIo {
     final round = columns ? plot?.firstChild('radarChart') : null;
     final prices = columns ? plot?.firstChild('stockChart') : null;
     final bar =
-        plot?.firstChild('barChart') ?? area ?? points ?? round ?? prices;
+        stacks ??
+        plot?.firstChild('barChart') ??
+        area ??
+        points ??
+        round ??
+        prices;
     final around = bar != null && bar == round;
     final priced = bar != null && bar == prices;
     final areas = bar != null && bar == area;
@@ -2034,7 +2058,8 @@ abstract final class SheetDrawingIo {
         !areas &&
         !scattered &&
         !around &&
-        !priced) {
+        !priced &&
+        stacks == null) {
       _colorSingleSeries(bar!, native.single, visual, themeColors);
       return;
     }
@@ -2118,13 +2143,25 @@ abstract final class SheetDrawingIo {
       final marker = item.firstChild('marker');
       final stroke = item.firstChild('spPr')?.firstChild('ln');
       final color =
-          (scattered || around && radarStyle != 'filled'
+          (scattered || stacks != null || around && radarStyle != 'filled'
               ? _fillColor(marker?.firstChild('spPr'), themeColors) ??
                     _fillColor(stroke, themeColors)
               : null) ??
           _fillColor(item.firstChild('spPr'), themeColors) ??
           palette[index % palette.length];
       final width = int.tryParse(stroke?.getAttribute('w') ?? '');
+      if (stacks != null) {
+        final symbol = marker?.firstChild('symbol')?.getAttribute('val');
+        final marked = stacks.firstChild('marker')?.getAttribute('val');
+        rounds.add((
+          line: stroke?.firstChild('noFill') != null
+              ? 0
+              : (width == null ? 2 : width / 12700).clamp(.25, 20).toDouble(),
+          dots: symbol == null
+              ? marked == '1' || marked == 'true'
+              : symbol != 'none',
+        ));
+      }
       if (around) {
         final symbol = marker?.firstChild('symbol')?.getAttribute('val');
         rounds.add((
@@ -2246,6 +2283,7 @@ abstract final class SheetDrawingIo {
         : _fillColor(boxes.firstChild(name)?.firstChild('spPr'), themeColors) ??
               standard;
     visual.importedBarChart = OfficeBarChart(
+      stackedLines: stacks == null ? null : List.unmodifiable(rounds),
       stock: !priced
           ? null
           : ChartStock(
@@ -2288,7 +2326,12 @@ abstract final class SheetDrawingIo {
                   'General',
             ),
       categories: List.unmodifiable([
-        for (var i = 0; i < count; i++) labels[i] ?? '',
+        // Categories without any names are counted.
+        for (var i = 0; i < count; i++)
+          labels[i] ??
+              (scattered || native.any((item) => item.firstChild('cat') != null)
+                  ? ''
+                  : '${i + 1}'),
       ]),
       series: List.unmodifiable(series),
       gapWidth: gap.clamp(0, 500) / 100,
@@ -2414,7 +2457,17 @@ abstract final class SheetDrawingIo {
     final line = plot?.firstChild('lineChart');
     if (chart == null || plot == null || line == null) return;
     final grouping = line.firstChild('grouping')?.getAttribute('val');
-    if (grouping != null && grouping != 'standard') return;
+    final stacking = switch (grouping) {
+      'stacked' => ChartStacking.stacked,
+      'percentStacked' => ChartStacking.percent,
+      null || 'standard' => ChartStacking.none,
+      _ => null,
+    };
+    // Stacked lines with nothing below them are read as the columns are.
+    if (stacking == null ||
+        stacking != ChartStacking.none && visual.importedBarChart == null) {
+      return;
+    }
 
     final labels = <int, String>{};
     final series = <ChartSeries>[];
@@ -2639,6 +2692,7 @@ abstract final class SheetDrawingIo {
         locale:
             chart.parent?.firstChild('lang')?.getAttribute('val') ?? 'en_US',
         connectGaps: blanks == 'span',
+        stacking: stacking,
         betweenCategories:
             axis?.firstChild('crossBetween')?.getAttribute('val') == 'between',
         labelsAtZero:
@@ -2980,6 +3034,20 @@ abstract final class SheetDrawingIo {
     }
     final String a1 = formula.substring(bang + 1).replaceAll(r'$', '');
     try {
+      // Whole columns or rows.
+      if (RegExp(r'^([A-Z]{1,3}):([A-Z]{1,3})$').firstMatch(a1)
+          case final all?) {
+        return (
+          sheet: sheet,
+          range: SmlRange.parse(
+            '${all[1]}1:${all[2]}${SmlWorksheet.excelRowCount}',
+          ),
+        );
+      }
+      if (RegExp(r'^([0-9]{1,7}):([0-9]{1,7})$').firstMatch(a1)
+          case final all?) {
+        return (sheet: sheet, range: SmlRange.parse('A${all[1]}:XFD${all[2]}'));
+      }
       return (sheet: sheet, range: SmlRange.parse(a1));
     } on FormatException {
       return null;

@@ -4,6 +4,14 @@ All notable changes to `quds_office_engine` are documented here.
 
 ## Unreleased
 
+- Charts of old `.xls` files are read (`BiffCharts`), also those that are a sheet of
+  their own, which lie on an empty one here.
+- Charts over whole columns (`$B:$B`) are drawn, and those that say so in numbers
+  (`$B$2:$B$1048576`) no longer take all memory.
+- Stacked lines are drawn with all of their series (`OfficeBarChart.stackedLines`), and
+  `SheetChartShape.stackedLines` makes them.
+- Lines over columns can be stacked (`OfficeLineChart.stacking`) and smooth, and categories
+  without names are counted.
 - `ChartStock` draws charts of prices with lines from the lowest to the highest and
   boxes from the first to the last one; `SheetChartShape.prices` makes them, also in
   ODS files.

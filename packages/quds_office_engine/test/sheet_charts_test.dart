@@ -339,6 +339,216 @@ void main() {
     }
   });
 
+  test('formats below a chart can have quotation marks', () {
+    final data = book([
+      ['Day', 'First', 'Second'],
+      [46027, 3, 5],
+      [46034, 4, 4],
+    ]);
+    final styles = data.styles = SmlStyleSheet();
+    for (final row in [2, 3]) {
+      data.firstSheet.cellA1('A$row').styleIndex = styles.xfFor(
+        numFmtCode: 'd". <&> "mmm',
+      );
+    }
+    final drawing = insert(data, range: 'A1:C3');
+    for (final book in [data, reopened(data)]) {
+      expect(
+        book.firstSheet.drawings.single.visual.importedBarChart!.categories,
+        ['5. <&> Jan', '12. <&> Jan'],
+      );
+    }
+    // Points lie at their dates.
+    SheetDrawingIo.changeNativeChart(
+      data,
+      data.firstSheet,
+      drawing,
+      shape: SheetChartShape.points,
+    );
+    expect(
+      OfficeBarLayout(drawing.visual, 600, 300).labels.map((e) => e.text),
+      contains('6. <&> Jan'),
+    );
+  });
+
+  test('whole columns end with what is in use', () {
+    for (final shape in SheetChartShape.values) {
+      final many = shape.suits(2) ? 2 : 3;
+      final data = book([
+        ['', 'First', 'Second', if (many > 2) 'Third'],
+        ['A', 3, 5, if (many > 2) 4],
+        ['B', 4, 4, if (many > 2) 4],
+      ]);
+      insert(data, shape: shape, range: many > 2 ? 'A1:D3' : 'A1:C3');
+      final part = data.package!.getPart(
+        data.firstSheet.drawings.single.sourceChartPartUri!,
+      )!;
+      final original = part.readText();
+      for (final whole in [true, false]) {
+        part.writeText(
+          original.replaceAllMapped(
+            RegExp(r'\$([A-D])\$2:\$[A-D]\$3'),
+            (match) => whole
+                ? '\$${match[1]}:\$${match[1]}'
+                : '\$${match[1]}\$2:\$${match[1]}\$1048576',
+          ),
+        );
+        final read = reopened(data);
+        final sheet = read.firstSheet;
+        final visual = sheet.drawings.single.visual;
+        final series = [
+          ...?visual.importedBarChart?.series,
+          ...?visual.importedLineChart?.series,
+          ...?visual.importedRings,
+        ];
+        if (shape != SheetChartShape.pie) {
+          expect(series, hasLength(many), reason: '$shape $whole');
+          expect(series.first.points.last.value, 4, reason: '$shape $whole');
+        }
+        expect(visual.points.length, lessThan(4));
+        // No cells are made only to look at them.
+        expect(sheet.allCells.length, lessThan(100));
+      }
+    }
+  });
+
+  test('stacked lines lie on each other', () {
+    final data = book([
+      ['', 'First', 'Second'],
+      ['A', 3, 5],
+      ['B', 4, 4],
+      ['C', 2, null],
+      ['D', 2, 6],
+      ['E', 1, 1],
+    ]);
+    final drawing = insert(
+      data,
+      shape: SheetChartShape.stackedLines,
+      range: 'A1:C6',
+    );
+    for (final visual in [
+      drawing.visual,
+      reopened(data).firstSheet.drawings.single.visual,
+      OdsSheetReader.readBytes(
+        OdsSheetWriter.writeBytes(data),
+      ).firstSheet.drawings.single.visual,
+    ]) {
+      expect(SheetChartShape.of(visual), SheetChartShape.stackedLines);
+      final chart = visual.importedBarChart!;
+      expect(chart.stacking, ChartStacking.stacked);
+      expect(chart.axisTicks.last, 8);
+      final layout = OfficeBarLayout(visual, 400, 300);
+      expect(layout.lines, hasLength(3));
+      final [first, second, _] = layout.lines;
+      expect(first.points, hasLength(5));
+      // The second line has a gap, and lies at 8 of 8 before it.
+      expect(second.points, hasLength(2));
+      expect(second.points.first.y, closeTo(second.points.last.y, 1e-6));
+      expect(second.points.first.y, lessThan(first.points.first.y));
+    }
+    final part = data.package!.getPart(drawing.sourceChartPartUri!)!;
+    part.writeText(
+      part.readText().replaceFirst(
+        '<c:grouping val="stacked"/>',
+        '<c:grouping val="percentStacked"/>',
+      ),
+    );
+    final chart = reopened(
+      data,
+    ).firstSheet.drawings.single.visual.importedBarChart!;
+    expect(chart.stacking, ChartStacking.percent);
+    expect(chart.axisTicks.last, 1);
+  });
+
+  test('lines over columns can be stacked and smooth', () {
+    final data = book([
+      ['', 'First', 'Second', 'Third'],
+      ['A', 1, 5, 2],
+      ['B', 1, 4, 1],
+      ['C', 1, 6, 3],
+    ]);
+    final drawing = insert(
+      data,
+      shape: SheetChartShape.columnsWithLine,
+      range: 'A1:D4',
+    );
+    final part = data.package!.getPart(drawing.sourceChartPartUri!)!;
+    // The second column becomes a line, too.
+    final document = XmlDocument.parse(part.readText());
+    final plot = document.root!.firstChild('chart')!.firstChild('plotArea')!;
+    final (bars, over) = (
+      plot.firstChild('barChart')!,
+      plot.firstChild('lineChart')!,
+    );
+    final moved = bars.childrenNamed('ser').last;
+    bars.children.remove(moved);
+    moved.parent = over;
+    over.children.insert(
+      over.children.indexOf(over.childrenNamed('ser').first),
+      moved,
+    );
+    final standard = document.toXmlString();
+    OfficeVisual read(String grouping, {bool smooth = false}) {
+      var text = standard.replaceFirst(
+        '<c:grouping val="standard"/>',
+        '<c:grouping val="$grouping"/>',
+      );
+      text = text.replaceAll(RegExp(r'<c:smooth val="\d"/>'), '');
+      if (!smooth) {
+        final split = text.indexOf('<c:lineChart>');
+        text =
+            text.substring(0, split) +
+            text
+                .substring(split)
+                .replaceAll('</c:ser>', '<c:smooth val="0"/></c:ser>');
+      }
+      part.writeText(text);
+      return reopened(data).firstSheet.drawings.single.visual;
+    }
+
+    List<double> tops(OfficeVisual visual) => [
+      for (final item in visual.importedLineChart!.placed)
+        item.points.last.value,
+    ];
+    expect(tops(read('standard')), [6, 3]);
+    final stacked = read('stacked');
+    expect(tops(stacked), [6, 9]);
+    expect(stacked.importedLineChart!.limits.max, 9);
+    // The values themselves stay as they are in the cells.
+    expect(stacked.importedLineChart!.series.last.points.last.value, 3);
+    final plain = OfficeBarLayout(stacked, 400, 300).lines;
+    expect(plain.map((line) => line.points.length), [3, 3]);
+    expect(plain.last.points.last.y, lessThan(plain.first.points.last.y));
+    final share = read('percentStacked');
+    expect(tops(share).first, closeTo(6 / 9, 1e-9));
+    expect(tops(share).last, 1);
+    final curved = OfficeBarLayout(read('stacked', smooth: true), 400, 300);
+    expect(curved.lines.first.points, hasLength(1 + 2 * 12));
+    expect(curved.lines.first.points.last, plain.first.points.last);
+  });
+
+  test('categories without names are counted', () {
+    final data = book([
+      ['', 'First', 'Second'],
+      ['A', 3, 5],
+      ['B', 4, 4],
+    ]);
+    final drawing = insert(
+      data,
+      shape: SheetChartShape.columns,
+      range: 'A1:C3',
+    );
+    final part = data.package!.getPart(drawing.sourceChartPartUri!)!;
+    part.writeText(
+      part.readText().replaceAll(
+        RegExp('<c:cat>.*?</c:cat>', dotAll: true),
+        '',
+      ),
+    );
+    final visual = reopened(data).firstSheet.drawings.single.visual;
+    expect(visual.importedBarChart!.categories, ['1', '2']);
+  });
+
   test('prices can lie in rows, too', () {
     final data = book([
       ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'],

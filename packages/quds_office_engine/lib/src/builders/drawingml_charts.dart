@@ -257,7 +257,9 @@ abstract final class DrawingmlCharts {
       final categoryRef = categoriesRef;
       if (scatter) {
         if (categoryRef != null) {
-          serXml.write('<c:xVal>${numRef(categoryRef, xValues)}</c:xVal>');
+          serXml.write(
+            '<c:xVal>${numRef(categoryRef, xValues, categoryFormat ?? 'General')}</c:xVal>',
+          );
         }
         serXml.write(
           '<c:yVal>${numRef(item.valuesRef, item.values)}</c:yVal>'
@@ -316,7 +318,7 @@ abstract final class DrawingmlCharts {
           '<c:delete val="${hidden || second && !value ? 1 : 0}"/>'
           '<c:axPos val="$position"/>'
           '${lines ? '<c:majorGridlines>${outline('D9D9D9')}</c:majorGridlines>' : ''}${heading(text)}'
-          '${value && grouping == 'percentStacked' ? '<c:numFmt formatCode="0%" sourceLinked="0"/>' : '<c:numFmt formatCode="${escape(value ? 'General' : categoryFormat ?? 'General')}" sourceLinked="1"/>'}'
+          '${value && grouping == 'percentStacked' ? '<c:numFmt formatCode="0%" sourceLinked="0"/>' : '<c:numFmt formatCode="${OfficeMarkup.escapeAttr(value ? 'General' : categoryFormat ?? 'General')}" sourceLinked="1"/>'}'
           '<c:majorTickMark val="out"/><c:minorTickMark val="none"/>'
           '<c:tickLblPos val="nextTo"/>${outline('BFBFBF')}'
           '<c:crossAx val="$cross"/>'

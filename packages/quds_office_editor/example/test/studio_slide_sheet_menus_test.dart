@@ -305,6 +305,11 @@ void main() {
     await _tab(tester, 'home');
     await _choose(tester, 'chart-shape', 'Points');
     expect(shape(), SheetChartShape.points);
+    await _choose(tester, 'chart-shape', 'Stacked lines');
+    expect(shape(), SheetChartShape.stackedLines);
+    expect(tester.takeException(), isNull);
+    sheet.undo();
+    await _frames(tester);
     await _choose(tester, 'chart-shape', 'Filled radar');
     expect(shape(), SheetChartShape.filledRadar);
     expect(tester.takeException(), isNull);

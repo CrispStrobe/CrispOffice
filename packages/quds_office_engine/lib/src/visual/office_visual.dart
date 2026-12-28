@@ -1449,6 +1449,7 @@ class OfficeLineChart {
     required List<String> categories,
     required List<ChartSeries> series,
     required this.connectGaps,
+    this.stacking = ChartStacking.none,
     List<String?> labelFormats = const [],
     List<LinePointLabelStyle> labelStyles = const [],
     List<LineLabelPosition> labelPositions = const [],
@@ -1486,6 +1487,9 @@ class OfficeLineChart {
 
   /// Each series keeps its own name, color, and indexed values.
   final List<ChartSeries> series;
+
+  /// Whether each line lies on the ones before.
+  final ChartStacking stacking;
 
   /// Whether a line spans empty cells.
   final bool connectGaps;
@@ -1582,6 +1586,7 @@ class OfficeLineChart {
     categories: categories ?? this.categories,
     series: series,
     connectGaps: connectGaps,
+    stacking: stacking,
     labelFormats: labelFormats,
     labelStyles: labelStyles,
     labelPositions: labelPositions,
@@ -1613,6 +1618,7 @@ class OfficeLineChart {
       ],
       series: [for (final item in series) _seriesAt(item, next)],
       connectGaps: connectGaps,
+      stacking: stacking,
       labelFormats: labelFormats,
       labelStyles: labelStyles,
       labelPositions: labelPositions,
@@ -1648,6 +1654,7 @@ class OfficeLineChart {
           categories: categories,
           series: _listWithout(series, places),
           connectGaps: connectGaps,
+          stacking: stacking,
           labelFormats: _listWithout(labelFormats, places),
           labelStyles: _listWithout(labelStyles, places),
           labelPositions: _listWithout(labelPositions, places),
@@ -1679,7 +1686,7 @@ class OfficeLineChart {
     required void Function(double, double, double, double, double, double)
     curveTo,
   }) {
-    final points = series[seriesIndex].points;
+    final points = placed[seriesIndex].points;
     final smooth = smoothSeries.elementAtOrNull(seriesIndex) ?? false;
     bool joins(ChartPoint a, ChartPoint b) => connectGaps || a.x! + 1 == b.x;
     var startX = 0.0;
@@ -1865,11 +1872,48 @@ class OfficeLineChart {
     ];
   }
 
+  /// The [series] with the values at which their points are drawn.
+  late final List<ChartSeries> placed = stacking == ChartStacking.none
+      ? series
+      : _stacked();
+
+  List<ChartSeries> _stacked() {
+    final whole = <int, double>{};
+    if (stacking == ChartStacking.percent) {
+      for (final item in series) {
+        for (final point in item.points) {
+          final category = point.x!.toInt();
+          whole[category] = (whole[category] ?? 0) + point.value.abs();
+        }
+      }
+    }
+    final reached = <int, double>{};
+    return [
+      for (final item in series)
+        ChartSeries(
+          name: item.name,
+          color: item.color,
+          points: [
+            for (final point in item.points)
+              point.copyWith(
+                value: () {
+                  final category = point.x!.toInt();
+                  final sum = (reached[category] ?? 0) + point.value;
+                  reached[category] = sum;
+                  final all = whole[category] ?? 0;
+                  return all == 0 ? sum : sum / all;
+                }(),
+              ),
+          ],
+        ),
+    ];
+  }
+
   /// Shared signed limits for all series.
   ({double min, double max}) get limits {
     var min = 0.0;
     var max = 0.0;
-    for (final series in this.series) {
+    for (final series in placed) {
       for (final point in series.points) {
         min = math.min(min, point.value);
         max = math.max(max, point.value);
@@ -2100,6 +2144,7 @@ class OfficeBarChart {
     this.scatter,
     this.radar,
     this.stock,
+    this.stackedLines,
   });
 
   final List<String> categories;
@@ -2119,7 +2164,12 @@ class OfficeBarChart {
       ? 'radarChart'
       : stock != null
       ? 'stockChart'
+      : stackedLines != null
+      ? 'lineChart'
       : scatter?.element ?? (areas ? 'areaChart' : 'barChart');
+
+  /// Set if the series are lines that lie on each other.
+  final List<ChartRadarSeries>? stackedLines;
 
   /// Set if the series are prices.
   final ChartStock? stock;
@@ -2225,7 +2275,7 @@ class OfficeBarChart {
       }
       return;
     }
-    if (areas) {
+    if (areas || stackedLines != null) {
       yield* spans().map((span) => span.to);
       return;
     }
@@ -2266,7 +2316,7 @@ class OfficeBarChart {
         if (stacking != ChartStacking.none) {
           final now = reached[category] ?? (above: 0.0, below: 0.0);
           // Areas lie on what is below them, and bars on both sides of zero.
-          final negative = point.value < 0 && !areas;
+          final negative = point.value < 0 && !areas && stackedLines == null;
           from = negative ? now.below : now.above;
           to = from + point.value;
           reached[category] = negative
@@ -2348,6 +2398,9 @@ class OfficeBarChart {
           scatter: scatter?.withSeries(_listWithout(scatter!.series, places)),
           radar: radar?.withoutSeries(places),
           stock: stock?.withoutSeries(places),
+          stackedLines: stackedLines == null
+              ? null
+              : _listWithout(stackedLines!, places),
         );
 
   /// Copies the chart after refreshing the referenced worksheet values.
@@ -2357,7 +2410,9 @@ class OfficeBarChart {
     ChartScatter? scatter,
     ChartRadar? radar,
     ChartStock? stock,
+    List<ChartRadarSeries>? stackedLines,
   }) => OfficeBarChart(
+    stackedLines: stackedLines ?? this.stackedLines,
     scatter: scatter ?? this.scatter,
     radar: radar ?? this.radar,
     stock: stock ?? this.stock,
@@ -2409,7 +2464,7 @@ class OfficeBarLayout {
     final chart = visual.importedBarChart!;
     if (width <= 12 || height <= 12) return;
     if (chart.categories.isEmpty && chart.scatter == null) return;
-    if (visual.kind == OfficeVisualKind.chartColumn || chart.scatter != null) {
+    if (visual.kind != OfficeVisualKind.chartBar || chart.scatter != null) {
       _columns(visual, chart, width, height, measure, locale);
       return;
     }
@@ -2698,7 +2753,8 @@ class OfficeBarLayout {
         final (name, color) = names[entry.index];
         final key = legend.fontSize * .6;
         final middle = y + entry.y + legend.rowHeight / 2;
-        final line = entry.index >= chart.series.length;
+        final line =
+            entry.index >= chart.series.length || chart.stackedLines != null;
         final price = chart.stock?.series.elementAtOrNull(entry.index);
         // Prices are the ends of lines and boxes and have no color.
         if (price == null || price.dots || price.line > 0) {
@@ -3015,8 +3071,60 @@ class OfficeBarLayout {
     if (chart.stock case final stock?) {
       _prices(chart, stock, slot, center, y, mirrored: mirrored);
     }
+    if (chart.stackedLines case final looks?) {
+      final ends = <int, List<({double x, double y})>>{};
+      int? last;
+      int? before;
+      void finish(int index) {
+        final points = ends.remove(index);
+        if (points == null || points.length < 2 || looks[index].line <= 0) {
+          return;
+        }
+        lines.add((
+          points: points,
+          color: chart.series[index].color ?? VisualPalette.fills.first,
+          width: looks[index].line,
+        ));
+      }
+
+      for (final span in chart.spans()) {
+        if (last != null &&
+            (span.series != last || span.category != before! + 1)) {
+          finish(last);
+        }
+        last = span.series;
+        before = span.category;
+        final point = (x: center(span.category), y: y(span.to));
+        (ends[span.series] ??= []).add(point);
+        if (looks[span.series].dots) {
+          dots.add((
+            x: point.x,
+            y: point.y,
+            radius: 2.5,
+            color: span.point.color,
+          ));
+        }
+        if (!display.showDataLabels) continue;
+        labels.add((
+          text: chart.axisLabels([
+            chart.stacking == ChartStacking.percent
+                ? span.to - span.from
+                : span.point.value,
+          ], localeOverride: locale).single,
+          x: point.x,
+          y: point.y - 7,
+          size: 8,
+          alignment: .5,
+          bold: false,
+          family: valueFamily,
+        ));
+      }
+      if (last != null) finish(last);
+    }
     for (final span in chart.spans()) {
-      if (chart.areas || chart.stock != null) break;
+      if (chart.areas || chart.stock != null || chart.stackedLines != null) {
+        break;
+      }
       final (from, to) = (y(span.from), y(span.to));
       final order = stacked
           ? 0
@@ -3059,27 +3167,44 @@ class OfficeBarLayout {
       final scale = second.isEmpty ? ticks : second;
       for (final (index, series) in over.series.indexed) {
         var points = <({double x, double y})>[];
-        int? last;
-        for (final point in series.points) {
-          final category = point.x!.toInt();
-          if (last != null && category != last + 1 && !over.connectGaps) {
-            lines.add((
-              points: points,
-              color: series.color ?? point.color,
-              width: over.lineWidth(index, 2),
-            ));
-            points = [];
-          }
-          last = category;
-          points.add((x: center(category), y: place(point.value, scale)));
-        }
-        if (points.isNotEmpty) {
+        void finish() {
+          if (points.isEmpty) return;
           lines.add((
             points: points,
             color: series.color ?? series.points.first.color,
             width: over.lineWidth(index, 2),
           ));
+          points = [];
         }
+
+        over.traceSeries(
+          index,
+          category: center,
+          ordinate: (value) => place(value, scale),
+          moveTo: (x, y) {
+            finish();
+            points.add((x: x, y: y));
+          },
+          lineTo: (x, y) => points.add((x: x, y: y)),
+          curveTo: (x1, y1, x2, y2, x3, y3) {
+            final from = points.last;
+            const steps = 12;
+            for (var i = 1; i <= steps; i++) {
+              final t = i / steps;
+              final u = 1 - t;
+              double at(double a, double b, double c, double d) =>
+                  u * u * u * a +
+                  3 * u * u * t * b +
+                  3 * u * t * t * c +
+                  t * t * t * d;
+              points.add((
+                x: at(from.x, x1, x2, x3),
+                y: at(from.y, y1, y2, y3),
+              ));
+            }
+          },
+        );
+        finish();
       }
     }
     if (!showAxes) return;
