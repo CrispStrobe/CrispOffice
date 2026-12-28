@@ -578,6 +578,80 @@ void main() {
     }
   });
 
+  test('dates and prices below a chart look like in their cells', () {
+    for (final shape in SheetChartShape.values) {
+      if (shape.kind == ChartKind.scatter) continue;
+      final data = book([
+        ['Day', 'First', 'Second'],
+        [46027, 3, 5],
+        [46034, 4, 4],
+      ]);
+      final sheet = data.firstSheet;
+      final styles = data.styles = SmlStyleSheet();
+      final day = styles.xfFor(numFmtCode: 'd mmm yyyy');
+      final price = styles.xfFor(numFmtCode: '0.00');
+      for (final row in [2, 3]) {
+        sheet.cellA1('A$row').styleIndex = day;
+      }
+      final drawing = insert(data, shape: shape, range: 'A1:C3');
+      List<String> labels(SmlWorkbook book) {
+        final visual = book.firstSheet.drawings.single.visual;
+        return visual.importedLineChart?.categories ??
+            visual.importedBarChart?.categories ??
+            [for (final point in visual.points) point.label];
+      }
+
+      expect(labels(data), ['5 Jan 2026', '12 Jan 2026'], reason: '$shape');
+      expect(labels(reopened(data)), labels(data), reason: '$shape');
+      sheet.cellA1('A2')
+        ..value = 2.5
+        ..styleIndex = price;
+      SheetChartData.refreshWorkbook(data);
+      expect(labels(data), ['2.50', '12 Jan 2026'], reason: '$shape');
+
+      // An axis can have a format of its own.
+      if (shape.kind == ChartKind.pie || shape.kind == ChartKind.donut) {
+        continue;
+      }
+      final part = data.package!.getPart(drawing.sourceChartPartUri!)!;
+      part.writeText(
+        part.readText().replaceFirst(
+          'formatCode="General" sourceLinked="1"',
+          'formatCode="yyyy" sourceLinked="0"',
+        ),
+      );
+      expect(labels(reopened(data)).last, '2026', reason: '$shape');
+    }
+  });
+
+  test('dates over the numbers are labels or names, and no numbers', () {
+    for (final wide in [true, false]) {
+      final data = book([
+        ['', 46023, 46054, 46082, if (wide) 46113],
+        ['Bonn', 3, 5, 7, if (wide) 9],
+        ['Cairo', 4, 4, 2, if (wide) 1],
+        if (!wide) ...[
+          ['Rome', 1, 2, 3],
+          ['Oslo', 6, 2, 3],
+          ['Lima', 6, 2, 3],
+        ],
+      ]);
+      final styles = data.styles = SmlStyleSheet();
+      final month = styles.xfFor(numFmtCode: 'mmm yyyy');
+      for (final column in ['B', 'C', 'D', if (wide) 'E']) {
+        data.firstSheet.cellA1('${column}1').styleIndex = month;
+      }
+      final chart = insert(
+        data,
+        range: wide ? 'A1:E3' : 'A1:D6',
+      ).visual.importedBarChart!;
+      final months = ['Jan 2026', 'Feb 2026', 'Mar 2026', if (wide) 'Apr 2026'];
+      final names = chart.series.map((series) => series.name);
+      expect(wide ? chart.categories : names, months);
+      expect(wide ? names : chart.categories, contains('Cairo'));
+    }
+  });
+
   test('a file can say that its chart shows hidden cells', () {
     final data = book();
     final drawing = insert(data);

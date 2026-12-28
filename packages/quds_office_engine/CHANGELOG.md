@@ -10,6 +10,9 @@ All notable changes to `quds_office_engine` are documented here.
   out cells that were cleared, also in the saved file. Hidden and filtered rows and
   columns have no place in them (`SheetChartData.shown`), unless
   `ChartDisplay.showHidden` is set, as files can say.
+- The labels of charts have the formats of their cells or axis, so that dates are
+  dates, and lines follow changed labels. New charts take a column of dates for
+  labels, not for numbers.
 - `OfficeBarChart` and `OfficeBarLayout` draw columns with several series, stacks,
   shares (`ChartStacking`), areas, and lines over columns, in PDF files, too, and
   pies with a hole (`ChartDisplay.ring`). Charts whose file holds no values take

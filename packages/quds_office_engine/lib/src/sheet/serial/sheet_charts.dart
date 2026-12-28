@@ -7,6 +7,7 @@ import '../../visual/office_visual.dart';
 import '../../visual/sheet_chart_data.dart';
 import '../../xml/xml_node.dart';
 import '../model/sml_workbook.dart';
+import '../styles/sml_styles.dart' show isSpreadsheetDateFormat;
 import 'sheet_drawing_io.dart';
 
 /// The native chart behind a drawing, to undo a change of it.
@@ -120,6 +121,14 @@ abstract final class SheetCharts {
     double? number(SmlCellRef ref) => sheet.cellOrNull(ref) == null
         ? null
         : SheetChartData.number(book, sheet, ref);
+    bool isDate(SmlCellRef ref) =>
+        number(ref) != null &&
+        isSpreadsheetDateFormat(
+          book.styles?.numberFormatCodeAt(
+                sheet.cellOrNull(ref)?.styleIndex ?? 0,
+              ) ??
+              '',
+        );
     bool isHeader(SmlCellRef ref) =>
         text(ref).trim().isNotEmpty && number(ref) == null;
     final prefix = "'${sheet.name.replaceAll("'", "''")}'!";
@@ -143,7 +152,8 @@ abstract final class SheetCharts {
         series > 1 &&
         (shape.kind == ChartKind.scatter ||
             !rowsToo ||
-            _areLabels([for (var i = 1; i < places; i++) at(0, i)], number));
+            _areLabels([for (var i = 1; i < places; i++) at(0, i)], number) ||
+            isDate(at(0, places - 1)));
     final first = labeled ? 1 : 0;
     final header =
         places > 1 &&
@@ -155,7 +165,10 @@ abstract final class SheetCharts {
             labeled &&
                 rowsToo &&
                 number(at(0, 0)) == null &&
-                _areYears([for (var i = 1; i < series; i++) at(i, 0)], number));
+                (isDate(at(series - 1, 0)) && !isDate(at(series - 1, 1)) ||
+                    _areYears([
+                      for (var i = 1; i < series; i++) at(i, 0),
+                    ], number)));
     final start = header ? 1 : 0;
     if (start >= places) throw ArgumentError('The chart range has no data');
     if (series - first > maxSeries) {

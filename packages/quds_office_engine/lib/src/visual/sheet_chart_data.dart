@@ -4,6 +4,7 @@ import '../builders/office_markup.dart';
 import '../sheet/formula/formula_eval.dart';
 import '../sheet/model/sml_workbook.dart';
 import '../sheet/serial/sheet_drawing_io.dart';
+import '../sheet/styles/sml_styles.dart' show applyNumberFormat;
 import 'office_visual.dart';
 
 /// Builds chart points from a worksheet range, evaluating formulas.
@@ -106,17 +107,25 @@ abstract final class SheetChartData {
   ) {
     double? valueAt(SmlWorksheet source, SmlCellRef ref) =>
         source.cellOrNull(ref) == null ? null : _number(book, source, ref);
+    String labelAt(SmlWorksheet source, SmlCellRef ref, String? format) =>
+        _labelText(book, source, ref, format: format);
     if (drawing.visual.importedBarChart != null) {
       SheetDrawingIo.refreshNativeBarSeries(
         book,
         sheet,
         drawing,
         valueAt,
-        (source, ref) => _labelText(book, source, ref),
+        labelAt,
       );
     }
     SheetDrawingIo.refreshNativeRings(book, sheet, drawing, valueAt);
-    SheetDrawingIo.refreshNativeLineSeries(book, sheet, drawing, valueAt);
+    SheetDrawingIo.refreshNativeLineSeries(
+      book,
+      sheet,
+      drawing,
+      valueAt,
+      labelAt,
+    );
     final String? fromA1 = drawing.sourceFromA1;
     final String? toA1 = drawing.sourceToA1;
     if (fromA1 == null || toA1 == null || !drawing.visual.isChart) {
@@ -261,11 +270,24 @@ abstract final class SheetChartData {
     return cell.asNumber;
   }
 
+  /// How charts write [value] in the format [code].
+  static String numberText(
+    double value,
+    String code, {
+    bool uses1904Dates = false,
+  }) =>
+      _uncolored(applyNumberFormat(value, code, uses1904Dates: uses1904Dates));
+
+  /// Formats put this before numbers that are to be red.
+  static String _uncolored(String text) =>
+      text.startsWith('RED:') ? text.substring(4) : text;
+
   static String _labelText(
     SmlWorkbook book,
     SmlWorksheet sheet,
-    SmlCellRef ref,
-  ) {
+    SmlCellRef ref, {
+    String? format,
+  }) {
     final SmlCell cell = sheet.cell(ref);
     Object? value = cell.value;
     if (cell.formula != null && cell.formula!.isNotEmpty) {
@@ -280,6 +302,23 @@ abstract final class SheetChartData {
       }
     }
     if (value is num) {
+      if (format != null) {
+        return numberText(
+          value.toDouble(),
+          format,
+          uses1904Dates: book.uses1904Dates,
+        );
+      }
+      if (book.styles case final styles?) {
+        return _uncolored(
+          styles.format(
+            value,
+            cell.styleIndex,
+            locale: book.formulaLocale,
+            uses1904Dates: book.uses1904Dates,
+          ),
+        ).trim();
+      }
       return value == value.truncateToDouble() && value.abs() < 1e15
           ? value.toInt().toString()
           : value.toString();

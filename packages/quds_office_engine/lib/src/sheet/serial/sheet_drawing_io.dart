@@ -425,6 +425,8 @@ abstract final class SheetDrawingIo {
     SmlWorksheet owner,
     SmlDrawing drawing,
     double? Function(SmlWorksheet sheet, SmlCellRef cell) valueAt,
+    String Function(SmlWorksheet sheet, SmlCellRef cell, String? format)
+    labelAt,
   ) {
     final chart = drawing.visual.importedLineChart;
     final uri = drawing.sourceChartPartUri;
@@ -535,8 +537,20 @@ abstract final class SheetDrawingIo {
         points: List.unmodifiable(points),
       );
     }
+    final categories = chart.categories.toList();
+    _refreshCategories(
+      workbook,
+      owner,
+      native,
+      'lineChart',
+      categories,
+      labelAt,
+    );
     drawing.visual.importedLineChart = chart.withSeries(
       refreshed,
+      categories: categories.length == chart.categories.length
+          ? categories
+          : null,
       linkedPointLabels: labels,
       axisLocale: workbook.formulaLocale ?? chart.locale,
     );
@@ -664,7 +678,8 @@ abstract final class SheetDrawingIo {
     SmlWorksheet owner,
     SmlDrawing drawing,
     double? Function(SmlWorksheet sheet, SmlCellRef cell) valueAt,
-    String Function(SmlWorksheet sheet, SmlCellRef cell) labelAt,
+    String Function(SmlWorksheet sheet, SmlCellRef cell, String? format)
+    labelAt,
   ) {
     final chart = drawing.visual.importedBarChart;
     final uri = drawing.sourceChartPartUri;
@@ -754,34 +769,14 @@ abstract final class SheetDrawingIo {
         points: List.unmodifiable(points),
       );
     }
-    final category = native.first.firstChild('cat');
-    final source = seriesRange(
-      category?.childElements.firstOrNull?.firstChild('f')?.text,
+    _refreshCategories(
+      workbook,
+      owner,
+      document,
+      chart.element,
+      categories,
+      labelAt,
     );
-    if (source != null) {
-      final sheet = source.sheet == null
-          ? owner
-          : workbook.sheetByName(source.sheet!);
-      final range = source.range;
-      final vertical = range.minCol == range.maxCol;
-      final count = vertical
-          ? range.maxRow - range.minRow + 1
-          : range.maxCol - range.minCol + 1;
-      if (sheet != null &&
-          count <= _maxChartCategories &&
-          (vertical || range.minRow == range.maxRow)) {
-        extendCategories(count);
-        for (var index = 0; index < count; index++) {
-          final cell = SmlCellRef(
-            range.minCol + (vertical ? 0 : index),
-            range.minRow + (vertical ? index : 0),
-          );
-          if (sheet.cellOrNull(cell) != null) {
-            categories[index] = labelAt(sheet, cell);
-          }
-        }
-      }
-    }
     ChartScatter? scatter;
     if (chart.scatter case final old? when old.series.length == native.length) {
       List<double?> fresh(XmlElement? data, List<double?> before) {
@@ -818,6 +813,79 @@ abstract final class SheetDrawingIo {
       categories: categories,
       scatter: scatter,
     );
+  }
+
+  /// Puts what the cells of the categories show into [categories].
+  static void _refreshCategories(
+    SmlWorkbook workbook,
+    SmlWorksheet owner,
+    XmlDocument document,
+    String element,
+    List<String> categories,
+    String Function(SmlWorksheet sheet, SmlCellRef cell, String? format)
+    labelAt,
+  ) {
+    final plot = document.root?.firstChild('chart')?.firstChild('plotArea');
+    final source = seriesRange(
+      plot
+          ?.firstChild(element)
+          ?.firstChild('ser')
+          ?.firstChild('cat')
+          ?.childElements
+          .firstOrNull
+          ?.firstChild('f')
+          ?.text,
+    );
+    if (source == null) return;
+    final sheet = source.sheet == null
+        ? owner
+        : workbook.sheetByName(source.sheet!);
+    final range = source.range;
+    if (sheet == null ||
+        range.minCol != range.maxCol && range.minRow != range.maxRow) {
+      return;
+    }
+    final format = _categoryFormat(plot);
+    final cells = _cellsOf(range);
+    if (cells.length > categories.length) {
+      categories.addAll(List.filled(cells.length - categories.length, ''));
+    }
+    for (final (index, cell) in cells.indexed) {
+      if (sheet.cellOrNull(cell) != null) {
+        categories[index] = labelAt(sheet, cell, format);
+      }
+    }
+  }
+
+  /// The format that the axis of the categories has instead of that of the
+  /// cells.
+  static String? _categoryFormat(XmlElement? plot) {
+    final axis = plot?.firstChild('dateAx') ?? plot?.firstChild('catAx');
+    final format = axis?.firstChild('numFmt');
+    final code = format?.getAttribute('formatCode');
+    return code == null ||
+            code == 'General' ||
+            !const {'0', 'false'}.contains(format?.getAttribute('sourceLinked'))
+        ? null
+        : code;
+  }
+
+  /// The texts of the categories in [data], where numbers have their format.
+  static Map<int, String> _categoryTexts(XmlElement? data, XmlElement? plot) {
+    final cache = _seriesCache(data);
+    final points = _cachePoints(cache);
+    if (cache == null || !cache.localName.startsWith('num')) return points;
+    final code =
+        _categoryFormat(plot) ??
+        cache.firstChild('formatCode')?.text ??
+        'General';
+    return {
+      for (final MapEntry(:key, :value) in points.entries)
+        key: switch (double.tryParse(value)) {
+          final number? => SheetChartData.numberText(number, code),
+          _ => value,
+        },
+    };
   }
 
   /// The numbers of the points in [data], up to [count].
@@ -1927,7 +1995,7 @@ abstract final class SheetDrawingIo {
         item.firstChild('val') ?? item.firstChild('yVal'),
       );
       final values = _cachePoints(val);
-      final categories = _cachePoints(cat);
+      final categories = _categoryTexts(item.firstChild('cat'), plot);
       final colors = _pointColors(item, themeColors);
       budget -= values.length + categories.length;
       if (budget < 0) return;
@@ -2243,9 +2311,8 @@ abstract final class SheetDrawingIo {
     var sampleBudget = 65536;
     final blanks = chart.firstChild('dispBlanksAs')?.getAttribute('val');
     for (final (nativeIndex, item) in line.childrenNamed('ser').indexed) {
-      final categoryCache = _seriesCache(item.firstChild('cat'));
       final valueCache = _seriesCache(item.firstChild('val'));
-      final categories = _cachePoints(categoryCache);
+      final categories = _categoryTexts(item.firstChild('cat'), plot);
       final values = _cachePoints(valueCache);
       for (final entry in categories.entries) {
         labels.putIfAbsent(entry.key, () => entry.value);

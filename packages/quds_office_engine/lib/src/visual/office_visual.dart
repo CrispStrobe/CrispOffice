@@ -1577,8 +1577,9 @@ class OfficeLineChart {
     List<ChartSeries> series, {
     List<Map<int, LinkedLinePointLabel>>? linkedPointLabels,
     String? axisLocale,
+    List<String>? categories,
   }) => OfficeLineChart(
-    categories: categories,
+    categories: categories ?? this.categories,
     series: series,
     connectGaps: connectGaps,
     labelFormats: labelFormats,
