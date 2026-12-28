@@ -705,6 +705,14 @@ class SmlStructureEdit {
       location.setAttribute('ref', _refs(location.getAttribute('ref')!)!);
       add(part, root);
     }
+    if (sheet.sourceDrawingAttachment?.part case final part?
+        when !_whole && SheetDrawingIo.keepsAnchors(package, part)) {
+      final root = XmlDocument.parse(part.readText()).root;
+      if (root != null) {
+        _moveAnchors(root);
+        add(part, root);
+      }
+    }
     for (final tab in _tabs) {
       final uri = tab.sourcePartUri;
       final part = uri == null ? null : package.getPart(uri);
@@ -731,6 +739,44 @@ class SmlStructureEdit {
       if (root != null && _moveChartFormulas(root)) add(part, root);
     }
     return changes;
+  }
+
+  /// Text boxes, arrows and other shapes go with their cells.
+  void _moveAnchors(XmlElement parent) {
+    final (name, offset) = rows ? ('row', 'rowOff') : ('col', 'colOff');
+    int? move(XmlElement? marker) {
+      final place = marker?.firstChild(name);
+      final before = int.tryParse(place?.text.trim() ?? '');
+      if (before == null) return null;
+      final after = _index(before);
+      place!.text = '${after ?? math.min(at, _limit - 1)}';
+      if (after == null) marker!.firstChild(offset)?.text = '0';
+      return int.parse(place.text) - before;
+    }
+
+    for (final anchor in parent.childElements) {
+      if (!anchor.localName.endsWith('Anchor')) {
+        // Alternates have their anchors within.
+        if (const {
+          'AlternateContent',
+          'Choice',
+          'Fallback',
+        }.contains(anchor.localName)) {
+          _moveAnchors(anchor);
+        }
+        continue;
+      }
+      if (anchor.getAttribute('editAs') == 'absolute') continue;
+      final moved = move(anchor.firstChild('from'));
+      final to = anchor.firstChild('to');
+      if (anchor.getAttribute('editAs') == 'oneCell') {
+        final place = to?.firstChild(name);
+        final before = int.tryParse(place?.text.trim() ?? '');
+        if (before != null && moved != null) place!.text = '${before + moved}';
+      } else {
+        move(to);
+      }
+    }
   }
 
   void _moveNativeTable(XmlElement root) {
@@ -1232,7 +1278,8 @@ class _StructureState {
       if (!kind.contains('spreadsheetml.worksheet') &&
           !kind.contains('spreadsheetml.table') &&
           !kind.contains('spreadsheetml.pivotTable') &&
-          !kind.contains('chart')) {
+          !kind.contains('chart') &&
+          !kind.contains('drawing')) {
         continue;
       }
       final bytes = entry.bytesView;

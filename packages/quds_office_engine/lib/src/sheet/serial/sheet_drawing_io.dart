@@ -21,11 +21,11 @@ import '../model/sheet_rename.dart';
 import '../model/sml_workbook.dart';
 import 'sheet_charts.dart';
 
-/// Native group anchors occupy slots among the editable top-level anchors.
-/// Save their original fragments so unsupported drawing features survive edits
-/// to neighboring objects.
-class _GroupedDrawing {
-  _GroupedDrawing(this.prefix, this.rootAttributes, this.namespaces);
+/// The anchors that are no editable drawings (groups, text boxes, arrows and
+/// other shapes, diagrams, slicers) occupy slots among those that are. Save
+/// their original fragments, so that they survive edits to their neighbors.
+class _KeptAnchors {
+  _KeptAnchors(this.prefix, this.rootAttributes, this.namespaces);
 
   final String prefix;
   final Map<String, String> rootAttributes;
@@ -34,19 +34,27 @@ class _GroupedDrawing {
   final Set<int> drawingIds = {};
   final Set<String> partUris = {};
 
-  static _GroupedDrawing? read(String xml, RelationshipCollection relations) {
-    if (!xml.contains('grpSp')) return null;
+  static _KeptAnchors? read(
+    String xml,
+    RelationshipCollection relations,
+    OpcPackage package,
+  ) {
     final reader = XmlPullReader(xml);
     while (reader.next() && reader.eventType != XmlEventType.startElement) {}
     if (reader.localName != 'wsDr' ||
         reader.namespaceUri != OfficeNamespaces.xdr) {
       return null;
     }
-    final result = _GroupedDrawing(reader.prefix, {
+    final result = _KeptAnchors(reader.prefix, {
       for (var index = 0; index < reader.attributeCount; index++)
         reader.attributeQualifiedName(index): reader.attributeValue(index),
     }, reader.inScopeNamespaces);
-    var hasGroups = false;
+    PackagePart? partOf(String? id) {
+      final rel = id == null ? null : relations.byId(id);
+      return rel == null ? null : package.getPart(relations.resolve(rel));
+    }
+
+    var keeps = false;
     while (reader.next()) {
       if (reader.eventType != XmlEventType.startElement || reader.depth != 2) {
         continue;
@@ -59,6 +67,8 @@ class _GroupedDrawing {
       final ids = <int>{};
       final relativeIds = <String>{};
       var isGrouped = false;
+      String? chart;
+      String? picture;
       while (fragment.next()) {
         if (fragment.eventType != XmlEventType.startElement) continue;
         if (fragment.namespaceUri == OfficeNamespaces.xdr) {
@@ -68,15 +78,28 @@ class _GroupedDrawing {
             if (id != null) ids.add(id);
           }
         }
+        const r = OfficeNamespaces.r;
+        if (fragment.localName == 'chart') {
+          chart =
+              fragment.getAttribute('id', namespaceUri: r) ??
+              fragment.getAttribute('id') ??
+              chart;
+        } else if (fragment.localName == 'blip') {
+          picture =
+              fragment.getAttribute('embed', namespaceUri: r) ??
+              fragment.getAttribute('embed') ??
+              picture;
+        }
         for (var index = 0; index < fragment.attributeCount; index++) {
-          if (fragment.attributeNamespace(index) == OfficeNamespaces.r) {
+          if (fragment.attributeNamespace(index) == r) {
             relativeIds.add(fragment.attributeValue(index));
           }
         }
       }
-      result.anchorSlots.add(isGrouped ? anchor : null);
-      if (!isGrouped) continue;
-      hasGroups = true;
+      final kept = isGrouped || partOf(chart ?? picture) == null;
+      result.anchorSlots.add(kept ? anchor : null);
+      if (!kept) continue;
+      keeps = true;
       result.drawingIds.addAll(ids);
       for (final id in relativeIds) {
         final rel = relations.byId(id);
@@ -85,7 +108,7 @@ class _GroupedDrawing {
         }
       }
     }
-    return hasGroups ? result : null;
+    return keeps ? result : null;
   }
 }
 
@@ -111,12 +134,13 @@ abstract final class SheetDrawingIo {
     final sheetRels = package.relationshipsFor(sheetUri);
     final attached = _attachedDrawing(sheet, package, sheetRels);
     final imported = attached?.relationship;
-    _GroupedDrawing? groups;
+    _KeptAnchors? groups;
     if (sheet.drawings.isEmpty) {
-      if (attached != null) {
-        groups = _GroupedDrawing.read(
+      if (attached != null && !_isShared(package, sheetUri, attached.part)) {
+        groups = _KeptAnchors.read(
           attached.part.readText(),
           package.relationshipsFor(attached.part.uri),
+          package,
         );
       }
       if (groups == null) {
@@ -169,7 +193,11 @@ abstract final class SheetDrawingIo {
     );
     if (attached != null && sheet.drawings.isNotEmpty) {
       if (_retainsPictureDrawing(sheet, package, drawingRels)) return;
-      groups = _GroupedDrawing.read(attached.part.readText(), drawingRels);
+      groups = _KeptAnchors.read(
+        attached.part.readText(),
+        drawingRels,
+        package,
+      );
     }
     final List<String> embedIds = <String>[];
     var mediaIndex = 1;
@@ -364,6 +392,34 @@ abstract final class SheetDrawingIo {
       pictureSource: null,
     );
   }
+
+  /// Whether [part] has anchors besides those of editable drawings.
+  static bool keepsAnchors(OpcPackage package, PackagePart part) =>
+      _KeptAnchors.read(
+        part.readText(),
+        package.relationshipsFor(part.uri),
+        package,
+      ) !=
+      null;
+
+  /// Whether another sheet than the one at [sheetUri] has the [drawing], too.
+  static bool _isShared(
+    OpcPackage package,
+    String sheetUri,
+    PackagePart drawing,
+  ) => package.parts.any((part) {
+    if (part.uri == sheetUri || !part.uri.startsWith('/xl/worksheets/')) {
+      return false;
+    }
+    final relations = package.relationshipsFor(part.uri);
+    return relations
+        .byType(RelationshipTypes.drawing)
+        .any(
+          (link) =>
+              link.targetMode == RelationshipTargetMode.internal &&
+              relations.resolve(link) == drawing.uri,
+        );
+  });
 
   static SmlDrawingAttachment? _attachedDrawing(
     SmlWorksheet sheet,
@@ -2761,7 +2817,7 @@ abstract final class SheetDrawingIo {
   static String _drawingXml(
     SmlWorksheet sheet,
     List<String> embedIds, {
-    _GroupedDrawing? groups,
+    _KeptAnchors? groups,
   }) {
     final XmlWriter w = XmlWriter();
     w.writeStartDocument();

@@ -17,6 +17,8 @@ All notable changes to `quds_office_engine` are documented here.
 - `SheetChartShape.pricesWithVolumes` makes charts of prices over the columns of their volumes.
 - Prices are drawn over the columns of their volumes (`OfficeLineChart.stock`), also in `.xls`
   and ODS files, and a second axis keeps the limits of its file.
+- Text boxes, arrows and other shapes on a sheet with a chart are no longer lost when it is
+  saved, and all of them move with their cells.
 - Formulas with cells of other files are kept in `.xls` and ODS files, with the values that
   the file has of these cells, and written to `.xlsx` and ODS files
   (`SmlWorkbook.externalBooks`). The copies of such cells in ODS files are no sheets any more.
