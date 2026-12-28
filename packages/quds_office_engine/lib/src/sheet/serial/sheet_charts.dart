@@ -39,6 +39,9 @@ enum SheetChartShape {
   /// The highest, lowest and last price, after the first one if there are four.
   prices(ChartKind.line),
 
+  /// Those of [prices] over the columns of their volumes, which come first.
+  pricesWithVolumes(ChartKind.bar),
+
   /// Columns, with the last series as a line on an axis of its own.
   columnsWithLine(ChartKind.bar);
 
@@ -55,7 +58,13 @@ enum SheetChartShape {
   );
 
   /// Whether a chart with [series] can have this shape.
-  bool suits(int series) => this != prices || series == 3 || series == 4;
+  bool suits(int series) => switch (this) {
+    prices => series == 3 || series == 4,
+    pricesWithVolumes => series == 4 || series == 5,
+    _ => true,
+  };
+
+  bool get _hasPrices => this == prices || this == pricesWithVolumes;
 
   /// The shape of [visual], or null for what is no chart.
   static SheetChartShape? of(OfficeVisual visual) {
@@ -84,7 +93,7 @@ enum SheetChartShape {
         stacking == ChartStacking.none ? areas : stackedAreas,
       OfficeVisualKind.chartColumn
           when visual.importedLineChart?.stock != null =>
-        null,
+        pricesWithVolumes,
       OfficeVisualKind.chartColumn when visual.importedLineChart != null =>
         columnsWithLine,
       OfficeVisualKind.chartColumn => switch (stacking) {
@@ -103,7 +112,9 @@ enum SheetChartShape {
     bool showValue = false,
     bool showPercent = false,
   }) {
-    final line = this == columnsWithLine && count > 1 && index == count - 1;
+    final line = this == pricesWithVolumes
+        ? index > 0
+        : this == columnsWithLine && count > 1 && index == count - 1;
     return LinkedSeriesLook(
       color: color,
       line: line,
@@ -164,7 +175,7 @@ abstract final class SheetCharts {
     final rows = range.maxRow - range.minRow + 1;
     final cols = range.maxCol - range.minCol + 1;
     // With [across], what is said of columns goes for rows.
-    final across = shape == SheetChartShape.prices
+    final across = shape._hasPrices
         // Few days have fewer rows than there are prices.
         ? !isDate(SmlCellRef(range.minCol, range.maxRow)) &&
               (isDate(SmlCellRef(range.maxCol, range.minRow)) ||
@@ -201,7 +212,10 @@ abstract final class SheetCharts {
       throw ArgumentError('A chart takes at most $maxSeries series');
     }
     if (!shape.suits(series - first)) {
-      throw ArgumentError('A chart of prices needs three or four of them');
+      throw ArgumentError(
+        'A chart of prices needs three or four of them, and one of volumes '
+        'the volumes, too',
+      );
     }
     SmlRange cells(int index) =>
         SmlRange(at(index, start), at(index, places - 1));
@@ -225,7 +239,7 @@ abstract final class SheetCharts {
       DrawingmlCharts.linked(
         kind: shape.kind,
         filled: shape == SheetChartShape.filledRadar,
-        prices: shape == SheetChartShape.prices,
+        prices: shape._hasPrices,
         stacking: shape == SheetChartShape.stackedLines ? 'stacked' : null,
         title: heading,
         series: items,
@@ -389,7 +403,11 @@ abstract final class SheetCharts {
     final scaled =
         !round &&
         (shape == null ||
-            stacking != 'percentStacked' &&
+            // Those of the volumes do not fit prices either.
+            next != SheetChartShape.pricesWithVolumes &&
+                !(groups.length > 1 &&
+                    groups.any((group) => group.localName == 'stockChart')) &&
+                stacking != 'percentStacked' &&
                 stacking != 'stacked' &&
                 const {
                   ChartKind.bar,
@@ -399,7 +417,7 @@ abstract final class SheetCharts {
     return DrawingmlCharts.linked(
       kind: next.kind,
       filled: next == SheetChartShape.filledRadar,
-      prices: next == SheetChartShape.prices,
+      prices: next._hasPrices,
       title: visual.chart.showTitle ? visual.title : '',
       horizontal: next.horizontal,
       stacking: shape == SheetChartShape.stackedLines

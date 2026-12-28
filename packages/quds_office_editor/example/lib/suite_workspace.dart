@@ -12990,6 +12990,11 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
             Icons.candlestick_chart,
             _t('Prices', 'Kurse', 'أسعار'),
           ),
+          (
+            SheetChartShape.pricesWithVolumes,
+            Icons.candlestick_chart_outlined,
+            _t('Prices and volumes', 'Kurse und Volumen', 'أسعار وأحجام'),
+          ),
         ])
           StudioCmd(
             icon: icon,
@@ -13018,6 +13023,18 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           'Wählen Sie zuerst Höchst-, Tiefst- und Schlusskurse aus, auf Wunsch '
               'nach den Eröffnungskursen.',
           'حدّد أولًا أعلى الأسعار وأدناها وآخرها، وقبلها أولها إن شئت.',
+        ),
+      );
+      return;
+    }
+    if (shape == SheetChartShape.pricesWithVolumes) {
+      _toast(
+        _t(
+          'Select the volumes and then the highest, lowest and last prices '
+              'first, after the first ones if you like.',
+          'Wählen Sie zuerst die Volumen und dahinter Höchst-, Tiefst- und '
+              'Schlusskurse aus, auf Wunsch nach den Eröffnungskursen.',
+          'حدّد أولًا الأحجام ثم أعلى الأسعار وأدناها وآخرها، وقبلها أولها إن شئت.',
         ),
       );
       return;

@@ -318,6 +318,9 @@ void main() {
     // There are only two series, and prices need three or four of them.
     await _choose(tester, 'chart-shape', 'Prices');
     expect(shape(), SheetChartShape.radar);
+    // The menu is still open, since nothing was chosen.
+    final volumes = find.widgetWithText(MenuItemButton, 'Prices and volumes');
+    expect(tester.widget<MenuItemButton>(volumes).onPressed, isNull);
     sheet
       ..undo()
       ..undo()

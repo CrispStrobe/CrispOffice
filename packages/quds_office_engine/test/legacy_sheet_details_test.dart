@@ -276,7 +276,7 @@ void main() {
       expect(prices.stock!.range, isTrue);
       expect(prices.stock!.rising, isNotNull);
       expect(boxes.importedBarChart!.linesOnSecondAxis, isTrue);
-      expect(SheetChartShape.of(boxes), isNull);
+      expect(SheetChartShape.of(boxes), SheetChartShape.pricesWithVolumes);
       // Five columns and one mark in the legend, and for each day a line and a
       // box with an edge.
       final layout = OfficeBarLayout(boxes, 400, 300);
