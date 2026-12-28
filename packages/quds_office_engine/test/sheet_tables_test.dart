@@ -276,6 +276,76 @@ void main() {
     );
   });
 
+  test('several tables and other cells are filtered on one sheet', () {
+    final book = SmlWorkbook(sheets: [SmlWorksheet(name: 'A', sheetId: 1)]);
+    final sheet = book.firstSheet;
+    // Two tables beside each other, and plain cells below the first.
+    for (final (at, rows) in [
+      ('A1', ['Ort', 'Köln', 'Bonn', 'Köln']),
+      ('D1', ['Art', 'x', 'y', 'z']),
+      ('A8', ['Frei', '1', '2', '3']),
+    ]) {
+      final start = SmlCellRef.parse(at);
+      for (final (row, text) in rows.indexed) {
+        sheet.cell(SmlCellRef(start.col, start.row + row)).value = text;
+      }
+    }
+    for (final (name, range) in [('Orte', 'A1:A4'), ('Arten', 'D1:D4')]) {
+      final [start, end] = range.split(':').map(SmlCellRef.parse).toList();
+      final table = SmlTable(name: name, range: SmlRange(start, end));
+      sheet.tables.add(table);
+      SmlTables.addFilter(sheet, table);
+    }
+    SmlTables.filterRange(
+      sheet,
+      SmlRange(SmlCellRef.parse('A8'), SmlCellRef.parse('A11')),
+    );
+    void hide(SmlWorksheet sheet, String header, Set<String> values) =>
+        sheet.filterAt(SmlCellRef.parse(header))!.hideValues(sheet, 0, values);
+    List<int> hidden(SmlWorksheet sheet) => [
+      for (var row = 0; row < 12; row++)
+        if (sheet.rowHeightAt(row) == 0) row + 1,
+    ];
+    hide(sheet, 'A1', {'Köln'});
+    hide(sheet, 'D1', {'z'});
+    hide(sheet, 'A8', {'2'});
+    expect(sheet.filters, hasLength(3));
+    expect(hidden(sheet), [2, 4, 10]);
+    expect(sheet.rowTop(4), sheet.rowTop(3));
+
+    final read = _reopen(book).firstSheet;
+    final ods = OdsSheetReader.readBytes(
+      OdsSheetWriter.writeBytes(book),
+    ).firstSheet;
+    final copy = SmlSheets.copy(book, sheet, 'Copy');
+    for (final sheet in [read, ods, copy]) {
+      expect(hidden(sheet), [2, 4, 10]);
+      for (final (header, values) in [
+        ('A1', {'Köln'}),
+        ('D1', {'z'}),
+        ('A8', {'2'}),
+      ]) {
+        final filter = sheet.filterAt(SmlCellRef.parse(header))!;
+        expect(filter.hiddenIn(sheet, 0), values, reason: header);
+      }
+      // The fourth row is hidden by both tables.
+      hide(sheet, 'A1', const {});
+      expect(hidden(sheet), [4, 10]);
+      hide(sheet, 'D1', const {});
+      expect(hidden(sheet), [10]);
+    }
+
+    // A filter that is taken away is no longer in the file.
+    SmlTables.removeFilter(
+      sheet,
+      SmlTables.filterOf(sheet, sheet.tables.last)!,
+    );
+    final less = _reopen(book).firstSheet;
+    expect(less.filters, hasLength(2));
+    expect(less.filterAt(SmlCellRef.parse('D1')), isNull);
+    expect(hidden(less), [2, 4, 10]);
+  });
+
   test('names and places that tables cannot have', () {
     for (final name in ['A1', 'R1C1', 'my table', '1st', 'c', '', 'Tab-1']) {
       expect(SmlTables.isName(name), isFalse, reason: name);

@@ -115,6 +115,54 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('each table of a sheet has a filter of its own', (tester) async {
+    final c = _controller([
+      ['Ort', null, 'Art', null, 'Frei'],
+      ['Köln', null, 'x', null, '1'],
+      ['Bonn', null, 'y', null, '2'],
+      ['Köln', null, 'z', null, '3'],
+    ]);
+    await _show(tester, c);
+    for (final col in [0, 2]) {
+      c.moveSelectionTo(SmlCellRef(col, 0));
+      c.addTable();
+    }
+    c.moveSelectionTo(const SmlCellRef(4, 0));
+    expect(c.activeFilter, isNull);
+    c.filterSelection();
+    expect(c.activeFilter!.range.start.a1, 'E1');
+    expect(c.sheet.filters, hasLength(3));
+
+    // Each header opens the values of its own table.
+    for (final (col, text) in [(0, 'Bonn'), (2, 'x'), (4, '3')]) {
+      c.moveSelectionTo(SmlCellRef(col, 0));
+      await tester.pumpAndSettle();
+      await _altDown(tester);
+      expect(find.descendant(of: _menu, matching: find.text(text)), findsOne);
+      await tester.tap(find.descendant(of: _menu, matching: find.text(text)));
+      await tester.tap(find.text('Apply'));
+      await tester.pumpAndSettle();
+      expect(c.activeFilter!.hiddenIn(c.sheet, 0), {text});
+    }
+    expect(_hidden(c, 4), [1, 2, 3]);
+    c.undo();
+    expect(_hidden(c, 4), [1, 2]);
+    c.undo();
+    expect(_hidden(c, 4), [2]);
+    c.redo();
+    expect(_hidden(c, 4), [1, 2]);
+
+    // Taking one filter away leaves the others.
+    c.moveSelectionTo(const SmlCellRef(0, 1));
+    c.clearFilter();
+    expect(_hidden(c, 4), [1]);
+    expect(c.activeFilter, isNull);
+    expect(c.sheet.filters, hasLength(2));
+    c.undo();
+    expect(_hidden(c, 4), [1, 2]);
+    expect(c.activeFilter!.hiddenIn(c.sheet, 0), {'Bonn'});
+  });
+
   testWidgets('nothing chosen cannot be applied, and Escape leaves all', (
     tester,
   ) async {

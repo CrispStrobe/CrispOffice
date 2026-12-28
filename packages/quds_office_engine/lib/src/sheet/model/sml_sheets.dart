@@ -61,6 +61,20 @@ abstract final class SmlSheets {
   /// A copy of [source] called [name], which is not in [book] yet. Its charts
   /// show its own cells. Pivot tables become plain cells.
   static SmlWorksheet copy(SmlWorkbook book, SmlWorksheet source, String name) {
+    // Its rows are hidden in the copy as well, so only the lists that can be
+    // edited are needed.
+    SmlAutoFilter copied(SmlAutoFilter filter) => SmlAutoFilter(
+      range: filter.range,
+      hiddenValues: {
+        for (
+          var column = 0;
+          column <= filter.range.maxCol - filter.range.minCol;
+          column++
+        )
+          if (filter.filters(column))
+            column: {...filter.hiddenIn(source, column)},
+      },
+    );
     final filter = source.autoFilter;
     final protection = source.protection;
     final copy =
@@ -88,22 +102,7 @@ abstract final class SmlSheets {
                   formula2: rule.formula2,
                 ),
             ],
-            // Its rows are hidden in the copy as well, so only the lists that
-            // can be edited are needed.
-            autoFilter: filter == null
-                ? null
-                : SmlAutoFilter(
-                    range: filter.range,
-                    hiddenValues: {
-                      for (
-                        var column = 0;
-                        column <= filter.range.maxCol - filter.range.minCol;
-                        column++
-                      )
-                        if (filter.filters(column))
-                          column: {...filter.hiddenIn(source, column)},
-                    },
-                  ),
+            autoFilter: filter == null ? null : copied(filter),
             printArea: source.printArea,
             printTitleRows: source.printTitleRows,
             printTitleCols: source.printTitleCols,
@@ -146,6 +145,7 @@ abstract final class SmlSheets {
             baseCharacters: source.nativeBaseColumnWidth,
           )
           ..nativeStyles = source.nativeStyles
+          ..importedTableFilters.addAll(source.importedTableFilters.map(copied))
           ..restorePageBreaks(
             rows: source.importedRowPageBreaks,
             columns: source.importedColumnPageBreaks,

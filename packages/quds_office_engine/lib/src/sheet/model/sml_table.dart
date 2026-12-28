@@ -66,8 +66,8 @@ class SmlTable {
   /// The part of the file that has the table.
   String? sourcePartUri;
 
-  /// Whether the filter of the sheet is, or was, the one of the table.
-  bool sharesFilter = false;
+  /// Whether the table has a filter, or had one before it was taken away.
+  bool hadFilter = false;
 
   /// What its filter covers: all but the totals.
   SmlRange get filterRange => SmlRange(
@@ -86,7 +86,7 @@ class SmlTable {
     emphasizesFirstColumn = source.emphasizesFirstColumn;
     emphasizesLastColumn = source.emphasizesLastColumn;
     styleName = source.styleName;
-    sharesFilter = source.sharesFilter;
+    hadFilter = source.hadFilter;
     columnNames
       ..clear()
       ..addAll(source.columnNames);

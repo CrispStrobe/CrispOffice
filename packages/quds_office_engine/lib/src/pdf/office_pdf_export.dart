@@ -1481,19 +1481,17 @@ abstract final class OfficePdfExport {
     final band = setup == null ? 18.0 : 0.0;
     final headingH = showHeadings ? 14.0 : 0.0;
 
-    final filter = switch (sheet.autoFilter) {
-      final active? when active.enabled => active,
-      _ => null,
-    };
+    final filters = [
+      for (final filter in sheet.filters)
+        if (filter.enabled) filter,
+    ];
     final filteredRows = <int, bool>{};
     bool rowHidden(int row) =>
         sheet.isRowHidden(row) ||
-        (filter != null &&
-            row > filter.range.minRow &&
-            row <= filter.range.maxRow &&
+        (filters.isNotEmpty &&
             filteredRows.putIfAbsent(
               row,
-              () => filter.isRowHidden(sheet, row),
+              () => filters.any((filter) => filter.isRowHidden(sheet, row)),
             ));
 
     final authoredRows =

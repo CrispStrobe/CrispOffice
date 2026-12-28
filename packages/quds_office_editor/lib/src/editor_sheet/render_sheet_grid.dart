@@ -2947,13 +2947,8 @@ class RenderSheetGrid extends RenderBox
     return Rect.fromLTWH(cell.right - 14, cell.bottom - 14, 12, 12);
   }
 
-  bool _isFilterHeader(int col, int row) {
-    final SmlAutoFilter? filter = sheet.autoFilter;
-    return filter != null &&
-        row == filter.range.minRow &&
-        col >= filter.range.minCol &&
-        col <= filter.range.maxCol;
-  }
+  bool _isFilterHeader(int col, int row) =>
+      sheet.filterAt(SmlCellRef(col, row)) != null;
 
   SmlDataValidation? _listValidationAt(int col, int row) {
     for (final SmlDataValidation rule in sheet.activeValidations) {
@@ -2979,11 +2974,9 @@ class RenderSheetGrid extends RenderBox
         ..close();
       canvas.drawPath(mark, Paint()..color = const Color(0xFFE67E22));
     }
-    if (_isFilterHeader(col, row)) {
+    if (sheet.filterAt(SmlCellRef(col, row)) case final filter?) {
       final Rect arrow = _filterArrowRect(col, row);
-      final filters = sheet.autoFilter!.filters(
-        col - sheet.autoFilter!.range.minCol,
-      );
+      final filters = filter.filters(col - filter.range.minCol);
       canvas.drawRRect(
         RRect.fromRectAndRadius(arrow, const Radius.circular(2)),
         Paint()

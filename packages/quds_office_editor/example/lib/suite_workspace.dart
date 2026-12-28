@@ -8861,12 +8861,12 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
             Icons.filter_alt,
             _t('Filter', StudioStrings.de('Filter'), 'تصفية'),
             _canMutate ? () => _sheet.filterSelection() : null,
-            selected: _sheet.sheet.autoFilter != null,
+            selected: _sheet.activeFilter != null,
           ),
           _cmd(
             Icons.filter_alt_off,
             _t('Clear', StudioStrings.de('Clear'), 'إلغاء التصفية'),
-            _canMutate && _sheet.sheet.autoFilter != null
+            _canMutate && _sheet.activeFilter != null
                 ? _sheet.clearFilter
                 : null,
           ),
