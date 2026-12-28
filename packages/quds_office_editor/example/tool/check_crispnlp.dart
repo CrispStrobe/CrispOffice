@@ -17,7 +17,9 @@ Future<void> main(List<String> args) async {
   };
   try {
     for (final model in CrispNlpModel.values) {
-      final text = texts[model.code]!;
+      final text = model == CrispNlpModel.biblicalHebrew
+          ? 'וַיְהִי דְבַר יְהוָה אֶל יוֹנָה'
+          : texts[model.language]!;
       if (!host.installed(model)) await host.install(model);
       final result = await host.analyze(model, text);
       if (result.tokens.isEmpty ||

@@ -4,7 +4,7 @@ import 'nlp_preference.dart' if (dart.library.io) 'nlp_preference_io.dart';
 
 const languageInputLimit = 64 * 1024;
 
-/// One pinned Q8 checkpoint per language for the current process.
+/// Pinned Q8 checkpoints for the standard languages and optional analyses.
 enum CrispNlpModel {
   arabic(
     'ar',
@@ -24,6 +24,12 @@ enum CrispNlpModel {
     9336480,
     '2b4762f494addf495e0811684166f119d2d0f4504a9de3ea3be0af8d7637153d',
   ),
+  biblicalHebrew(
+    'he-biblical',
+    'Biblical Hebrew',
+    9336480,
+    '5d4a479118fd9a5abfb781f27f88d4767a14e97d498eb6fa57e8778563c2f6f7',
+  ),
   persian(
     'fa',
     'Persian',
@@ -40,6 +46,7 @@ enum CrispNlpModel {
   const CrispNlpModel(this.code, this.label, this._bytes, this._sha256);
   final String code;
   final String label;
+  String get language => this == biblicalHebrew ? 'he' : code;
   final int _bytes;
   final String _sha256;
 
@@ -88,13 +95,16 @@ enum CrispNlpModel {
   };
 
   ({String variant, int size, String hash})? get _alternative =>
+      (this == biblicalHebrew
+          ? (variant: 'biblical', size: _bytes, hash: _sha256)
+          : null) ??
       (useContinuedNlp ? _continued[code] : null) ??
       (useDistilledNlp ? _distilled[code] : null) ??
       (useRefinedNlp ? _refinements[code] : null);
   int get bytes => _alternative?.size ?? _bytes;
   String get sha256 => _alternative?.hash ?? _sha256;
   String get filename =>
-      '${code}_v3_${_alternative?.variant ?? "md"}-q8_0.gguf';
+      '${language}_v3_${_alternative?.variant ?? "md"}-q8_0.gguf';
   static const revision = '87678f0c067aca28ae0e8730777e9a775290ea35';
   static const _updated = 'b077e72a6a20e0814ed8a4982213e0e1cd4d6127/refinement';
   static const _distilledPath =
@@ -103,6 +113,7 @@ enum CrispNlpModel {
     null => revision,
     'continued' => '534282385c96b41eda3925255e86c92f7f6634fc/followup',
     'distilled' => _distilledPath,
+    'biblical' => 'a63f88828904e1e6f10325caf844c6f6d5e92772/hebrew-biblical',
     _ => _updated,
   };
   Uri get uri => Uri.https(

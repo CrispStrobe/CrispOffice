@@ -13,8 +13,9 @@ All notable changes to `quds_office_editor` are documented here.
 - Keep the current Exchange mailbox and loaded pages intact across stale refreshes.
 
 - Desktop Studio adds read-only [CrispNLP analysis](../../docs/crispnlp.md)
-  in the Word Review ribbon, including five verified model downloads, local
+  in the Word Review ribbon, including verified model downloads, local
   inference and navigation from a prediction to the selected source text.
+  Biblical Hebrew has a separate optional checkpoint.
 
 - Typing `geht's` in German gives `geht’s`, not `geht‘s`. French, Italian of
   Switzerland, Greek, Russian, Persian, Polish and more get the quotation marks

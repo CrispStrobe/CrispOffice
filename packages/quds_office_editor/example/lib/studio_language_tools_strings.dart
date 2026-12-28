@@ -54,6 +54,7 @@ const studioLanguageToolsTexts = <String, (String, String)>{
   'Arabic': ('Arabisch', 'العربية'),
   'Ancient Greek': ('Altgriechisch', 'اليونانية القديمة'),
   'Hebrew': ('Hebräisch', 'العبرية'),
+  'Biblical Hebrew': ('Biblisches Hebräisch', 'العبرية التوراتية'),
   'Persian': ('Persisch', 'الفارسية'),
   'Latin': ('Latein', 'اللاتينية'),
   'Find a command': ('Befehl suchen', 'البحث عن أمر'),

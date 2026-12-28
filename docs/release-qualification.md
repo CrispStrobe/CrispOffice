@@ -87,11 +87,17 @@ python3 packages/quds_office_editor/tool/test_zotero_restore.py ../CrispZotLib/s
 This opt-in check uses synthetic items and a repository PDF. The launcher
 uses disposable profiles and temporary library directories. The script expands
 a single exported book into 501 records, adds a nested collection to the
-manifest, asks Zotero to restore it,
-then exports the restored library and checks all 501 CSL records and the
+manifest, asks Zotero to restore it, then exports the restored library and
+checks all 501 CSL records and the
 PDF bytes. A Flutter test injects the fresh ZIP into the citation dialog
 and selects the child collection. It leaves the desktop library alone.
-The installed app's native file picker needs a separate manual check.
+
+The restore passed on macOS and Linux with Zotero 11. The installed Linux
+editor cancelled and reopened the GTK chooser, then loaded only the one source
+in the child collection. The release WebAssembly build also handled the browser
+file input's cancellation event and loaded the same source by streaming the ZIP.
+The PDF round trip was verified separately because this picker imports citation
+metadata. Live user and group library links still need qualification.
 
 Live probes are opt-in. Use an authorized account in a private environment.
 The smoke tests can also read a local environment file outside the checkout.

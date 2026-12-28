@@ -25,7 +25,7 @@ abstract class _NlpCommand extends _Command {
         'language',
         abbr: 'l',
         allowed: [for (final model in CrispNlpModel.values) model.code],
-        help: 'Language code (required).',
+        help: 'Language code or he-biblical for Biblical Hebrew (required).',
       );
     }
   }

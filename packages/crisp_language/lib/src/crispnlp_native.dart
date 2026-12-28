@@ -138,7 +138,7 @@ final class NativeCrispNlpHost implements CrispNlpHost {
     if (_closed) throw StateError('Closed');
     final process = await Process.start(
       executable,
-      ['--language', model.code, '--model', file.absolute.path],
+      ['--language', model.language, '--model', file.absolute.path],
       // Older helpers require a positive flag. Preserve the operator's opt-out.
       environment: {
         'CRISPEMBED_ARABIC_NLP':
