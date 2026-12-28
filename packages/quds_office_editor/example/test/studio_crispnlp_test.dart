@@ -28,6 +28,7 @@ String _response({int start = 0, int head = 0}) => jsonEncode({
 final class _Host implements CrispNlpHost {
   final answer = Completer<CrispNlpResult>();
   String? input;
+  CrispNlpModel? modelUsed;
   bool ready = false;
   bool closed = false;
   @override
@@ -42,6 +43,7 @@ final class _Host implements CrispNlpHost {
   @override
   Future<CrispNlpResult> analyze(CrispNlpModel model, String text) {
     input = text;
+    modelUsed = model;
     return answer.future;
   }
 
@@ -85,10 +87,10 @@ Future<WordEditorController> _start(WidgetTester tester, _Host host) async {
 }
 
 void main() {
-  test('the five immutable Q8 URLs match the language code', () {
+  test('the immutable Q8 URLs match the language and variant', () {
     expect(
       CrispNlpModel.values.map((m) => m.code),
-      unorderedEquals(['ar', 'he', 'fa', 'grc', 'la']),
+      unorderedEquals(['ar', 'he', 'fa', 'grc', 'la', 'he-biblical']),
     );
     for (final model in CrispNlpModel.values) {
       expect(model.uri.host, 'huggingface.co');
@@ -96,21 +98,72 @@ void main() {
         model.uri.path,
         matches(RegExp(r'^/cstr/CrispNLP-GGUF/resolve/[0-9a-f]{40}/')),
       );
-      final variant = switch (Platform.environment['CRISPNLP_REFINED']) {
-        '0' => null,
-        '1' => const {'grc': 'expanded', 'he': 'components'}[model.code],
-        '2' => const {'grc': 'expanded', 'he': 'distilled', 'fa': 'distilled', 'la': 'distilled', 'ar': 'distilled'}[model.code],
-        _ => const {
-          'grc': 'expanded',
-          'he': 'distilled',
-          'fa': 'distilled',
-          'la': 'distilled',
-          'ar': 'continued',
-        }[model.code],
-      };
-      expect(model.uri.pathSegments.last, '${model.code}_v3_${variant ?? "md"}-q8_0.gguf');
+      final variant = model == CrispNlpModel.biblicalHebrew
+          ? 'biblical'
+          : switch (Platform.environment['CRISPNLP_REFINED']) {
+              '0' => null,
+              '1' => const {'grc': 'expanded', 'he': 'components'}[model.code],
+              '2' => const {
+                'grc': 'expanded',
+                'he': 'distilled',
+                'fa': 'distilled',
+                'la': 'distilled',
+                'ar': 'distilled',
+              }[model.code],
+              _ => const {
+                'grc': 'expanded',
+                'he': 'distilled',
+                'fa': 'distilled',
+                'la': 'distilled',
+                'ar': 'continued',
+              }[model.code],
+            };
+      expect(
+        model.uri.pathSegments.last,
+        '${model.language}_v3_${variant ?? "md"}-q8_0.gguf',
+      );
       expect(model.sha256, matches(RegExp(r'^[0-9a-f]{64}$')));
     }
+  });
+
+  testWidgets('Studio can select and analyze a Biblical Hebrew paragraph', (
+    tester,
+  ) async {
+    const source = 'וַיְהִי דְבַר יְהוָה';
+    final host = _Host();
+    final controller = WordEditorController(
+      document: WmlDocument(
+        sections: [
+          WmlSection(
+            blocks: [
+              WmlParagraph(inlines: [WmlRun(text: source)]),
+            ],
+          ),
+        ],
+      )..proofingLanguage = 'he',
+      config: const OfficeSurfaceConfig(autofocus: false),
+    );
+    addTearDown(controller.dispose);
+    controller.documentCaret
+      ..paragraphIndex = 0
+      ..logicalIndex = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: StudioCrispNlpDialog(controller: controller, host: host),
+      ),
+    );
+    await tester.tap(find.byKey(const Key('crispnlp-language')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Biblical Hebrew').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Download'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Analyze text'));
+    await tester.pump();
+    expect(host.modelUsed, CrispNlpModel.biblicalHebrew);
+    expect(host.input, source);
+    host.answer.complete((tokens: <CrispNlpToken>[], entities: <String>[]));
+    await tester.pumpAndSettle();
   });
 
   test('a corrupt installation fails before starting any executable', () async {

@@ -29,7 +29,7 @@ void main() {
         .cast<Map<String, Object?>>();
     expect(
       models.map((m) => m['language']),
-      unorderedEquals(['ar', 'he', 'fa', 'grc', 'la']),
+      unorderedEquals(['ar', 'he', 'fa', 'grc', 'la', 'he-biblical']),
     );
     for (final model in CrispNlpModel.values) {
       final entry = models.singleWhere((m) => m['language'] == model.code);
@@ -37,6 +37,18 @@ void main() {
       expect(entry['sha256'], model.sha256);
     }
     expect(dir.listSync(), isEmpty);
+  });
+  test('Biblical Hebrew uses its own file and the Hebrew runtime language', () {
+    const biblical = CrispNlpModel.biblicalHebrew;
+    expect(biblical.code, 'he-biblical');
+    expect(biblical.language, 'he');
+    expect(biblical.filename, 'he_v3_biblical-q8_0.gguf');
+    expect(
+      biblical.sha256,
+      '5d4a479118fd9a5abfb781f27f88d4767a14e97d498eb6fa57e8778563c2f6f7',
+    );
+    expect(biblical.uri.path, contains('/hebrew-biblical/'));
+    expect(CrispNlpModel.hebrew.filename, isNot(biblical.filename));
   });
   test('usage failures leave files untouched', () async {
     expect(await run(['install']), 64);

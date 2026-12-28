@@ -4,13 +4,26 @@ In the desktop Word editor, place the cursor in a body or table paragraph, or se
 
 Choose **Analyze text**. Studio shows predicted parts of speech, grammatical splits where available, dependencies, heads and any detected names. Select the location icon beside a token to return to its original spelling in the document. An edit invalidates earlier results. This is a read-only analysis tool and never applies grammar corrections.
 
+## Biblical Hebrew
+
+Choose **Biblical Hebrew** under **Review → Language analysis → CrispNLP** and approve its separate 9 MB download. Then analyze the selected text or paragraph. The default Hebrew model remains listed as **Hebrew**.
+
+From the Linux preview directory, try
+
+```sh
+bin/crispoffice nlp install -l he-biblical
+printf '%s\n' 'וַיְהִי דְבַר יְהוָה אֶל יוֹנָה' | bin/crispoffice --json nlp analyze -l he-biblical -
+```
+
+The [Biblical Hebrew evaluation](https://github.com/CrispStrobe/CrispEmbed/blob/main/docs/validation/nlp/hebrew-biblical/README.md) measured limited stem-tag agreement on pointed Jonah. The model remains experimental. Try the same checkpoint in the [browser demo](https://crispstrobe.github.io/CrispEmbed/nlp/#he-biblical).
+
 ## Linux preview
 
-The [Linux x64 preview](https://github.com/CrispStrobe/CrispOffice/releases/tag/nlp-linux-preview-2) includes the command line, graphical app, neural parser and Arabic verse scanner. Use a recent Linux x86-64 system with AVX2, GTK 3, libsecret, glibc 2.38+ and GLIBCXX_3.4.32+. Compare the archive with the published SHA-256 before extraction. It is unsigned. Keep the unpacked tree intact. Launch the GUI with `bin/crispoffice-desktop` and the CLI with `bin/crispoffice`. Both launchers use the included helpers unless an administrator has configured other paths. Models are downloaded separately.
+The [Linux x64 preview](https://github.com/CrispStrobe/CrispOffice/releases/tag/nlp-linux-preview-3) includes the command line, graphical app, neural parser and Arabic verse scanner. Use an Ubuntu 24.04 x86-64 system with AVX2, GTK 3, and libsecret. Compare the archive with the published SHA-256 before extraction. It is unsigned. Keep the unpacked tree intact. Launch the GUI with `bin/crispoffice-desktop` and the CLI with `bin/crispoffice`. Both launchers use the included helpers unless an administrator has configured other paths. Models are downloaded separately.
 
 The [new dependency decoder](https://github.com/CrispStrobe/CrispEmbed/blob/639e6d40d/docs/validation/nlp/trees/README.md) picks a complete tree for the predicted root. Hebrew name suggestions recover more named tokens, with more false positives. Set `CRISPEMBED_NLP_LEGACY_DECODE=1` before launch to reproduce the previous decoder. The POS models are unchanged. Keep suggestions separate from the source text.
 
-Preview 2 uses the [updated Arabic entity decoder](https://github.com/CrispStrobe/CrispEmbed/tree/crispnlp-wasm-v3/docs/validation/nlp/arabic-registers) by default. Try “سافر محمد من دمشق إلى بغداد.” and look for محمد as a person and دمشق and بغداد as places. The decoder finds more names on modern Arabic text, with more false positives. See the [package guide](https://github.com/CrispStrobe/CrispOffice/releases/download/nlp-linux-preview-2/crispnlp-linux.md) for commands and checksums.
+This preview uses the [updated Arabic entity decoder](https://github.com/CrispStrobe/CrispEmbed/tree/crispnlp-wasm-v3/docs/validation/nlp/arabic-registers) by default. Try “سافر محمد من دمشق إلى بغداد.” and look for محمد as a person and دمشق and بغداد as places. The decoder finds more names on modern Arabic text, with more false positives. See the [package guide](https://github.com/CrispStrobe/CrispOffice/releases/download/nlp-linux-preview-3/crispnlp-linux.md) for commands and checksums.
 
 ### Verify the Linux installation
 
