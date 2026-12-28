@@ -718,13 +718,21 @@ class SmlAutoFilter {
         for (final column in _importedAllowed.keys)
           column: hiddenIn(sheet, column),
       };
-      sheet.hiddenRows.removeAll(
-        _hasOpaqueImportedCriteria
-            ? sheet.hiddenRows
-                  .where((row) => row > range.minRow && row <= range.maxRow)
-                  .toList()
-            : _importedFilteredRows,
-      );
+      // Tables beside this one can hide the same rows.
+      final others = {
+        for (final filter in sheet.filters)
+          if (!identical(filter, this) && filter.retainsNativeSettings)
+            ...filter._importedFilteredRows,
+      };
+      sheet.hiddenRows.removeAll([
+        for (final row
+            in _hasOpaqueImportedCriteria
+                ? sheet.hiddenRows.where(
+                    (row) => row > range.minRow && row <= range.maxRow,
+                  )
+                : _importedFilteredRows)
+          if (!others.contains(row)) row,
+      ]);
       hiddenValues.addAll(columns);
     }
     hiddenValues[relativeCol] = {...values};

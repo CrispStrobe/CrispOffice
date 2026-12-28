@@ -4,6 +4,9 @@ All notable changes to `quds_office_editor` are documented here.
 
 ## Unreleased
 
+- Each table of a sheet can have a filter, beside that of other cells.
+  `SheetEditorController.activeFilter` is that of the active cell, which
+  `filterSelection`, `hideFilterValues` and `clearFilter` change.
 - `SheetEditorController.insertChart` makes a chart of the selected cells or of those
   around a single one, with all of their columns or rows, and `changeChartShape`
   shows it in another shape. Changes of a chart keep all

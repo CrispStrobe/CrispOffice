@@ -24,7 +24,6 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
   - Bubble, stock and surface charts become simpler kinds in ODS files. Radar and stock charts are not
     drawn here.
   - Old `.xls` files lose their charts, shapes, pictures of the kinds WMF, DIB, TIFF and PICT, and formulas with cells of other files (which keep their last value).
-  - Only one table of a sheet can be filtered at a time.
 
 ## Vowel points and accents by a model (`packages/crisp_marker`)
 

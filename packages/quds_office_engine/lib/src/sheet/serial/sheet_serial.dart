@@ -1813,19 +1813,14 @@ class SheetDeserializer {
       }
     }
     _readPrivateExtras(sheet, package);
-    if (sheet.autoFilter == null) {
-      for (final filter in sheet.importedTableFilters) {
-        final table = sheet.tables
-            .where(
-              (table) =>
-                  table.sourcePartUri != null &&
-                  table.range.start.a1 == filter.range.start.a1,
-            )
-            .firstOrNull;
-        if (table == null) continue;
-        SmlTables.shareFilter(sheet, table);
-        break;
-      }
+    for (final table in sheet.tables) {
+      final filter = SmlTables.filterOf(sheet, table);
+      if (filter == null) continue;
+      table.hadFilter = true;
+      if (sheet.autoFilter != null) continue;
+      sheet
+        ..importedTableFilters.remove(filter)
+        ..autoFilter = filter;
     }
     _readPivots(sheet, package, sheetUri);
   }
@@ -2826,8 +2821,7 @@ class SheetSerializer {
         if (native.thickTop) w.writeAttribute('thickTop', '1');
         if (native.thickBottom) w.writeAttribute('thickBot', '1');
       }
-      if (sheet.isRowHidden(r) ||
-          (!preserveFilter && (filter?.isRowHidden(sheet, r) ?? false))) {
+      if (sheet.isRowHidden(r) || sheet.isRowFiltered(r)) {
         w.writeAttribute('hidden', '1');
       }
       final outline = sheet.rowOutlineLevels[r];

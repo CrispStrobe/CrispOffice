@@ -709,11 +709,7 @@ abstract final class OdsSheetReader {
     _readOdsNamedMetadata(spreadsheet, book);
     for (final MapEntry(key: sheet, value: rows) in filteredRows.entries) {
       // What the filter does not explain is hidden all the same.
-      sheet.hiddenRows.addAll(
-        rows.where(
-          (row) => !(sheet.autoFilter?.isRowHidden(sheet, row) ?? false),
-        ),
-      );
+      sheet.hiddenRows.addAll(rows.where((row) => !sheet.isRowFiltered(row)));
     }
     if (zip.contains('settings.xml')) {
       _readSettings(_readXml(zip, 'settings.xml', budget), book);
@@ -1385,7 +1381,7 @@ abstract final class OdsSheetReader {
       final target = _attribute(element, 'target-range-address', _table);
       final parsed = _odsRangeAddress(target);
       final sheet = parsed == null ? null : book.sheetByName(parsed.sheet);
-      if (sheet == null || sheet.autoFilter != null) continue;
+      if (sheet == null) continue;
       final condition = element.firstChild('filter', namespaceUri: _table);
       // Other ranges only have a name.
       final name = _attribute(element, 'name', _table) ?? '';
@@ -1395,12 +1391,17 @@ abstract final class OdsSheetReader {
           _attribute(element, 'display-filter-buttons', _table) != 'true') {
         continue;
       }
-      sheet.autoFilter = readOdsFilter(
+      final filter = readOdsFilter(
         condition,
         sheet,
         parsed!.range,
         book.styles,
       );
+      if (sheet.autoFilter == null) {
+        sheet.autoFilter = filter;
+      } else if (sheet.filterAt(filter.range.start) == null) {
+        sheet.importedTableFilters.add(filter);
+      }
     }
     for (final element in _descendants(
       spreadsheet,

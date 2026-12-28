@@ -234,12 +234,10 @@ Map<String, String> _syncTable(
   set(root, 'totalsRowCount', table.totalsRow ? '1' : '0', '0');
 
   var filter = root.firstChild('autoFilter');
-  final own = identical(SmlTables.filtered(sheet), table)
-      ? sheet.autoFilter
-      : null;
+  final own = SmlTables.filterOf(sheet, table);
   final other = own == null ? sheet.autoFilter?.range : null;
   if (!table.headerRow ||
-      own == null && table.sharesFilter ||
+      own == null && table.hadFilter ||
       other != null &&
           other.minRow <= range.maxRow &&
           other.maxRow >= range.minRow &&

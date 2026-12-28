@@ -14,6 +14,9 @@ All notable changes to `quds_office_engine` are documented here.
   right-to-left sheets of `.xls` files. Formulas with
   names, `LN`, `EXP`, `CHOOSE`, `RAND`, financial and add-in functions were wrong or
   missing. Damaged files always end in `LegacySheetFormatException`.
+- `SmlWorksheet.filters`, `filterAt` and `isRowFiltered` cover the filters of all tables,
+  which are shown and saved together. `SmlTables.addFilter`, `filterOf` and
+  `removeFilter` replace `shareFilter`, and `SmlTable.hadFilter` replaces `sharesFilter`.
 - Pictures with more than 49% of a side cropped, and with edges beyond the picture,
   stay as they are in saved XLSX, PPTX and DOCX files, and up to 99% in PDF files.
 - `SmlRichString.of` makes a text with several fonts.

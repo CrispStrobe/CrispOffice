@@ -7,44 +7,80 @@ enum SmlTableProblem { tooSmall, overlap, merged }
 
 /// What tables need of the workbook around them.
 abstract final class SmlTables {
-  /// The table that the filter of [sheet] belongs to, if any.
+  /// The table that [SmlWorksheet.autoFilter] belongs to, if any.
   static SmlTable? filtered(SmlWorksheet sheet) {
-    final range = sheet.autoFilter?.range;
-    if (range == null) return null;
+    final filter = sheet.autoFilter;
+    if (filter == null) return null;
     for (final table in sheet.tables) {
-      if (table.headerRow &&
-          table.range.minCol == range.minCol &&
-          table.range.minRow == range.minRow &&
-          table.range.maxCol == range.maxCol &&
-          table.range.maxRow >= range.maxRow) {
-        return table;
-      }
+      if (_filters(table, filter)) return table;
     }
     return null;
   }
 
-  /// Makes the filter of [table] the one of [sheet], which has only one that
-  /// can be changed. Another table keeps its own as it is.
-  static void shareFilter(SmlWorksheet sheet, SmlTable table) {
-    if (!table.headerRow || identical(filtered(sheet), table)) return;
-    if (filtered(sheet) case final other?) {
-      other.sharesFilter = false;
-      sheet.importedTableFilters.add(sheet.autoFilter!);
-    } else if (sheet.autoFilter != null) {
-      return;
-    }
-    final start = table.range.start;
-    final own = sheet.importedTableFilters
-        .where((filter) => _same(filter.range.start, start))
-        .firstOrNull;
-    sheet
-      ..importedTableFilters.remove(own)
-      ..autoFilter = own ?? SmlAutoFilter(range: table.filterRange);
-    table.sharesFilter = true;
+  static bool _filters(SmlTable table, SmlAutoFilter filter) {
+    final range = filter.range;
+    return table.headerRow &&
+        table.range.minCol == range.minCol &&
+        table.range.minRow == range.minRow &&
+        table.range.maxCol == range.maxCol &&
+        table.range.maxRow >= range.maxRow;
   }
 
-  static bool _same(SmlCellRef a, SmlCellRef b) =>
-      a.col == b.col && a.row == b.row;
+  /// The filter of [table], if it has one.
+  static SmlAutoFilter? filterOf(SmlWorksheet sheet, SmlTable table) {
+    for (final filter in sheet.filters) {
+      if (_filters(table, filter)) return filter;
+    }
+    return null;
+  }
+
+  /// Gives [table] a filter of its own, if it has a header and none yet.
+  static void addFilter(SmlWorksheet sheet, SmlTable table) {
+    if (!table.headerRow || filterOf(sheet, table) != null) return;
+    _place(sheet, SmlAutoFilter(range: table.filterRange));
+    table.hadFilter = true;
+  }
+
+  /// Gives the cells in [range], which are no table, the filter of the sheet.
+  static void filterRange(SmlWorksheet sheet, SmlRange range) {
+    if (sheet.autoFilter case final filter? when filtered(sheet) != null) {
+      sheet.importedTableFilters.add(filter);
+    }
+    sheet.autoFilter = SmlAutoFilter(range: range);
+  }
+
+  static void _place(SmlWorksheet sheet, SmlAutoFilter filter) {
+    if (sheet.autoFilter == null) {
+      sheet.autoFilter = filter;
+    } else {
+      sheet.importedTableFilters.add(filter);
+    }
+  }
+
+  /// Puts [next] in the place of [filter].
+  static void replaceFilter(
+    SmlWorksheet sheet,
+    SmlAutoFilter filter,
+    SmlAutoFilter next,
+  ) {
+    if (identical(sheet.autoFilter, filter)) {
+      sheet.autoFilter = next;
+      return;
+    }
+    final index = sheet.importedTableFilters.indexOf(filter);
+    if (index >= 0) sheet.importedTableFilters[index] = next;
+  }
+
+  /// Takes [filter] away and shows the rows that it hides.
+  static void removeFilter(SmlWorksheet sheet, SmlAutoFilter filter) {
+    // Shows the rows that a filter from a file has hidden, too.
+    filter.hideValues(sheet, 0, const {});
+    if (identical(sheet.autoFilter, filter)) {
+      sheet.autoFilter = null;
+    } else {
+      sheet.importedTableFilters.remove(filter);
+    }
+  }
 
   static final _name = RegExp(r'^[\p{L}_\\][\p{L}\p{N}_.\\]*$', unicode: true);
   static final _address = RegExp(

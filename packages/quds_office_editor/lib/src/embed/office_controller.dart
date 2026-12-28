@@ -17171,15 +17171,14 @@ class SheetEditorController extends OfficeController {
 
   /// Whether the filter hides [row]. Commands on a selection leave such rows
   /// alone, as in Excel, because nobody sees what happens to them.
-  bool _isFilteredOut(int row) =>
-      sheet.autoFilter?.isRowExcludedFromSubtotal(sheet, row) ?? false;
+  bool _isFilteredOut(int row) => sheet.filters.any(
+    (filter) => filter.isRowExcludedFromSubtotal(sheet, row) ?? false,
+  );
 
   /// [row], or the next one in the direction [step] that can be seen. At the
   /// end of the sheet, the nearest in the other direction.
   int _shownRow(int row, int step) {
-    bool hidden(int row) =>
-        sheet.isRowHidden(row) ||
-        (sheet.autoFilter?.isRowHidden(sheet, row) ?? false);
+    bool hidden(int row) => sheet.isRowHidden(row) || sheet.isRowFiltered(row);
     for (final by in [step.sign, -step.sign]) {
       for (
         var at = row.clamp(0, SmlWorksheet.excelRowCount - 1);
@@ -18310,13 +18309,16 @@ class SheetEditorController extends OfficeController {
       delete: true,
       kept: [
         if (index == null)
-          if (sheet.autoFilter?.range case final filter?)
-            for (
-              var row = math.max(at, filter.minRow);
-              row <= math.min(at + rows - 1, filter.maxRow);
-              row++
-            )
-              if (_isFilteredOut(row)) row,
+          for (final row in {
+            for (final SmlAutoFilter(:range) in sheet.filters)
+              for (
+                var row = math.max(at, range.minRow);
+                row <= math.min(at + rows - 1, range.maxRow);
+                row++
+              )
+                row,
+          }.toList()..sort())
+            if (_isFilteredOut(row)) row,
       ],
     );
   }
@@ -19326,79 +19328,75 @@ class SheetEditorController extends OfficeController {
     );
   }
 
-  /// Puts a filter on the selection, or on the block of cells around a single
-  /// selected one. With [hide] it hides these values of a column.
+  /// The filter of the table that the active cell is in, or that of the cells
+  /// outside of tables.
+  SmlAutoFilter? get activeFilter {
+    if (activeTable case final table?) {
+      return SmlTables.filterOf(sheet, table);
+    }
+    return SmlTables.filtered(sheet) == null ? sheet.autoFilter : null;
+  }
+
+  /// Puts a filter on the table that the active cell is in, on the selection,
+  /// or on the block of cells around a single selected one. With [hide] it
+  /// hides these values of a column.
   void filterSelection({int relativeCol = 0, Set<String>? hide}) {
     if (!config.allowsMutation) {
       return;
     }
     commitPendingEdits();
-    if (_tableAt(sheet, activeCell) case final table?
-        when table.headerRow &&
-            !identical(SmlTables.filtered(sheet), table) &&
-            (sheet.autoFilter == null || SmlTables.filtered(sheet) != null)) {
-      if (_refusesOverwrite()) return;
-      _commitTables(sheet, () => SmlTables.shareFilter(sheet, table));
-    } else if (sheet.autoFilter == null) {
-      if (_refusesOverwrite()) return;
+    if (activeFilter == null) {
+      final table = activeTable;
+      if (table != null && !table.headerRow || _refusesOverwrite()) return;
       final range = _tableRange;
-      _commitFilter(
-        (target) => target.autoFilter = SmlAutoFilter(range: range),
-      );
+      _commitFilter((target) {
+        if (table != null) {
+          SmlTables.addFilter(target, table);
+        } else {
+          SmlTables.filterRange(target, range);
+        }
+      });
     }
     if (hide != null) hideFilterValues(relativeCol, hide);
   }
 
-  /// Hides the rows with [values] in a column of the filter, and shows others.
-  void hideFilterValues(int relativeCol, Set<String> values) {
+  /// Hides the rows with [values] in a column of [filter], or of
+  /// [activeFilter], and shows others.
+  void hideFilterValues(
+    int relativeCol,
+    Set<String> values, {
+    SmlAutoFilter? filter,
+  }) {
+    final own = filter ?? activeFilter ?? sheet.autoFilter;
     if (!config.allowsMutation ||
-        sheet.autoFilter == null ||
+        own == null ||
         _protectionForbids('autoFilter')) {
       return;
     }
-    _commitFilter(
-      (target) => target.autoFilter!.hideValues(target, relativeCol, values),
-    );
+    _commitFilter((target) => own.hideValues(target, relativeCol, values));
   }
 
-  /// clearFilter API.
+  /// Takes away [activeFilter] and shows the rows that it hides.
   void clearFilter() {
-    if (!config.allowsMutation ||
-        sheet.autoFilter == null ||
-        _refusesOverwrite()) {
-      return;
-    }
-    _commitFilter((target) {
-      // Shows the rows that a filter from a file has hidden, too.
-      target.autoFilter!.hideValues(target, 0, const {});
-      target.autoFilter = null;
-    });
+    final own = activeFilter ?? sheet.autoFilter;
+    if (!config.allowsMutation || own == null || _refusesOverwrite()) return;
+    _commitFilter((target) => SmlTables.removeFilter(target, own));
   }
 
   /// Changes the filter as one step that can be undone.
   void _commitFilter(void Function(SmlWorksheet sheet) change) {
     final target = sheet;
-    ({SmlAutoFilter? filter, Map<int, Set<String>> values, Set<int> rows})
-    capture() => (
-      filter: target.autoFilter,
-      values: {
-        for (final entry in {...?target.autoFilter?.hiddenValues}.entries)
-          entry.key: {...entry.value},
-      },
-      rows: {...target.hiddenRows},
-    );
-    final before = capture();
+    final filters = _FiltersSnap(target);
+    final rows = {...target.hiddenRows};
+    final tables = [for (final table in target.tables) table.hadFilter];
     void restore() {
-      target.autoFilter = before.filter;
-      target.autoFilter?.hiddenValues
-        ?..clear()
-        ..addAll({
-          for (final entry in before.values.entries)
-            entry.key: {...entry.value},
-        });
+      filters.restore();
+      for (final (index, had) in tables.indexed) {
+        target.tables[index].hadFilter = had;
+      }
       target.hiddenRows
         ..clear()
-        ..addAll(before.rows);
+        ..addAll(rows);
       recalculateWorkbook();
     }
 
@@ -19723,12 +19721,13 @@ class SheetEditorController extends OfficeController {
 
   /// toggleFilterValue API.
   void toggleFilterValue(int relativeCol, String value) {
-    if (!config.allowsMutation || sheet.autoFilter == null) {
+    final filter = activeFilter ?? sheet.autoFilter;
+    if (!config.allowsMutation || filter == null) {
       return;
     }
-    final hidden = sheet.autoFilter!.hiddenIn(sheet, relativeCol);
+    final hidden = filter.hiddenIn(sheet, relativeCol);
     if (!hidden.remove(value)) hidden.add(value);
-    hideFilterValues(relativeCol, hidden);
+    hideFilterValues(relativeCol, hidden, filter: filter);
   }
 
   /// The table that the active cell is in.
@@ -19774,7 +19773,7 @@ class SheetEditorController extends OfficeController {
     _commitTables(sheet, () {
       sheet.tables.add(table);
       _settleTable(sheet, table);
-      if (sheet.autoFilter == null) SmlTables.shareFilter(sheet, table);
+      SmlTables.addFilter(sheet, table);
     });
     return table;
   }
@@ -19933,9 +19932,8 @@ class SheetEditorController extends OfficeController {
           if (plain != formula) cell.moveFormula(plain);
         }
       }
-      if (identical(SmlTables.filtered(sheet), table)) {
-        sheet.autoFilter!.hideValues(sheet, 0, const {});
-        sheet.autoFilter = null;
+      if (SmlTables.filterOf(sheet, table) case final filter?) {
+        SmlTables.removeFilter(sheet, filter);
       }
       sheet.tables.remove(table);
       for (final tab in workbook.sheets) {
@@ -20033,14 +20031,17 @@ class SheetEditorController extends OfficeController {
   /// Extends [table] to [range], with the formulas of its last row in new ones.
   void _growTable(SmlWorksheet sheet, SmlTable table, SmlRange range) {
     final before = table.range;
-    final filter = sheet.autoFilter;
-    final filtered = identical(SmlTables.filtered(sheet), table);
+    final filter = SmlTables.filterOf(sheet, table);
     table.range = range;
-    if (filtered) {
-      sheet.autoFilter = filter!.moved(
-        table.filterRange,
-        row: (row) => row,
-        column: (column) => column,
+    if (filter != null) {
+      SmlTables.replaceFilter(
+        sheet,
+        filter,
+        filter.moved(
+          table.filterRange,
+          row: (row) => row,
+          column: (column) => column,
+        ),
       );
     }
     if (range.maxCol > before.maxCol) _settleTable(sheet, table);
@@ -22764,14 +22765,48 @@ class _HeadingSnap {
 
 /// The cells of a sheet with its tables, all pivot tables, and the formulas of
 /// other sheets.
+/// The filters of a sheet with the values that they hide.
+class _FiltersSnap {
+  _FiltersSnap(this.sheet)
+    : _own = sheet.autoFilter,
+      _tables = [...sheet.importedTableFilters],
+      _values = [
+        for (final filter in sheet.filters)
+          (
+            filter,
+            {
+              for (final MapEntry(:key, :value) in filter.hiddenValues.entries)
+                key: {...value},
+            },
+          ),
+      ];
+
+  final SmlWorksheet sheet;
+  final SmlAutoFilter? _own;
+  final List<SmlAutoFilter> _tables;
+  final List<(SmlAutoFilter, Map<int, Set<String>>)> _values;
+
+  void restore() {
+    sheet
+      ..autoFilter = _own
+      ..importedTableFilters.clear()
+      ..importedTableFilters.addAll(_tables);
+    for (final (filter, values) in _values) {
+      filter.hiddenValues
+        ..clear()
+        ..addAll({
+          for (final MapEntry(:key, :value) in values.entries) key: {...value},
+        });
+    }
+  }
+}
+
 class _TablesSnap {
   _TablesSnap._(
     this.sheet,
     this.grid,
     this.tables,
-    this.filter,
-    this.hiddenValues,
-    this.tableFilters,
+    this.filters,
     this.hiddenRows,
     this.others,
   );
@@ -22785,15 +22820,9 @@ class _TablesSnap {
     _SheetGridSnap.capture(sheet),
     [
       for (final table in sheet.tables)
-        (table: table, state: table.copy()..sharesFilter = table.sharesFilter),
+        (table: table, state: table.copy()..hadFilter = table.hadFilter),
     ],
-    sheet.autoFilter,
-    {
-      for (final MapEntry(:key, :value)
-          in (sheet.autoFilter?.hiddenValues ?? const {}).entries)
-        key: {...value},
-    },
-    [...sheet.importedTableFilters],
+    _FiltersSnap(sheet),
     {...sheet.hiddenRows},
     [
       for (final tab in book.sheets) _pivots(tab),
@@ -22835,9 +22864,7 @@ class _TablesSnap {
   final SmlWorksheet sheet;
   final _SheetGridSnap grid;
   final List<({SmlTable table, SmlTable state})> tables;
-  final SmlAutoFilter? filter;
-  final Map<int, Set<String>> hiddenValues;
-  final List<SmlAutoFilter> tableFilters;
+  final _FiltersSnap filters;
   final Set<int> hiddenRows;
   final List<void Function()> others;
 
@@ -22847,17 +22874,9 @@ class _TablesSnap {
       ..clear()
       ..addAll([for (final (:table, :state) in tables) table..assign(state)]);
     sheet
-      ..autoFilter = filter
-      ..importedTableFilters.clear()
-      ..importedTableFilters.addAll(tableFilters)
       ..hiddenRows.clear()
       ..hiddenRows.addAll(hiddenRows);
-    filter?.hiddenValues
-      ?..clear()
-      ..addAll({
-        for (final MapEntry(:key, :value) in hiddenValues.entries)
-          key: {...value},
-      });
+    filters.restore();
     for (final restore in others) {
       restore();
     }

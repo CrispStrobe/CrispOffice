@@ -1413,7 +1413,30 @@ class SmlWorksheet {
       identical(_filterWithImportedMode, autoFilter) &&
       (autoFilter?.retainsNativeSettings ?? true);
 
-  /// Saved filter visibility from native XLSX table parts.
+  /// All filters of the sheet: [autoFilter] and those of further tables.
+  List<SmlAutoFilter> get filters => [?autoFilter, ...importedTableFilters];
+
+  /// The filter with [cell] in its header.
+  SmlAutoFilter? filterAt(SmlCellRef cell) {
+    // The grid asks this for each cell that it draws.
+    bool heads(SmlAutoFilter filter) =>
+        cell.row == filter.range.minRow &&
+        cell.col >= filter.range.minCol &&
+        cell.col <= filter.range.maxCol;
+    if (autoFilter case final filter? when heads(filter)) return filter;
+    for (final filter in importedTableFilters) {
+      if (heads(filter)) return filter;
+    }
+    return null;
+  }
+
+  /// Whether the values that are not chosen in a filter hide [row]. Rows that
+  /// a filter had hidden in its file are in [hiddenRows].
+  bool isRowFiltered(int row) =>
+      (autoFilter?.isRowHidden(this, row) ?? false) ||
+      importedTableFilters.any((filter) => filter.isRowHidden(this, row));
+
+  /// The filters of tables other than the one that [autoFilter] belongs to.
   final List<SmlAutoFilter> importedTableFilters = <SmlAutoFilter>[];
 
   /// The parts of the file with tables that [tables] has, or had.
@@ -1755,7 +1778,7 @@ class SmlWorksheet {
   /// rowHeightAt API.
   double rowHeightAt(int row) {
     if (hiddenRows.contains(row)) return 0;
-    if (autoFilter != null && autoFilter!.isRowHidden(this, row)) {
+    if (isRowFiltered(row)) {
       return 0;
     }
     final authored = rowHeights[row];
@@ -1872,7 +1895,8 @@ class SmlWorksheet {
     for (final row in hiddenRows) {
       heights[row] = 0;
     }
-    if (autoFilter case final filter? when filter.enabled) {
+    for (final filter in filters) {
+      if (!filter.enabled) continue;
       for (
         var row = filter.range.minRow + 1;
         row <= filter.range.maxRow;

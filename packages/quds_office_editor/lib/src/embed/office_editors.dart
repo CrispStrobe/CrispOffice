@@ -2238,11 +2238,8 @@ class _QudsSheetEditorState extends State<QudsSheetEditor> {
       return;
     }
     final sheet = _c.sheet;
-    final filter = sheet.autoFilter;
-    if (filter == null ||
-        cell.row != filter.range.minRow ||
-        cell.col < filter.range.minCol ||
-        cell.col > filter.range.maxCol) {
+    final filter = sheet.filterAt(cell);
+    if (filter == null) {
       _c.moveSelectionTo(cell);
       _contextMenu = OfficeContextMenu.show(
         context: context,
@@ -2293,14 +2290,18 @@ class _QudsSheetEditorState extends State<QudsSheetEditor> {
     _focus.requestFocus();
     if (choice == null || !identical(_c.sheet, sheet)) return;
     if (choice.hidden case final hidden?) {
-      _c.hideFilterValues(column, hidden);
+      _c.hideFilterValues(column, hidden, filter: filter);
     } else if (choice.ascending case final ascending?) {
       // A filter from a file hides rows by their place, which sorting changes.
       if (filter.retainsNativeSettings &&
           sheet.hiddenRows.any(
             (row) => row > filter.range.minRow && row <= filter.range.maxRow,
           )) {
-        _c.hideFilterValues(column, filter.hiddenIn(sheet, column));
+        _c.hideFilterValues(
+          column,
+          filter.hiddenIn(sheet, column),
+          filter: filter,
+        );
       }
       _c.sortSelection(
         column: cell.col,

@@ -321,11 +321,17 @@ abstract final class OdsSheetWriter {
       }
       w.writeEndElement();
     }
-    final filters = book.sheets.where((sheet) => sheet.autoFilter != null);
+    final filters = [
+      for (final sheet in book.sheets)
+        for (final filter in sheet.filters) (sheet, filter),
+    ];
     if (filters.isNotEmpty) {
       w.writeStartElement('database-ranges', prefix: 'table');
-      for (final (index, sheet) in filters.indexed) {
-        _writeFilter(w, book, sheet, '__Anonymous_Sheet_DB__$index');
+      final tabs = <SmlWorksheet>{};
+      for (final (index, (sheet, filter)) in filters.indexed) {
+        // Each sheet can have one filter without a name.
+        final name = tabs.add(sheet) ? '__Anonymous_Sheet_DB__' : 'Filter_';
+        _writeFilter(w, book, sheet, filter, '$name$index');
       }
       w.writeEndElement();
     }
@@ -340,9 +346,9 @@ abstract final class OdsSheetWriter {
     XmlWriter w,
     SmlWorkbook book,
     SmlWorksheet sheet,
+    SmlAutoFilter filter,
     String name,
   ) {
-    final filter = sheet.autoFilter!;
     final range = filter.range;
     w.writeStartElement('database-range', prefix: 'table');
     w.writeAttribute('table:name', name);
@@ -560,7 +566,7 @@ abstract final class OdsSheetWriter {
       }
     }
 
-    final filter = sheet.autoFilter;
+    final filters = sheet.filters;
     final titles = sheet.printTitleRows;
     final plainRow = layout.rowStyle(
       sheet.effectiveDefaultRowHeightPx,
@@ -575,7 +581,10 @@ abstract final class OdsSheetWriter {
                 height,
                 automatic: sheet.hasImportedAutomaticRowHeight(row),
               ),
-        visibility: filter?.isRowExcludedFromSubtotal(sheet, row) ?? false
+        visibility:
+            filters.any(
+              (filter) => filter.isRowExcludedFromSubtotal(sheet, row) ?? false,
+            )
             ? 'filter'
             : sheet.hiddenRows.contains(row)
             ? 'collapse'
