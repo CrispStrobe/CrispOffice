@@ -1965,13 +1965,15 @@ class SheetSerializer {
     ).write(package, rels, book.sheets.expand((sheet) => sheet.allCells));
     final List<String> sheetIds = [];
     final Set<String> used = {};
+    final taken = {for (final sheet in book.sheets) ?sheet.sourcePartUri};
     for (int i = 0; i < book.sheets.length; i++) {
       String? uri =
           book.sheets[i].sourcePartUri ??
-          (fresh ? '/xl/worksheets/sheet${i + 1}.xml' : null);
+          (fresh && taken.isEmpty ? '/xl/worksheets/sheet${i + 1}.xml' : null);
       if (uri == null || used.contains(uri)) {
         var n = 1;
-        while (package.getPart('/xl/worksheets/sheet$n.xml') != null) {
+        while (taken.contains('/xl/worksheets/sheet$n.xml') ||
+            package.getPart('/xl/worksheets/sheet$n.xml') != null) {
           n++;
         }
         uri = '/xl/worksheets/sheet$n.xml';
@@ -2761,7 +2763,11 @@ class SheetSerializer {
       sheetUri,
     );
     final preserveOpaqueDrawing =
-        sourceXml != null && drawingId != null && sheet.drawings.isEmpty;
+        sourceXml != null &&
+        // Shapes of old files get their drawing before the sheet is written.
+        sourceXml.contains(RegExp(r'<(?:[\w.-]+:)?drawing\s')) &&
+        drawingId != null &&
+        sheet.drawings.isEmpty;
     final filter = sheet.autoFilter;
     final preserveFilter =
         sourceXml != null && filter?.retainsNativeSettings == true;
@@ -2789,6 +2795,7 @@ class SheetSerializer {
     w.writeAttribute('xmlns', OfficeNamespaces.x);
     if (printerSettingsId != null ||
         sheet.drawings.isNotEmpty ||
+        drawingId != null ||
         (tableIds?.isNotEmpty ?? false)) {
       w.writeNamespace('r', OfficeNamespaces.r);
     }

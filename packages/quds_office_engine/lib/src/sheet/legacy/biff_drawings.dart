@@ -7,6 +7,7 @@ import '../../visual/office_emf_bitmap.dart';
 import '../../visual/office_visual.dart';
 import '../model/sml_workbook.dart';
 import 'biff_formula.dart';
+import 'biff_shapes.dart';
 
 /// A part of an old Office drawing, which can have others within it.
 typedef _Part = ({int id, int instance, Uint8List data});
@@ -25,7 +26,7 @@ typedef BiffChartPlace = ({
   String? moves,
 });
 
-/// The pictures of a BIFF8 file. Drawings of other kinds are left out.
+/// The pictures and shapes of a BIFF8 file.
 class BiffDrawings {
   /// [group] is the data of all MSODRAWINGGROUP records.
   BiffDrawings(Uint8List group) {
@@ -49,12 +50,21 @@ class BiffDrawings {
   /// Puts the pictures of [drawing], which is the data of all MSODRAWING
   /// records of [sheet], on the sheet, and tells where its [charts] are, which
   /// are the numbers of their objects.
+  ///
+  /// The shapes among the [objects] go to [shapes], each with the numbers of
+  /// the drawings and charts that are under it.
   List<BiffChartPlace> read(
     Uint8List drawing,
     SmlWorksheet sheet, {
     Set<int> charts = const {},
+    List<BiffObject> objects = const [],
+    String? Function(int index)? color,
+    List<({int drawings, int charts, String anchor})>? shapes,
   }) {
     _objects = 0;
+    _known = objects;
+    _color = color;
+    _shapes = shapes;
     _charts = charts;
     final places = _places = [];
     for (final part in _parts(drawing)) {
@@ -65,6 +75,10 @@ class BiffDrawings {
     }
     return places;
   }
+
+  List<BiffObject> _known = const [];
+  String? Function(int index)? _color;
+  List<({int drawings, int charts, String anchor})>? _shapes;
 
   int _objects = 0;
   Set<int> _charts = const {};
@@ -127,7 +141,12 @@ class BiffDrawings {
     math.Rectangle<double>? place, {
     bool markers = false,
   }) {
-    if (place == null || place.width <= 0 || place.height <= 0) return;
+    if (place == null || place.width < 0 || place.height < 0) return;
+    if (shape.picture == 0 && !_charts.contains(shape.object)) {
+      _addShape(shape, sheet, place, markers: markers);
+      return;
+    }
+    if (place.width == 0 || place.height == 0) return;
     final (left, top) = (math.max(0.0, place.left), math.max(0.0, place.top));
     final (col, row) = (sheet.columnAt(left), sheet.rowAt(top));
     if (_charts.contains(shape.object)) {
@@ -173,6 +192,59 @@ class BiffDrawings {
         twoCellEditAs: markers ? shape.moves : null,
       ),
     );
+  }
+
+  void _addShape(
+    _Shape shape,
+    SmlWorksheet sheet,
+    math.Rectangle<double> place, {
+    required bool markers,
+  }) {
+    final object = shape.object < 0
+        ? null
+        : _known.elementAtOrNull(shape.object);
+    final shapes = _shapes;
+    if (object == null || shapes == null || shapes.length >= _maxPictures) {
+      return;
+    }
+    final (left, top) = (math.max(0.0, place.left), math.max(0.0, place.top));
+    SmlDrawingMarker at(double x, double y) {
+      final (col, row) = (sheet.columnAt(x), sheet.rowAt(y));
+      return (
+        col: col,
+        row: row,
+        colEmu: DrawingmlVisualIo.pixelsToEmu(x - sheet.columnLeft(col)),
+        rowEmu: DrawingmlVisualIo.pixelsToEmu(y - sheet.rowTop(row)),
+      );
+    }
+
+    final anchor =
+        BiffShape(
+          kind: shape.kind,
+          flags: shape.flags,
+          numbers: shape.numbers,
+          arrays: shape.arrays,
+          name: shape.name,
+          description: shape.description,
+          object: object,
+          color: _color ?? (_) => null,
+        ).anchor(
+          // Pictures and charts have numbers from two on.
+          10000 + shapes.length,
+          at(left, top),
+          (markers ? shape.endOn(sheet) : null) ??
+              at(place.left + place.width, place.top + place.height),
+          place.width,
+          place.height,
+          moves: markers ? shape.moves : null,
+        );
+    if (anchor != null) {
+      shapes.add((
+        drawings: sheet.drawings.length,
+        charts: _places.length,
+        anchor: anchor,
+      ));
+    }
   }
 
   static _Part? _entry(_Part part) {
@@ -260,6 +332,10 @@ class _Shape {
       }
 
       switch (part.id) {
+        case 0xF00A when bytes.remaining >= 8:
+          kind = part.instance;
+          bytes.u32();
+          flags = bytes.u32();
         case 0xF009 when bytes.remaining >= 16:
           space = rectangle();
         case 0xF00F when bytes.remaining >= 16:
@@ -284,8 +360,15 @@ class _Shape {
   bool hasObject = false;
   int object = -1;
 
+  /// What it is, and how it is turned over.
+  int kind = 0;
+  int flags = 0;
+
   List<int>? _anchor;
   final Map<int, int> numbers = {};
+
+  /// The properties that are lists.
+  final Map<int, Uint8List> arrays = {};
   String name = '';
   String description = '';
 
@@ -311,8 +394,35 @@ class _Shape {
         numbers[id & 0x3FFF] = value;
       }
     }
-    for (final (id, length) in long) {
+    for (var (id, length) in long) {
+      const lists = {
+        0x0145,
+        0x0146,
+        0x0151,
+        0x0155,
+        0x0156,
+        0x0157,
+        0x0197,
+        0x01CF,
+      };
+      if (lists.contains(id) && bytes.remaining >= 6) {
+        // Some have the length without that of the head.
+        final head = BiffBytes(
+          Uint8List.sublistView(bytes.data, bytes.pos, bytes.pos + 6),
+        );
+        final count = head.u16();
+        head.u16();
+        final size = switch (head.u16()) {
+          0xFFF0 => 4,
+          final size => size,
+        };
+        if (length > 0 && length == count * size) length += 6;
+      }
       if (length > bytes.remaining) return;
+      if (lists.contains(id)) {
+        arrays[id] = bytes.take(length);
+        continue;
+      }
       final data = BiffBytes(bytes.take(length));
       if (id != 0x0380 && id != 0x0381) continue;
       final text = String.fromCharCodes([

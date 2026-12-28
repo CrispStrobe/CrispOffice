@@ -310,6 +310,205 @@ abstract final class PresetPaths {
           (14767, 12877), (21600, 21600), (10012, 14915), (12222, 13987), //
           (5022, 9705), (7602, 8382), (0, 3890),
         ]);
+      case 'round1Rect':
+        p.corners([0, side * part('adj', 16667, 0.5), 0, 0], round: 2);
+      case 'round2SameRect':
+        final (top, bottom) = (
+          side * part('adj1', 16667, 0.5),
+          side * part('adj2', 0, 0.5),
+        );
+        p.corners([top, top, bottom, bottom], round: 15);
+      case 'round2DiagRect':
+        final (one, two) = (
+          side * part('adj1', 16667, 0.5),
+          side * part('adj2', 0, 0.5),
+        );
+        p.corners([one, two, one, two], round: 15);
+      case 'snipRoundRect':
+        p.corners([
+          side * part('adj1', 16667, 0.5),
+          side * part('adj2', 16667, 0.5),
+          0,
+          0,
+        ], round: 1);
+      case 'plaque':
+        final d = side * part('adj', 16667, 0.5);
+        p
+          ..move(0, d)
+          ..turn(0, 0, d, d, 90, -90)
+          ..turn(w, 0, d, d, 180, -90)
+          ..turn(w, h, d, d, 270, -90)
+          ..turn(0, h, d, d, 0, -90)
+          ..close();
+      case 'sun':
+        final size = part('adj', 25000, 0.46875).clamp(0.125, 0.46875);
+        final reach = 0.5 - size;
+        final near = (0.5 - reach * 0.92388) * 0.75;
+        final far = (0.5 - reach * 0.38269) * 0.75;
+        for (final (tip, one, two) in [
+          ((1.0, 0.5), (1 - near, 0.875 - far), (1 - near, far + 0.125)),
+          (
+            (0.85352, 0.14644),
+            (0.96338 - near, far + 0.03662),
+            (0.96338 - far, near + 0.03662),
+          ),
+        ]) {
+          for (var i = 0; i < 4; i++) {
+            // The same four times, by a quarter each.
+            (double, double) turned((double, double) point) {
+              var (px, py) = point;
+              for (var n = 0; n < i; n++) {
+                (px, py) = (1 - py, px);
+              }
+              return (px * w, py * h);
+            }
+
+            p.polygon([turned(tip), turned(one), turned(two)]);
+          }
+        }
+        p.oval(x, y, w * reach, h * reach);
+      case 'wave' || 'doubleWave':
+        final waves = preset == 'wave' ? 1 : 2;
+        final high = h * part('adj1', waves == 1 ? 12500 : 6250, 0.2);
+        final far = high * 10 / 3;
+        p.move(0, high);
+        for (var i = 0; i < waves; i++) {
+          final (from, wide) = (w * i / waves, w / waves);
+          p.curve(
+            from + wide / 3,
+            high - far,
+            from + wide * 2 / 3,
+            high + far,
+            from + wide,
+            high,
+          );
+        }
+        p.line(w, h - high);
+        for (var i = waves; i > 0; i--) {
+          final (from, wide) = (w * i / waves, w / waves);
+          p.curve(
+            from - wide / 3,
+            h - high + far,
+            from - wide * 2 / 3,
+            h - high - far,
+            from - wide,
+            h - high,
+          );
+        }
+        p.close();
+      case 'irregularSeal1':
+        p.grid(21600, 21600, const [
+          (10800, 5800), (14522, 0), (14155, 5325), (18380, 4457), //
+          (16702, 7315), (21097, 8137), (17607, 10475), (21600, 13290),
+          (16837, 12942), (18145, 18095), (14020, 14457), (13247, 19737),
+          (10532, 14935), (8485, 21600), (7715, 15627), (4762, 17617),
+          (5667, 13937), (135, 14587), (3722, 11775), (0, 8615),
+          (4627, 7617), (370, 2295), (7312, 6320), (8352, 2295),
+        ]);
+      case 'irregularSeal2':
+        p.grid(21600, 21600, const [
+          (11462, 4342), (14790, 0), (14525, 5777), (18007, 3172), //
+          (16380, 6532), (21600, 6645), (16985, 9402), (18270, 11290),
+          (16380, 12310), (18877, 15632), (14640, 14350), (14942, 17370),
+          (12180, 15935), (11612, 18842), (9872, 17370), (8700, 19712),
+          (7527, 18125), (4917, 21600), (4805, 18240), (1285, 17825),
+          (3330, 15370), (0, 12877), (3935, 11592), (1172, 8270),
+          (5372, 7817), (4502, 3625), (8550, 6382), (9722, 1887),
+        ]);
+      case 'noSmoking':
+        final d = side * part('adj', 18750, 0.5);
+        final (rx, ry) = (x - d, y - d);
+        p.oval(x, y, x, y);
+        if (rx > 0 && ry > 0) {
+          final open =
+              math.asin((d / (rx + ry)).clamp(0.0, 1.0)) * 180 / math.pi;
+          for (final from in [45 - open, 225 - open]) {
+            final angle = from * math.pi / 180;
+            p
+              ..move(x + rx * math.cos(angle), y + ry * math.sin(angle))
+              ..turn(x, y, rx, ry, from, 2 * open - 180)
+              ..close();
+          }
+        }
+      case 'blockArc':
+        final start = (p.guides['adj1'] ?? 10800000) / 60000;
+        final sweep = switch (((p.guides['adj2'] ?? 0) / 60000 - start) % 360) {
+          0 => 360.0,
+          final sweep => sweep,
+        };
+        final d = side * part('adj3', 25000, 0.5);
+        p
+          ..arc(x, y, x, y, start, sweep)
+          ..arc(x, y, x - d, y - d, start + sweep, -sweep)
+          ..close();
+      case 'bracePair':
+        final d = side * part('adj', 8333, 0.25);
+        for (final right in [false, true]) {
+          p.mirrored = right;
+          p
+            ..detail(2 * d, h)
+            ..turn(2 * d, h - d, d, d, 90, 90)
+            ..turn(0, y + d, d, d, 0, -90)
+            ..turn(0, y - d, d, d, 90, -90)
+            ..turn(2 * d, d, d, d, 180, 90);
+        }
+      case 'quadArrow':
+        final (a, b, c) = (
+          side * part('adj3', 22500, 0.5),
+          side * part('adj2', 22500, 0.5),
+          side * part('adj1', 22500) / 2,
+        );
+        p.polygon([
+          (0, y), (a, y - b), (a, y - c), (x - c, y - c), (x - c, a), //
+          (x - b, a), (x, 0), (x + b, a), (x + c, a), (x + c, y - c),
+          (w - a, y - c), (w - a, y - b), (w, y), (w - a, y + b),
+          (w - a, y + c), (x + c, y + c), (x + c, h - a), (x + b, h - a),
+          (x, h), (x - b, h - a), (x - c, h - a), (x - c, y + c),
+          (a, y + c), (a, y + b),
+        ]);
+      case 'bentUpArrow':
+        final thick = side * part('adj1', 25000, 0.5);
+        final half = side * part('adj2', 25000, 0.5);
+        final tip = side * part('adj3', 25000, 0.5);
+        final (left, right) = (w - half - thick / 2, w - half + thick / 2);
+        p.polygon([
+          (0, h - thick),
+          (left, h - thick),
+          (left, tip),
+          (w - 2 * half, tip), //
+          (w - half, 0), (w, tip), (right, tip), (right, h), (0, h),
+        ]);
+      case 'bentArrow':
+        final thick = side * part('adj1', 25000, 0.5);
+        final half = side * part('adj2', 25000, 0.5);
+        final tip = w - side * part('adj3', 25000, 0.5);
+        final top = half - thick / 2;
+        final outer = side * part('adj4', 43750);
+        final inner = math.max(0.0, outer - thick);
+        p
+          ..move(0, h)
+          ..turn(outer, top + outer, outer, outer, 180, 90)
+          ..open([
+            (tip, top), (tip, 0), (w, half), (tip, 2 * half), //
+            (tip, top + thick),
+          ], joined: true)
+          ..turn(thick + inner, top + thick + inner, inner, inner, 270, -90)
+          ..line(thick, h)
+          ..close();
+      case 'stripedRightArrow':
+        final half = h * part('adj1', 50000) / 2;
+        final tip = w - side * part('adj2', 50000, most(w, 0.84375));
+        final unit = side / 32;
+        for (final (from, to) in [(0.0, unit), (unit * 2, unit * 4)]) {
+          p.polygon([
+            (from, y - half), (to, y - half), (to, y + half), //
+            (from, y + half),
+          ]);
+        }
+        p.polygon([
+          (unit * 5, y - half), (tip, y - half), (tip, 0), (w, y), //
+          (tip, h), (tip, y + half), (unit * 5, y + half),
+        ]);
       case 'donut':
         final d = side * part('adj', 25000, 0.5);
         p
@@ -518,9 +717,9 @@ class _Path {
 
   void close() => points.add(const PmlPathPoint(0, 0, close: true));
 
-  void open(List<(double, double)> points) {
+  void open(List<(double, double)> points, {bool joined = false}) {
     for (final (index, (x, y)) in points.indexed) {
-      _add(x, y, move: index == 0);
+      _add(x, y, move: index == 0 && !joined);
     }
   }
 
@@ -532,14 +731,25 @@ class _Path {
   void grid(int wide, int high, List<(int, int)> points) =>
       polygon([for (final (x, y) in points) (x * w / wide, y * h / high)]);
 
-  /// A rectangle without its corners: top left, top right, and on.
-  void corners(List<double> sizes) {
+  /// A rectangle without its corners: top left, top right, and on. The bits of
+  /// [round] tell which of them are round.
+  void corners(List<double> sizes, {int round = 0}) {
     final [a, b, c, d] = sizes;
-    polygon([
-      (a, 0), (w - b, 0), if (b > 0) (w, b), (w, h - c), //
-      if (c > 0) (w - c, h), (d, h), if (d > 0) (0, h - d), //
-      if (a > 0) (0, a),
-    ]);
+    for (final (index, (size, cx, cy, from, to)) in [
+      (a, a, a, (0.0, a), (a, 0.0)),
+      (b, w - b, b, (w - b, 0.0), (w, b)),
+      (c, w - c, h - c, (w, h - c), (w - c, h)),
+      (d, d, h - d, (d, h), (0.0, h - d)),
+    ].indexed) {
+      _add(from.$1, from.$2, move: index == 0);
+      if (size <= 0) continue;
+      if (round & 1 << index == 0) {
+        _add(to.$1, to.$2);
+      } else {
+        turn(cx, cy, size, size, 180.0 + 90 * index, 90);
+      }
+    }
+    close();
   }
 
   void star(int tips, double inner, {double wide = 1, double high = 1}) {

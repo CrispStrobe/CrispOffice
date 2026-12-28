@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:quds_office_engine/quds_office_engine.dart';
@@ -127,5 +128,76 @@ void main() {
     // Areas have no ends.
     final star = _read('star5', line: '<a:tailEnd type="triangle"/>');
     expect(endedLine(star, 0, 0, 100, 100), isNull);
+  });
+
+  test('styled words stand on one line, each in the order of its writing', () {
+    final fonts = OfficeFontSet(
+      primary: SfntFont.parse(
+        File(
+          '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+        ).readAsBytesSync(),
+      ),
+    );
+    final deck = PmlPresentation(
+      slides: [
+        PmlSlide(
+          id: 256,
+          shapes: [
+            PmlShape(
+              id: 2,
+              name: 'Text',
+              text: 'big small אב גד end',
+              transform: const PmlTransform(cx: 400 * 12700, cy: 100 * 12700),
+              richText: [
+                PmlTextParagraph(
+                  runs: [
+                    PmlTextRun(text: 'big', fontSizePt: 30),
+                    PmlTextRun(text: ' ', fontSizePt: 30),
+                    PmlTextRun(text: 'small', fontSizePt: 10),
+                    PmlTextRun(text: ' אב גד ', fontSizePt: 10),
+                    PmlTextRun(text: 'end', fontSizePt: 20),
+                  ],
+                ),
+              ],
+            ),
+          ],
+        ),
+      ],
+    );
+    final file = PdfFile.open(OfficePdfExport.presentation(deck, fonts: fonts));
+    final runs = [
+      for (final run in file.displayList(0).runs)
+        if (run.text.trim().isNotEmpty) run,
+    ]..sort((a, b) => a.x.compareTo(b.x));
+    expect({
+      for (final run in runs) (run.y + run.height).round(),
+    }, hasLength(1));
+    final letters = runs.map((run) => run.text.trim()).join();
+    // Each word is read as it is written; the second one is on the left.
+    expect(letters, 'bigsmallגדאבend');
+  });
+
+  test('suns, waves and others have their outlines', () {
+    for (final (name, share) in [
+      ('sun', 0.31),
+      ('wave', 0.75),
+      ('doubleWave', 0.875),
+      ('plaque', 0.96),
+      ('round2SameRect', 0.99),
+      ('stripedRightArrow', 0.48),
+    ]) {
+      final path = PresetPaths.of(name, 20000, 10000)!;
+      expect(path.first.move, isTrue, reason: name);
+      expect(_area(path) / 2e8, closeTo(share, 0.03), reason: name);
+    }
+    for (final name in [
+      'irregularSeal1', 'irregularSeal2', 'noSmoking', 'blockArc', //
+      'bracePair', 'quadArrow', 'bentUpArrow', 'bentArrow',
+    ]) {
+      for (final point in PresetPaths.of(name, 20000, 10000)!) {
+        expect(point.x, inInclusiveRange(0, 20000), reason: name);
+        expect(point.y, inInclusiveRange(0, 10000), reason: name);
+      }
+    }
   });
 }

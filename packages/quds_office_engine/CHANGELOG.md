@@ -4,6 +4,14 @@ All notable changes to `quds_office_engine` are documented here.
 
 ## Unreleased
 
+- Text boxes, arrows and other shapes of old `.xls` files are read, with their texts, colors
+  and outlines, and stay when the file is saved.
+- Letters in colors that an `.xls` file defines itself have these colors, and the usual
+  width of its columns is that of the file.
+- Outlines that a slide or sheet draws itself have their curves and arcs, and more ready-made
+  shapes have their own outline: suns, waves, explosions, bent arrows and others.
+- In PDF files, letters of several sizes in a shape stand on one line, Arabic and Hebrew
+  words among others are in their order, and a space of its own between two words stays.
 - Charts of old `.xls` files are read (`BiffCharts`), also those that are a sheet of
   their own, which lie on an empty one here.
 - Charts over whole columns (`$B:$B`) are drawn, and those that say so in numbers

@@ -128,14 +128,24 @@ abstract final class SheetDrawingIo {
     String sheetUri,
     int drawingIndex, {
     SmlWorkbook? workbook,
+  }) => _syncSheet(sheet, package, sheetUri, workbook: workbook);
+
+  static void _syncSheet(
+    SmlWorksheet sheet,
+    OpcPackage package,
+    String sheetUri, {
+    SmlWorkbook? workbook,
+    _KeptAnchors? added,
   }) {
     final source = sheet.sourceDrawingAttachment;
-    if (sheet.drawings.isEmpty && source?.editable != true) return;
+    if (added == null && sheet.drawings.isEmpty && source?.editable != true) {
+      return;
+    }
     final sheetRels = package.relationshipsFor(sheetUri);
     final attached = _attachedDrawing(sheet, package, sheetRels);
     final imported = attached?.relationship;
-    _KeptAnchors? groups;
-    if (sheet.drawings.isEmpty) {
+    var groups = added;
+    if (sheet.drawings.isEmpty && added == null) {
       if (attached != null && !_isShared(package, sheetUri, attached.part)) {
         groups = _KeptAnchors.read(
           attached.part.readText(),
@@ -390,6 +400,45 @@ abstract final class SheetDrawingIo {
       part: package.getPart(drawingUri)!,
       editable: sheet.drawings.isNotEmpty,
       pictureSource: null,
+    );
+  }
+
+  /// Puts [shapes] on a [sheet] that has no drawing in the package of [book],
+  /// each over as many of its charts and pictures as it says. They are the text
+  /// of anchors that use the prefixes in [namespaces].
+  static void addShapes(
+    SmlWorkbook book,
+    SmlWorksheet sheet,
+    List<({int below, String anchor})> shapes,
+    Map<String, String> namespaces,
+  ) {
+    if (shapes.isEmpty || sheet.sourceDrawingAttachment != null) return;
+    final package = book.ensurePackage();
+    // The sheets have their places in the package before they are written.
+    for (final (index, tab) in book.sheets.indexed) {
+      tab.sourcePartUri ??= '/xl/worksheets/sheet${index + 1}.xml';
+    }
+    final kept = _KeptAnchors('xdr', {
+      for (final MapEntry(:key, :value) in namespaces.entries)
+        'xmlns:$key': value,
+    }, namespaces);
+    var drawings = 0;
+    for (final (:below, :anchor) in shapes) {
+      for (; drawings < math.min(below, sheet.drawings.length); drawings++) {
+        kept.anchorSlots.add(null);
+      }
+      kept.anchorSlots.add(anchor);
+      kept.drawingIds.addAll([
+        for (final id in RegExp(r'cNvPr id="(\d+)"').allMatches(anchor))
+          int.parse(id[1]!),
+      ]);
+    }
+    _syncSheet(
+      sheet,
+      package,
+      sheet.sourcePartUri!,
+      workbook: book,
+      added: kept,
     );
   }
 

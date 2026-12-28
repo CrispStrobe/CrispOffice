@@ -9,6 +9,7 @@ import '../../xml/xml_writer.dart';
 import '../anim/pml_motion_io.dart';
 import '../model/pml_arrange.dart';
 import '../model/pml_presentation.dart';
+import 'custom_paths.dart';
 import 'preset_paths.dart';
 import 'slide_rich_text.dart';
 
@@ -707,29 +708,20 @@ void _resolveGroupGeometry(String xml, List<PmlShape> shapes) {
           corner: guides['adj3'] ?? defaults.corner,
         );
       }
-      final nativePath = a(a(a(properties, 'custGeom'), 'pathLst'), 'path');
-      if (nativePath != null) {
-        final points = <PmlPathPoint>[];
-        for (final cmd in nativePath.childElements) {
-          if (cmd.localName == 'close') {
-            points.add(const PmlPathPoint(0, 0, close: true));
-          } else if (cmd.localName == 'moveTo' || cmd.localName == 'lnTo') {
-            final pt = a(cmd, 'pt');
-            points.add(
-              PmlPathPoint(
-                number(pt, 'x').round(),
-                number(pt, 'y').round(),
-                move: cmd.localName == 'moveTo',
-              ),
+      final custom = a(properties, 'custGeom');
+      final own = custom == null
+          ? null
+          : readCustomPath(
+              custom,
+              shape.transform.cx.toDouble(),
+              shape.transform.cy.toDouble(),
             );
-          }
-        }
-        if (points.length >= 2) {
-          shape.preset = PmlShapePreset.freeform;
-          shape.path = points;
-          shape.pathWidth = int.tryParse(nativePath.getAttribute('w') ?? '');
-          shape.pathHeight = int.tryParse(nativePath.getAttribute('h') ?? '');
-        }
+      if (own != null) {
+        shape
+          ..preset = PmlShapePreset.freeform
+          ..path = own.points
+          ..pathWidth = own.width
+          ..pathHeight = own.height;
       }
       if (mapping == null) continue;
       final transform = shape.transform;

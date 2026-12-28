@@ -12665,45 +12665,103 @@ abstract final class OfficePdfExport {
       } else if (align == _TextAlign.right) {
         cx += maxWidth - width;
       }
-      for (final _RichWord word in current) {
-        final _RichSegment? first = word.segments.isEmpty
-            ? null
-            : word.segments.first;
-        if (word.spaceBefore && first != null) {
+      // Letters of all sizes stand on one line.
+      final baseline =
+          cy +
+          current
+              .expand((word) => word.segments)
+              .fold(0.0, (size, segment) => math.max(size, segment.size));
+      for (final (:segment, :text, :level) in _inVisualOrder(
+        current,
+        paragraph.rightToLeft ? 1 : 0,
+      )) {
+        final family = segment.family.isEmpty ? null : segment.family;
+        if (text == null) {
           cx += sink.spaceWidth(
-            first.size,
-            bold: first.bold,
-            italic: first.italic,
-            family: first.family,
-          );
-        }
-        for (final _RichSegment segment in word.segments) {
-          if (paint) {
-            sink.drawText(
-              segment.text,
-              cx,
-              cy + segment.size,
-              segment.size,
-              segment.color,
-              bold: segment.bold,
-              italic: segment.italic,
-              family: segment.family.isEmpty ? null : segment.family,
-              baseLevel: paragraph.rightToLeft ? 1 : 0,
-            );
-          }
-          cx += sink.measureStyled(
-            segment.text,
             segment.size,
             bold: segment.bold,
             italic: segment.italic,
             family: segment.family,
-            baseLevel: paragraph.rightToLeft ? 1 : 0,
+          );
+          continue;
+        }
+        if (paint) {
+          sink.drawText(
+            text,
+            cx,
+            baseline,
+            segment.size,
+            segment.color,
+            bold: segment.bold,
+            italic: segment.italic,
+            family: family,
+            baseLevel: level & 1,
           );
         }
+        cx += sink.measureStyled(
+          text,
+          segment.size,
+          bold: segment.bold,
+          italic: segment.italic,
+          family: segment.family,
+          baseLevel: level & 1,
+        );
       }
       cy += height;
     }
     return cy - y;
+  }
+
+  /// The words of a line from left to right, which is not the way they are read
+  /// if some of them are in Arabic or Hebrew. Pieces without a text are spaces.
+  static List<({_RichSegment segment, String? text, int level})> _inVisualOrder(
+    List<_RichWord> line,
+    int baseLevel,
+  ) {
+    final letters = <int>[];
+    final owners = <_RichSegment>[];
+    final spaces = <bool>[];
+    for (final (index, word) in line.indexed) {
+      if (word.segments.isEmpty) continue;
+      if (word.spaceBefore && index > 0) {
+        letters.add(0x20);
+        owners.add(word.segments.first);
+        spaces.add(true);
+      }
+      for (final segment in word.segments) {
+        for (final letter in segment.text.runes) {
+          letters.add(letter);
+          owners.add(segment);
+          spaces.add(false);
+        }
+      }
+    }
+    final levels = Uax9Bidi.embeddingLevels(letters, baseLevel: baseLevel);
+    final pieces = <({_RichSegment segment, String? text, int level})>[];
+    for (var at = 0; at < letters.length;) {
+      var end = at + 1;
+      while (!spaces[at] &&
+          end < letters.length &&
+          !spaces[end] &&
+          identical(owners[end], owners[at]) &&
+          levels[end] == levels[at]) {
+        end++;
+      }
+      pieces.add((
+        segment: owners[at],
+        text: spaces[at]
+            ? null
+            : String.fromCharCodes(letters.sublist(at, end)),
+        level: levels[at],
+      ));
+      at = end;
+    }
+    return [
+      for (final index in Uax9Bidi.visualOrder([
+        for (final piece in pieces) piece.level,
+      ]))
+        pieces[index],
+    ];
   }
 
   static PmlTextRun? _firstRichRun(PmlTextParagraph paragraph) {
