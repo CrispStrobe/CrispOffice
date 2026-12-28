@@ -181,5 +181,9 @@ abstract final class SmlTables {
         ..formula = next(rule.formula)
         ..formula2 = next(rule.formula2);
     }
+    for (final pivot in sheet.pivots) {
+      final name = names[pivot.sourceName?.toLowerCase()];
+      if (name != null) pivot.sourceName = name;
+    }
   }
 }

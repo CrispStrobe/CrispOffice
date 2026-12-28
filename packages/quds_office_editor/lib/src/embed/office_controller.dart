@@ -15750,6 +15750,10 @@ class SheetEditorController extends OfficeController {
   static const protectedMessage = 'The sheet is protected.';
   static const occupiedMessage = 'The cells for the result are not empty.';
   static const noNumbersMessage = 'Select the cells with numbers first.';
+  static const pivotSourceMessage =
+      'The cells that this pivot table summarizes are gone or empty.';
+  static const pivotUnknownMessage =
+      'Only the program that made this pivot table can calculate it.';
   static const tableOverlapMessage = 'Tables cannot overlap.';
   static const tableMergedMessage = 'A table cannot have merged cells.';
   static const tableTooSmallMessage = 'A table needs a row below its header.';
@@ -19850,6 +19854,17 @@ class SheetEditorController extends OfficeController {
         sheet.autoFilter = null;
       }
       sheet.tables.remove(table);
+      for (final tab in workbook.sheets) {
+        for (final pivot in tab.pivots) {
+          if (pivot.sourceName?.toLowerCase() != table.name.toLowerCase()) {
+            continue;
+          }
+          pivot
+            ..sourceName = null
+            ..sourceSheetName = sheet.name
+            ..source = table.filterRange;
+        }
+      }
     });
   }
 
@@ -20137,30 +20152,133 @@ class SheetEditorController extends OfficeController {
     return true;
   }
 
-  /// insertPivot API.
-  void insertPivot({
+  /// The pivot table that the active cell is in.
+  SmlPivotTable? get activePivot {
+    for (final pivot in sheet.pivots) {
+      if (pivot.range?.containsRef(activeCell) ?? false) return pivot;
+    }
+    return null;
+  }
+
+  /// Whether the workbook has pivot tables that can be calculated again.
+  bool get hasPivots => workbook.sheets.any(
+    (sheet) => sheet.pivots.any((pivot) => pivot.canRefresh),
+  );
+
+  /// Summarizes [source], whose first row is its header, from [origin] on or
+  /// beside it. A table is followed when it grows. Null if there is no room or
+  /// nothing to summarize.
+  SmlPivotTable? insertPivot({
     required SmlRange source,
     required int rowField,
     required int dataField,
+    int? columnField,
+    SmlPivotFunction function = SmlPivotFunction.sum,
     SmlCellRef? origin,
     String? dataName,
+    String? totalLabel,
+    String? blankLabel,
   }) {
-    if (!config.allowsMutation) {
-      return;
-    }
-    final SmlPivotTable pivot = SmlPivotTable(
+    if (!config.allowsMutation) return null;
+    commitPendingEdits();
+    if (_refusesOverwrite()) return null;
+    final table = sheet.tables
+        .where(
+          (table) =>
+              table.filterRange.start.a1 == source.start.a1 &&
+              table.filterRange.end.a1 == source.end.a1,
+        )
+        .firstOrNull;
+    final pivot = SmlPivotTable(
+      name: SmlPivotTable.newName(workbook),
       source: source,
+      sourceSheetName: sheet.name,
+      sourceName: table?.name,
       rowField: rowField,
+      columnField: columnField,
       dataField: dataField,
+      function: function,
       dataName: dataName,
+      totalLabel: totalLabel,
+      blankLabel: blankLabel,
     );
-    if (_refusesOverwrite()) return;
-    final at = origin ?? activeCell;
-    commands.beginBatch();
-    _commitList(sheet.pivots, (pivots) => pivots.add(pivot));
-    _mutateSheetGrid((sheet) => pivot.materialize(sheet, at));
-    commands.endBatch();
+    final at = origin ?? SmlCellRef(source.maxCol + 2, source.minRow);
+    if (_refusesPivot(pivot.problem(workbook, sheet, at: at))) return null;
+    _commitTables(sheet, () {
+      sheet.pivots.add(pivot);
+      pivot.refresh(workbook, sheet, at: at);
+    });
+    return pivot;
+  }
+
+  bool _refusesPivot(SmlPivotProblem? problem) {
+    if (problem == null) return false;
+    lastValidationError = switch (problem) {
+      SmlPivotProblem.source => pivotSourceMessage,
+      SmlPivotProblem.room => occupiedMessage,
+      SmlPivotProblem.unknown => pivotUnknownMessage,
+    };
     notifyListeners();
+    return true;
+  }
+
+  /// Changes what [pivot], which is on this sheet, summarizes and how.
+  bool changePivot(
+    SmlPivotTable pivot,
+    SmlPivotTable Function(SmlPivotTable copy) change,
+  ) {
+    if (!config.allowsMutation || !sheet.pivots.contains(pivot)) return false;
+    commitPendingEdits();
+    if (_refusesOverwrite()) return false;
+    final next = change(pivot.copy());
+    if (_refusesPivot(next.problem(workbook, sheet))) return false;
+    _commitTables(sheet, () {
+      pivot
+        ..assign(next)
+        ..refresh(workbook, sheet);
+    });
+    return true;
+  }
+
+  /// Takes [pivot] and its values off this sheet.
+  void removePivot(SmlPivotTable pivot) {
+    if (!config.allowsMutation || !sheet.pivots.contains(pivot)) return;
+    commitPendingEdits();
+    if (_refusesOverwrite()) return;
+    _commitTables(sheet, () {
+      pivot.clear(sheet);
+      sheet.pivots.remove(pivot);
+    });
+  }
+
+  /// Calculates all pivot tables of the workbook again. False if one of them
+  /// has no room or no source, or if there is none.
+  bool refreshPivots() {
+    if (!config.allowsMutation) return false;
+    commitPendingEdits();
+    SmlPivotProblem? problem;
+    var done = false;
+    final tabs = <SmlWorksheet, List<SmlPivotTable>>{};
+    for (final tab in workbook.sheets) {
+      if (tab.protection?.enabled ?? false) continue;
+      for (final pivot in tab.pivots) {
+        final found = pivot.problem(workbook, tab);
+        problem ??= found;
+        if (found == null) (tabs[tab] ??= []).add(pivot);
+      }
+    }
+    if (tabs.isNotEmpty) {
+      commands.beginBatch();
+      for (final MapEntry(key: tab, value: pivots) in tabs.entries) {
+        _commitTables(tab, () {
+          for (final pivot in pivots) {
+            done = pivot.refresh(workbook, tab) || done;
+          }
+        });
+      }
+      commands.endBatch();
+    }
+    return !_refusesPivot(problem) && done;
   }
 }
 
@@ -22549,7 +22667,8 @@ class _HeadingSnap {
   }
 }
 
-/// The cells of a sheet with its tables, and the formulas of other sheets.
+/// The cells of a sheet with its tables, all pivot tables, and the formulas of
+/// other sheets.
 class _TablesSnap {
   _TablesSnap._(
     this.sheet,
@@ -22559,7 +22678,7 @@ class _TablesSnap {
     this.hiddenValues,
     this.tableFilters,
     this.hiddenRows,
-    this.formulas,
+    this.others,
   );
 
   factory _TablesSnap.capture(
@@ -22582,6 +22701,7 @@ class _TablesSnap {
     [...sheet.importedTableFilters],
     {...sheet.hiddenRows},
     [
+      for (final tab in book.sheets) _pivots(tab),
       if (everySheet)
         for (final tab in book.sheets) ...[
           if (!identical(tab, sheet))
@@ -22605,6 +22725,13 @@ class _TablesSnap {
     ],
   );
 
+  static void Function() _pivots(SmlWorksheet tab) {
+    final all = [for (final pivot in tab.pivots) (pivot, pivot.copy())];
+    return () => tab.pivots
+      ..clear()
+      ..addAll([for (final (pivot, state) in all) pivot..assign(state)]);
+  }
+
   static void Function() _formula(SmlCell cell) {
     final formula = cell.formula!;
     return () => cell.moveFormula(formula);
@@ -22617,7 +22744,7 @@ class _TablesSnap {
   final Map<int, Set<String>> hiddenValues;
   final List<SmlAutoFilter> tableFilters;
   final Set<int> hiddenRows;
-  final List<void Function()> formulas;
+  final List<void Function()> others;
 
   void restore() {
     grid.restore(sheet);
@@ -22636,7 +22763,7 @@ class _TablesSnap {
         for (final MapEntry(:key, :value) in hiddenValues.entries)
           key: {...value},
       });
-    for (final restore in formulas) {
+    for (final restore in others) {
       restore();
     }
   }

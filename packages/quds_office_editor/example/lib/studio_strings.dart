@@ -367,6 +367,18 @@ String studioSheetProblem(StudioLanguage language, String message) {
       'Markieren Sie zuerst die Zellen mit den Zahlen.',
       'حدد أولًا الخلايا التي فيها الأرقام.',
     ),
+    SheetEditorController.pivotSourceMessage => strings.choose(
+      message,
+      'Die Zellen, die diese Pivot-Tabelle zusammenfasst, fehlen oder sind '
+          'leer.',
+      'الخلايا التي يلخصها هذا الجدول المحوري محذوفة أو فارغة.',
+    ),
+    SheetEditorController.pivotUnknownMessage => strings.choose(
+      message,
+      'Nur das Programm, aus dem diese Pivot-Tabelle stammt, kann sie '
+          'berechnen.',
+      'لا يمكن حساب هذا الجدول المحوري إلا بالبرنامج الذي أنشأه.',
+    ),
     SheetEditorController.tableOverlapMessage => strings.choose(
       message,
       'Tabellen können sich nicht überschneiden.',

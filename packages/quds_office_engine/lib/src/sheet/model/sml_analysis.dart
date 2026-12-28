@@ -9,6 +9,7 @@ import '../formula/formula_refs.dart';
 import 'sml_conditional_format.dart';
 import 'sml_workbook.dart';
 
+export 'sml_pivot.dart';
 export 'sml_table.dart';
 
 /// A defined name and its owner. [localSheetId] is a zero-based worksheet
@@ -1228,89 +1229,4 @@ class SmlSheetProtection {
   /// or `formatRows`, although the sheet is protected.
   bool allows(String action) =>
       !enabled || const {'0', 'false'}.contains(nativeAttributes[action]);
-}
-
-/// A compact pivot cache: one row field, one data field, SUM aggregation.
-class SmlPivotTable {
-  /// SmlPivotTable API.
-  SmlPivotTable({
-    required this.source,
-    required this.rowField,
-    required this.dataField,
-    this.name = 'Pivot',
-    this.dataName,
-    this.sourceSheetName,
-    this.sourcePartUri,
-    this.cachePartUri,
-  });
-
-  /// Imported pivot/cache owners and source worksheet name.
-  String? sourcePartUri;
-  String? cachePartUri;
-  String? sourceSheetName;
-
-  /// Source range including a header row.
-  SmlRange source;
-
-  /// 0-based column inside [source] used as the row label.
-  int rowField;
-
-  /// 0-based column inside [source] summed into values.
-  int dataField;
-
-  /// name API.
-  String name;
-
-  /// The heading of the sums, if it is not to be `Sum of ` and their column.
-  String? dataName;
-
-  /// Evaluates grouped sums: header row + one result row per distinct label.
-  List<List<Object?>> evaluate(SmlWorksheet sheet) {
-    final int labelCol = source.minCol + rowField;
-    final int valueCol = source.minCol + dataField;
-    final String labelHeader = sheet
-        .cell(SmlCellRef(labelCol, source.minRow))
-        .asString;
-    final String valueHeader = sheet
-        .cell(SmlCellRef(valueCol, source.minRow))
-        .asString;
-    final Map<String, double> sums = <String, double>{};
-    for (int r = source.minRow + 1; r <= source.maxRow; r++) {
-      final String label = sheet.cell(SmlCellRef(labelCol, r)).asString;
-      if (label.isEmpty) {
-        continue;
-      }
-      final double n = sheet.cell(SmlCellRef(valueCol, r)).asNumber ?? 0;
-      sums[label] = (sums[label] ?? 0) + n;
-    }
-    final List<String> keys = sums.keys.toList()..sort();
-    return <List<Object?>>[
-      <Object?>[
-        labelHeader.isEmpty ? 'Row' : labelHeader,
-        dataName ?? 'Sum of $valueHeader',
-      ],
-      for (final String key in keys) <Object?>[key, sums[key]],
-    ];
-  }
-
-  /// Writes the evaluated cache starting at [origin].
-  void materialize(SmlWorksheet sheet, SmlCellRef origin) {
-    final List<List<Object?>> rows = evaluate(sheet);
-    for (int r = 0; r < rows.length; r++) {
-      for (int c = 0; c < rows[r].length; c++) {
-        final SmlCell cell = sheet.cell(
-          SmlCellRef(origin.col + c, origin.row + r),
-        );
-        final Object? value = rows[r][c];
-        cell.formula = null;
-        if (value is num) {
-          cell.type = SmlCellType.number;
-          cell.value = value;
-        } else {
-          cell.type = SmlCellType.string;
-          cell.value = value?.toString() ?? '';
-        }
-      }
-    }
-  }
 }

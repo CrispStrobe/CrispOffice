@@ -20,7 +20,7 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
 - [ ] **Portable Zotero libraries** — Qualify the new ZIP picker in installed desktop and web editors, including cancellation, file-provider streaming and collection selection. Check linked user and group items against the original Zotero profile. See [Zotero support](docs/zotero-support.md#portable-crispzotlib-libraries).
 
 - [ ] **Sheets, as people know them from other programs**
-  - Pivot tables made here are saved as plain cells, and are not calculated again.
+  - Pivot tables have one field for the rows, one for the columns and one for the values. Those from Excel with more fields, filters or groups are kept, but cannot be calculated again here.
   - Charts are not written to ODS files, and old `.xls` files lose which cells are unlocked.
   - Tables grow as people type below them, but not when cells are pasted there. Only one table of a sheet can be filtered at a time.
 

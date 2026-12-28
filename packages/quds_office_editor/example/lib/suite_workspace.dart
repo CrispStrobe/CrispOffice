@@ -8928,7 +8928,14 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
             Icons.pivot_table_chart,
             _t('Pivot', StudioStrings.de('Pivot'), 'محور'),
             _canMutate ? () => _sheetDialog(showStudioSheetSummary) : null,
+            selected: _sheet.activePivot != null,
           ),
+          if (_sheet.hasPivots)
+            _cmd(
+              Icons.refresh,
+              _t('Refresh', 'Aktualisieren', 'تحديث'),
+              _canMutate ? _refreshPivots : null,
+            ),
           _cmd(
             Icons.south,
             _t('Fill', StudioStrings.de('Fill'), 'تعبئة'),
@@ -11687,6 +11694,14 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     ]),
     SuiteApp.pdf => const OfficeFontSet(),
   };
+
+  void _refreshPivots() {
+    _sheet.lastValidationError = null;
+    if (_sheet.refreshPivots()) return;
+    if (_sheet.lastValidationError case final message?) {
+      _toast(studioSheetProblem(_language, message));
+    }
+  }
 
   void _bindHostActions(OfficeController controller) {
     controller.onPrintRequested = _printFile;

@@ -4,6 +4,12 @@ All notable changes to `quds_office_engine` are documented here.
 
 ## Unreleased
 
+- `SmlPivotTable` can have a field for its columns, count, average and so on, has
+  totals, and knows its `range`. `refresh` calculates it again from its source,
+  which can be a table by name, and `problem` says why it cannot. XLSX files have
+  it with all of its items, and ODS files have it, too. Those with a source that
+  is no range of the file stay in it when it is saved.
+- `XmlElement.setAttribute` no longer declares a namespace prefix twice.
 - `SmlTable` is saved as a table that Excel knows, with its style, bands, header,
   totals and filter, and is read from files with all of these. Formulas on every
   sheet can use `Items[Price]`, `Items[[#Totals],[Price]]` and, within the table,

@@ -103,8 +103,12 @@ class XmlElement extends XmlNode {
     String namespaceUri = '',
   }) {
     for (final XmlAttribute attr in attributes) {
+      // Parsed declarations of namespaces have no namespace of their own. A
+      // second one with the same prefix would not be XML.
       if (attr.localName == localName &&
-          (namespaceUri.isEmpty || attr.namespaceUri == namespaceUri)) {
+          (prefix == 'xmlns'
+              ? attr.prefix == prefix
+              : namespaceUri.isEmpty || attr.namespaceUri == namespaceUri)) {
         attr.value = value;
         if (prefix.isNotEmpty) {
           attr.prefix = prefix;

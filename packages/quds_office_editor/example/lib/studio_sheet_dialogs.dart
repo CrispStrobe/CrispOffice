@@ -1141,17 +1141,34 @@ class _SummaryDialog extends StatefulWidget {
 
 class _SummaryDialogState extends State<_SummaryDialog> {
   late final _T t = StudioStrings(widget.language).choose;
-  late final SmlRange? _range = _table();
-  late var _label = 0;
-  late var _value = _firstNumbers();
+
+  /// The one that the dialog changes, if there is one already.
+  late final SmlPivotTable? _pivot = widget.controller.activePivot;
+  late final (SmlWorksheet, SmlRange)? _source = _findSource();
+  late int _label = _pivot?.rowField ?? 0;
+  late int _across = _pivot?.columnField ?? -1;
+  late int _value = _pivot?.dataField ?? _firstNumbers();
+  late SmlPivotFunction _function = _pivot?.function ?? SmlPivotFunction.sum;
   String? _error;
 
-  /// The selected cells that have something in them.
+  (SmlWorksheet, SmlRange)? _findSource() {
+    final controller = widget.controller;
+    if (_pivot case final pivot?) {
+      return pivot.sourceIn(controller.workbook, controller.sheet);
+    }
+    final cells = _table();
+    return cells == null ? null : (controller.sheet, cells);
+  }
+
+  /// The table around the active cell, or the selected cells that have
+  /// something in them.
   SmlRange? _table() {
     final controller = widget.controller;
-    final selected = controller.selection.range.isSingleCell
-        ? controller.activeTable?.filterRange ?? controller.selection.range
-        : controller.selection.range;
+    var selected = controller.selection.range;
+    if (selected.isSingleCell) {
+      if (controller.activeTable case final table?) return table.filterRange;
+      selected = SmlAnalysis.region(controller.sheet, selected.start);
+    }
     var rows = 0;
     var columns = 0;
     for (final cell in controller.sheet.allCells) {
@@ -1171,63 +1188,120 @@ class _SummaryDialogState extends State<_SummaryDialog> {
   }
 
   int _firstNumbers() {
-    final range = _range;
-    if (range == null) return 0;
+    final source = _source;
+    if (source == null) return 0;
+    final (sheet, range) = source;
     for (var c = range.minCol; c <= range.maxCol; c++) {
-      final below = widget.controller.sheet.cellOrNull(
-        SmlCellRef(c, range.minRow + 1),
-      );
+      final below = sheet.cellOrNull(SmlCellRef(c, range.minRow + 1));
       if (below?.asNumber != null) return c - range.minCol;
     }
     return range.maxCol - range.minCol;
   }
 
-  Map<int, String> get _columns => {
-    for (var c = _range!.minCol; c <= _range.maxCol; c++)
-      c - _range.minCol: _heading(c),
-  };
+  Map<int, String> get _columns {
+    final (_, range) = _source!;
+    return {
+      for (var c = range.minCol; c <= range.maxCol; c++)
+        c - range.minCol: _heading(c),
+    };
+  }
 
   String _heading(int column) {
-    final controller = widget.controller;
-    final cell = controller.sheet.cellOrNull(
-      SmlCellRef(column, _range!.minRow),
-    );
-    final text = cell == null ? '' : controller.cellDisplayText(cell);
+    final (sheet, range) = _source!;
+    final cell = sheet.cellOrNull(SmlCellRef(column, range.minRow));
+    final text = cell == null ? '' : widget.controller.cellDisplayText(cell);
     return text.isEmpty
         ? '${t('Column', 'Spalte', 'العمود')} '
               '${SmlCellRef(column, 0).a1.replaceAll(RegExp('[0-9]'), '')}'
         : text;
   }
 
-  void _insert() {
+  Map<SmlPivotFunction, String> get _functions => {
+    SmlPivotFunction.sum: t('Sum', 'Summe', 'المجموع'),
+    SmlPivotFunction.count: t('Count', 'Anzahl', 'العدد'),
+    SmlPivotFunction.average: t('Average', 'Mittelwert', 'المتوسط'),
+    SmlPivotFunction.max: t('Largest value', 'Größter Wert', 'أكبر قيمة'),
+    SmlPivotFunction.min: t('Smallest value', 'Kleinster Wert', 'أصغر قيمة'),
+    if (_pivot?.function case final other?
+        when !const {
+          SmlPivotFunction.sum,
+          SmlPivotFunction.count,
+          SmlPivotFunction.average,
+          SmlPivotFunction.max,
+          SmlPivotFunction.min,
+        }.contains(other))
+      other: other == SmlPivotFunction.product
+          ? t('Product', 'Produkt', 'حاصل الضرب')
+          : t('Count of numbers', 'Anzahl der Zahlen', 'عدد الأرقام'),
+  };
+
+  String get _title {
+    final heading = _columns[_value]!;
+    return switch (_function) {
+      SmlPivotFunction.sum => t(
+        'Sum of $heading',
+        'Summe von $heading',
+        'مجموع $heading',
+      ),
+      SmlPivotFunction.count || SmlPivotFunction.countNums => t(
+        'Count of $heading',
+        'Anzahl von $heading',
+        'عدد $heading',
+      ),
+      SmlPivotFunction.average => t(
+        'Average of $heading',
+        'Mittelwert von $heading',
+        'متوسط $heading',
+      ),
+      _ => '${_functions[_function]}: $heading',
+    };
+  }
+
+  void _apply() {
     final controller = widget.controller..lastValidationError = null;
-    final range = _range!;
-    // Beside the table, with an empty column between, and where nothing is.
-    final rows = range.maxRow - range.minRow + 1;
-    var column = range.maxCol + 2;
-    bool taken() => controller.sheet.allCells.any(
-      (cell) =>
-          cell.hasContent &&
-          cell.ref.col >= column &&
-          cell.ref.col <= column + 1 &&
-          cell.ref.row >= range.minRow &&
-          cell.ref.row < range.minRow + rows,
-    );
-    while (column + 1 < SmlWorksheet.excelColumnCount && taken()) {
-      column++;
-    }
-    if (column + 1 < SmlWorksheet.excelColumnCount) {
-      final at = SmlCellRef(column, range.minRow);
-      final heading = _columns[_value]!;
-      controller.insertPivot(
-        source: range,
-        rowField: _label,
-        dataField: _value,
-        origin: at,
-        dataName: t('Sum of $heading', 'Summe von $heading', 'مجموع $heading'),
-      );
-      if (controller.lastValidationError == null) {
-        controller.moveSelectionTo(at);
+    final across = _across < 0 ? null : _across;
+    if (_pivot case final pivot?) {
+      final same = pivot.function == _function && pivot.dataField == _value;
+      if (controller.changePivot(
+        pivot,
+        (copy) => copy
+          ..rowField = _label
+          ..columnField = across
+          ..dataField = _value
+          ..function = _function
+          ..dataName = same ? pivot.dataName : _title,
+      )) {
+        Navigator.pop(context);
+        return;
+      }
+    } else {
+      final range = _source!.$2;
+      SmlPivotTable? made;
+      // Beside the table, with an empty column between, and where nothing is.
+      for (
+        var column = range.maxCol + 2;
+        made == null && column < range.maxCol + 200;
+        column++
+      ) {
+        controller.lastValidationError = null;
+        made = controller.insertPivot(
+          source: range,
+          rowField: _label,
+          columnField: across,
+          dataField: _value,
+          function: _function,
+          origin: SmlCellRef(column, range.minRow),
+          dataName: _title,
+          totalLabel: t('Grand total', 'Gesamtergebnis', 'الإجمالي'),
+          blankLabel: t('(blank)', '(leer)', '(فارغ)'),
+        );
+        if (controller.lastValidationError !=
+            SheetEditorController.occupiedMessage) {
+          break;
+        }
+      }
+      if (made != null) {
+        controller.moveSelectionTo(made.range!.start);
         Navigator.pop(context);
         return;
       }
@@ -1243,18 +1317,44 @@ class _SummaryDialogState extends State<_SummaryDialog> {
   @override
   Widget build(BuildContext context) => _SheetDialog(
     t: t,
-    title: t('Summarize a table', 'Tabelle zusammenfassen', 'تلخيص جدول'),
-    action: t('Insert', 'Einfügen', 'إدراج'),
-    onAction: _range == null ? null : _insert,
-    children: [
-      if (_range == null)
-        Text(
-          t(
-            'First select a table with headings and at least two columns.',
-            'Markieren Sie zuerst eine Tabelle mit Überschriften und '
-                'mindestens zwei Spalten.',
-            'حدد أولًا جدولًا بعناوين وعمودين على الأقل.',
+    title: _pivot == null
+        ? t('Summarize a table', 'Tabelle zusammenfassen', 'تلخيص جدول')
+        : t('Pivot table', 'Pivot-Tabelle', 'جدول محوري'),
+    action: _pivot == null
+        ? t('Insert', 'Einfügen', 'إدراج')
+        : t('Apply', 'Anwenden', 'تطبيق'),
+    onAction: _source == null || _pivot?.canRefresh == false ? null : _apply,
+    remove: _pivot == null
+        ? null
+        : TextButton(
+            key: const ValueKey('sheet-summary-remove'),
+            onPressed: () {
+              widget.controller.removePivot(_pivot);
+              Navigator.pop(context);
+            },
+            child: Text(t('Remove', 'Entfernen', 'إزالة')),
           ),
+    children: [
+      if (_pivot?.canRefresh == false)
+        Text(
+          studioSheetProblem(
+            widget.language,
+            SheetEditorController.pivotUnknownMessage,
+          ),
+        )
+      else if (_source == null)
+        Text(
+          _pivot != null
+              ? studioSheetProblem(
+                  widget.language,
+                  SheetEditorController.pivotSourceMessage,
+                )
+              : t(
+                  'First select a table with headings and at least two columns.',
+                  'Markieren Sie zuerst eine Tabelle mit Überschriften und '
+                      'mindestens zwei Spalten.',
+                  'حدد أولًا جدولًا بعناوين وعمودين على الأقل.',
+                ),
         )
       else ...[
         _choice(
@@ -1265,8 +1365,22 @@ class _SummaryDialogState extends State<_SummaryDialog> {
           onChanged: (value) => setState(() => _label = value),
         ),
         _choice(
+          id: 'sheet-summary-across',
+          label: t('One column for each', 'Eine Spalte je', 'عمود لكل'),
+          value: _across,
+          values: {-1: t('(none)', '(keine)', '(لا شيء)'), ..._columns},
+          onChanged: (value) => setState(() => _across = value),
+        ),
+        _choice(
+          id: 'sheet-summary-function',
+          label: t('Calculate', 'Berechnen', 'الحساب'),
+          value: _function,
+          values: _functions,
+          onChanged: (value) => setState(() => _function = value),
+        ),
+        _choice(
           id: 'sheet-summary-value',
-          label: t('Add up', 'Summieren', 'جمع'),
+          label: t('From the values of', 'Aus den Werten von', 'من قيم'),
           value: _value,
           values: _columns,
           onChanged: (value) => setState(() => _value = value),

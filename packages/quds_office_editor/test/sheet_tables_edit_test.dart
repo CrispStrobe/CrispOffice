@@ -213,4 +213,65 @@ void main() {
       'Books',
     });
   });
+
+  test('a pivot table follows its table, and all of it can be undone', () {
+    final controller = _sheet();
+    final table = controller.addTable(range: SmlRange.parse('A1:C3'))!;
+    final pivot = controller.insertPivot(
+      source: table.filterRange,
+      rowField: 0,
+      dataField: 2,
+    )!;
+    expect(pivot.sourceName, 'Table1');
+    expect(pivot.range!.start.a1, 'E1');
+    expect(_value(controller, 'F4'), 13);
+    controller.selection.selectCell(SmlCellRef.parse('F2'));
+    expect(controller.activePivot, same(pivot));
+
+    _type(controller, 'A4', 'Bags');
+    _type(controller, 'C4', '5');
+    expect(controller.refreshPivots(), isTrue);
+    expect(_value(controller, 'F5'), 18);
+    controller.undo();
+    expect(_value(controller, 'F4'), 13);
+    expect(pivot.range!.end.a1, 'F4');
+    controller.redo();
+
+    expect(
+      controller.changePivot(
+        pivot,
+        (copy) => copy..function = SmlPivotFunction.max,
+      ),
+      isTrue,
+    );
+    expect(_value(controller, 'F5'), 10);
+    controller.changeTable(table, (copy) => copy..name = 'Items');
+    expect(pivot.sourceName, 'Items');
+    controller.removeTable(table);
+    expect(pivot.sourceName, isNull);
+    expect(pivot.source.end.a1, 'C4');
+    controller
+      ..undo()
+      ..undo();
+    expect(pivot.sourceName, 'Table1');
+
+    controller.removePivot(pivot);
+    expect(_value(controller, 'E1'), isNull);
+    expect(controller.sheet.pivots, isEmpty);
+    expect(controller.refreshPivots(), isFalse);
+    controller
+      ..undo()
+      ..undo();
+    expect(controller.sheet.pivots.single, same(pivot));
+    expect(_value(controller, 'F5'), 18);
+
+    controller.sheet.cell(SmlCellRef.parse('E6')).value = 'mine';
+    _type(controller, 'A5', 'Zips');
+    expect(controller.refreshPivots(), isFalse);
+    expect(
+      controller.lastValidationError,
+      SheetEditorController.occupiedMessage,
+    );
+    expect(_value(controller, 'E6'), 'mine');
+  });
 }

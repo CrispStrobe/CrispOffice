@@ -25,6 +25,7 @@ import 'ods_cell_style.dart';
 import 'ods_filter.dart';
 import 'ods_formula.dart';
 import 'ods_number_format.dart';
+import 'ods_pivots.dart';
 
 typedef _OdsAnnotation = ({String text, String author});
 typedef _OdsImage = ({
@@ -1361,6 +1362,34 @@ abstract final class OdsSheetReader {
         parsed!.range,
         book.styles,
       );
+    }
+    for (final element in _descendants(
+      spreadsheet,
+      'data-pilot-table',
+      _table,
+    )) {
+      final place = _odsRangeAddress(
+        _attribute(element, 'target-range-address', _table),
+      );
+      final from = element.firstChild(
+        'source-cell-range',
+        namespaceUri: _table,
+      );
+      final source = from == null
+          ? null
+          : _odsRangeAddress(_attribute(from, 'cell-range-address', _table));
+      if (place == null || source == null) continue;
+      final sheet = book.sheetByName(place.sheet);
+      final tab = book.sheetByName(source.sheet);
+      if (sheet == null || tab == null) continue;
+      final pivot = OdsPivots.read(
+        element,
+        sheet,
+        place.range,
+        tab,
+        source.range,
+      );
+      if (pivot != null) sheet.pivots.add(pivot);
     }
   }
 

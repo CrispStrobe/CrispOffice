@@ -15,6 +15,7 @@ import '../model/sml_workbook.dart';
 import 'ods_cell_style.dart';
 import 'ods_formula.dart';
 import 'ods_number_format.dart';
+import 'ods_pivots.dart';
 
 /// Bounded ODS writer for the shared spreadsheet model.
 ///
@@ -242,6 +243,7 @@ abstract final class OdsSheetWriter {
           'urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0',
       'calcext':
           'urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0',
+      'tableooo': OdsPivots.tableExtension,
     };
     for (final entry in namespaces.entries) {
       w.writeNamespace(entry.key, entry.value);
@@ -308,6 +310,7 @@ abstract final class OdsSheetWriter {
       }
       w.writeEndElement();
     }
+    OdsPivots.write(w, book);
     w.writeEndElement();
     w.writeEndElement();
     w.writeEndElement();

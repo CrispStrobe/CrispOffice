@@ -30,6 +30,7 @@ import 'sheet_drawing_io.dart';
 
 part 'sheet_dynamic_arrays.dart';
 part 'sheet_package_fidelity.dart';
+part 'sheet_pivots.dart';
 part 'sheet_rich_array_errors.dart';
 part 'sheet_strict_import.dart';
 part 'sheet_tables.dart';
@@ -2098,6 +2099,7 @@ class SheetSerializer {
       rels.removeById(rel.id);
     }
     package.detachedParts.removeAll(used);
+    _writePivotCaches(book, package);
     package
         .getPart('/xl/workbook.xml')!
         .writeText(_workbookXml(book, package, sheetIds));

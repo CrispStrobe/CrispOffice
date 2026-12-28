@@ -212,11 +212,19 @@ class SmlStructureEdit {
     }
     for (final tab in workbook.sheets) {
       for (final pivot in tab.pivots) {
-        if (!_isSource(tab, pivot.sourceSheetName)) continue;
-        final moved = _range(pivot.source);
+        if (pivot.range case final cells? when identical(tab, sheet)) {
+          final moved = _range(cells);
+          if (moved == null || moved.cellCount != cells.cellCount) {
+            throw SmlStructureError(SmlStructureProblem.pivot);
+          }
+        }
+        final found = pivot.sourceIn(workbook, tab);
+        if (found == null || !identical(found.$1, sheet)) continue;
+        final source = found.$2;
+        final moved = _range(source);
         if (moved == null ||
-            rows && delete && _index(pivot.source.minRow) == null ||
-            _width(moved) != _width(pivot.source)) {
+            rows && delete && _index(source.minRow) == null ||
+            _width(moved) != _width(source)) {
           throw SmlStructureError(SmlStructureProblem.pivot);
         }
       }
@@ -475,7 +483,10 @@ class SmlStructureEdit {
     }
     for (final tab in workbook.sheets) {
       for (final pivot in tab.pivots) {
-        if (_isSource(tab, pivot.sourceSheetName)) {
+        if (pivot.range case final cells? when identical(tab, sheet)) {
+          pivot.range = _range(cells);
+        }
+        if (pivot.sourceName == null && _isSource(tab, pivot.sourceSheetName)) {
           pivot.source = _range(pivot.source)!;
         }
       }
@@ -1138,8 +1149,12 @@ class _StructureState {
           ..sourceConditionalFormatState = conditional,
       );
       for (final pivot in tab.pivots) {
-        final source = pivot.source;
-        _restore.add(() => pivot.source = source);
+        final (source, range) = (pivot.source, pivot.range);
+        _restore.add(
+          () => pivot
+            ..source = source
+            ..range = range,
+        );
       }
       for (final drawing in tab.drawings) {
         _drawing(drawing);
