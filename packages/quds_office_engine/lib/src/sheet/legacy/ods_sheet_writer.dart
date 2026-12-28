@@ -8,6 +8,7 @@ import '../../odf/odf_text.dart';
 import '../../opc/zip/zip_writer.dart';
 import '../../xml/xml_writer.dart';
 import '../formula/formula_array_marks.dart';
+import '../formula/formula_ast.dart' show FormulaErrorValue;
 import '../formula/formula_tables.dart';
 import '../model/sml_analysis.dart';
 import '../model/sml_table_formats.dart';
@@ -299,6 +300,7 @@ abstract final class OdsSheetWriter {
     for (var index = 0; index < book.sheets.length; index++) {
       _writeSheet(w, book, book.sheets[index], index, layout);
     }
+    _writeOtherCells(w, book);
     final globals = <String>[];
     for (final name in book.namedRanges) {
       if (name.localSheetId == null) {
@@ -490,6 +492,97 @@ abstract final class OdsSheetWriter {
       );
     }
   }
+
+  /// The values that [book] keeps of the cells of other files, each sheet in a
+  /// table whose name is that of its file.
+  static void _writeOtherCells(XmlWriter w, SmlWorkbook book) {
+    final values = <(int, String), Map<int, Map<int, Object>>>{};
+    for (final MapEntry(key: (number, sheet, address), :value)
+        in book.externalCellValues.entries) {
+      final ref = SmlCellRef.parse(address);
+      ((values[(number, sheet)] ??= {})[ref.row] ??= {})[ref.col] = value;
+    }
+    for (final (index, other) in book.externalBooks.indexed) {
+      if (other.target.isEmpty) continue;
+      final target = other.address == other.target
+          ? other.target
+          // The file with this table is a folder for its own addresses.
+          : other.target.startsWith('/')
+          ? other.target
+          : '../${other.target}';
+      for (final sheet in other.sheets) {
+        final rows = values[(index + 1, sheet.toLowerCase())] ?? const {};
+        w
+          ..writeStartElement('table', prefix: 'table')
+          ..writeAttribute(
+            'table:name',
+            "'${other.address.replaceAll("'", "''")}'#$sheet",
+          )
+          ..writeAttribute('table:print', 'false')
+          ..writeStartElement('table-source', prefix: 'table')
+          ..writeAttribute('xlink:type', 'simple')
+          ..writeAttribute('xlink:href', target)
+          ..writeAttribute('table:table-name', sheet)
+          ..writeAttribute('table:mode', 'copy-results-only')
+          ..writeEndElement();
+        final width = rows.values.expand((row) => row.keys).fold(0, math.max);
+        void empty(String name, String count, int repeat) {
+          if (repeat <= 0) return;
+          w
+            ..writeStartElement(name, prefix: 'table')
+            ..writeAttribute('table:$count', '$repeat');
+          if (name == 'table-row') empty('table-cell', _repeatCols, width + 1);
+          w.writeEndElement();
+        }
+
+        empty('table-column', _repeatCols, width + 1);
+        var nextRow = 0;
+        for (final row in rows.keys.toList()..sort()) {
+          empty('table-row', 'number-rows-repeated', row - nextRow);
+          nextRow = row + 1;
+          w.writeStartElement('table-row', prefix: 'table');
+          var nextCol = 0;
+          for (final col in rows[row]!.keys.toList()..sort()) {
+            empty('table-cell', _repeatCols, col - nextCol);
+            nextCol = col + 1;
+            final value = rows[row]![col]!;
+            w.writeStartElement('table-cell', prefix: 'table');
+            final text =
+                value is double &&
+                    value == value.roundToDouble() &&
+                    value.abs() < 1e15
+                ? '${value.toInt()}'
+                : '$value';
+            switch (value) {
+              case num():
+                w
+                  ..writeAttribute('office:value-type', 'float')
+                  ..writeAttribute('office:value', text);
+              case bool():
+                w
+                  ..writeAttribute('office:value-type', 'boolean')
+                  ..writeAttribute('office:boolean-value', text);
+              case _:
+                w.writeAttribute('office:value-type', 'string');
+                if (value is FormulaErrorValue) {
+                  w.writeAttribute('calcext:value-type', 'error');
+                }
+            }
+            w
+              ..writeStartElement('p', prefix: 'text')
+              ..writeText(text)
+              ..writeEndElement()
+              ..writeEndElement();
+          }
+          empty('table-cell', _repeatCols, width + 1 - nextCol);
+          w.writeEndElement();
+        }
+        w.writeEndElement();
+      }
+    }
+  }
+
+  static const _repeatCols = 'number-columns-repeated';
 
   static void _writeSheet(
     XmlWriter w,
@@ -1178,6 +1271,7 @@ abstract final class OdsSheetWriter {
     book == null
         ? formula
         : FormulaTables.expand(formula, book, sheet ?? book.firstSheet, origin),
+    book?.externalBooks ?? const [],
   );
 }
 

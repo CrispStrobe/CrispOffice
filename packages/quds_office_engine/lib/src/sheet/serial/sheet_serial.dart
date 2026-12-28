@@ -21,6 +21,7 @@ import '../formula/formula_refs.dart';
 import '../formula/formula_tables.dart';
 import '../model/sml_analysis.dart';
 import '../model/sml_conditional_format.dart';
+import '../model/sml_external_book.dart';
 import '../model/sml_sparkline.dart';
 import '../model/sml_tables.dart';
 import '../model/sml_workbook.dart';
@@ -2046,7 +2047,14 @@ class SheetSerializer {
     _writePivotCaches(book, package);
     package
         .getPart('/xl/workbook.xml')!
-        .writeText(_workbookXml(book, package, sheetIds));
+        .writeText(
+          _workbookXml(
+            book,
+            package,
+            sheetIds,
+            _writeExternalBooks(book, package, rels),
+          ),
+        );
     _writeTableParts(book, package);
     _dropPrivateExtras(package);
     book.package = package;
@@ -2554,6 +2562,7 @@ class SheetSerializer {
     SmlWorkbook book,
     OpcPackage package,
     List<String> sheetIds,
+    List<String> externalIds,
   ) {
     // Excel keeps the range of a filter in a hidden name as well, and other
     // programs look for the filter there.
@@ -2603,6 +2612,13 @@ class SheetSerializer {
       w.writeEndElement();
     }
     w.writeEndElement();
+    if (externalIds.isNotEmpty) {
+      w.writeStartElement('externalReferences');
+      for (final id in externalIds) {
+        w.writeEmptyElement('externalReference', attributes: {'r:id': id});
+      }
+      w.writeEndElement();
+    }
     if (!preserveNames &&
         (book.definedNames.isNotEmpty ||
             filters.isNotEmpty ||

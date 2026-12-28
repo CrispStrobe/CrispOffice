@@ -17,8 +17,10 @@ import '../../visual/office_visual.dart';
 import '../../xml/xml_node.dart';
 import '../../xml/xml_reader.dart';
 import '../formula/formula_array_marks.dart';
+import '../formula/formula_ast.dart' show FormulaErrorValue;
 import '../formula/formula_refs.dart';
 import '../model/sml_analysis.dart';
+import '../model/sml_external_book.dart';
 import '../model/sml_workbook.dart';
 import '../serial/sheet_drawing_io.dart';
 import '../styles/sml_styles.dart';
@@ -182,7 +184,20 @@ abstract final class OdsSheetReader {
     collectMasters(root);
 
     final book = SmlWorkbook(sheets: <SmlWorksheet>[], styles: SmlStyleSheet());
-    final tables = spreadsheet.childrenNamed('table', namespaceUri: _table);
+    final others = <_OtherCells>[];
+    final tables = [
+      for (final table in spreadsheet.childrenNamed(
+        'table',
+        namespaceUri: _table,
+      ))
+        if (_OtherCells.of(table) case final other?)
+          () {
+            others.add(other);
+            return null;
+          }()
+        else
+          table,
+    ].nonNulls.toList();
     if (tables.isEmpty || tables.length > 128) {
       throw const OdsSheetFormatException('ODS requires 1 to 128 worksheets');
     }
@@ -708,7 +723,11 @@ abstract final class OdsSheetReader {
             book.sheetByName(rule.listSourceSheet!) == null,
       );
     }
-    _readOdsNamedMetadata(spreadsheet, book);
+    _readOdsNamedMetadata(spreadsheet, book, budget);
+    for (final other in others) {
+      other.read(book, zip, budget);
+    }
+    book.externalBooks.addAll(budget.externals);
     for (final MapEntry(key: sheet, value: rows) in filteredRows.entries) {
       // What the filter does not explain is hidden all the same.
       sheet.hiddenRows.addAll(rows.where((row) => !sheet.isRowFiltered(row)));
@@ -1304,7 +1323,11 @@ abstract final class OdsSheetReader {
         : '$serial';
   }
 
-  static void _readOdsNamedMetadata(XmlElement spreadsheet, SmlWorkbook book) {
+  static void _readOdsNamedMetadata(
+    XmlElement spreadsheet,
+    SmlWorkbook book,
+    _OdsBudget budget,
+  ) {
     int? localScope(XmlElement element) {
       XmlElement? parent = element.parent;
       while (parent != null) {
@@ -1364,7 +1387,7 @@ abstract final class OdsSheetReader {
         continue;
       }
       try {
-        final translated = _translateFormula('of:=$expression');
+        final translated = _translateFormula('of:=$expression', budget);
         if (translated == null || translated.isEmpty) continue;
         book.formulaNames.add(
           SmlFormulaName(
@@ -1978,7 +2001,10 @@ abstract final class OdsSheetReader {
       throw const OdsSheetFormatException('ODS cell text limit');
     }
     if (value is String && value.isEmpty) value = null;
-    final formula = _translateFormula(_attribute(element, 'formula', _table));
+    final formula = _translateFormula(
+      _attribute(element, 'formula', _table),
+      budget,
+    );
     return (
       value: value,
       formula: formula,
@@ -2144,13 +2170,13 @@ abstract final class OdsSheetReader {
     );
   }
 
-  static String? _translateFormula(String? raw) {
+  static String? _translateFormula(String? raw, [_OdsBudget? budget]) {
     if (raw == null || raw.isEmpty) return null;
     if (raw.length > 1024 * 1024) {
       throw const OdsSheetFormatException('ODS formula length limit');
     }
     try {
-      return OdsFormula.read(raw);
+      return OdsFormula.read(raw, external: budget?.external);
     } on FormatException catch (error) {
       throw OdsSheetFormatException(error.message);
     }
@@ -2775,7 +2801,127 @@ class _OdsLooks {
 
 /// Bounds are shared across sheets, so short repeated markup cannot expand to
 /// hundreds of millions of cells or unbounded merge/dimension bookkeeping.
+/// The copy that a file has of the cells of another one, in a table of its own
+/// that is no sheet.
+class _OtherCells {
+  _OtherCells(this.url, this.path, this.sheet, this.table);
+
+  final String url;
+
+  /// The file as seen from the one with this table, if that is known.
+  final String? path;
+  final String sheet;
+  final XmlElement table;
+
+  static final _name = RegExp(r"^'((?:[^']|'')+)'#\$?(.+)$");
+
+  /// Those in [table], or null for one that is a sheet.
+  static _OtherCells? of(XmlElement table) {
+    final source = table.firstChild(
+      'table-source',
+      namespaceUri: OdsSheetReader._table,
+    );
+    final name = source == null
+        ? null
+        : _name.firstMatch(
+            OdsSheetReader._attribute(table, 'name', OdsSheetReader._table) ??
+                '',
+          );
+    if (name == null) return null;
+    final href = OdsSheetReader._attribute(
+      source!,
+      'href',
+      OdsSheetReader._xlink,
+    );
+    return _OtherCells(
+      name[1]!.replaceAll("''", "'"),
+      href == null || href.contains(':')
+          ? null
+          : href.startsWith('../')
+          ? href.substring(3)
+          : href,
+      OdsSheetReader._attribute(source, 'table-name', OdsSheetReader._table) ??
+          name[2]!,
+      table,
+    );
+  }
+
+  /// Gives [book] the values.
+  void read(SmlWorkbook book, ZipReader zip, _OdsBudget budget) {
+    final number = budget.externalWithCells(url);
+    final known = budget.externals[number - 1];
+    if (path case final path?
+        when SmlExternalBook(path).address == known.target) {
+      budget.externals[number - 1] = SmlExternalBook(
+        path,
+        sheets: known.sheets,
+      );
+    }
+    final sheets = budget.externals[number - 1].sheets;
+    final key = sheet.toLowerCase();
+    if (!sheets.any((name) => name.toLowerCase() == key)) sheets.add(sheet);
+    var row = 0;
+    for (final line in OdsSheetReader._descendants(
+      table,
+      'table-row',
+      OdsSheetReader._table,
+    )) {
+      final rows = OdsSheetReader._repeat(line, 'number-rows-repeated');
+      var col = 0;
+      for (final cell in line.childElements) {
+        if (cell.localName != 'table-cell' ||
+            cell.namespaceUri != OdsSheetReader._table) {
+          continue;
+        }
+        final cols = OdsSheetReader._repeat(cell, 'number-columns-repeated');
+        final value = OdsSheetReader._readCellContent(cell, zip, budget).value;
+        if (value != null) {
+          budget.cells(rows * cols);
+          final failed =
+              OdsSheetReader._attribute(
+                cell,
+                'value-type',
+                OdsSheetReader._calcext,
+              ) ==
+              'error';
+          for (var r = row; r < row + rows; r++) {
+            for (var c = col; c < col + cols; c++) {
+              book.externalCellValues[(number, key, SmlCellRef(c, r).a1)] =
+                  failed ? FormulaErrorValue('$value') : value;
+            }
+          }
+        }
+        col += cols;
+      }
+      row += rows;
+    }
+  }
+}
+
 class _OdsBudget {
+  /// The other files whose cells formulas use.
+  final externals = <SmlExternalBook>[];
+
+  /// The number of the file at [url] in formulas.
+  int external(String url) {
+    final known = externals.indexWhere((book) => book.address == url);
+    if (known >= 0) return known + 1;
+    externals.add(SmlExternalBook(url));
+    return externals.length;
+  }
+
+  /// That of the file at [url] whose cells are here. LibreOffice can write
+  /// another folder for them than formulas have.
+  int externalWithCells(String url) {
+    String name(String url) => url.substring(url.lastIndexOf('/') + 1);
+    if (externals.any((book) => book.address == url)) return external(url);
+    final alike = [
+      for (final (index, book) in externals.indexed)
+        if (name(book.target) == name(url)) index + 1,
+    ];
+    return alike.length == 1 ? alike.single : external(url);
+  }
+
   int _cells = 0;
   int _comments = 0;
   int _dimensions = 0;

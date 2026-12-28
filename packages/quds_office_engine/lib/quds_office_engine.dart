@@ -99,6 +99,7 @@ export 'src/sheet/model/sheet_rename.dart';
 export 'src/sheet/model/sml_analysis.dart';
 export 'src/sheet/model/sml_axis_offsets.dart';
 export 'src/sheet/model/sml_conditional_format.dart';
+export 'src/sheet/model/sml_external_book.dart';
 export 'src/sheet/model/sml_fill_series.dart';
 export 'src/sheet/model/sml_power_query.dart';
 export 'src/sheet/model/sml_sheets.dart';
