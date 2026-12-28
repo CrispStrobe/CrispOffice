@@ -201,7 +201,23 @@ class SlideDeserializer {
         parseSlideMotion(slideXml, pres.slides[i]);
         pres.slides[i].hidden = _slideIsHidden(slideXml);
         final RelationshipCollection rels = package.relationshipsFor(uri);
-        _bindSlideMedia(pres.slides[i], package, rels);
+        _bindSlideMedia(
+          pres.slides[i],
+          package,
+          rels,
+          layout?.colors ?? templates.defaultColors,
+          layout?.fonts ?? templates.defaultFonts,
+        );
+        // Charts lie on the slide itself. Their letters are dark, so those on
+        // dark slides or pictures have a ground of their own.
+        final ground = pres.slides[i].background;
+        if (backgroundImage == null &&
+            backgroundGradient == null &&
+            _isLight(ground)) {
+          for (final shape in shapes) {
+            if (shape.sourceChart != null) shape.visual!.chart.ground = ground;
+          }
+        }
         _applyMasterTextStyles(
           shapes,
           layout?.master?.textStyles ?? const {},
@@ -735,18 +751,29 @@ class SlideDeserializer {
     return null;
   }
 
+  static bool _isLight(String color) {
+    final rgb = int.tryParse(color, radix: 16);
+    if (rgb == null) return false;
+    return (rgb >> 16 & 255) * .3 + (rgb >> 8 & 255) * .59 + (rgb & 255) * .11 >
+        150;
+  }
+
   static void _bindSlideMedia(
     PmlSlide slide,
     OpcPackage package,
     RelationshipCollection rels,
+    Map<String, String> colors,
+    Map<String, String> fonts,
   ) {
-    _bindShapeMedia(slide.shapes, package, rels);
+    _bindShapeMedia(slide.shapes, package, rels, colors, fonts);
   }
 
   static void _bindShapeMedia(
     List<PmlShape> shapes,
     OpcPackage package,
     RelationshipCollection rels,
+    Map<String, String> colors,
+    Map<String, String> fonts,
   ) {
     for (final PmlShape shape in shapes) {
       final String? rid = shape.embedRelId;
@@ -773,11 +800,27 @@ class SlideDeserializer {
           picture: picture,
         );
       } else if (rel.type == RelationshipTypes.chart) {
-        shape.visual = parseChartVisual(
-          part.readText(),
+        final xml = part.readText();
+        shape.visual = SheetDrawingIo.projectSlideChart(
+          SheetDrawingIo.withInheritedLooks(xml),
+          name: '',
           width: shape.transform.widthPoints,
           height: shape.transform.heightPoints,
+          themeColors: [
+            for (final name in const [
+              ...['lt1', 'dk1', 'lt2', 'dk2', 'accent1', 'accent2'],
+              ...['accent3', 'accent4', 'accent5', 'accent6'],
+            ])
+              ?colors[name],
+          ],
+          themeTextFamily: fonts['+mn-lt'],
         );
+        if (shape.visual case final visual? when visual.isChart) {
+          shape.sourceChart = (
+            xml: xml,
+            state: SlideSerializer._chartXml(visual),
+          );
+        }
       }
     }
   }
@@ -908,7 +951,7 @@ class _SlideTemplates {
         for (final PmlShape shape in shapes)
           if (shape.placeholder && positioned.contains(shape)) shape,
       ],
-      decorations: _decorations(shapes, package, uri),
+      decorations: _decorations(shapes, package, uri, colors, fonts),
       background: ownsBackground ? background ?? 'FFFFFF' : master?.background,
       backgroundImage: ownsBackground
           ? SlideDeserializer._backgroundImageShape(
@@ -973,7 +1016,7 @@ class _SlideTemplates {
         for (final PmlShape shape in shapes)
           if (shape.placeholder && positioned.contains(shape)) shape,
       ],
-      decorations: _decorations(shapes, package, uri),
+      decorations: _decorations(shapes, package, uri, colors, fonts),
       background: SlideDeserializer._backgroundOf(xml, colors),
       backgroundImage: SlideDeserializer._backgroundImageShape(
         xml,
@@ -995,13 +1038,21 @@ class _SlideTemplates {
     List<PmlShape> shapes,
     OpcPackage package,
     String uri,
+    Map<String, String> colors,
+    Map<String, String> fonts,
   ) {
     final List<PmlShape> decorations = <PmlShape>[
       for (final PmlShape shape in shapes)
         if (!shape.placeholder) shape,
     ];
     final RelationshipCollection rels = package.relationshipsFor(uri);
-    SlideDeserializer._bindShapeMedia(decorations, package, rels);
+    SlideDeserializer._bindShapeMedia(
+      decorations,
+      package,
+      rels,
+      colors,
+      fonts,
+    );
     return decorations;
   }
 
@@ -1523,6 +1574,16 @@ class SlideSerializer {
       }
       if (replacements.isNotEmpty) part.writeText(xml.toXmlString());
     }
+  }
+
+  /// The chart of [shape] as it would be saved: the native one with all of its
+  /// series, unless the chart was changed since.
+  static ({String xml, bool native}) chartXml(PmlShape shape) {
+    final own = _chartXml(shape.visual!);
+    return switch (shape.sourceChart) {
+      final source? when source.state == own => (xml: source.xml, native: true),
+      _ => (xml: own, native: false),
+    };
   }
 
   static String _chartXml(OfficeVisual visual) {

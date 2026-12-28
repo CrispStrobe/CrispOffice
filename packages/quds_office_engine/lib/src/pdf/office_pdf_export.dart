@@ -503,7 +503,7 @@ abstract final class OfficePdfExport {
         sink.canvas.translateScale(ox, oy, scale);
       }
       sink.canvas.fillRect(0, 0, slideW, slideH, _slideBackground(deck, slide));
-      for (final PmlShape shape in _slideBackgroundShapes(deck, slide)) {
+      for (final PmlShape shape in deck.shapesBehind(slide)) {
         _paintShape(sink, deck, slide, shape);
       }
       for (final PmlShape shape in slide.shapes) {
@@ -543,7 +543,7 @@ abstract final class OfficePdfExport {
         }
       }
 
-      linkShapes(_slideBackgroundShapes(deck, slide), scaled: notes);
+      linkShapes(deck.shapesBehind(slide), scaled: notes);
       linkShapes(slide.shapes, scaled: notes);
       if (notes) {
         sink.drawText(
@@ -625,7 +625,7 @@ abstract final class OfficePdfExport {
           slideH,
           _slideBackground(deck, slide),
         );
-        for (final PmlShape shape in _slideBackgroundShapes(deck, slide)) {
+        for (final PmlShape shape in deck.shapesBehind(slide)) {
           _paintShape(sink, deck, slide, shape);
         }
         for (final PmlShape shape in slide.shapes) {
@@ -649,7 +649,7 @@ abstract final class OfficePdfExport {
           }
         }
 
-        linkShapes(_slideBackgroundShapes(deck, slide));
+        linkShapes(deck.shapesBehind(slide));
         linkShapes(slide.shapes);
         sink.drawText(
           '${index + 1} / ${deck.slides.length}',
@@ -11664,6 +11664,8 @@ abstract final class OfficePdfExport {
         shape.visual!,
         sink.images,
         drawText: sink.drawText,
+        measureChartText: sink.measureChartText,
+        drawChartText: sink.drawChartText,
         nextImageName: sink.nextImageName,
         resolvePicture: sink.resolvePicture,
       );
@@ -12004,26 +12006,6 @@ abstract final class OfficePdfExport {
         canvas.rect(x, y, w, h);
         canvas.fill();
     }
-  }
-
-  static List<PmlShape> _slideBackgroundShapes(
-    PmlPresentation deck,
-    PmlSlide slide,
-  ) {
-    // Resolved decorations already exclude hidden master shapes. Layout
-    // decorations remain visible even when the slide hides its master.
-    if (slide.backgroundShapesResolved || slide.backgroundShapes.isNotEmpty) {
-      if (slide.inheritsMasterBackground && deck.master.hasAuthoredBackground) {
-        // Direct master edits take effect before a native save, without
-        // deleting imported snapshots or overriding local slide/layout fills.
-        return [
-          for (final shape in slide.backgroundShapes)
-            if (!shape.isBackgroundFill) shape,
-        ];
-      }
-      return slide.backgroundShapes;
-    }
-    return slide.showMasterShapes ? deck.master.shapes : const <PmlShape>[];
   }
 
   static String _slideBackground(PmlPresentation deck, PmlSlide slide) {

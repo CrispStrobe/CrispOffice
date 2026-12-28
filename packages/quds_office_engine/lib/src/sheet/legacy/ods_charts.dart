@@ -45,7 +45,42 @@ abstract final class OdsCharts {
     SmlDrawing drawing,
   ) {
     final source = SheetDrawingIo.chartXml(book, sheet, drawing);
-    final root = XmlDocument.parse(source.xml).root;
+    return _write(
+      source.xml,
+      book: book,
+      sheet: sheet,
+      width: drawing.visual.width,
+      height: drawing.visual.height,
+      // An own chart without a title gets a stand-in from the XLSX writer.
+      titled: source.native || drawing.visual.title.isNotEmpty,
+    );
+  }
+
+  /// The document for the native chart [xml] of a slide, which has its values
+  /// in itself. It has no frame.
+  static String? writeAlone(
+    String xml, {
+    required double width,
+    required double height,
+    bool titled = true,
+  }) => _write(
+    xml,
+    width: width,
+    height: height,
+    titled: titled,
+    framed: false,
+  )?.xml;
+
+  static ({String xml, String ranges})? _write(
+    String xml, {
+    required double width,
+    required double height,
+    required bool titled,
+    bool framed = true,
+    SmlWorkbook? book,
+    SmlWorksheet? sheet,
+  }) {
+    final root = XmlDocument.parse(xml).root;
     final chart = root?.firstChild('chart');
     final plot = chart?.firstChild('plotArea');
     if (chart == null || plot == null) return null;
@@ -67,10 +102,10 @@ abstract final class OdsCharts {
       chart,
       plot,
       groups,
-      width: drawing.visual.width,
-      height: drawing.visual.height,
-      // An own chart without a title gets a stand-in from the XLSX writer.
-      titled: source.native || drawing.visual.title.isNotEmpty,
+      width: width,
+      height: height,
+      titled: titled,
+      framed: framed,
     ).write();
   }
 
@@ -512,16 +547,18 @@ class _OdsChartWriter {
     required this.width,
     required this.height,
     required this.titled,
+    required this.framed,
   });
 
-  final SmlWorkbook book;
-  final SmlWorksheet sheet;
+  final SmlWorkbook? book;
+  final SmlWorksheet? sheet;
   final XmlElement chart;
   final XmlElement plot;
   final List<XmlElement> groups;
   final double width;
   final double height;
   final bool titled;
+  final bool framed;
 
   final _styles = <String, String>{};
   static String _escape(String text) =>
@@ -582,7 +619,7 @@ class _OdsChartWriter {
 
   /// The color of the theme that a series without one of its own has.
   String _accent(int index) {
-    final own = book.styles?.themeColors ?? const <String>[];
+    final own = book?.styles?.themeColors ?? const <String>[];
     final theme = own.length < 10 ? SmlStyleSheet().themeColors : own;
     return '#${theme[4 + index % 6].toLowerCase()}';
   }
@@ -606,8 +643,8 @@ class _OdsChartWriter {
     if (source == null) return null;
     final place = SheetDrawingIo.seriesRange(source.firstChild('f')?.text);
     if (place != null) {
-      final tab = place.sheet == null ? sheet : book.sheetByName(place.sheet!);
-      if (tab != null) {
+      final tab = place.sheet == null ? sheet : book?.sheetByName(place.sheet!);
+      if (book case final book? when tab != null) {
         final name = "'${tab.name.replaceAll("'", "''")}'";
         final range = place.range;
         final values = OdsCharts.valuesOf(book, tab, range);
@@ -906,6 +943,8 @@ class _OdsChartWriter {
                 'draw:fill': 'solid',
                 'draw:fill-color': fill,
               },
+        if (_defaults(labels)?.getAttribute('sz') case final size?)
+          'text': _font(size: size),
       });
       final literal = _linked && place.title.isEmpty
           ? ' loext:label-string="${_escape('"${name.texts.firstOrNull ?? ''}"')}"'
@@ -987,12 +1026,14 @@ class _OdsChartWriter {
           })}"/>';
     final title = titled ? _title(chart.firstChild('title')) : '';
     final frame = _styleName({
-      'graphic': {
-        'draw:stroke': 'solid',
-        'svg:stroke-color': '#d9d9d9',
-        'draw:fill': 'solid',
-        'draw:fill-color': '#ffffff',
-      },
+      'graphic': framed
+          ? {
+              'draw:stroke': 'solid',
+              'svg:stroke-color': '#d9d9d9',
+              'draw:fill': 'solid',
+              'draw:fill-color': '#ffffff',
+            }
+          : {'draw:stroke': 'none', 'draw:fill': 'none'},
     });
     String size(double points) =>
         '${(points / 72 * 2.54).toStringAsFixed(3)}cm';

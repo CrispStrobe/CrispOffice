@@ -554,13 +554,7 @@ abstract final class PaintOfficeVisual {
       canvas.translate(rect.left, rect.top);
       final frame = Offset.zero & rect.size;
       canvas.clipRect(frame);
-      canvas.drawRect(frame, Paint()..color = const Color(0xFFFFFFFF));
-      canvas.drawRect(
-        frame.deflate(.5),
-        Paint()
-          ..color = const Color(0xFFD9D9D9)
-          ..style = PaintingStyle.stroke,
-      );
+      _chartFrame(canvas, frame, visual, inset: .5);
       final grid = Paint();
       for (final line in layout.gridlines) {
         final stroke = line.stroke;
@@ -694,13 +688,7 @@ abstract final class PaintOfficeVisual {
       measure: (text, size, bold, family) =>
           _measureChartText(text, size, bold, family ?? fontFamily),
     );
-    canvas.drawRect(rect, Paint()..color = const Color(0xFFFFFFFF));
-    canvas.drawRect(
-      rect,
-      Paint()
-        ..color = const Color(0xFFD0D0D0)
-        ..style = PaintingStyle.stroke,
-    );
+    _chartFrame(canvas, rect, visual);
     for (final (index, title) in layout.titleLines.indexed) {
       _label(
         canvas,
@@ -745,7 +733,7 @@ abstract final class PaintOfficeVisual {
       canvas.drawCircle(
         center,
         layout.radius * visual.chart.holeSize.clamp(10, 90) / 100,
-        Paint()..color = const Color(0xFFFFFFFF),
+        Paint()..color = _hex(visual.chart.ground ?? 'FFFFFF'),
       );
     }
     for (final label in layout.dataLabels) {
@@ -846,13 +834,7 @@ abstract final class PaintOfficeVisual {
     OfficeLineChart chart,
     String fontFamily,
   ) {
-    canvas.drawRect(rect, Paint()..color = const Color(0xFFFFFFFF));
-    canvas.drawRect(
-      rect,
-      Paint()
-        ..color = const Color(0xFFD0D0D0)
-        ..style = PaintingStyle.stroke,
-    );
+    _chartFrame(canvas, rect, visual);
     final titleSize = visual.chart.titleSize ?? 11;
     double measure(String text, double size, bool bold, String? family) =>
         _measureChartText(text, size, bold, family ?? fontFamily);
@@ -1299,6 +1281,22 @@ abstract final class PaintOfficeVisual {
         color: const Color(0xFFFFFFFF),
       );
     }
+  }
+
+  static void _chartFrame(
+    Canvas canvas,
+    Rect rect,
+    OfficeVisual visual, {
+    double inset = 0,
+  }) {
+    if (visual.chart.ground != null) return;
+    canvas.drawRect(rect, Paint()..color = const Color(0xFFFFFFFF));
+    canvas.drawRect(
+      rect.deflate(inset),
+      Paint()
+        ..color = inset == 0 ? const Color(0xFFD0D0D0) : const Color(0xFFD9D9D9)
+        ..style = PaintingStyle.stroke,
+    );
   }
 
   static void _frame(

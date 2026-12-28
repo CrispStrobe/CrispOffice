@@ -1770,6 +1770,143 @@ abstract final class SheetDrawingIo {
     return (drawings: drawings, pictures: pictures);
   }
 
+  /// The native chart [xml] of a slide with all of its series, axes and titles.
+  static OfficeVisual projectSlideChart(
+    String xml, {
+    required String name,
+    required double width,
+    required double height,
+    List<String> themeColors = const [],
+    String? themeTextFamily,
+  }) => _projectChart(
+    xml,
+    name: name,
+    width: width,
+    height: height,
+    themeColors: themeColors,
+    themeTextFamily: themeTextFamily,
+    onSlide: true,
+  ).$1;
+
+  /// The chart [xml] of a slide, whose titles, axes, labels and legend say for
+  /// themselves what they have from the chart as a whole: the size of their
+  /// letters, and the name of the only series as the title.
+  static String withInheritedLooks(String xml) {
+    final document = XmlDocument.parse(xml);
+    final root = document.root;
+    final chart = root?.firstChild('chart');
+    final plot = chart?.firstChild('plotArea');
+    if (root == null || chart == null || plot == null) return xml;
+    final text = root.firstChild('txPr');
+    XmlElement? defaults(XmlElement? text) =>
+        text?.firstChild('p')?.firstChild('pPr')?.firstChild('defRPr');
+    final common = defaults(text);
+    // Programs take ten points if a chart tells no size.
+    final size = int.tryParse(common?.getAttribute('sz') ?? '') ?? 1000;
+    XmlElement element(String name, [String? namespace]) => XmlElement(
+      localName: name,
+      prefix: namespace == null ? chart.prefix : 'a',
+      namespaceUri: namespace ?? chart.namespaceUri,
+    );
+    const a = OfficeNamespaces.a;
+    root.setAttribute('a', a, prefix: 'xmlns');
+    void first(XmlElement parent, XmlElement child) =>
+        parent.children.insert(0, child..parent = parent);
+
+    final series = [
+      for (final group in plot.childElements)
+        if (group.localName.endsWith('Chart')) ...group.childrenNamed('ser'),
+    ];
+    final deleted = chart.firstChild('autoTitleDeleted')?.getAttribute('val');
+    final name = series.length == 1 ? series.single.firstChild('tx') : null;
+    if (chart.firstChild('title') == null &&
+        deleted != null &&
+        (deleted == '0' || deleted == 'false') &&
+        name != null) {
+      final cached = _cachePoints(_seriesCache(name))[0];
+      final title = cached ?? name.firstChild('v')?.text ?? '';
+      if (title.isNotEmpty) {
+        first(
+          chart,
+          element('title')
+            ..addChild(
+              element('tx')..addChild(
+                element('rich')
+                  ..addChild(element('bodyPr', a))
+                  ..addChild(
+                    element('p', a)..addChild(
+                      element('r', a)
+                        ..addChild(element('t', a)..addText(title)),
+                    ),
+                  ),
+              ),
+            )
+            ..addChild(element('overlay')..setAttribute('val', '0')),
+        );
+      }
+    }
+
+    void letters(XmlElement? node, {bool title = false}) {
+      if (node == null) return;
+      final paragraph = title
+          ? node.firstChild('tx')?.firstChild('rich')?.firstChild('p')
+          : node.firstChild('txPr')?.firstChild('p');
+      if (paragraph == null) {
+        if (title) return;
+        final own =
+            text?.copy() ??
+            (element('txPr')
+              ..addChild(element('bodyPr', a))
+              ..addChild(
+                element('p', a)
+                  ..addChild(element('pPr', a)..addChild(element('defRPr', a))),
+              ));
+        defaults(own)?.setAttribute('sz', '$size');
+        node.addChild(own);
+        return;
+      }
+      var properties = paragraph.firstChild('pPr');
+      if (properties == null) {
+        properties = element('pPr', a);
+        first(paragraph, properties);
+      }
+      var own = properties.firstChild('defRPr');
+      if (own == null) {
+        own = element('defRPr', a);
+        properties.addChild(own);
+      }
+      if (own.getAttribute('sz') == null) {
+        own.setAttribute('sz', '${title ? (size * 1.2).round() : size}');
+      }
+      if (title && own.getAttribute('b') == null) own.setAttribute('b', '1');
+      if (own.firstChild('latin') == null) {
+        if (common?.firstChild('latin')?.copy() case final font?) {
+          own.addChild(font);
+        }
+      }
+    }
+
+    letters(chart.firstChild('title'), title: true);
+    final legend = chart.firstChild('legend');
+    letters(legend);
+    // The right side is what files leave out, and not the bottom.
+    if (legend != null && legend.firstChild('legendPos') == null) {
+      first(legend, element('legendPos')..setAttribute('val', 'r'));
+    }
+    for (final part in plot.childElements) {
+      if (part.localName.endsWith('Ax')) {
+        letters(part);
+        letters(part.firstChild('title'), title: true);
+      } else if (part.localName.endsWith('Chart')) {
+        letters(part.firstChild('dLbls'));
+        for (final item in part.childrenNamed('ser')) {
+          letters(item.firstChild('dLbls'));
+        }
+      }
+    }
+    return document.toXmlString();
+  }
+
   /// What is shown of a native chart, and the cells of its first series.
   static (OfficeVisual, SmlChartCells?, SmlChartCells?) _projectChart(
     String xml, {
@@ -1778,6 +1915,7 @@ abstract final class SheetDrawingIo {
     required double height,
     List<String> themeColors = const [],
     String? themeTextFamily,
+    bool onSlide = false,
   }) {
     final visual = DrawingmlVisualIo.parseChart(
       xml,
@@ -1786,9 +1924,16 @@ abstract final class SheetDrawingIo {
       height: height,
     );
     if (visual.kind == OfficeVisualKind.chartLine) {
-      _projectLineChart(xml, visual, name, themeColors);
+      // Lines on slides have the places of columns, for letters of any size.
+      if (!onSlide) _projectLineChart(xml, visual, name, themeColors);
       if (visual.importedLineChart == null) {
-        _projectBarChart(xml, visual, themeColors, themeTextFamily);
+        _projectBarChart(
+          xml,
+          visual,
+          themeColors,
+          themeTextFamily,
+          onSlide: onSlide,
+        );
       }
     } else if (visual.kind == OfficeVisualKind.chartPie) {
       _projectPieChart(xml, visual, themeColors);
@@ -2240,8 +2385,9 @@ abstract final class SheetDrawingIo {
     String xml,
     OfficeVisual visual,
     List<String> themeColors,
-    String? themeTextFamily,
-  ) {
+    String? themeTextFamily, {
+    bool onSlide = false,
+  }) {
     final root = XmlDocument.parse(xml).root;
     final chart = root?.firstChild('chart');
     final plot = chart?.firstChild('plotArea');
@@ -2250,6 +2396,7 @@ abstract final class SheetDrawingIo {
         ? plot?.firstChild('lineChart')
         : null;
     if (stacks != null &&
+        !onSlide &&
         !const {
           'stacked',
           'percentStacked',
@@ -2578,7 +2725,7 @@ abstract final class SheetDrawingIo {
       maximum: finite(scaling?.firstChild('max')),
       majorUnit: finite(valueAxis?.firstChild('majorUnit')),
     );
-    if (!columns) return;
+    if (!columns && !onSlide) return;
     final showTitle = visual.chart.showTitle;
     final title = visual.title;
     if (over != null) _projectLineChart(xml, visual, title, themeColors);

@@ -100,8 +100,7 @@ abstract final class OfficePdfVisuals {
           );
           canvas.save();
           canvas.clipRect(x, y, width, height);
-          canvas.fillRect(x, y, width, height, 'FFFFFF');
-          _chartBorder(canvas, x, y, width, height, inset: true);
+          _chartFrame(canvas, x, y, width, height, visual, inset: true);
           for (final line in layout.gridlines) {
             final stroke = line.stroke;
             canvas.setLineWidth(
@@ -486,8 +485,15 @@ abstract final class OfficePdfVisuals {
     PdfChartText? drawWorksheetPiePercentage,
   ) {
     final layout = OfficePieLayout(visual, w, h, measure: measure);
-    canvas.fillRect(x, y, w, h, 'FFFFFF');
-    _chartBorder(canvas, x, y, w, h, inset: visual.chart.spreadsheetPieLayout);
+    _chartFrame(
+      canvas,
+      x,
+      y,
+      w,
+      h,
+      visual,
+      inset: visual.chart.spreadsheetPieLayout,
+    );
     final chartText =
         styled ??
         (
@@ -575,7 +581,7 @@ abstract final class OfficePdfVisuals {
     if (separated) canvas.restore();
     if (visual.chart.ring) {
       final hole = layout.radius * visual.chart.holeSize.clamp(10, 90) / 100;
-      canvas.setFillColor('FFFFFF');
+      canvas.setFillColor(visual.chart.ground ?? 'FFFFFF');
       _circle(canvas, cx, cy, hole);
       canvas.fill();
     }
@@ -636,14 +642,17 @@ abstract final class OfficePdfVisuals {
     }
   }
 
-  static void _chartBorder(
+  static void _chartFrame(
     PdfCanvas canvas,
     double x,
     double y,
     double width,
-    double height, {
+    double height,
+    OfficeVisual visual, {
     required bool inset,
   }) {
+    if (visual.chart.ground != null) return;
+    canvas.fillRect(x, y, width, height, 'FFFFFF');
     if (!inset || width <= 1 || height <= 1) {
       canvas.strokeRect(x, y, width, height, 'D0D0D0');
       return;
@@ -734,13 +743,13 @@ abstract final class OfficePdfVisuals {
     String? axisLocale,
     ({double x, double y})? worksheetPageOrigin,
   ) {
-    canvas.fillRect(x, y, w, h, 'FFFFFF');
-    _chartBorder(
+    _chartFrame(
       canvas,
       x,
       y,
       w,
       h,
+      visual,
       inset: chart.usesWorksheetLayout(visual.chart),
     );
     final chartText =

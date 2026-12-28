@@ -558,7 +558,12 @@ class ChartDisplay {
     this.rtl = false,
     this.view3d = false,
     this.showHidden = false,
+    this.ground,
   });
+
+  /// The color behind a chart that has no frame and no color of its own, as
+  /// those on slides. Null for one with a white ground and a frame.
+  String? ground;
 
   /// Whether a chart of a sheet shows the cells of hidden rows and columns.
   bool showHidden;
@@ -683,6 +688,7 @@ class ChartDisplay {
     rtl: rtl,
     view3d: view3d,
     showHidden: showHidden,
+    ground: ground,
   );
 }
 
@@ -877,7 +883,9 @@ class OfficePieLayout {
         family: chart.legendFamily,
         measure: measure,
         vertical: side,
-        keyWidth: nativeBottom ? 13 : 14,
+        keyWidth: nativeBottom
+            ? 13
+            : math.max(14, (chart.legendSize ?? 8) * 1.2),
         spreadsheetBottom: nativeBottom,
         singleRowGap: nativeBottom ? chart.legendSize ?? 8 : 0,
       );
@@ -886,13 +894,20 @@ class OfficePieLayout {
       final above = chart.legendPos == ChartLegendPos.top;
       final onLeft = chart.legendPos == ChartLegendPos.left;
       final singleRow = grid.height == grid.rowHeight;
+      // One beside the pie takes the width of its texts.
+      final sideWidth = grid.entries.fold(
+        0.0,
+        (most, entry) => math.max(most, entry.x + entry.width),
+      );
       final legendX = side && !onLeft
-          ? right - available * .35
+          ? right - sideWidth
           : nativeBottom
           ? width * .05 + .35 * legendSize
           : left;
-      final legendY = above || side
+      final legendY = above || chart.legendPos == ChartLegendPos.topRight
           ? top
+          : side
+          ? (top + bottom - grid.height) / 2
           : bottom - grid.height - (nativeBottom && singleRow ? 1.5 : 0);
       if (nativeBottom) {
         legendKeySize = legendSize * .55;
@@ -901,7 +916,11 @@ class OfficePieLayout {
         legendTextX = legendSize * .786;
         legendBaseline = grid.rowHeight / 2 + legendSize * .48;
       } else {
-        legendKeySize = math.min(6.0, legendSize * .7);
+        legendKeySize = math.max(
+          math.min(6.0, legendSize * .7),
+          legendSize * .55,
+        );
+        legendTextX = math.max(10, legendSize);
         legendKeyY = (grid.rowHeight - legendKeySize) / 2;
         legendBaseline = legendSize + 1;
       }
@@ -915,9 +934,9 @@ class OfficePieLayout {
       }
       if (side) {
         if (onLeft) {
-          left += available * .35 + 6;
+          left += sideWidth + 6;
         } else {
-          right -= available * .35 + 6;
+          right -= sideWidth + 6;
         }
       } else if (nativeBottom) {
         // The pie fits within its plot after the title, legend and room for
@@ -2497,14 +2516,19 @@ class OfficeBarLayout {
     double widthOf(String text, double size, String family) =>
         measure?.call(text, size, false, family) ??
         text.runes.length * size * .5;
+    // Bars that stand on one another are listed as they follow, and others
+    // from the top to the bottom.
+    final listed = chart.stacking == ChartStacking.none
+        ? chart.series.reversed.toList()
+        : chart.series;
     final legend = OfficeChartLegend(
-      [for (final series in chart.series.reversed) series.name],
+      [for (final series in listed) series.name],
       width: width - 12,
       maxHeight: display.showLegend ? height * .2 : 0,
       size: legendSize,
       family: legendFamily,
       measure: measure,
-      keyWidth: 9,
+      keyWidth: math.max(9, legendSize * .9),
       singleRowGap: 13,
     );
     final legendHeight = legend.entries.isEmpty
@@ -2644,7 +2668,7 @@ class OfficeBarLayout {
       }
     }
     for (final entry in legend.entries) {
-      final series = chart.series[seriesCount - 1 - entry.index];
+      final series = listed[entry.index];
       final x = entry.x + 6;
       final keySize = legend.fontSize * .55;
       final y = height - legendHeight + entry.y + legend.rowHeight / 2 - 5;
@@ -2657,7 +2681,7 @@ class OfficeBarLayout {
       ));
       labels.add((
         text: series.name,
-        x: x + 9,
+        x: x + math.max(9, legend.fontSize * .9),
         y: y,
         size: legend.fontSize,
         alignment: 0,
@@ -2750,7 +2774,7 @@ class OfficeBarLayout {
         size: size,
         family: legendFamily,
         measure: measure,
-        keyWidth: 12,
+        keyWidth: math.max(12, size * 1.2),
         vertical: beside,
         singleRowGap: beside ? 0 : 10,
       );
@@ -2789,7 +2813,7 @@ class OfficeBarLayout {
         }
         labels.add((
           text: name,
-          x: x + entry.x + 11,
+          x: x + entry.x + math.max(11, legend.fontSize * 1.1),
           y: middle,
           size: legend.fontSize,
           alignment: 0,

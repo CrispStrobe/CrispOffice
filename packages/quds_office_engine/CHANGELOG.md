@@ -4,6 +4,14 @@ All notable changes to `quds_office_engine` are documented here.
 
 ## Unreleased
 
+- Charts on slides are read as those on sheets are: with all of their series, points, rings,
+  areas, axes and titles, and with the letters of the chart as a whole. Before, only the first
+  series was there. They have no frame and lie on the slide.
+- OpenDocument presentations have real charts in place of tables of numbers, and shapes with
+  their outlines, gradients, dashes, arrows and flips, in place of boxes. Texts keep their runs,
+  gaps, insets and lists, and backgrounds and logos of layouts are on master pages. Hidden
+  slides stay hidden.
+- Legends of charts make room for large letters, and one beside a pie is as wide as its texts.
 - PDF files of slides have the bullets and numbers of lists, right margins, indents of first
   lines, underlined, struck and raised letters, and titles in the middle of their box if the
   layout says so. The letters of slide tables and charts are in the embedded fonts, too.

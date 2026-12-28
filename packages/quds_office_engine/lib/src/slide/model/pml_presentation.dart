@@ -747,6 +747,10 @@ class PmlShape {
   /// embedRelId API.
   String? embedRelId;
 
+  /// The native chart of the opened file, and what the chart of [visual] was
+  /// saved as at that time.
+  ({String xml, String state})? sourceChart;
+
   /// path API.
   List<PmlPathPoint> path;
   int? pathWidth;
@@ -1072,7 +1076,7 @@ class PmlShape {
       lineStart: lineStart,
       lineEnd: lineEnd,
       hyperlinkUrl: hyperlinkUrl,
-    );
+    )..sourceChart = sourceChart;
   }
 }
 
@@ -1464,6 +1468,25 @@ class PmlPresentation {
 
   /// slideHeight API.
   int slideHeight;
+
+  /// What is behind the shapes of [slide]: the decorations of its layout and
+  /// master.
+  List<PmlShape> shapesBehind(PmlSlide slide) {
+    // Resolved decorations already exclude hidden master shapes. Layout
+    // decorations remain visible even when the slide hides its master.
+    if (slide.backgroundShapesResolved || slide.backgroundShapes.isNotEmpty) {
+      if (slide.inheritsMasterBackground && master.hasAuthoredBackground) {
+        // Direct master edits take effect before a native save, without
+        // deleting imported snapshots or overriding local slide/layout fills.
+        return [
+          for (final shape in slide.backgroundShapes)
+            if (!shape.isBackgroundFill) shape,
+        ];
+      }
+      return slide.backgroundShapes;
+    }
+    return slide.showMasterShapes ? master.shapes : const [];
+  }
 
   /// Cascade: slide shape → layout placeholder → master defaults.
   String resolveText(PmlShape shape, PmlSlide slide) {

@@ -20,7 +20,18 @@ class PmlNumbering {
 
   /// What is before each of the [paragraphs] of one text: the number of a list,
   /// a bullet or null. Paragraphs without any text have none.
-  static List<String?> markersOf(List<PmlTextParagraph> paragraphs) {
+  static List<String?> markersOf(List<PmlTextParagraph> paragraphs) => [
+    for (final (index, number) in numbersOf(paragraphs).indexed)
+      if (number != null)
+        paragraphs[index].numbering!.label(number)
+      else if (paragraphs[index].runs.any((run) => run.text.isNotEmpty))
+        paragraphs[index].bullet
+      else
+        null,
+  ];
+
+  /// The numbers of those [paragraphs] of one text that are in numbered lists.
+  static List<int?> numbersOf(List<PmlTextParagraph> paragraphs) {
     // The list that goes on in each level, and its last number.
     final open = <int, (PmlNumbering, int)>{};
     return [
@@ -28,11 +39,11 @@ class PmlNumbering {
         if (paragraph.runs.every((run) => run.text.isEmpty))
           null
         else
-          _markerOf(paragraph, open),
+          _numberOf(paragraph, open),
     ];
   }
 
-  static String? _markerOf(
+  static int? _numberOf(
     PmlTextParagraph paragraph,
     Map<int, (PmlNumbering, int)> open,
   ) {
@@ -41,15 +52,26 @@ class PmlNumbering {
     final numbering = paragraph.numbering;
     if (numbering == null) {
       open.remove(level);
-      return paragraph.bullet;
+      return null;
     }
     final number = switch (open[level]) {
       (final list, final last) when list == numbering => last + 1,
       _ => numbering.startAt,
     };
     open[level] = (numbering, number);
-    return numbering.label(number);
+    return number;
   }
+
+  /// The kind of number in OpenDocument files, where most have the first ones
+  /// as their name.
+  String get openDocument => switch (type) {
+    _ when type.startsWith('alphaLc') => 'a',
+    _ when type.startsWith('alphaUc') => 'A',
+    _ when type.startsWith('romanLc') => 'i',
+    _ when type.startsWith('romanUc') => 'I',
+    _ when type.startsWith(RegExp('arabic(Period|Plain|Paren)')) => '1',
+    _ => '${[for (var i = 1; i <= 3; i++) _text(i)].join(', ')}, ...',
+  };
 
   /// A [bullet] of a symbol font as a letter that other fonts have, too, or
   /// null if it is of another font.
