@@ -13,7 +13,10 @@ import 'package:quds_office_studio/studio_ribbon_preferences.dart';
 import 'package:quds_office_studio/studio_script_keyboard.dart';
 import 'package:quds_office_studio/studio_script_keyboard_host.dart';
 import 'package:quds_office_studio/studio_script_keyboard_pane.dart';
+import 'package:quds_office_studio/studio_arabic_check.dart';
+import 'package:quds_office_studio/studio_greek_check.dart';
 import 'package:quds_office_studio/studio_greek_readings.dart';
+import 'package:quds_office_studio/studio_hebrew_check.dart';
 import 'package:quds_office_studio/studio_hebrew_readings.dart';
 import 'package:quds_office_studio/studio_reading_editor.dart';
 import 'package:quds_office_studio/studio_marker_review.dart';
@@ -725,6 +728,19 @@ void main() {
     expect(words.map((w) => w.unsure), [true, false, false]);
     expect(words.map((w) => w.unknown), everyElement(isFalse));
     expect(words.first.others, ['διαγωγὴ', 'διαγωγῇ']);
+
+    // Often wrong, sometimes wrong, nearly always right, and not known
+    const four = 'ορων φησι λογος συμπερασματι.';
+    final (_, found) = StudioScriptMarks.reviewed((
+      change: StudioAddMarks(MarkedScript.greek, readings: file),
+      rules: File('$_rules/greek.cdr').readAsBytesSync(),
+      texts: const [four],
+      ranges: const [(start: 0, end: four.length)],
+    ));
+    expect(
+      [for (final w in found) (w.unsure, w.likely)],
+      [(true, true), (true, false), (false, false), (true, true)],
+    );
   });
 
   test('an unknown Greek word comes with the forms it can have', () {
@@ -768,6 +784,283 @@ void main() {
     expect(words.first.marked, 'συμπερασματι');
     expect(words.first.others, contains('συμπεράσματι'));
     expect(words.last.others, contains('ἀφορίσθη'));
+  });
+
+  test('Greek marks that cannot be right are found', () {
+    for (final (word, after, fault) in const [
+      ('λόγος', '', null),
+      ('ανήρ', '', StudioGreekFault.breathing),
+      ('ὐπέρ', '', StudioGreekFault.breathing),
+      ('ρῆμα', '', StudioGreekFault.breathing),
+      ('ἀνθρωπος', '', StudioGreekFault.noAccent),
+      ('και', ' τὸν', StudioGreekFault.noAccent),
+      ('ἄνθρωπου', '', StudioGreekFault.tooFarBack),
+      ('ἐποίησαμεν', '', StudioGreekFault.tooFarBack),
+      ('λῆγομεν', '', StudioGreekFault.circumflex),
+      ('λο͂γος', '', StudioGreekFault.circumflex),
+      ('δῶρου', '', StudioGreekFault.circumflex),
+      ('δώρον', '', StudioGreekFault.acute),
+      ('τὸν', '.', StudioGreekFault.grave),
+      ('τὸνδε', ' λόγον', StudioGreekFault.grave),
+      ('τόν', ' λόγον', StudioGreekFault.acuteBeforeWord),
+      ('ἄνθρωπός', ' καλός', StudioGreekFault.twoAccents),
+      // Right, though not at first sight
+      ('ἄνθρωπός', ' τις', null),
+      ('ἄνθρωπός', ' τʼ', null),
+      ('ἀγαθόν', ' ἐστιν', null),
+      ('τίς', ' λέγει', null),
+      ('πόλεως', '', null),
+      ('Πηληϊάδεω', '', null),
+      ('τούσδε', '', null),
+      ('ὥσπερ', '', null),
+      ('οὗτινος', '', null),
+      ('ὧντινων', '', null),
+      ('οἷόνπερ', '', null),
+      ('οἷστισιν', '', null),
+      ('ἦπου', '', null),
+      ('ἄνθρωποι', '', null),
+      ('οἴκοι', '', null),
+      ('Ἅιδης', '', null),
+      ('δίκηισι', '', null),
+      ('τιμῆι', '', null),
+      ('λήϊον', '', null),
+      ('βασιλήιον', '', null),
+      ('κἀν', ' τούτῳ', null),
+      ('ἐν', ' τῷ', null),
+      ('ἐστιν', '', null),
+      ('ΛΟΓΟΣ', '', null),
+      // At the end of a verse
+      ('τὸν', '', null),
+    ]) {
+      expect(studioGreekFault(word, after), fault, reason: '$word$after');
+    }
+
+    List<String> found(String text) => [
+      for (final one in studioGreekFaults(text))
+        text.substring(one.start, one.end),
+    ];
+    expect(found('ὁ λογος καὶ ἡ ψυχή'), ['λογος']);
+    expect(found('καθ᾿ ἡμᾶς, κατ’ αὐτὸν δι᾽ οὗ, μέρος ιβʹ καὶ γ΄'), isEmpty);
+    // Without punctuation
+    expect(
+      found('Ἀλυάττης δέ ὡς οἱ ταῦτα ἐξαγγέλθη αὐτίκα ἔπεμπε κήρυκα'),
+      isEmpty,
+    );
+    expect(found('Ἀλυάττης δέ ταῦτα ἔπεμπε'), ['δέ']);
+    // Modern Greek, and a word in a text without marks
+    expect(found('Ο άνθρωπος και η γυναίκα του.'), isEmpty);
+    expect(found('ο λογος και η ψυχὴ'), isEmpty);
+    expect(found('Hebräisch und English'), isEmpty);
+  });
+
+  test('Hebrew points that cannot be right are found', () {
+    for (final (word, before, fault) in const [
+      ('שָׁלוֹם', '', null),
+      ('שָלוֹם', '', StudioHebrewFault.shin),
+      ('דָּבָ\u05B7ר', '', StudioHebrewFault.twoVowels),
+      ('אָחִּים', '', StudioHebrewFault.guttural),
+      ('מֶלךְ', '', StudioHebrewFault.noVowel),
+      ('אִלְיון', '', StudioHebrewFault.noVowel),
+      ('יָמִיםְ', '', StudioHebrewFault.finalLetter),
+      ('מֲלָכִים', '', StudioHebrewFault.chataf),
+      ('עְבוֹדָה', '', StudioHebrewFault.shva),
+      ('לְמְלָכִים', '', StudioHebrewFault.twoShvas),
+      ('שֶׁלִי', '', StudioHebrewFault.article),
+      ('הַיוֹם', '', StudioHebrewFault.article),
+      ('דָבָר', 'אֵין ', StudioHebrewFault.noDagesh),
+      ('דָבָר', 'אָמַר, ', StudioHebrewFault.noDagesh),
+      // Right, though not at first sight
+      ('דָבָר', 'עָשָׂה ', null),
+      ('דָבָר', 'לְךָ ', null),
+      ('שֶׁמֶשׁ', '', null),
+      ('שֶׁיְּלָדִים', '', null),
+      ('הַבְטָחָה', '', null),
+      ('הַמְדַבֵּר', '', null),
+      ('הָאִישׁ', '', null),
+      ('יְרוּשָׁלִַם', '', null),
+      ('יִשָּׂשכָר', '', null),
+      ('שָׁלשׁ', '', null),
+      ('צִפֳּרִים', '', null),
+      ('בָּרֲכוּ', '', null),
+      ('חַטֹּאות', '', null),
+      ('רֹאשׁ', '', null),
+      ('גָּבוֹהַּ', '', null),
+      ('בָּנָיו', '', null),
+      ('חַיָּיב', '', null),
+      ('רְאוּבֵן', '', null),
+      ('עֲשָׂהאֵל', '', null),
+      ('לֵכְןָ', '', null),
+      ('יְהוָה', '', null),
+      ('סְטְרוֹנְג', '', null),
+      ('בָּרֵ֣אשִׁ֖ית', '', null),
+    ]) {
+      expect(studioHebrewFault(word, before), fault, reason: '$before$word');
+    }
+
+    List<String> found(String text) => [
+      for (final one in studioHebrewFaults(text))
+        text.substring(one.start, one.end),
+    ];
+    expect(
+      found(
+        'אָמַר אל הָאִישׁ הַטּוֹב כִּי הוּא חָכָם מְאֹד מִכָּל אָדָם וְאִישׁ',
+      ),
+      ['אל'],
+    );
+    expect(found('הוא אמר שָלוֹם לכל האנשים'), isEmpty);
+    expect(found('אָמַר רַמְבַּ״ם בְּפֶרֶק י״ב'), isEmpty);
+  });
+
+  test('Arabic vowel signs that cannot be right are found', () {
+    for (final (word, before, fault) in const [
+      ('كَُتِبَ', '', StudioArabicFault.twoVowels),
+      ('مُدَّْ', '', StudioArabicFault.twoVowels),
+      ('كْتَابٌ', '', StudioArabicFault.start),
+      ('كِتٌابِي', '', StudioArabicFault.tanwin),
+      ('الْكِتَابٌ', '', StudioArabicFault.articleTanwin),
+      ('أِسْلَام', '', StudioArabicFault.hamza),
+      ('إَكْل', '', StudioArabicFault.hamza),
+      ('الْشَمْسُ', '', StudioArabicFault.sunLetter),
+      ('الشَمْسُ', '', StudioArabicFault.sunLetter),
+      ('الْقَّمَرُ', '', StudioArabicFault.moonLetter),
+      ('مَدِينِةٌ', '', StudioArabicFault.taMarbuta),
+      ('مَكْتْبَة', '', StudioArabicFault.twoSukuns),
+      ('حِسُاب', '', StudioArabicFault.alif),
+      ('لِأَنَهُ', '', StudioArabicFault.fixed),
+      ('وَالَّذَي', '', StudioArabicFault.fixed),
+      ('الْبَيْتُ', 'فِي ', StudioArabicFault.genitive),
+      ('الْبَيْتَ', 'مِنَ ', StudioArabicFault.genitive),
+      ('بِالْقَلَمُ', '', StudioArabicFault.genitive),
+      ('الْوَلَدُ', 'إِنَّ ', StudioArabicFault.accusative),
+      ('يَكْتُبُ', 'لَمْ ', StudioArabicFault.mood),
+      ('يَكْتُبُ', 'لَنْ ', StudioArabicFault.mood),
+      // Right, though not at first sight, or without all signs
+      ('كتاب', '', null),
+      ('كِتابًا', '', null),
+      ('كِتَاباً', '', null),
+      ('الشمس', '', null),
+      ('الشَّمْسُ', '', null),
+      ('الْقَمَرُ', '', null),
+      ('الَّذِي', '', null),
+      ('الْتِفَاتٌ', '', null),
+      ('الِاجْتِمَاعُ', '', null),
+      ('لِاجْتِمَاعٍ', '', null),
+      ('بَالِغَةً', '', null),
+      ('عَمْرٍو', '', null),
+      ('بْنُ', '', null),
+      ('مِائَةٌ', '', null),
+      ('صَلَاةٌ', '', null),
+      ('خَطَأٍ', '', null),
+      ('عَبْدِالْعَزِيزِ', '', null),
+      ('تْوِيتَرْ', '', null),
+      ('الْبَيْتِ', 'فِي ', null),
+      ('الْمُسْلِمِينَ', 'مِنَ ', null),
+      ('الْبَيْتُ', 'مَنِ ', null),
+      ('الْخَمْسَةَ', 'عَلَى ', null),
+      ('يَكْتُبْهُ', 'لَمْ ', null),
+      ('يَرْجُ', 'لَمْ ', null),
+      ('يَكْتُبُ', 'لِمَ ', null),
+      ('شَيْـًٔا', '', null),
+      ('ٱلْعَٰلَمِينَ', '', null),
+      ('مِّن', '', null),
+    ]) {
+      expect(studioArabicFault(word, before), fault, reason: '$before$word');
+    }
+
+    List<StudioFaultyWord> check(String text) => StudioScriptMarks.checked((
+      change: const StudioCheckMarks(script: MarkedScript.arabic),
+      rules: File('$_rules/arabic.cdr').readAsBytesSync(),
+      texts: [text],
+      ranges: [(start: 0, end: text.length)],
+    ));
+    for (final (text, right) in const [
+      ('فِي الْبَيْتُ', 'الْبَيْتِ'),
+      ('إِنَّ الْوَلَدُ', 'الْوَلَدَ'),
+      ('لَمْ يَكْتُبُ', 'يَكْتُبْ'),
+      ('لَنْ يَكْتُبُ', 'يَكْتُبَ'),
+      ('فَلِأَنَهُ كَبِيرٌ', 'فَلِأَنَّهُ'),
+      ('الْشَمْسُ', 'الشَّمْسُ'),
+      ('الْكِتَابٌ', 'الْكِتَابُ'),
+      ('أِسْلَامٌ', 'إِسْلَامٌ'),
+    ]) {
+      expect(compose(check(text).single.repairs.first), compose(right));
+    }
+    expect(check('ذهب الولد إلى المدرسة'), isEmpty);
+    // Persian
+    expect(check('کْتابِ گُلِستان پْرِس'), isEmpty);
+  });
+
+  test('corrections keep the points that can be right', () {
+    List<StudioFaultyWord> check(String text) => StudioScriptMarks.checked((
+      change: const StudioCheckMarks(script: MarkedScript.hebrew),
+      rules: File('$_rules/hebrew.cdr').readAsBytesSync(),
+      texts: [text],
+      ranges: [(start: 0, end: text.length)],
+    ));
+    String first(String text) => check(text).single.repairs.first;
+    expect(first('הָאִיש הַטּוֹב'), compose('הָאִישׁ'));
+    expect(first('הַיוֹם הַטּוֹב'), compose('הַיּוֹם'));
+    expect(first('יֵשׁ דָבָר'), compose('דָּבָר'));
+    expect(first('הַמֶּלךְ'), compose('הַמֶּלֶךְ'));
+    expect(first('אָחִּים טוֹבִים'), compose('אָחִים'));
+    // The signs of cantillation stay.
+    expect(first('הָאִ֖יש'), compose('הָאִ֖ישׁ'));
+  });
+
+  testWidgets('impossible Greek marks are corrected', (tester) async {
+    tester.view
+      ..physicalSize = const Size(900, 2400)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    const text = 'Τόν λο\u0342γον καὶ τὴν ψῦχην ὁ ἄνθρωπος οὐ γιγνώσκει.';
+    List<StudioFaultyWord> check(int start, int end) =>
+        StudioScriptMarks.checked((
+          change: const StudioCheckMarks(script: MarkedScript.greek),
+          rules: File('$_rules/greek.cdr').readAsBytesSync(),
+          texts: const [text],
+          ranges: [(start: start, end: end)],
+        ));
+    final words = check(0, text.length);
+    expect(words.map((w) => w.repairs.first), ['Τὸν', 'λόγον', 'ψυχὴν']);
+    expect(studioGreekRepairs('ἒχων', ',', StudioGreekFault.grave, 'ἔχων'), [
+      'ἔχων',
+      'ἐχών',
+      'ἐχῶν',
+    ]);
+    // Only what is selected
+    expect(check(4, text.length), hasLength(2));
+
+    List<List<OfficeTextChange>>? result;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () async => result = await showStudioMarksCheck(
+              context,
+              title: 'Greek',
+              texts: const [text],
+              words: words,
+              language: StudioLanguage.en,
+            ),
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(find.text('The circumflex cannot stand here.'), findsNWidgets(2));
+    // The first word is to stay.
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Τόν'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('studio-marks-review-insert')));
+    await tester.pumpAndSettle();
+    expect(
+      applyChanges(text, [
+        for (final c in result!.single) TextChange(c.start, c.end, c.text),
+      ]),
+      'Τόν λόγον καὶ τὴν ψυχὴν ὁ ἄνθρωπος οὐ γιγνώσκει.',
+    );
   });
 
   testWidgets('one choice serves all places of an unknown word', (
@@ -1533,6 +1826,16 @@ void main() {
     expect(results.last, isNull);
   });
 
+  test('a sentence has the direction of most of its letters', () {
+    expect(
+      studioDirectionOf('Das Wort הַיּוֹם steht hier.'),
+      TextDirection.ltr,
+    );
+    expect(studioDirectionOf('הַיּוֹם, im Text: Tag'), TextDirection.ltr);
+    expect(studioDirectionOf('قَالَ لِي (Max) كَلَامًا'), TextDirection.rtl);
+    expect(studioDirectionOf('ἐν ἀρχῇ'), TextDirection.ltr);
+  });
+
   testWidgets('the Studio points a document and keeps the layout', (
     tester,
   ) async {
@@ -1707,6 +2010,69 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('studio-marks-review-insert')));
     await frames();
     expect(_text(word), 'συμπεράσματι');
+
+    // Accents that cannot be right are found and corrected.
+    Future<void> check(String text) async {
+      word
+        ..selectAll()
+        ..insertText(text)
+        ..selectAll();
+      await frames();
+      await tester.tap(add);
+      await frames();
+      await tester.tap(find.text('Find wrong marks'));
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(seconds: 4)),
+      );
+      await frames();
+    }
+
+    await check('τὸν ἀνθρωπον');
+    expect(find.text('The accent is missing.'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('studio-marks-review-insert')));
+    await frames();
+    expect(_text(word), 'τὸν ἄνθρωπον');
+    // Messages wait for those before them.
+    tester
+        .state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger).first)
+        .clearSnackBars();
+    await frames();
+    await check('τὸν ἄνθρωπον');
+    expect(
+      find.text('No Hebrew, Greek or Arabic marks here are impossible.'),
+      findsOneWidget,
+    );
+    expect(_text(word), 'τὸν ἄνθρωπον');
+
+    await check('הַיוֹם הַטּוֹב');
+    expect(
+      find.text('The letter after הַ or שֶׁ has a dagesh.'),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const ValueKey('studio-marks-review-insert')));
+    await frames();
+    expect(_text(word), 'הַיּוֹם הַטּוֹב');
+
+    await check('فِي الْبَيْتُ');
+    expect(find.text('A noun has kasra after a preposition.'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('studio-marks-review-insert')));
+    await frames();
+    expect(_text(word), 'فِي الْبَيْتِ');
+
+    // Several scripts at once
+    await check('τὸν ἀνθρωπον הַיוֹם فِي الْبَيْتُ');
+    for (final (i, direction) in const [
+      (0, TextDirection.ltr),
+      (1, TextDirection.rtl),
+      (2, TextDirection.rtl),
+    ]) {
+      final chip = find.byKey(ValueKey('studio-reading-$i-1'));
+      expect(Directionality.of(tester.element(chip)), direction);
+    }
+    await tester.tap(find.byKey(const ValueKey('studio-marks-review-insert')));
+    await frames();
+    expect(_text(word), 'τὸν ἄνθρωπον הַיּוֹם فِي الْبَيْتِ');
 
     // And without a review
     word

@@ -131,6 +131,13 @@ final _vowel = RegExp('[αεηιουω]');
 String _start(String text) =>
     _bare(text.length > 40 ? text.substring(0, 40) : text);
 
+/// Whether [after] begins with a word that leans on the one before.
+bool studioBeforeEnclitic(String after) => _enclitic.hasMatch(_start(after));
+
+/// Whether [bare], a word without marks, can be without an accent.
+bool studioIsToneless(String bare) =>
+    _toneless.contains(bare) || _enclitic.hasMatch(' $bare');
+
 /// The readings of [word], which stands before [after], as far as its marks
 /// allow them. With [graves], the last acute before another word is a grave.
 /// [list] is what [studioGreekList] read.

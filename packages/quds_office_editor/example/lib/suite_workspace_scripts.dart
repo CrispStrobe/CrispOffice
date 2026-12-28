@@ -179,6 +179,20 @@ extension _ScriptCommands on _SuiteWorkspaceState {
           addMarks,
           <StudioCmd>[
             change(
+              Icons.spellcheck,
+              _findWrongMarks,
+              const StudioCheckMarks(),
+              tooltip: _t(
+                'Finds Hebrew points, Greek accents and Arabic vowel signs '
+                    'that cannot be right, says why and offers corrections.',
+                'Findet hebräische Punkte, griechische Akzente und arabische '
+                    'Vokalzeichen, die nicht stimmen können, sagt warum und '
+                    'schlägt Berichtigungen vor.',
+                'يجد من التنقيط العبري والنبرات اليونانية والتشكيل العربي ما '
+                    'لا يمكن أن يصح، ويبين السبب ويقترح تصحيحه.',
+              ),
+            ),
+            change(
               Icons.add,
               _t(
                 'Hebrew points, known words only',
@@ -563,6 +577,7 @@ extension _ScriptCommands on _SuiteWorkspaceState {
           scope.texts,
           scope.ranges,
         ),
+        StudioCheckMarks() => await _checkedMarks(scope.texts, scope.ranges),
         _ => await StudioScriptMarks.changes(change, scope.texts, scope.ranges),
       };
       if (!mounted) return;
@@ -604,6 +619,36 @@ extension _ScriptCommands on _SuiteWorkspaceState {
         'التغييرات: $count. يُرجى مراجعتها.',
       ),
     });
+  }
+
+  String get _findWrongMarks =>
+      _t('Find wrong marks', 'Falsche Zeichen finden', 'البحث عن علامات خاطئة');
+
+  /// The corrections that the user wants of marks that cannot be right.
+  Future<List<List<OfficeTextChange>>?> _checkedMarks(
+    List<String> texts,
+    List<({int start, int end})> ranges,
+  ) async {
+    final words = await StudioScriptMarks.check(texts, ranges);
+    if (!mounted) return null;
+    if (words.isEmpty) {
+      _toast(
+        _t(
+          'No Hebrew, Greek or Arabic marks here are impossible.',
+          'Keine hebräischen, griechischen oder arabischen Zeichen sind hier '
+              'unmöglich.',
+          'لا توجد هنا علامات عبرية أو يونانية أو عربية مستحيلة.',
+        ),
+      );
+      return null;
+    }
+    return showStudioMarksCheck(
+      _themedContext,
+      title: _findWrongMarks,
+      texts: texts,
+      words: words,
+      language: _language,
+    );
   }
 
   /// Arabic for Latin letters, in the spellings that the user chooses.

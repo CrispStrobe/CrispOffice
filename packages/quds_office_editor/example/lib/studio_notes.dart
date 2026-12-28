@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_mail_transport/quds_mail_transport.dart';
+import 'package:quds_office_engine/quds_office_engine.dart'
+    show OfficeFind, compareOfficeText;
 import 'package:quds_tasks_core/quds_tasks_core.dart';
 
 import 'credentials/secure_storage_macos_keychain.dart';
@@ -367,7 +369,7 @@ class _StudioNotesPageState extends State<StudioNotesPage> {
             if (am != null && bm != null) return bm.compareTo(am);
             if (bm != null) return 1;
             if (am != null) return -1;
-            return a.subject.toLowerCase().compareTo(b.subject.toLowerCase());
+            return compareOfficeText(a.subject, b.subject);
           });
         setState(() {
           _notes = sorted;
@@ -497,15 +499,15 @@ class _StudioNotesPageState extends State<StudioNotesPage> {
   }
 
   List<EwsNote> get _visibleNotes {
-    final query = _search.text.trim().toLowerCase();
+    final query = _search.text.trim();
     return [
       for (final note in _notes)
         if ((_selectedCategory == null ||
                 note.categories.contains(_selectedCategory)) &&
             (query.isEmpty ||
-                note.subject.toLowerCase().contains(query) ||
-                note.body.toLowerCase().contains(query) ||
-                note.categories.any((c) => c.toLowerCase().contains(query))))
+                OfficeFind.contains(note.subject, query) ||
+                OfficeFind.contains(note.body, query) ||
+                note.categories.any((c) => OfficeFind.contains(c, query))))
           note,
     ];
   }

@@ -6,9 +6,11 @@ Choose **Analyze text**. Studio shows predicted parts of speech, grammatical spl
 
 ## Linux preview
 
-The [Linux x64 preview](https://github.com/CrispStrobe/CrispOffice/releases/tag/nlp-linux-preview-1) includes the command line, graphical app, neural parser and Arabic verse scanner. Use a recent Linux x86-64 system with AVX2, GTK 3 and libsecret. Compare the archive with the published SHA-256 before extraction. It is unsigned. Keep the unpacked tree intact. Launch the GUI with `bin/crispoffice-desktop` and the CLI with `bin/crispoffice`. Both launchers use the included helpers unless an administrator has configured other paths. Models are downloaded separately.
+The [Linux x64 preview](https://github.com/CrispStrobe/CrispOffice/releases/tag/nlp-linux-preview-2) includes the command line, graphical app, neural parser and Arabic verse scanner. Use a recent Linux x86-64 system with AVX2, GTK 3, libsecret, glibc 2.38+ and GLIBCXX_3.4.32+. Compare the archive with the published SHA-256 before extraction. It is unsigned. Keep the unpacked tree intact. Launch the GUI with `bin/crispoffice-desktop` and the CLI with `bin/crispoffice`. Both launchers use the included helpers unless an administrator has configured other paths. Models are downloaded separately.
 
 The [new dependency decoder](https://github.com/CrispStrobe/CrispEmbed/blob/639e6d40d/docs/validation/nlp/trees/README.md) picks a complete tree for the predicted root. Hebrew name suggestions recover more named tokens, with more false positives. Set `CRISPEMBED_NLP_LEGACY_DECODE=1` before launch to reproduce the previous decoder. The POS models are unchanged. Keep suggestions separate from the source text.
+
+Preview 2 uses the [updated Arabic entity decoder](https://github.com/CrispStrobe/CrispEmbed/tree/crispnlp-wasm-v3/docs/validation/nlp/arabic-registers) by default. Try “سافر محمد من دمشق إلى بغداد.” and look for محمد as a person and دمشق and بغداد as places. The decoder finds more names on modern Arabic text, with more false positives. See the [package guide](https://github.com/CrispStrobe/CrispOffice/releases/download/nlp-linux-preview-2/crispnlp-linux.md) for commands and checksums.
 
 ### Verify the Linux installation
 

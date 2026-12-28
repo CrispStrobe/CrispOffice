@@ -20,6 +20,12 @@ class StudioDoubtfulWord {
   /// for this one, except those that the user has [settled].
   List<StudioDoubtfulWord> repeats = const [];
   bool settled = false;
+
+  /// Of the word, if there are words of several scripts.
+  TextDirection? direction;
+
+  /// Why the word is in doubt, if there is something to say.
+  String? note;
 }
 
 /// The other words of [words] with the same letters as [word], for which the model
@@ -102,6 +108,18 @@ List<OfficeTextChange> _with(
   return out..addAll(changes.skip(next));
 }
 
+final _letter = RegExp(r'\p{L}', unicode: true);
+final _rightToLeft = RegExp('[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC]');
+
+/// The direction of most letters of [text]: a Hebrew word in a German sentence
+/// must not turn that around.
+TextDirection studioDirectionOf(String text) =>
+    _rightToLeft.allMatches(text).where((m) => _letter.hasMatch(m[0]!)).length *
+            2 >
+        _letter.allMatches(text).length
+    ? TextDirection.rtl
+    : TextDirection.ltr;
+
 /// The words with their readings, each with the text around it.
 class StudioMarkerReview extends StatefulWidget {
   const StudioMarkerReview({
@@ -157,6 +175,8 @@ class StudioMarkerReview extends StatefulWidget {
 }
 
 class _StudioMarkerReviewState extends State<StudioMarkerReview> {
+  final _directions = <String, TextDirection>{};
+
   static const _style = TextStyle(
     fontFamily: 'Liberation Serif',
     fontFamilyFallback: ['Noto Naskh Arabic', 'Noto Serif Hebrew'],
@@ -266,7 +286,7 @@ class _StudioMarkerReviewState extends State<StudioMarkerReview> {
         return Padding(
           padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
           child: Directionality(
-            textDirection: widget.direction,
+            textDirection: entry.direction ?? widget.direction,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -288,7 +308,19 @@ class _StudioMarkerReviewState extends State<StudioMarkerReview> {
                       TextSpan(text: _after(text, word.end)),
                     ],
                   ),
+                  textDirection: _directions[text] ??= studioDirectionOf(text),
                 ),
+                if (entry.note case final note?)
+                  Directionality(
+                    textDirection: Directionality.of(context),
+                    child: Text(
+                      note,
+                      key: ValueKey('studio-reading-$i-note'),
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
                 const SizedBox(height: 4),
                 Wrap(
                   spacing: 8,

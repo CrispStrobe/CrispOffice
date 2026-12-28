@@ -8,6 +8,9 @@ All notable changes to `quds_office_editor` are documented here.
   in the Word Review ribbon, including five verified model downloads, local
   inference and navigation from a prediction to the selected source text.
 
+- `PdfFind` finds Hebrew, Greek and Syriac words however they are marked, ignores
+  the case of all letters, not only A to Z, and takes Latin ligatures and the
+  long s for their letters. The filters for tracked changes ignore marks, too.
 - Everything about Zotero is there in German and Arabic: citations, the
   bibliography, search, notes, tags, and what Zotero answers. The language is
   that of `Localizations`; English is shown for the others. Citations begin in

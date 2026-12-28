@@ -36,6 +36,12 @@ This repository is a Dart workspace. Each published package keeps its own change
 - Choose between the spellings when Latin letters become Arabic. The Studio remembers the choice on this device, for the keyboard too, until you let it forget.
 - Checking Greek accents word by word shows the words first that are wrong most often, and offers their other readings, for 10,000 words. For a word that the rules do not know it offers the forms that are possible.
 - If no reading fits when you check marks word by word, the pencil lets you set them yourself, letter by letter. Readings of words that the rules do not know are remembered; "Forget my readings" deletes them.
+- Find and replace find Hebrew, Greek, Arabic and Syriac words however they are marked: `שלום` finds `שָׁלוֹם`. "Match points and accents exactly" turns this off. The searches in Notes, Tasks, Contacts and Calendar do the same. "Whole words only" knows the letters of all languages, so `r` is no longer found in `für`, and the list of matches shows the text around each match.
+- Sorting follows the dictionary in tables, sheets, notes, contacts, mail folders and lists of mail: `Österreich` no longer comes after `Zypern`, nor `ἀρχή` after `ὥρα`. A sheet with numbers, words and blank cells in one column is sorted in this order, and equal rows keep theirs.
+- Formulas compare words: `="Ö"<"P"` gave `#VALUE!`, and `="a"="A"` was false. Text comes after numbers.
+- Find in a PDF: Hebrew and Greek words are found however they are marked, `über` finds `ÜBER`, and `finden` a word that is printed with a ligature. The filters for tracked changes and for the outline, form fields and layers of a PDF ignore marks, too.
+- The searches in Mail and its archive, and mail rules, find Hebrew, Greek and Arabic words however they are marked: `محمد` finds `مُحَمَّد`. Before, the index cut such words into single letters.
+- "Find wrong marks" (Insert > Scripts > Add marks) finds Hebrew points, Greek accents and Arabic vowel signs that cannot be right, such as a dagesh in ח, a circumflex on ε or tanwin after the article, says why and offers corrections.
 - Checking marks word by word begins with the words that are probably wrong. A dropdown shows all uncertain words, or all.
 - A name or another word that the rules do not know needs one choice when you check marks word by word: it goes to all places of the word, which you can still open and set one by one.
 - Checking Hebrew points word by word offers other readings, too, for 29,000 words that are sometimes pointed wrongly.

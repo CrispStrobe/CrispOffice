@@ -4,6 +4,15 @@ All notable changes to `quds_office_engine` are documented here.
 
 ## Unreleased
 
+- `compareOfficeText` puts words in the order of a dictionary: letters, then
+  their marks, then case. Tables, sheets, formulas, lookups and reports use it.
+- `SmlAnalysis.sort` puts numbers before texts and blank cells last, and equal
+  rows keep their order.
+- Formulas compare texts outside arrays, too: `="a"<"b"` was `#VALUE!`, and
+  `="a"="A"` was false. A text is greater than a number.
+- `OfficeFind` finds Hebrew, Greek, Arabic and Syriac words with more marks than
+  the query has: `שלום` finds `שָׁלוֹם`. `OfficeFindOptions.matchMarks` turns this off.
+  Whole words end at letters of all scripts, not only at ASCII and Arabic ones.
 - Word: a watermark stays one. Each time a document was saved and opened again,
   its header got one more watermark and one more empty line, and removing the
   watermark had no effect. Documents that already have several are repaired when

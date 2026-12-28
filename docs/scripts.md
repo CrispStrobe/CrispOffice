@@ -56,7 +56,25 @@ must be off, since every sign would become a change of its own.
 - **Arabic vowel signs**: with or without case endings. The rules are those of
   the font Tashkeel Kitab and fit standard Arabic. Case endings are what goes
   wrong most often.
-
+- **Find wrong marks** looks at the marks that a text already has, in all three
+  scripts at once, and lists the words where they cannot be right. It says why and
+  offers corrections; you decide. It cannot notice a wrong mark that would be
+  possible, and it lists some foreign names wrongly.
+  - *Greek*: a circumflex on ε, an accent too far from the end, a missing
+    breathing, an acute where a grave belongs. In printed editions it lists about
+    two words in a thousand, among them many misprints, but also editors' habits
+    such as a grave before a comma.
+  - *Hebrew*: a shin without its dot, a letter with two vowels or none, a dagesh
+    in ח, no dagesh after the article or at the start of a word that needs one, a
+    word without points among pointed ones. It leaves old spellings such as `שָׁלשׁ`,
+    signs of cantillation and the divine name alone, and does nothing if fewer
+    than half of the words have points. In the Hebrew Bible it lists one word in
+    two thousand.
+  - *Arabic*: two vowels on a letter, tanwin after the article, a sun letter
+    without shadda, a noun with the article that has no kasra after a preposition,
+    a damma after لَمْ. Missing signs are no mistake, so it works in texts with
+    signs in part. It finds few of the wrong vowels, as most make another possible
+    word. It leaves words with Persian or Urdu letters alone.
 - **By a language model**: Arabic vowel signs, points for modern Hebrew, and Greek
   accents. Ichkil and Nakdimon are right more often than the rules: in news 89 of 100 Arabic words
   instead of 75, in modern texts 91 of 100 Hebrew words instead of 77 to 84. The
@@ -82,6 +100,33 @@ must be off, since every sign would become a change of its own.
 Rules see the words around, not the meaning. Check the result; the
 [benchmarks](https://github.com/CrispStrobe/crisp-diacritics) tell how often
 Hebrew and Greek are right.
+
+## Find words however they are marked
+
+Find (Ctrl+F) takes letters without marks for all their forms: `שלום` finds
+`שָׁלוֹם`, `λογος` finds `λόγος` and `ΛΌΓΟΣ`, `كتاب` finds `كِتَابٌ` and `كتـاب`. Marks that you
+type must be there: `שָׁ` does not find `שִׁ`. A grave counts as an acute, and the
+Persian ی and ک as ي and ك. This also holds for replacing, in documents, sheets
+and slides. **Match points and accents exactly**, under **More**, turns it off.
+Accents on Latin letters always count: `schon` does not find `schön`.
+
+The search in a PDF leaves the marks aside in the text and in the query. It also
+finds `finden` where a ligature is printed, and `ist` where it has a long s.
+
+The searches in Notes, Tasks, Contacts and Calendar, in tracked changes and in
+the outline, form fields and layers of a PDF take marks as Find does. Those in
+Mail and its archive leave the marks aside altogether, in the query, too, and so
+do mail rules. Mail that was stored before is included: the first search for
+such a word brings the index up to date, which can take a moment.
+
+## Sort words
+
+Tables, sheets, notes, contacts, mail folders and lists of mail are sorted as in
+a dictionary: `Österreich` stands after `Ostern`, `ἀρχή` before `βίος`, and a word
+with vowel signs beside the same word without. The Persian letters have their
+places in the Arabic alphabet, and the ʿ and ʾ of transliterations do not count.
+Languages that put letters with marks at the end of the alphabet, such as
+Swedish, have no order of their own.
 
 ## Fonts that show more than the text says
 
