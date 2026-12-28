@@ -1093,6 +1093,45 @@ All notable changes to `quds_office_editor` are documented here.
 - Selection highlighting is visible on white pages.
 - Header and footer edits force a full relayout so typed text lands in the
   correct band.
+- Inserting and deleting rows and columns moves everything that refers to them:
+  formulas, filters, rules, names, tables, charts, comments and hidden rows.
+  Before, only the cells moved. All selected rows or columns are deleted, not
+  only one, and rows that a filter hides stay. A protected sheet refuses unless
+  its file allows it.
+- Hidden columns leave no gap in a sheet, and the arrow keys pass over them. The
+  menu of the headers hides and shows rows and columns.
+- Long text in a sheet runs over the empty cells beside it, also while it is
+  typed. A number that is too wide is rounded, or shown as `###` if it cannot be.
+- Double-clicking the edge of a column or row header fits it to its content.
+- Lists of allowed values that come from cells, names or formulas offer their
+  values. Before, the menu showed the reference, and every input was refused.
+  Rules that only warn let the value in.
+- `SheetEditorController.onInputProblem` tells why a sheet refused something, and
+  `selectionSummary` sums up the selected cells. Studio shows both.
+- A selection in a sheet has an active cell, which is not shaded. Before, what was
+  typed went into its first cell, but was shown over its last one. Enter and Tab
+  go on within the selection, and Enter after Tab starts the next row.
+- In sheets, Ctrl+Enter fills the selection with what is typed, F4 fixes the
+  reference at the caret, Alt+= adds up, and Ctrl+; writes the date (Ctrl+. on
+  German keyboards) and Ctrl+Shift+; the time.
+- Delete and sorting leave the locked cells of a protected sheet alone.
+- The function buttons of Studio total the numbers above or beside the cell. The
+  others open an empty call. Before, they wrote ranges that made no sense, or
+  included their own cell.
+- Rules for input, conditional formats, names, comments, tables, sparklines, print
+  areas, locks, protection, series, goal seek, CSV and pivot tables count as
+  changes of the sheet and can be undone. Before, closing the file did not ask to
+  save them.
+- Protecting a sheet with a password stores it as Excel does, and a protected
+  sheet from a file asks for its password. Undo is no way around it.
+- `SheetEditorController.setValidation`, `validationAt` and `importRows`.
+- In Studio, dialogs choose what cells allow, set and ask for passwords, search a
+  goal, read CSV files (also from Windows in Greek, Hebrew and Arabic) and
+  summarize a table. Before, these buttons wrote a fixed list, goal or example.
+- The corner of a selection in a sheet can be dragged to continue its cells: also
+  days, the ends of months, names of days and months, and texts such as `Week 1`.
+  With Ctrl, a single number counts up and a series is copied. A double click
+  fills as far as the cells beside it go (`fillFrom`, `fillDownBesideNeighbor`).
 
 ## 1.6.0
 

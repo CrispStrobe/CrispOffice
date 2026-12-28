@@ -64,6 +64,22 @@ abstract final class StudioFiles {
     return bytes;
   }
 
+  /// A text file whose lines are the rows of a table.
+  static Future<({Uint8List bytes, String name})?> pickTable() async {
+    final result = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: const ['csv', 'tsv', 'txt'],
+      withData: true,
+    );
+    final file = result?.files.firstOrNull;
+    if (file == null) return null;
+    var bytes = file.bytes;
+    if (bytes == null && file.path != null && !kIsWeb) {
+      bytes = await File(file.path!).readAsBytes();
+    }
+    return bytes == null ? null : (bytes: bytes, name: file.name);
+  }
+
   static Future<PickedOfficeFile?> open() async {
     final FilePickerResult? result = await FilePicker.platform.pickFiles(
       type: FileType.custom,

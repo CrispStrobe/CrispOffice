@@ -120,6 +120,30 @@ Iterable<String> _tableHeaderFormulaTexts(OpcPackage package) sync* {
   }
 }
 
+const _protectionAttributes = [
+  'password',
+  'algorithmName',
+  'hashValue',
+  'saltValue',
+  'spinCount',
+  'sheet',
+  'objects',
+  'scenarios',
+  'formatCells',
+  'formatColumns',
+  'formatRows',
+  'insertColumns',
+  'insertRows',
+  'insertHyperlinks',
+  'deleteColumns',
+  'deleteRows',
+  'selectLockedCells',
+  'sort',
+  'autoFilter',
+  'pivotTables',
+  'selectUnlockedCells',
+];
+
 const _worksheetOrder = [
   'sheetPr',
   'dimension',

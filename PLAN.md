@@ -18,6 +18,11 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
 
 - [ ] **Portable Zotero libraries** — Check linked user and group items against the original Zotero profile. The [Linux desktop and web picker checks](docs/release-qualification.md#restore-a-disposable-library-through-zotero) passed with synthetic data.
 
+- [ ] **Sheets, as people know them from other programs**
+  - Formatting, resizing and pasting formats on protected sheets, as the file allows them.
+  - Pivot tables made here are saved as plain cells, and are not calculated again.
+  - Charts are not written to ODS files, and old `.xls` files lose which cells are unlocked.
+
 ## Vowel points and accents by a model (`packages/crisp_marker`)
 
 - [ ] **Try the marks on real devices**: Studio in a browser on a phone, and the time that a document of ten pages takes.

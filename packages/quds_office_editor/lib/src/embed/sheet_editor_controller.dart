@@ -104,8 +104,23 @@ class SheetEditorController extends OfficeController {
   /// functionSuggestions API.
   List<FormulaFnDoc> functionSuggestions = const <FormulaFnDoc>[];
 
+  static const protectedMessage = 'The sheet is protected.';
+  static const occupiedMessage = 'The cells for the result are not empty.';
+  static const invalidMessage =
+      'This value does not match the data validation restrictions.';
+
   /// Last data-validation failure, or null.
-  String? lastValidationError;
+  String? get lastValidationError => _lastValidationError;
+  String? _lastValidationError;
+  set lastValidationError(String? message) {
+    _lastValidationError = message;
+    if (message != null) onInputProblem?.call(message, refused: true);
+  }
+
+  /// Tells the host why input was refused, or what a rule of the sheet says
+  /// about a value that was kept all the same. The message is one of this
+  /// class and of [SmlStructureError], or was written by the sheet's author.
+  void Function(String message, {required bool refused})? onInputProblem;
 
   /// functionSuggestionIndex API.
   var functionSuggestionIndex = 0;
@@ -131,14 +146,51 @@ class SheetEditorController extends OfficeController {
   /// kind API.
   OpcPackageKind get kind => OpcPackageKind.sheet;
 
-  /// Top-left cell of the selection, or the merge origin when the focus is merged.
-  SmlCellRef get activeCell {
-    final SmlMerge? merge = sheet.mergeAtRef(selection.focus);
-    if (merge != null) {
-      return merge.origin;
+  /// The selected cell that typing goes into, or the origin of its merge.
+  SmlCellRef get activeCell =>
+      sheet.mergeAtRef(selection.active)?.origin ?? selection.active;
+
+  /// Goes to the next cell of the selection, as Enter and Tab do: down its
+  /// columns, or [across] its rows. False if only one cell is selected.
+  bool stepInSelection({required bool across, bool back = false}) {
+    final range = selection.range;
+    final merge = sheet.mergeAt(range.minCol, range.minRow);
+    if (range.isSingleCell ||
+        merge != null && merge.c1 >= range.maxCol && merge.r1 >= range.maxRow) {
+      return false;
     }
-    final SmlRange range = selection.range;
-    return SmlCellRef(range.minCol, range.minRow);
+    final step = back ? -1 : 1;
+    var SmlCellRef(:col, :row) = activeCell;
+    // Everything may be hidden or merged; the selection may be a whole sheet.
+    for (var i = 0; i < 100000; i++) {
+      if (across) {
+        col += step;
+        if (col < range.minCol || col > range.maxCol) {
+          col = back ? range.maxCol : range.minCol;
+          row += step;
+        }
+      } else {
+        row += step;
+        if (row < range.minRow || row > range.maxRow) {
+          row = back ? range.maxRow : range.minRow;
+          col += step;
+        }
+      }
+      if (row < range.minRow) row = range.maxRow;
+      if (row > range.maxRow) row = range.minRow;
+      if (col < range.minCol) col = range.maxCol;
+      if (col > range.maxCol) col = range.minCol;
+      if (sheet.isRowHidden(row) ||
+          sheet.isColumnHidden(col) ||
+          sheet.isCovered(col, row)) {
+        continue;
+      }
+      selection.active = SmlCellRef(col, row);
+      ensureCellVisible(selection.active);
+      notifyListeners();
+      break;
+    }
+    return true;
   }
 
   /// Name-box address: a merged block uses its origin cell only.
@@ -1181,9 +1233,10 @@ class SheetEditorController extends OfficeController {
       return;
     }
     selectedDrawingIndex = null;
-    var col = selection.focus.col + dc;
-    var row = selection.focus.row + dr;
-    final SmlMerge? current = sheet.mergeAtRef(selection.focus);
+    final from = extend ? selection.focus : activeCell;
+    var col = from.col + dc;
+    var row = from.row + dr;
+    final SmlMerge? current = sheet.mergeAtRef(from);
     if (current != null && !extend) {
       if (dc > 0) {
         col = current.c1 + 1;
@@ -1197,6 +1250,7 @@ class SheetEditorController extends OfficeController {
       }
     }
     if (dr != 0) row = _shownRow(row, dr);
+    if (dc != 0) col = _shownColumn(col, dc);
     moveSelectionTo(SmlCellRef(col, row), extend: extend);
   }
 
@@ -1223,15 +1277,35 @@ class SheetEditorController extends OfficeController {
     return row;
   }
 
+  /// As [_shownRow], for columns.
+  int _shownColumn(int col, int step) {
+    for (final by in [step.sign, -step.sign]) {
+      for (
+        var at = col.clamp(0, SmlWorksheet.excelColumnCount - 1);
+        at >= 0 && at < SmlWorksheet.excelColumnCount;
+        at += by
+      ) {
+        if (!sheet.isColumnHidden(at)) return at;
+      }
+    }
+    return col;
+  }
+
   /// jumpSelectionByOccupancy API.
   void jumpSelectionByOccupancy(int dc, int dr, {bool extend = false}) {
     if (!config.allowsSelection) {
       return;
     }
     selectedDrawingIndex = null;
-    final to = sheet.sameOccupancy(selection.focus, dc, dr);
+    final to = sheet.sameOccupancy(
+      extend ? selection.focus : activeCell,
+      dc,
+      dr,
+    );
     moveSelectionTo(
-      dr == 0 ? to : SmlCellRef(to.col, _shownRow(to.row, dr)),
+      dr == 0
+          ? SmlCellRef(_shownColumn(to.col, dc), to.row)
+          : SmlCellRef(to.col, _shownRow(to.row, dr)),
       extend: extend,
     );
   }
@@ -1413,7 +1487,8 @@ class SheetEditorController extends OfficeController {
     );
   }
 
-  List<int> _columnsForResize(int col) {
+  /// The columns that change with [col]: all selected ones if it is one.
+  List<int> columnsForResize(int col) {
     if (selection.isFullColumnSelection &&
         selection.contains(SmlCellRef(col, 0))) {
       final int c0 = selection.anchor.col < selection.focus.col
@@ -1427,7 +1502,8 @@ class SheetEditorController extends OfficeController {
     return <int>[col];
   }
 
-  List<int> _rowsForResize(int row) {
+  /// The rows that change with [row]: all selected ones if it is one.
+  List<int> rowsForResize(int row) {
     if (selection.isFullRowSelection &&
         selection.contains(SmlCellRef(0, row))) {
       final int r0 = selection.anchor.row < selection.focus.row
@@ -1465,41 +1541,202 @@ class SheetEditorController extends OfficeController {
     _rowResizeSheet = null;
   }
 
+  /// Gives columns a width in pixels, or the default one for null.
+  void resizeColumns(Map<int, double?> widths) {
+    if (!config.allowsMutation ||
+        widths.isEmpty ||
+        _protectionForbids('formatColumns')) {
+      return;
+    }
+    for (final entry in widths.entries) {
+      _previewColumns([
+        entry.key,
+      ], entry.value ?? sheet.effectiveDefaultColumnWidthPx);
+    }
+    commitResize();
+    notifyListeners();
+  }
+
+  /// Gives rows a height in pixels, or the default one for null.
+  void resizeRows(Map<int, double?> heights) {
+    if (!config.allowsMutation ||
+        heights.isEmpty ||
+        _protectionForbids('formatRows')) {
+      return;
+    }
+    for (final entry in heights.entries) {
+      _previewRows([
+        entry.key,
+      ], entry.value ?? sheet.effectiveDefaultRowHeightPx);
+    }
+    commitResize();
+    notifyListeners();
+  }
+
+  /// Whether the selection has hidden columns to show, or rows if [rows].
+  bool hasHidden({required bool rows}) {
+    final range = _hiddenRange;
+    return rows
+        ? sheet.hiddenRows.any(
+            (row) => row >= range.minRow && row <= range.maxRow,
+          )
+        : sheet.columnProperties.keys.any(
+            (col) =>
+                col >= range.minCol &&
+                col <= range.maxCol &&
+                sheet.isColumnHidden(col),
+          );
+  }
+
+  /// The selection with hidden rows and columns before the sheet's first one
+  /// that can be seen, because nobody can select those.
+  SmlRange get _hiddenRange {
+    var SmlRange(:minCol, :minRow, :maxCol, :maxRow) = selection.range;
+    while (minCol > 0 && sheet.isColumnHidden(minCol - 1)) {
+      minCol--;
+    }
+    while (minRow > 0 && sheet.isRowHidden(minRow - 1)) {
+      minRow--;
+    }
+    final range = selection.range;
+    return SmlRange(
+      SmlCellRef(
+        minCol == 0 ? 0 : range.minCol,
+        minRow == 0 ? 0 : range.minRow,
+      ),
+      SmlCellRef(maxCol, maxRow),
+    );
+  }
+
+  /// Hides the selected columns, or shows the hidden ones among them.
+  void setColumnsHidden(bool hidden) {
+    final target = sheet;
+    final range = hidden ? selection.range : _hiddenRange;
+    // A sheet without any column could not be used any more.
+    if (!config.allowsMutation ||
+        hidden && range.maxCol - range.minCol + 1 >= _visibleColumns) {
+      return;
+    }
+    final cols = [
+      for (var col = range.minCol; col <= range.maxCol; col++)
+        if (target.isColumnHidden(col) != hidden) col,
+    ];
+    if (cols.isEmpty || _protectionForbids('formatColumns')) return;
+    commitCellEdit();
+    final before = {for (final col in cols) col: target.captureColumn(col)};
+    commands.commit(
+      _CallbackCommand(
+        executeFn: () {
+          for (final col in cols) {
+            target.setColumnHidden(col, hidden: hidden);
+          }
+        },
+        undoFn: () {
+          for (final entry in before.entries) {
+            target.restoreColumn(entry.key, entry.value);
+          }
+        },
+      ),
+    );
+    if (hidden) {
+      final col = _shownColumn(range.maxCol + 1, 1);
+      selection.selectCell(SmlCellRef(col, selection.focus.row));
+      ensureCellVisible();
+    }
+    notifyListeners();
+  }
+
+  int get _visibleColumns =>
+      SmlWorksheet.excelColumnCount -
+      sheet.columnProperties.keys.where(sheet.isColumnHidden).length;
+
+  /// Hides the selected rows, or shows the hidden ones among them.
+  void setRowsHidden(bool hidden) {
+    final target = sheet;
+    final range = hidden ? selection.range : _hiddenRange;
+    if (!config.allowsMutation ||
+        hidden &&
+            range.maxRow - range.minRow == SmlWorksheet.excelRowCount - 1) {
+      return;
+    }
+    final before = {...target.hiddenRows};
+    final after = hidden
+        ? {
+            ...before,
+            for (var row = range.minRow; row <= range.maxRow; row++) row,
+          }
+        : before
+              .where((row) => row < range.minRow || row > range.maxRow)
+              .toSet();
+    if (before.length == after.length || _protectionForbids('formatRows')) {
+      return;
+    }
+    commitCellEdit();
+    void write(Set<int> rows) => target.hiddenRows
+      ..clear()
+      ..addAll(rows);
+    commands.commit(
+      _CallbackCommand(
+        executeFn: () {
+          write(after);
+          recalculateWorkbook();
+        },
+        undoFn: () {
+          write(before);
+          recalculateWorkbook();
+        },
+      ),
+    );
+    if (hidden) {
+      selection.selectCell(
+        SmlCellRef(selection.focus.col, _shownRow(range.maxRow + 1, 1)),
+      );
+      ensureCellVisible();
+    }
+    notifyListeners();
+  }
+
   /// previewColumnWidth API.
   void previewColumnWidth(int col, double px) {
     if (!config.allowsMutation) return;
+    _previewColumns(columnsForResize(col), px);
+    notifyListeners();
+  }
+
+  void _previewColumns(List<int> cols, double px) {
     final target = sheet;
     if (_resizeFromRows != null ||
         (_columnResizeSheet != null &&
             !identical(_columnResizeSheet, target))) {
       commitResize();
     }
-    final List<int> cols = _columnsForResize(col);
     final original = _resizeFromCols ??= <int, SmlColumnSnapshot>{};
     _columnResizeSheet = target;
     for (final int c in cols) {
       original.putIfAbsent(c, () => target.captureColumn(c));
       target.setColumnWidth(c, px);
     }
-    notifyListeners();
   }
 
   /// previewRowHeight API.
   void previewRowHeight(int row, double px) {
     if (!config.allowsMutation) return;
+    _previewRows(rowsForResize(row), px);
+    notifyListeners();
+  }
+
+  void _previewRows(List<int> rows, double px) {
     final target = sheet;
     if (_resizeFromCols != null ||
         (_rowResizeSheet != null && !identical(_rowResizeSheet, target))) {
       commitResize();
     }
-    final List<int> rows = _rowsForResize(row);
     final original = _resizeFromRows ??= <int, SmlRowHeightSnapshot>{};
     _rowResizeSheet = target;
     for (final int r in rows) {
       original.putIfAbsent(r, () => target.captureRowHeight(r));
       target.setRowHeight(r, px);
     }
-    notifyListeners();
   }
 
   /// Commits to the worksheet captured at preview, even after tab navigation.
@@ -1799,9 +2036,9 @@ class SheetEditorController extends OfficeController {
           final problem = _cellInputError(
             target,
             into,
-            formulas
-                ? cell.source?.formula ?? cell.source?.asString ?? cell.text
-                : cell.source?.asString ?? cell.text,
+            cell.source?.asString ?? cell.text,
+            // A copied number is not read again as text of this region.
+            known: cell.source == null ? null : (cell.source!.value,),
           );
           if (problem != null) {
             error ??= problem;
@@ -1938,6 +2175,144 @@ class SheetEditorController extends OfficeController {
     _pasteSheetCells(cells, formulas: true);
   }
 
+  /// The rows of [range] that are shown. Of whole columns, those in use.
+  List<int> _filledRows(SmlRange range) {
+    final last = range.maxRow == SmlWorksheet.excelRowCount - 1
+        ? sheet.usedExtent().row
+        : range.maxRow;
+    return [
+      for (var row = range.minRow; row <= last; row++)
+        if (!_isFilteredOut(row)) row,
+    ];
+  }
+
+  List<int> _filledCols(SmlRange range) {
+    final last = range.maxCol == SmlWorksheet.excelColumnCount - 1
+        ? sheet.usedExtent().col
+        : range.maxCol;
+    return [for (var col = range.minCol; col <= last; col++) col];
+  }
+
+  /// Continues the cells of [source] into the others of [target], which is
+  /// longer to one side, as dragging the corner of a selection does.
+  void fillFrom(
+    SmlRange source,
+    SmlRange target, {
+    SmlFillMode mode = SmlFillMode.auto,
+  }) {
+    if (!config.allowsMutation || cellEditor.editing) return;
+    final down =
+        target.minCol == source.minCol && target.maxCol == source.maxCol;
+    final across =
+        target.minRow == source.minRow && target.maxRow == source.maxRow;
+    if (down == across) return;
+    selectedDrawingIndex = null;
+    final along = down ? _filledRows(target) : _filledCols(target);
+    final first = down ? source.minRow : source.minCol;
+    final last = down ? source.maxRow : source.maxCol;
+    final start = along.indexWhere((at) => at >= first);
+    if (start < 0 || along[start] > last) return;
+    String? error;
+    _mutateSheetGrid((sheet) {
+      for (final line in down ? _filledCols(source) : _filledRows(source)) {
+        SmlCellRef ref(int at) =>
+            down ? SmlCellRef(line, at) : SmlCellRef(at, line);
+        final problem = _continueCells(
+          sheet,
+          [
+            for (final at in along)
+              if (at >= first && at <= last) ref(at),
+          ],
+          [
+            for (final (i, at) in along.indexed)
+              if (at < first || at > last) (cell: ref(at), index: i - start),
+          ],
+          mode,
+        );
+        error ??= problem;
+      }
+    });
+    lastValidationError = error;
+    selection
+      ..selectCell(target.start)
+      ..extendTo(target.end);
+    notifyListeners();
+  }
+
+  /// Continues the selection down as far as the column beside it goes, or the
+  /// cells below it. False if there is nothing to go by.
+  bool fillDownBesideNeighbor() {
+    final range = selection.range;
+    bool full(int col, int row) =>
+        col >= 0 &&
+        row < SmlWorksheet.excelRowCount &&
+        (sheet.cellOrNull(SmlCellRef(col, row))?.hasContent ?? false);
+    for (final col in [range.minCol - 1, range.maxCol + 1]) {
+      var last = range.maxRow;
+      while (full(col, last + 1)) {
+        last++;
+      }
+      // Cells that are in use already are not written over.
+      for (var row = range.maxRow + 1; row <= last; row++) {
+        for (var c = range.minCol; c <= range.maxCol; c++) {
+          if (full(c, row)) last = row - 1;
+        }
+      }
+      if (last == range.maxRow) continue;
+      fillFrom(range, SmlRange(range.start, SmlCellRef(range.maxCol, last)));
+      return true;
+    }
+    return false;
+  }
+
+  /// Writes what follows the cells of [source] into [target]. Returns why it
+  /// did not, if some of them do not allow it.
+  String? _continueCells(
+    SmlWorksheet sheet,
+    List<SmlCellRef> source,
+    List<({SmlCellRef cell, int index})> target,
+    SmlFillMode mode,
+  ) {
+    String? error;
+    final series = SmlFillSeries(
+      [
+        for (final ref in source)
+          sheet.cellOrNull(ref)?.copy() ?? SmlCell(ref: ref),
+      ],
+      styles: workbook.styles,
+      locale: workbook.formulaLocale ?? Intl.getCurrentLocale(),
+      uses1904Dates: workbook.uses1904Dates,
+      mode: mode,
+    );
+    for (final (cell: ref, :index) in target) {
+      if (sheet.isCovered(ref.col, ref.row)) continue;
+      var cell = series.cellAt(index);
+      if (series.valueAt(index) case (:final value)?) {
+        cell = cell.copy()
+          ..value = value
+          ..sourceRichString = null;
+      }
+      final into = sheet.cell(ref);
+      final problem = _cellInputError(
+        sheet,
+        into,
+        cell.asString,
+        known: (cell.value,),
+      );
+      if (problem != null) {
+        error ??= problem;
+        continue;
+      }
+      _pasteSheetCell(
+        sheet,
+        into,
+        OfficeClipboardCell(source: cell),
+        formulas: true,
+      );
+    }
+    return error;
+  }
+
   /// clearSelectedCells API.
   void clearSelectedCells() {
     if (!config.allowsMutation || cellEditor.editing) {
@@ -1947,6 +2322,7 @@ class SheetEditorController extends OfficeController {
       deleteSelectedDrawing();
       return;
     }
+    if (_refusesChange(selection.range)) return;
     commands.beginBatch();
     for (final SmlRow row in sheet.rows.values) {
       for (final SmlCell cell in row.cells.values) {
@@ -1966,69 +2342,162 @@ class SheetEditorController extends OfficeController {
     notifyListeners();
   }
 
-  /// insertSheetRows API.
-  void insertSheetRows({required bool after, int? index, int count = 1}) {
-    if (!config.allowsMutation || count <= 0) {
-      return;
-    }
-    final SmlRange range = selection.range;
-    final int minRow = range.start.row < range.end.row
-        ? range.start.row
-        : range.end.row;
-    final int maxRow = range.start.row > range.end.row
-        ? range.start.row
-        : range.end.row;
-    final int at = index ?? (after ? maxRow + 1 : minRow);
-    _mutateSheetGrid((SmlWorksheet target) => target.insertRows(at, count));
-    selection.selectCell(SmlCellRef(selection.focus.col, at.clamp(0, 1048575)));
+  /// Inserts as many rows as are selected, or [count], before the selection,
+  /// or [after] it, or before [index].
+  void insertSheetRows({required bool after, int? index, int? count}) {
+    final range = selection.range;
+    _changeStructure(
+      rows: true,
+      at: index ?? (after ? range.maxRow + 1 : range.minRow),
+      count: count ?? (index != null ? 1 : range.maxRow - range.minRow + 1),
+    );
+  }
+
+  /// Inserts as many columns as are selected, or [count], before the
+  /// selection, or [after] it, or before [index].
+  void insertSheetCols({required bool after, int? index, int? count}) {
+    final range = selection.range;
+    _changeStructure(
+      rows: false,
+      at: index ?? (after ? range.maxCol + 1 : range.minCol),
+      count: count ?? (index != null ? 1 : range.maxCol - range.minCol + 1),
+    );
+  }
+
+  /// Deletes the selected rows, or [count] from [index] on. Selected rows that
+  /// the filter hides stay.
+  void deleteSheetRows({int? index, int? count}) {
+    final range = selection.range;
+    final at = index ?? range.minRow;
+    final rows = count ?? (index != null ? 1 : range.maxRow - range.minRow + 1);
+    _changeStructure(
+      rows: true,
+      at: at,
+      count: rows,
+      delete: true,
+      kept: [
+        if (index == null)
+          if (sheet.autoFilter?.range case final filter?)
+            for (
+              var row = math.max(at, filter.minRow);
+              row <= math.min(at + rows - 1, filter.maxRow);
+              row++
+            )
+              if (_isFilteredOut(row)) row,
+      ],
+    );
+  }
+
+  /// Deletes the selected columns, or [count] from [index] on.
+  void deleteSheetCols({int? index, int? count}) {
+    final range = selection.range;
+    _changeStructure(
+      rows: false,
+      at: index ?? range.minCol,
+      count: count ?? (index != null ? 1 : range.maxCol - range.minCol + 1),
+      delete: true,
+    );
+  }
+
+  /// Inserts or deletes rows or columns with everything that refers to them.
+  void _refuseProtected() {
+    lastValidationError = protectedMessage;
     notifyListeners();
   }
 
-  /// insertSheetCols API.
-  void insertSheetCols({required bool after, int? index, int count = 1}) {
-    if (!config.allowsMutation || count <= 0) {
-      return;
-    }
-    final SmlRange range = selection.range;
-    final int minCol = range.start.col < range.end.col
-        ? range.start.col
-        : range.end.col;
-    final int maxCol = range.start.col > range.end.col
-        ? range.start.col
-        : range.end.col;
-    final int at = index ?? (after ? maxCol + 1 : minCol);
-    _mutateSheetGrid((SmlWorksheet target) => target.insertCols(at, count));
-    selection.selectCell(SmlCellRef(at.clamp(0, 16383), selection.focus.row));
-    notifyListeners();
+  /// Refuses [action] if the sheet is protected and does not allow it.
+  bool _protectionForbids(String action) {
+    if (sheet.protection?.allows(action) ?? true) return false;
+    _refuseProtected();
+    return true;
   }
 
-  /// deleteSheetRows API.
-  void deleteSheetRows({int? index, int count = 1}) {
-    if (!config.allowsMutation || count <= 0) {
+  void _changeStructure({
+    required bool rows,
+    required int at,
+    required int count,
+    bool delete = false,
+    List<int> kept = const [],
+  }) {
+    if (!config.allowsMutation || count <= 0) return;
+    lastValidationError = null;
+    commitCellEdit();
+    if (lastValidationError != null) return;
+    final target = sheet;
+    final limit = rows
+        ? SmlWorksheet.excelRowCount
+        : SmlWorksheet.excelColumnCount;
+    if (at < 0 || at >= limit) return;
+    if (_protectionForbids(
+      '${delete ? 'delete' : 'insert'}${rows ? 'Rows' : 'Columns'}',
+    )) {
       return;
     }
-    final SmlRange range = selection.range;
-    final int minRow = range.start.row < range.end.row
-        ? range.start.row
-        : range.end.row;
-    final int at = index ?? minRow;
-    _mutateSheetGrid((SmlWorksheet target) => target.deleteRows(at, count));
-    selection.selectCell(SmlCellRef(selection.focus.col, at.clamp(0, 1048575)));
-    notifyListeners();
-  }
+    if (delete && target.protection?.enabled == true) {
+      // Permission to delete rows is not permission to delete locked cells.
+      final locked = target.allCells.any((cell) {
+        final index = rows ? cell.ref.row : cell.ref.col;
+        return index >= at &&
+            index < at + count &&
+            !kept.contains(index) &&
+            cell.locked &&
+            cell.hasContent;
+      });
+      if (locked) return _refuseProtected();
+    }
+    // From the end on, so that the first ones do not move the others.
+    final edits = <SmlStructureEdit>[];
+    var end = math.min(at + count, limit);
+    for (final stop in [...kept.reversed, at - 1]) {
+      if (end > stop + 1) {
+        edits.add(
+          SmlStructureEdit(
+            workbook,
+            target,
+            rows: rows,
+            at: stop + 1,
+            count: end - stop - 1,
+            delete: delete,
+          ),
+        );
+      }
+      end = stop;
+    }
+    if (edits.isEmpty) return;
+    void run(Iterable<SmlStructureEdit> steps, {required bool undo}) {
+      final done = <SmlStructureEdit>[];
+      try {
+        for (final step in steps) {
+          undo ? step.undo() : step.apply();
+          done.add(step);
+        }
+      } on SmlStructureError {
+        for (final step in done.reversed) {
+          step.undo();
+        }
+        rethrow;
+      }
+      recalculateWorkbook();
+    }
 
-  /// deleteSheetCols API.
-  void deleteSheetCols({int? index, int count = 1}) {
-    if (!config.allowsMutation || count <= 0) {
+    try {
+      commands.commit(
+        _CallbackCommand(
+          executeFn: () => run(edits, undo: false),
+          undoFn: () => run(edits.reversed, undo: true),
+        ),
+      );
+    } on SmlStructureError catch (error) {
+      lastValidationError = '${error.message}';
+      notifyListeners();
       return;
     }
-    final SmlRange range = selection.range;
-    final int minCol = range.start.col < range.end.col
-        ? range.start.col
-        : range.end.col;
-    final int at = index ?? minCol;
-    _mutateSheetGrid((SmlWorksheet target) => target.deleteCols(at, count));
-    selection.selectCell(SmlCellRef(at.clamp(0, 16383), selection.focus.row));
+    selectedDrawingIndex = null;
+    selection.selectCell(
+      rows
+          ? SmlCellRef(selection.focus.col, at)
+          : SmlCellRef(at, selection.focus.row),
+    );
     notifyListeners();
   }
 
@@ -2051,6 +2520,8 @@ class SheetEditorController extends OfficeController {
           recalculateWorkbook();
         },
         undoFn: () {
+          // Cells may have been created since, and later steps refer to them.
+          after = _SheetGridSnap.capture(target);
           before.restore(target);
           recalculateWorkbook();
         },
@@ -2086,7 +2557,7 @@ class SheetEditorController extends OfficeController {
     commitCellEdit();
     final SmlCell lockedCell = sheet.cell(activeCell);
     if (sheet.protection?.enabled == true && lockedCell.locked) {
-      lastValidationError = 'The sheet is protected.';
+      lastValidationError = protectedMessage;
       notifyListeners();
       return;
     }
@@ -2355,6 +2826,11 @@ class SheetEditorController extends OfficeController {
       notifyListeners();
       return;
     }
+    // Such a rule has a message, but leaves the decision to the user.
+    if (_brokenRule(target, cell, text) case final rule?
+        when rule.showErrorMessage != false) {
+      onInputProblem?.call(_ruleMessage(rule), refused: false);
+    }
     final before = cell.copy();
     commands.commit(
       _CallbackCommand(
@@ -2378,24 +2854,331 @@ class SheetEditorController extends OfficeController {
     _cellTextLastObserved = null;
   }
 
-  String? _cellInputError(SmlWorksheet target, SmlCell cell, String text) {
+  String? _cellInputError(
+    SmlWorksheet target,
+    SmlCell cell,
+    String text, {
+    (Object?,)? known,
+  }) {
     if (target.protection?.enabled == true && cell.locked) {
-      return 'The sheet is protected.';
+      return protectedMessage;
     }
-    if (text.trimLeft().startsWith('=')) {
-      return SmlAnalysis.validateInput(target, cell.ref, text);
+    final rule = _brokenRule(target, cell, text, known: known);
+    return rule == null || rule.onlyWarns ? null : _ruleMessage(rule);
+  }
+
+  static String _ruleMessage(SmlDataValidation rule) =>
+      rule.error.isEmpty ? invalidMessage : rule.error;
+
+  /// The rule that [cell] would break if [text] was typed into it.
+  SmlDataValidation? _brokenRule(
+    SmlWorksheet target,
+    SmlCell cell,
+    String text, {
+    (Object?,)? known,
+  }) {
+    if (!target.activeValidations.any(
+      (rule) => rule.range.containsRef(cell.ref),
+    )) {
+      return null;
     }
-    // Rules are written with a point, whatever the region.
-    final value = readTypedCell(
-      text,
+    var value = known != null
+        ? known.$1
+        : text.trimLeft().startsWith('=')
+        ? evaluateFormula(
+            text.trim(),
+            FormulaContext(workbook: workbook, sheet: target, origin: cell.ref),
+          )
+        : readTypedCell(
+            text,
+            locale: workbook.formulaLocale ?? Intl.getCurrentLocale(),
+            uses1904Dates: workbook.uses1904Dates,
+          ).value;
+    if (value is FormulaSpill) value = value.rows.first.first;
+    return SmlValidationCheck(workbook, target).broken(cell.ref, value, text);
+  }
+
+  /// Fixes the reference at the caret in the next way, as F4 does.
+  void cycleEditReference() {
+    if (!cellEditor.editing) return;
+    final text = cellEditor.formulaBar;
+    if (!text.trimLeft().startsWith('=')) return;
+    final next = FormulaRefShift.cycle(text, cellEditor.caretIndex);
+    if (next == null) return;
+    cellEditor.replaceRange(0, text.length, next.formula);
+    cellEditor.setCaret(next.caret);
+  }
+
+  /// Starts typing today's date in the active cell, or the time.
+  void insertNow({bool time = false, DateTime? now}) {
+    final at = now ?? DateTime.now();
+    final day = DateTime.utc(at.year, at.month, at.day)
+        .difference(
+          workbook.uses1904Dates
+              ? DateTime.utc(1904)
+              : DateTime.utc(1899, 12, 30),
+        )
+        .inDays;
+    final text = writeTypedCell(
+      time ? (at.hour * 60 + at.minute) / 1440 : day,
       locale: workbook.formulaLocale ?? Intl.getCurrentLocale(),
+      format: time ? 'hh:mm' : 'yyyy-mm-dd',
       uses1904Dates: workbook.uses1904Dates,
-    ).value;
-    final read = SmlAnalysis.validateInput(target, cell.ref, '${value ?? ''}');
-    // Lists and dates may name the text itself.
-    return read == null
-        ? null
-        : SmlAnalysis.validateInput(target, cell.ref, text);
+    );
+    if (cellEditor.editing) {
+      cellEditor.replaceRange(
+        cellEditor.selectionStart,
+        cellEditor.selectionEnd,
+        text,
+      );
+    } else {
+      beginCellEdit(initial: text, replace: true);
+    }
+  }
+
+  /// Writes what is typed into all selected cells, as Ctrl+Enter does.
+  void commitEditToSelection() {
+    if (!cellEditor.editing) return;
+    final text = cellEditor.formulaBar;
+    final origin = _cellEditCell?.ref ?? activeCell;
+    final target = _cellEditSheet ?? sheet;
+    final range = selection.range;
+    if (range.isSingleCell || !identical(target, sheet)) {
+      commitPendingEdits();
+      return;
+    }
+    final used = sheet.usedExtent();
+    final cells = <(SmlCellRef, String)>[
+      for (
+        var row = range.minRow;
+        row <=
+            (selection.isFullColumnSelection
+                ? math.max(used.row, origin.row)
+                : range.maxRow);
+        row++
+      )
+        for (
+          var col = range.minCol;
+          col <=
+              (selection.isFullRowSelection
+                  ? math.max(used.col, origin.col)
+                  : range.maxCol);
+          col++
+        )
+          if (!target.isCovered(col, row) && !_isFilteredOut(row))
+            (
+              SmlCellRef(col, row),
+              text.trimLeft().startsWith('=')
+                  ? FormulaRefShift.shift(
+                      text,
+                      rows: row - origin.row,
+                      columns: col - origin.col,
+                    )
+                  : text,
+            ),
+    ];
+    for (final (ref, text) in cells) {
+      final problem = _cellInputError(
+        target,
+        target.cellOrNull(ref) ?? SmlCell(ref: ref),
+        text,
+      );
+      if (problem != null) {
+        // Nothing is written, and the draft can be corrected.
+        lastValidationError = problem;
+        notifyListeners();
+        return;
+      }
+    }
+    cancelCellEdit();
+    lastValidationError = null;
+    _mutateSheetGrid((sheet) {
+      for (final (ref, text) in cells) {
+        final cell = sheet.cell(ref);
+        FormulaEvaluator.applyInput(workbook, sheet, cell, text);
+        if (cell.formula == null && text.contains('\n')) cell.wrapText = true;
+      }
+    });
+    notifyListeners();
+  }
+
+  /// Puts [function], such as `SUM`, below or beside the numbers that it is
+  /// about. For a single cell, that is the block of numbers above it or before
+  /// it, and the formula can still be changed. For a selection, each of its
+  /// columns gets a result, in its last row if that is empty.
+  void insertTotals([String function = 'SUM']) {
+    if (!config.allowsMutation) return;
+    commitPendingEdits();
+    bool number(int col, int row) {
+      if (col < 0 || row < 0) return false;
+      final cell = sheet.cellOrNull(SmlCellRef(col, row));
+      return cell != null &&
+          (function == 'COUNTA'
+              ? cell.hasContent
+              : FormulaEvaluator.evaluateCell(workbook, sheet, cell) is num);
+    }
+
+    String call(int c0, int r0, int c1, int r1) {
+      final (first, last) = (SmlCellRef(c0, r0).a1, SmlCellRef(c1, r1).a1);
+      return '=$function(${first == last ? first : '$first:$last'})';
+    }
+
+    final range = selection.range;
+    if (range.isSingleCell) {
+      final SmlCellRef(:col, :row) = activeCell;
+      // A gap between the numbers and the total is common.
+      var bottom = row - 1;
+      while (bottom >= 0 && row - bottom < 3 && !number(col, bottom)) {
+        bottom--;
+      }
+      if (number(col, bottom)) {
+        var top = bottom;
+        while (number(col, top - 1)) {
+          top--;
+        }
+        beginCellEdit(initial: call(col, top, col, row - 1), replace: true);
+        return;
+      }
+      var left = col;
+      while (number(left - 1, row)) {
+        left--;
+      }
+      final text = left == col ? '=$function()' : call(left, row, col - 1, row);
+      beginCellEdit(
+        initial: text,
+        replace: true,
+        caret: left == col ? text.length - 1 : null,
+      );
+      return;
+    }
+    final used = sheet.usedExtent();
+    final bottom = math.min(range.maxRow, used.row);
+    final right = math.min(range.maxCol, used.col);
+    final empty = [
+      for (var col = range.minCol; col <= right; col++)
+        if (sheet.cellOrNull(SmlCellRef(col, range.maxRow))?.hasContent ??
+            false)
+          col,
+    ].isEmpty;
+    // A single row of numbers is added up at its end.
+    final across = range.minRow == range.maxRow;
+    final results = <SmlCellRef, String>{};
+    if (across) {
+      final gap =
+          !(sheet
+                  .cellOrNull(SmlCellRef(range.maxCol, range.maxRow))
+                  ?.hasContent ??
+              false);
+      final at = gap ? range.maxCol : range.maxCol + 1;
+      if (at < SmlWorksheet.excelColumnCount) {
+        results[SmlCellRef(at, range.minRow)] = call(
+          range.minCol,
+          range.minRow,
+          at - 1,
+          range.minRow,
+        );
+      }
+    } else {
+      final row = empty && !selection.isFullColumnSelection
+          ? range.maxRow
+          : bottom + 1;
+      for (var col = range.minCol; col <= right; col++) {
+        if (row > range.minRow && row < SmlWorksheet.excelRowCount) {
+          if ([
+            for (var r = range.minRow; r < row; r++)
+              if (number(col, r)) r,
+          ].isNotEmpty) {
+            results[SmlCellRef(col, row)] = call(
+              col,
+              range.minRow,
+              col,
+              row - 1,
+            );
+          }
+        }
+      }
+    }
+    if (results.isEmpty) return;
+    for (final MapEntry(key: ref, value: text) in results.entries) {
+      final cell = sheet.cellOrNull(ref) ?? SmlCell(ref: ref);
+      if (cell.hasContent || _cellInputError(sheet, cell, text) != null) {
+        // Never write over something the user did not select.
+        lastValidationError =
+            _cellInputError(sheet, cell, text) ?? occupiedMessage;
+        notifyListeners();
+        return;
+      }
+    }
+    _mutateSheetGrid((sheet) {
+      for (final MapEntry(key: ref, value: text) in results.entries) {
+        FormulaEvaluator.applyInput(workbook, sheet, sheet.cell(ref), text);
+      }
+    });
+    notifyListeners();
+  }
+
+  /// Whether a protected sheet keeps the content of [range] from changing.
+  bool _refusesChange(SmlRange range) {
+    if (sheet.protection?.enabled != true ||
+        !sheet.allCells.any(
+          (cell) =>
+              cell.locked && cell.hasContent && range.containsRef(cell.ref),
+        )) {
+      return false;
+    }
+    _refuseProtected();
+    return true;
+  }
+
+  /// What the selected cells hold: how many have content, how many of those
+  /// are numbers, and the sum of these. Null for a single cell.
+  ({int filled, int numbers, num sum})? get selectionSummary {
+    final range = selection.range;
+    final merge = sheet.mergeAt(range.minCol, range.minRow);
+    if (range.isSingleCell ||
+        merge != null && merge.c1 >= range.maxCol && merge.r1 >= range.maxRow) {
+      return null;
+    }
+    final key = (contentRevision, sheet, selectionAddress);
+    if (key == _summaryKey) return _summary;
+    var filled = 0;
+    var numbers = 0;
+    num sum = 0;
+    for (final ref in FormulaContext.scanStoredCells(sheet, range, () {})) {
+      if (sheet.isRowHidden(ref.row)) continue;
+      final value = FormulaEvaluator.evaluateCell(
+        workbook,
+        sheet,
+        sheet.cellOrNull(ref)!,
+      );
+      if (value == null || value == '') continue;
+      filled++;
+      if (value is num) {
+        numbers++;
+        sum += value;
+      }
+    }
+    _summaryKey = key;
+    return _summary = (filled: filled, numbers: numbers, sum: sum);
+  }
+
+  Object? _summaryKey;
+  ({int filled, int numbers, num sum})? _summary;
+
+  /// [value] as the active cell would show it.
+  String formatLikeActiveCell(num value) {
+    final cell = sheet.cellOrNull(activeCell);
+    return _formatDisplayedValue(value, cell?.styleIndex ?? 0);
+  }
+
+  /// What the list of [cell] offers, or nothing if it has none.
+  List<String> validationItems(SmlCellRef cell) {
+    final check = SmlValidationCheck(workbook, sheet);
+    return [
+      for (final rule in sheet.activeValidations)
+        if (rule.kind == SmlValidationKind.list && rule.range.containsRef(cell))
+          ...check.items(rule, cell, label: cellDisplayText),
+    ];
   }
 
   @override
@@ -2509,7 +3292,7 @@ class SheetEditorController extends OfficeController {
     commitPendingEdits();
     final SmlRange rows = range ?? _tableRange;
     // The first selected row is the header; one body row cannot move.
-    if (rows.maxRow - rows.minRow < 2) {
+    if (rows.maxRow - rows.minRow < 2 || _refusesChange(rows)) {
       return;
     }
     _mutateSheetGrid(
@@ -2599,13 +3382,119 @@ class SheetEditorController extends OfficeController {
     notifyListeners();
   }
 
+  /// Changes [list] of the workbook as one step that can be undone.
+  void _commitList<T>(List<T> list, void Function(List<T> list) change) {
+    final before = [...list];
+    List<T>? after;
+    void write(List<T> items) => list
+      ..clear()
+      ..addAll(items);
+    commands.commit(
+      _CallbackCommand(
+        executeFn: () {
+          if (after case final after?) return write(after);
+          change(list);
+          after = [...list];
+        },
+        undoFn: () => write(before),
+      ),
+    );
+    notifyListeners();
+  }
+
   /// addValidation API.
   void addValidation(SmlDataValidation rule) {
     if (!config.allowsMutation) {
       return;
     }
-    sheet.validations.add(rule);
+    _commitList(sheet.validations, (rules) => rules.add(rule));
+  }
+
+  /// The rule for input into [cell], if there is one.
+  SmlDataValidation? validationAt(SmlCellRef cell) {
+    for (final rule in sheet.activeValidations) {
+      if (rule.range.containsRef(cell)) return rule;
+    }
+    return null;
+  }
+
+  /// Makes [rule] the only one for the selected cells, or lets them take
+  /// anything. The range of [rule] does not matter.
+  void setValidation(SmlDataValidation? rule) {
+    if (!config.allowsMutation) return;
+    commitPendingEdits();
+    if (_refusesOverwrite()) return;
+    final target = sheet;
+    final range = selection.range;
+    final before = (
+      [...target.validations],
+      [...target.importedExtendedValidations],
+      target.replacesExtendedValidations,
+    );
+    commands.commit(
+      _CallbackCommand(
+        executeFn: () => target.setValidation(range, rule),
+        undoFn: () {
+          target.validations
+            ..clear()
+            ..addAll(before.$1);
+          target.importedExtendedValidations
+            ..clear()
+            ..addAll(before.$2);
+          target.replacesExtendedValidations = before.$3;
+        },
+      ),
+    );
     notifyListeners();
+  }
+
+  /// A limit of a rule for values of [kind], as someone types it here: a
+  /// number, date or time of the region, or a formula. Null if it is none.
+  String? readValidationLimit(SmlValidationKind kind, String text) {
+    final typed = text.trim();
+    if (typed.startsWith('=')) {
+      final formula = typed.substring(1).trim();
+      try {
+        parseFormula(formula);
+        return formula;
+      } on Object {
+        return null;
+      }
+    }
+    final value = readTypedCell(
+      typed,
+      locale: workbook.formulaLocale ?? Intl.getCurrentLocale(),
+      uses1904Dates: workbook.uses1904Dates,
+    ).value;
+    if (value is! num) return null;
+    final whole = value == value.truncateToDouble();
+    if (!whole &&
+        (kind == SmlValidationKind.whole ||
+            kind == SmlValidationKind.textLength)) {
+      return null;
+    }
+    return whole ? value.toStringAsFixed(0) : '$value';
+  }
+
+  /// [limit] of a rule for values of [kind], as [readValidationLimit] reads it.
+  String validationLimitText(SmlValidationKind kind, String limit) {
+    if (limit.trim().isEmpty) return '';
+    final number =
+        double.tryParse(limit) ??
+        (kind == SmlValidationKind.date
+            ? SmlDataValidation.dateSerial(limit)
+            : null);
+    if (number == null) return limit.startsWith('=') ? limit : '=$limit';
+    return writeTypedCell(
+      number,
+      locale: workbook.formulaLocale ?? Intl.getCurrentLocale(),
+      format: switch (kind) {
+        SmlValidationKind.date => 'yyyy-mm-dd',
+        SmlValidationKind.time => 'h:mm:ss',
+        _ => 'General',
+      },
+      uses1904Dates: workbook.uses1904Dates,
+    );
   }
 
   /// addConditionalFormat API.
@@ -2613,8 +3502,10 @@ class SheetEditorController extends OfficeController {
     if (!config.allowsMutation) {
       return;
     }
-    sheet.conditionalFormats.add(rule);
-    SmlAnalysis.applyConditional(sheet);
+    commands.beginBatch();
+    _commitList(sheet.conditionalFormats, (rules) => rules.add(rule));
+    _mutateSheetGrid(SmlAnalysis.applyConditional);
+    commands.endBatch();
     notifyListeners();
   }
 
@@ -2625,14 +3516,15 @@ class SheetEditorController extends OfficeController {
     }
     final String sheetTitle = sheetName ?? sheet.name;
     final SmlRange chosen = range ?? selection.range;
-    workbook.namedRanges.removeWhere(
-      (SmlNamedRange existing) =>
-          existing.name.toLowerCase() == name.toLowerCase(),
+    _commitList(
+      workbook.namedRanges,
+      (names) => names
+        ..removeWhere(
+          (existing) => existing.name.toLowerCase() == name.toLowerCase(),
+        )
+        ..add(SmlNamedRange(name: name, sheetName: sheetTitle, range: chosen)),
     );
-    workbook.namedRanges.add(
-      SmlNamedRange(name: name, sheetName: sheetTitle, range: chosen),
-    );
-    notifyListeners();
+    recalculateWorkbook();
   }
 
   /// setPrintArea API.
@@ -2640,7 +3532,15 @@ class SheetEditorController extends OfficeController {
     if (!config.allowsMutation) {
       return;
     }
-    sheet.printArea = range ?? selection.range;
+    final target = sheet;
+    final before = target.printArea;
+    final after = range ?? selection.range;
+    commands.commit(
+      _CallbackCommand(
+        executeFn: () => target.printArea = after,
+        undoFn: () => target.printArea = before,
+      ),
+    );
     notifyListeners();
   }
 
@@ -2669,11 +3569,12 @@ class SheetEditorController extends OfficeController {
       return;
     }
     final SmlCellRef at = ref ?? activeCell;
-    sheet.comments.removeWhere((SmlComment c) => c.ref.a1 == at.a1);
-    if (text.isNotEmpty) {
-      sheet.comments.add(SmlComment(ref: at, text: text, author: author));
-    }
-    notifyListeners();
+    _commitList(sheet.comments, (comments) {
+      comments.removeWhere((comment) => comment.ref.a1 == at.a1);
+      if (text.isNotEmpty) {
+        comments.add(SmlComment(ref: at, text: text, author: author));
+      }
+    });
   }
 
   /// protectSheet API.
@@ -2682,17 +3583,45 @@ class SheetEditorController extends OfficeController {
       return;
     }
     if (!enabled) {
-      final String current = sheet.protection?.password ?? '';
-      if (current.isNotEmpty && current != password) {
+      final protection = sheet.protection;
+      if (protection != null && protection.isPassword(password) != true) {
         lastValidationError = 'Incorrect password.';
         notifyListeners();
         return;
       }
-      sheet.protection = SmlSheetProtection(enabled: false, password: '');
-      notifyListeners();
+      removeSheetProtection();
       return;
     }
-    sheet.protection = SmlSheetProtection(enabled: true, password: password);
+    setSheetProtection(SmlSheetProtection.withPassword(password));
+  }
+
+  /// Takes the protection off. The caller has made sure that it has no password,
+  /// or asked for it: see [SmlSheetProtection.isPassword].
+  void removeSheetProtection() {
+    if (!config.allowsMutation || sheet.protection?.enabled != true) return;
+    _commitProtection(SmlSheetProtection(enabled: false));
+  }
+
+  /// Protects the sheet with a [protection] that was made before, because
+  /// hashing a password takes a while.
+  void setSheetProtection(SmlSheetProtection protection) {
+    if (!config.allowsMutation || !protection.enabled) return;
+    commitPendingEdits();
+    _commitProtection(protection);
+  }
+
+  void _commitProtection(SmlSheetProtection protection) {
+    final target = sheet;
+    final before = target.protection;
+    commands.commit(
+      _CallbackCommand(
+        executeFn: () => target.protection = protection,
+        // Undo is no way around a password.
+        undoFn: () {
+          if (!protection.needsPassword) target.protection = before;
+        },
+      ),
+    );
     notifyListeners();
   }
 
@@ -2702,10 +3631,20 @@ class SheetEditorController extends OfficeController {
       return;
     }
     final SmlRange target = range ?? selection.range;
-    for (final SmlCellRef ref in target.cells) {
-      sheet.cell(ref).locked = locked;
-    }
+    if (sheet.protection?.enabled == true) return _refuseProtected();
+    _mutateSheetGrid((sheet) {
+      for (final SmlCellRef ref in target.cells) {
+        sheet.cell(ref).locked = locked;
+      }
+    });
     notifyListeners();
+  }
+
+  /// Commands that write many cells do not work on protected sheets.
+  bool _refusesOverwrite() {
+    if (sheet.protection?.enabled != true) return false;
+    _refuseProtected();
+    return true;
   }
 
   /// fillSeries API.
@@ -2713,8 +3652,31 @@ class SheetEditorController extends OfficeController {
     if (!config.allowsMutation) {
       return;
     }
-    SmlAnalysis.fillSeries(sheet, range ?? selection.range);
-    recalculateWorkbook();
+    commitPendingEdits();
+    final target = range ?? selection.range;
+    if (_refusesOverwrite()) return;
+    final across = target.minRow == target.maxRow;
+    _mutateSheetGrid((sheet) {
+      for (final line in across ? [target.minRow] : _filledCols(target)) {
+        final cells = [
+          if (across)
+            for (final col in _filledCols(target)) SmlCellRef(col, line)
+          else
+            for (final row in _filledRows(target)) SmlCellRef(line, row),
+        ];
+        bool full(SmlCellRef ref) => sheet.cellOrNull(ref)?.hasContent ?? false;
+        final start = cells.indexWhere(full);
+        if (start < 0) continue;
+        var end = start;
+        while (end < cells.length && full(cells[end])) {
+          end++;
+        }
+        _continueCells(sheet, cells.sublist(start, end), [
+          for (var i = end; i < cells.length; i++)
+            if (!full(cells[i])) (cell: cells[i], index: i - start),
+        ], SmlFillMode.series);
+      }
+    });
     notifyListeners();
   }
 
@@ -2741,8 +3703,8 @@ class SheetEditorController extends OfficeController {
     if (!config.allowsMutation) {
       return;
     }
-    sheet.tables.add(SmlTable(name: name, range: range ?? selection.range));
-    notifyListeners();
+    final table = SmlTable(name: name, range: range ?? selection.range);
+    _commitList(sheet.tables, (tables) => tables.add(table));
   }
 
   /// addSparkline API.
@@ -2750,13 +3712,11 @@ class SheetEditorController extends OfficeController {
     if (!config.allowsMutation) {
       return;
     }
-    sheet.sparklines.add(
-      SmlSparkline(
-        source: source ?? selection.range,
-        anchor: anchor ?? activeCell,
-      ),
+    final spark = SmlSparkline(
+      source: source ?? selection.range,
+      anchor: anchor ?? activeCell,
     );
-    notifyListeners();
+    _commitList(sheet.sparklines, (sparklines) => sparklines.add(spark));
   }
 
   /// goalSeek API.
@@ -2768,12 +3728,16 @@ class SheetEditorController extends OfficeController {
     if (!config.allowsMutation) {
       return false;
     }
-    final bool ok = SmlSolver.goalSeek(
-      workbook: workbook,
-      sheet: sheet,
-      target: target,
-      changing: changing,
-      goal: goal,
+    if (_refusesOverwrite()) return false;
+    var ok = false;
+    _mutateSheetGrid(
+      (sheet) => ok = SmlSolver.goalSeek(
+        workbook: workbook,
+        sheet: sheet,
+        target: target,
+        changing: changing,
+        goal: goal,
+      ),
     );
     notifyListeners();
     return ok;
@@ -2781,14 +3745,61 @@ class SheetEditorController extends OfficeController {
 
   /// importCsv API.
   SmlRange importCsv(String csv, {SmlCellRef? origin}) {
-    final SmlRange range = SmlPowerQuery.fromCsv(
-      sheet,
-      csv,
-      origin: origin ?? activeCell,
+    final at = origin ?? activeCell;
+    var range = SmlRange(at, at);
+    if (!config.allowsMutation || _refusesOverwrite()) return range;
+    _mutateSheetGrid(
+      (sheet) => range = SmlPowerQuery.fromCsv(sheet, csv, origin: at),
     );
-    recalculateWorkbook();
     notifyListeners();
     return range;
+  }
+
+  /// Writes [rows] of texts from the active cell on. With [typed] they are read
+  /// as if someone typed them here, but no text becomes a formula, and numbers
+  /// that would lose digits stay text, such as `00123`. False if the sheet does
+  /// not allow it, or if they do not fit.
+  bool importRows(List<List<String>> rows, {bool typed = true}) {
+    if (!config.allowsMutation || rows.isEmpty) return false;
+    commitPendingEdits();
+    if (_refusesOverwrite()) return false;
+    final at = activeCell;
+    final width = rows.fold(0, (most, row) => math.max(most, row.length));
+    if (width == 0) return false;
+    if (at.row + rows.length > SmlWorksheet.excelRowCount ||
+        at.col + width > SmlWorksheet.excelColumnCount) {
+      lastValidationError = SmlStructureError(
+        SmlStructureProblem.offSheet,
+      ).message.toString();
+      notifyListeners();
+      return false;
+    }
+    final code = RegExp(r'^\s*(?:[=+@]|0\d+\s*$)|\d{16}');
+    _mutateSheetGrid((sheet) {
+      for (final (r, row) in rows.indexed) {
+        for (final (c, text) in row.indexed) {
+          final ref = SmlCellRef(at.col + c, at.row + r);
+          if (text.isEmpty) {
+            final old = sheet.cellOrNull(ref);
+            if (old != null) {
+              FormulaEvaluator.applyInput(workbook, sheet, old, '');
+            }
+          } else if (typed && !code.hasMatch(text)) {
+            FormulaEvaluator.applyInput(workbook, sheet, sheet.cell(ref), text);
+          } else {
+            sheet.cell(ref)
+              ..formula = null
+              ..type = SmlCellType.string
+              ..value = text;
+          }
+        }
+      }
+    });
+    selection
+      ..selectCell(at)
+      ..extendTo(SmlCellRef(at.col + width - 1, at.row + rows.length - 1));
+    notifyListeners();
+    return true;
   }
 
   /// insertPivot API.
@@ -2797,6 +3808,7 @@ class SheetEditorController extends OfficeController {
     required int rowField,
     required int dataField,
     SmlCellRef? origin,
+    String? dataName,
   }) {
     if (!config.allowsMutation) {
       return;
@@ -2805,9 +3817,14 @@ class SheetEditorController extends OfficeController {
       source: source,
       rowField: rowField,
       dataField: dataField,
+      dataName: dataName,
     );
-    sheet.pivots.add(pivot);
-    pivot.materialize(sheet, origin ?? activeCell);
+    if (_refusesOverwrite()) return;
+    final at = origin ?? activeCell;
+    commands.beginBatch();
+    _commitList(sheet.pivots, (pivots) => pivots.add(pivot));
+    _mutateSheetGrid((sheet) => pivot.materialize(sheet, at));
+    commands.endBatch();
     notifyListeners();
   }
 }

@@ -47,6 +47,7 @@ import 'studio_marker_models.dart';
 import 'studio_marks_review_dialog.dart';
 import 'studio_script_marks.dart';
 import 'studio_settings.dart';
+import 'studio_sheet_dialogs.dart';
 import 'studio_shortcuts.dart';
 import 'studio_desktop_menu.dart';
 import 'studio_diagnostics.dart';
@@ -1694,7 +1695,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
               _sheet.lastValidationError != error.message) {
             rethrow;
           }
-          _toast(
+          _toastRejected(
             _t(
               'Correct the current cell before closing the file.',
               'Korrigieren Sie die aktuelle Zelle, bevor Sie die Datei schließen.',
@@ -8246,11 +8247,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           _cmd(
             Icons.lock_outline,
             _t('Protect', StudioStrings.de('Protect'), 'حماية'),
-            _canMutate
-                ? () => _sheet.protectSheet(
-                    enabled: !(_sheet.sheet.protection?.enabled ?? false),
-                  )
-                : null,
+            _canMutate ? () => _sheetDialog(showStudioSheetProtection) : null,
             selected: _sheet.sheet.protection?.enabled ?? false,
           ),
           _cmd(
@@ -8265,12 +8262,12 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           _cmd(
             Icons.checklist,
             _t('Validate', StudioStrings.de('Validate'), 'تحقق'),
-            _canMutate ? _studioSheetValidation : null,
+            _canMutate ? () => _sheetDialog(showStudioSheetValidation) : null,
           ),
           _cmd(
             Icons.pivot_table_chart,
             _t('Pivot', StudioStrings.de('Pivot'), 'محور'),
-            _canMutate ? _studioInsertPivot : null,
+            _canMutate ? () => _sheetDialog(showStudioSheetSummary) : null,
           ),
           _cmd(
             Icons.south,
@@ -8285,7 +8282,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           _cmd(
             Icons.adjust,
             _t('Goal seek', StudioStrings.de('Goal seek'), 'هدف'),
-            _canMutate ? _studioGoalSeek : null,
+            _canMutate ? () => _sheetDialog(showStudioGoalSeek) : null,
           ),
           _cmd(
             Icons.table_view,
@@ -9746,6 +9743,14 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     controller.onShortcutKeyEvent = (event) =>
         _dispatchConfiguredShortcut(event, document: controller) !=
         KeyEventResult.ignored;
+    if (controller is SheetEditorController) {
+      controller.onInputProblem = (message, {required refused}) {
+        if (!mounted || !identical(controller, _sheetController)) return;
+        // Typing on in a protected cell would pile them up.
+        ScaffoldMessenger.of(context).clearSnackBars();
+        _toast(studioSheetProblem(_language, message));
+      };
+    }
     if (controller is WordEditorController) {
       // Harper remains local and initializes only for an English request.
       // Missing optional native/web artifacts are reported in the review UI.
@@ -9847,7 +9852,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           controller.lastValidationError != error.message) {
         rethrow;
       }
-      _toast(
+      _toastRejected(
         _t(
           'Correct the current cell before continuing.',
           'Korrigieren Sie zuerst die aktuelle Zelle.',
@@ -10146,6 +10151,25 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       title.dispose();
       author.dispose();
     }
+  }
+
+  /// Says what to do about a rejected cell, below why it was rejected.
+  void _toastRejected(String message) {
+    final reason = _sheet.lastValidationError;
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (reason != null) Text(studioSheetProblem(_language, reason)),
+              Text(message),
+            ],
+          ),
+        ),
+      );
   }
 
   void _toast(String message) {
@@ -10622,14 +10646,24 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     );
   }
 
-  void _studioSheetValidation() {
-    _sheet.addValidation(
-      SmlDataValidation(
-        range: _sheet.selection.range,
-        kind: SmlValidationKind.list,
-        formula1: _t('Yes,No', StudioStrings.de('Yes,No'), 'نعم,لا'),
-      ),
-    );
+  /// Opens a dialog that changes the sheet, once the cell in work is done.
+  void _sheetDialog(
+    Future<void> Function(
+      BuildContext context, {
+      required SheetEditorController controller,
+      required StudioLanguage language,
+    })
+    show,
+  ) {
+    final sheet = _sheet;
+    _navigateOffice(sheet, () {
+      sheet.commitPendingEdits();
+      unawaited(
+        show(context, controller: sheet, language: _language).then((_) {
+          if (mounted && identical(sheet, _sheet)) _sheetFocus.requestFocus();
+        }),
+      );
+    });
   }
 
   void _studioMergePreview() {
@@ -10641,25 +10675,18 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     _word.previewMailMerge(records, index: next);
   }
 
-  void _studioGoalSeek() {
-    final SmlRange range = _sheet.selection.range;
-    _sheet.goalSeek(
-      target: SmlCellRef(range.maxCol, range.maxRow),
-      changing: SmlCellRef(range.minCol, range.minRow),
-      goal: 10,
-    );
-  }
-
-  void _studioImportCsv() {
-    _sheet.importCsv('Name,Amt\nAda,4\nOmar,6');
-  }
-
-  void _studioInsertPivot() {
-    final SmlRange range = _sheet.selection.range;
-    _sheet.insertPivot(
-      source: range,
-      rowField: 0,
-      dataField: range.maxCol > range.minCol ? 1 : 0,
+  Future<void> _studioImportCsv() async {
+    final file = await StudioFiles.pickTable();
+    if (file == null || !mounted) return;
+    _sheetDialog(
+      (context, {required controller, required language}) =>
+          showStudioCsvImport(
+            context,
+            controller: controller,
+            language: language,
+            bytes: file.bytes,
+            name: file.name,
+          ),
     );
   }
 
@@ -12052,22 +12079,30 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     _sheet.commitCellEdit();
   }
 
-  String _formulaArgs() {
-    final SmlRange range = _sheet.selection.range;
-    if (range.start.col != range.end.col || range.start.row != range.end.row) {
-      return '${range.start.a1}:${range.end.a1}';
-    }
-    final SmlCellRef focus = _sheet.selection.focus;
-    if (focus.col > 0) {
-      return '${SmlCellRef(0, focus.row).a1}:${SmlCellRef(focus.col - 1, focus.row).a1}';
-    }
-    return '${SmlCellRef(1, focus.row).a1}:${SmlCellRef(4, focus.row).a1}';
-  }
-
+  /// Totals know what they are about. Other functions wait for arguments.
   void _insertFormula(String name) {
-    final String formula = '=$name(${_formulaArgs()})';
-    _sheet.beginCellEdit(initial: formula, replace: true);
-    _sheet.commitCellEdit();
+    if (const {
+      'SUM',
+      'AVERAGE',
+      'MIN',
+      'MAX',
+      'COUNT',
+      'COUNTA',
+    }.contains(name)) {
+      _sheet.insertTotals(name);
+      if (_sheet.cellEditor.editing &&
+          !_sheet.cellEditor.formulaBar.endsWith('()')) {
+        _sheet.commitCellEdit();
+      }
+    } else {
+      final call = '=$name()';
+      _sheet.beginCellEdit(
+        initial: call,
+        replace: true,
+        caret: call.length - 1,
+      );
+    }
+    _sheetFocus.requestFocus();
   }
 
   String _fnCategoryLabel(FormulaFnCategory category) {
@@ -12277,7 +12312,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     final String yes = _t('Yes', StudioStrings.de('Yes'), 'نعم');
     final String no = _t('No', StudioStrings.de('No'), 'لا');
     _sheet.beginCellEdit(initial: '=IF($probe>0,"$yes","$no")', replace: true);
-    _sheet.commitCellEdit();
+    _sheetFocus.requestFocus();
   }
 
   void _toggleWordFormattingMarks() {
@@ -15624,6 +15659,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     SuiteApp.word => _wordStatusDetail(),
     SuiteApp.excel =>
       '${_sheet.sheet.name}!${_sheet.selectionAddress}'
+          '${_sheetSummary()}'
           '${_sheet.cellEditor.editing ? (_t(' · editing cell', StudioStrings.de(' · editing cell'), ' · تحرير الخلية')) : ''}'
           ' · ${studioSheets(_language, _sheet.workbook.sheets.length)}'
           '${_sheet.selectedDrawing != null ? ' · ${_sheet.selectedDrawing!.visual.title}' : ''}'
@@ -15647,6 +15683,27 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           '${_pdfEvents.last.isEmpty ? '' : ' · ${_pdfEvents.last}'}'
           '${_pdf.isDirty ? ' · •' : ''}',
   };
+
+  /// The note of the selected cell, or the sum, average and count of several.
+  String _sheetSummary() {
+    final prompt = _sheet.validationAt(_sheet.activeCell);
+    if (prompt != null &&
+        prompt.prompt.isNotEmpty &&
+        prompt.showInputMessage != false &&
+        _sheet.selection.range.isSingleCell) {
+      return ' · ${prompt.prompt}';
+    }
+    final summary = _sheet.selectionSummary;
+    if (summary == null || summary.filled < 2) return '';
+    final (:filled, :numbers, :sum) = summary;
+    return [
+      if (numbers > 0) ...[
+        '${_t('Sum', StudioStrings.de('Sum'), 'المجموع')}: ${_sheet.formatLikeActiveCell(sum)}',
+        '${_t('Average', StudioStrings.de('Average'), 'المتوسط')}: ${_sheet.formatLikeActiveCell(sum / numbers)}',
+      ],
+      '${_t('Count', StudioStrings.de('Count'), 'العدد')}: $filled',
+    ].map((part) => ' · $part').join();
+  }
 
   Widget _statusBar() {
     final bool touch = _usesTouchChrome;

@@ -82,7 +82,7 @@ class SheetRenameEdit {
       sheet.sourceValidationState,
       sheet.validationState(),
       sheet.conditionalFormatState(),
-      for (final rule in sheet.validations) rule,
+      for (final rule in sheet.activeValidations) rule,
       for (final rule in sheet.conditionalFormats) rule,
       for (final cell in sheet.allCells)
         if (cell.formula != null ||
@@ -328,7 +328,7 @@ abstract final class SheetRename {
       for (final cell in tab.allCells) {
         final formula = cell.formula;
         if (formula != null) {
-          change(formula, rewrite(formula), (v) => cell.formula = v);
+          change(formula, rewrite(formula), cell.moveFormula);
         }
         final hyperlink = cell.hyperlink;
         if (hyperlink != null && hyperlink.startsWith('#')) {
@@ -337,7 +337,7 @@ abstract final class SheetRename {
           });
         }
       }
-      for (final rule in tab.validations) {
+      for (final rule in tab.activeValidations) {
         change(rule.formula1, rewrite(rule.formula1), (v) => rule.formula1 = v);
         change(rule.formula2, rewrite(rule.formula2), (v) => rule.formula2 = v);
       }

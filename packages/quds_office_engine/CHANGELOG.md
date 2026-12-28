@@ -8,6 +8,43 @@ All notable changes to `quds_office_engine` are documented here.
 - Separate Word, spreadsheet, presentation and text PDF rendering while
   preserving the export API.
 
+- Formulas calculate with every cell of a range. `SUM(A1:A4*B1:B4)`,
+  `SUM(IF(A1:A9>2,A1:A9))` and `SUMPRODUCT(A1:A4*2)` took only the first cell and
+  gave a wrong number. Operators and the functions of one value do so too, and
+  `=A1:A4*2` fills four cells. Formulas from files of older programs keep taking
+  the cell beside them, as `SmlCell.arrayMode` tells.
+- ODS files keep borders, italics, underlines, strikethrough, vertical alignment,
+  rotation, indentation, unlocked cells, the rights and the password of protected
+  sheets, frozen rows, zoom, the direction of a sheet, column groups, page headers
+  with their heights, the pages to fit on, formulas that fill several cells, and
+  number formats with conditions, fractions and exponents. Fonts, sizes and bold
+  type reach Hebrew and Arabic letters, which have properties of their own there.
+- ODS formulas have the names and the grammar of OpenFormula: `LOG10(` was taken
+  for a cell, and array constants, `A:A`, `STDEV.S` and sheet names in other
+  scripts were not understood by LibreOffice.
+- ODS filters keep their values, and LibreOffice can apply them again.
+- XLSX files keep which cells are unlocked, as well as rotation and indentation
+  that were set here. New cells of a file take the format of their row or column.
+- A filter takes a number as one value, whether it was typed as 2 or calculated as
+  2.0, and Excel files have its values as the cells show them, which Excel needs
+  to apply the filter again. Add `SmlAutoFilter.valueOf` and `visibleTexts`, and
+  `SmlWorkbook.shownText`.
+- `LOG10(1000)` is 3, not 2.9999999999999996, which `INT` made 2.
+- `SUMPRODUCT` keeps the places of blank cells and texts. `CHOOSE({1,2},…)`,
+  `INDEX` with several numbers, `ROW(A1:A9)`, and `SUBTOTAL` of an `OFFSET` for
+  each row give several values.
+- Correct `PMT`, `PV` and `FV`, which left out arguments and interest, and the
+  second argument of `CEILING`, `FLOOR`, `TRUNC` and `WEEKDAY`. `EVEN` and `ODD`
+  go away from zero. `2^3^2` is 64. `ROUND(1.005,2)` is 1.01. `IRR` takes a guess.
+- `MEDIAN`, `STDEV`, `VAR`, `PRODUCT`, `SUMSQ` and `AVEDEV` leave out texts and
+  logical values in cells. `1="1"` and `TRUE=1` are false, and `ISBLANK("")` too.
+- Texts with a date, a time, a percentage or a currency count as numbers in
+  `VALUE`, `YEAR` and such functions, and in `"2026-01-05"+1`. Other texts give
+  `#VALUE!` instead of nothing.
+- `applyNumberFormat` knows exponents, fractions, conditions such as `[>=1000]`,
+  text between the digits as in `000-00-0000`, `General` with other text, and `@`
+  for texts. It rounds the 15 digits of a number, not its binary value.
+
 - `readTypedCell` reads what is typed into a cell as it is written in a region:
   `1.234,5`, `50 %`, `12 €`, `28.12.2026`. `3-4`, `1/2` and `1.2.3` stay text, and
   so does a number with an apostrophe before it. `writeTypedCell` gives the text
@@ -1467,6 +1504,53 @@ All notable changes to `quds_office_engine` are documented here.
 - Watermark text rotates as one marked line on every page.
 - Imported DOCX footnote and endnote reference marks render as superscript.
   Notes attach to the page containing the reference glyph.
+- `SmlStructureEdit` inserts and deletes rows and columns with everything that
+  refers to them, and can be undone. The steps `rowsInsert`, `rowsDelete`,
+  `columnsInsert` and `columnsDelete` use it and now accept sheets with tables.
+- Hidden columns take no room: `columnLeft` and `columnAt` pass over them.
+  `SmlWorksheet.columnOffsets` gives the places of all columns at once, and
+  `setColumnHidden` hides and shows them.
+- Saving a protected sheet keeps the hash of its password and what it allows.
+  Before, both were lost. `sheetProtection` with `sheet="0"` protects nothing.
+- `SmlValidationCheck` checks input against data validation with the workbook at
+  hand: lists, limits and rules may be references, names and formulas. What
+  cannot be calculated refuses nothing.
+- Data validation of XLSX files keeps names and formulas as the source of a list,
+  rules for times, rules with a message only, and all ranges of a rule. Lists in
+  the extension of newer Excel versions are read. ODS files get custom rules as
+  they are, where `A1>0` was written before.
+- `FormulaRefShift.cycle` fixes the reference at a place in a formula: `A1`,
+  `$A$1`, `A$1`, `$A1`.
+- `SmlSheetProtection.withPassword`, `needsPassword` and `isPassword` hash and
+  check the passwords of sheets, in the way before Excel 2013 too.
+- `SmlWorksheet.setValidation` replaces the rules of some cells and keeps those of
+  the cells around them, also if they are in the extension of an XLSX file.
+- `SmlSolver.goalSeek` finds falling, curved and touching results, takes the
+  solution next to the present value, and changes nothing if there is none.
+- `OfficeTextEncoding` reads texts of Windows in Western European languages,
+  Greek, Hebrew, Arabic and Persian.
+- `SmlFillSeries` continues cells: numbers with their trend, dates, times, names
+  of days and months in many languages, and numbers within texts.
+- Data validation in ODS files is written as LibreOffice does it. Limits other
+  than numbers, "not equal", dates and lengths of texts were lost or wrong there,
+  and wrong values were never refused. Limits with times, "not between" and
+  formulas are read as well.
+- A rule for many rows stays one rule in ODS files. From 1,001 rows on, such a
+  file could not be opened again, and a rule for a whole column was not saved.
+- Lists that come from cells in ODS files follow these cells, instead of keeping
+  a copy of what was in them.
+- Named ranges in ODS files no longer move along with the cell that uses them,
+  and days that are counted from 1904 stay the same days.
+- Conditional formats from LibreOffice keep their colors, references, dates and
+  all their ranges, and those saved as ODS files work there as well: "not equal",
+  formulas in limits, several ranges, and the steps of scales, bars and icons.
+- `CONCAT`, `DAYS`, `FORMULATEXT`, `IFS`, `NUMBERVALUE`, `SHEET`, `SHEETS`,
+  `STDEV.P`, `STDEV.S`, `SWITCH`, `UNICHAR`, `UNICODE`, `VAR.P`, `VAR.S`, `XOR`
+  and the names in `LET` are saved as Excel expects them. It showed `#NAME?`.
+- LibreOffice sees the filters of Excel files saved here.
+- `CONCAT` joins the cells of a range, `CONCATENATE` gives one text for each.
+  `ISERR` no longer counts `#N/A`, and `AVERAGEA`, `MAXA` and `MINA` count text
+  and logical values in cells.
 
 ## 1.5.0
 

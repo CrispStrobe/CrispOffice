@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import '../../office/office_document_properties.dart';
@@ -6,6 +7,7 @@ import '../../opc/opc_archive.dart';
 import '../../opc/package_part.dart';
 import '../../opc/relationships.dart';
 import '../../visual/office_visual.dart';
+import '../formula/formula_refs.dart';
 import '../shared_strings.dart';
 import '../styles/sml_styles.dart';
 import 'sml_analysis.dart';
@@ -272,8 +274,18 @@ class SmlCell {
   /// formula API.
   String? formula;
 
-  /// Excel evaluation mode for an IFNA formula, valid while its text matches.
-  ({String formula, bool scalar})? excelIfNaMode;
+  /// Changes the references of the formula, which stays the same otherwise.
+  void moveFormula(String text) {
+    final spill = currentSpillRange;
+    final mode = arrayMode?.formula == formula ? arrayMode : null;
+    formula = text;
+    if (spill != null) spillRange = spill;
+    if (mode != null) arrayMode = (formula: text, scalar: mode.scalar);
+  }
+
+  /// Whether the formula takes one value from a range where it needs one, as in
+  /// files of older programs, or calculates with each. Valid for this text only.
+  ({String formula, bool scalar})? arrayMode;
 
   /// Metadata retained for an imported array formula occupying one cell.
   ({
@@ -380,6 +392,7 @@ class SmlCell {
     value = source.value;
     formula = source.formula;
     sourceRichString = source.sourceRichString;
+    arrayMode = source.arrayMode;
     assignFormat(source);
   }
 
@@ -401,6 +414,25 @@ class SmlCell {
     borderWidth = source.borderWidth;
     locked = source.locked;
     hyperlink = source.hyperlink;
+  }
+
+  /// Takes the format that [styles] has at [index].
+  void applyNativeStyle(
+    SmlStyleSheet? styles,
+    int index, {
+    required bool explicit,
+  }) {
+    styleIndex = index;
+    hasExplicitStyleIndex = explicit;
+    horizontalAlign = styles?.alignAt(index) ?? SmlHAlign.general;
+    _fillRgb = styles?.fillAt(index) ?? '';
+    hasExplicitFillColorEdit = false;
+    _fontRgb = styles?.fontAt(index) ?? '';
+    hasExplicitFontColorEdit = false;
+    fontBold = styles?.boldAt(index) ?? false;
+    fontSize = styles?.sizeAt(index) ?? 11;
+    fontFamily = styles?.familyAt(index) ?? 'Calibri';
+    locked = styles?.lockedAt(index) ?? true;
   }
 
   /// hasContent API.
@@ -1198,6 +1230,81 @@ class SmlWorksheet {
   /// validations API.
   final List<SmlDataValidation> validations;
 
+  /// Rules that the preserved XLSX extension XML holds. Excel writes lists
+  /// there that come from another sheet.
+  final List<SmlDataValidation> importedExtendedValidations = [];
+
+  /// All rules that input has to follow.
+  Iterable<SmlDataValidation> get activeValidations sync* {
+    yield* validations;
+    yield* importedExtendedValidations;
+  }
+
+  /// Whether [validations] took over the rules of the extension XML, which must
+  /// not be written again then.
+  bool replacesExtendedValidations = false;
+
+  /// Makes [rule] the only one in [range], or leaves it without any. Rules that
+  /// reach beyond [range] stay in the rest of their cells. No rule object is
+  /// changed, so a copy of the lists is enough to undo this.
+  void setValidation(SmlRange range, SmlDataValidation? rule) {
+    bool touches(SmlRange other) =>
+        other.minCol <= range.maxCol &&
+        other.maxCol >= range.minCol &&
+        other.minRow <= range.maxRow &&
+        other.maxRow >= range.minRow;
+    if (importedExtendedValidations.any((rule) => touches(rule.range))) {
+      // Excel reads these rules from either place.
+      validations.addAll(importedExtendedValidations);
+      importedExtendedValidations.clear();
+      replacesExtendedValidations = true;
+    }
+    final kept = [
+      for (final old in validations)
+        if (!touches(old.range)) old else ..._outside(old, range),
+      ?rule?.copyWith(range: range),
+    ];
+    validations
+      ..clear()
+      ..addAll(kept);
+  }
+
+  static Iterable<SmlDataValidation> _outside(
+    SmlDataValidation rule,
+    SmlRange hole,
+  ) sync* {
+    final old = rule.range;
+    final top = math.max(old.minRow, hole.minRow);
+    final bottom = math.min(old.maxRow, hole.maxRow);
+    for (final (c0, r0, c1, r1) in [
+      (old.minCol, old.minRow, old.maxCol, hole.minRow - 1),
+      (old.minCol, top, hole.minCol - 1, bottom),
+      (hole.maxCol + 1, top, old.maxCol, bottom),
+      (old.minCol, hole.maxRow + 1, old.maxCol, old.maxRow),
+    ]) {
+      if (c0 > c1 || r0 > r1) continue;
+      // Formulas are written for the first cell of the range.
+      String moved(String formula) {
+        if (rule.kind == SmlValidationKind.list && !rule.hasListFormula) {
+          return formula;
+        }
+        final sign = formula.startsWith('=') ? '=' : '';
+        return sign +
+            FormulaRefShift.shift(
+              formula.substring(sign.length),
+              rows: r0 - old.minRow,
+              columns: c0 - old.minCol,
+            );
+      }
+
+      yield rule.copyWith(
+        range: SmlRange(SmlCellRef(c0, r0), SmlCellRef(c1, r1)),
+        formula1: moved(rule.formula1),
+        formula2: moved(rule.formula2),
+      );
+    }
+  }
+
   /// conditionalFormats API.
   final List<SmlConditionalRule> conditionalFormats;
 
@@ -1263,6 +1370,31 @@ class SmlWorksheet {
     (rows ? _importedRowPageBreaks : _importedColumnPageBreaks).add(index);
   }
 
+  /// Moves the breaks before rows or columns to the place that [to] gives.
+  void movePageBreaks(int Function(int index) to, {required bool rows}) {
+    final breaks = rows ? _importedRowPageBreaks : _importedColumnPageBreaks;
+    final moved = {
+      for (final index in breaks)
+        if (to(index) case final index when index > 0) index,
+    };
+    breaks
+      ..clear()
+      ..addAll(moved);
+  }
+
+  /// Restores breaks after undo.
+  void restorePageBreaks({
+    required Iterable<int> rows,
+    required Iterable<int> columns,
+  }) {
+    _importedRowPageBreaks
+      ..clear()
+      ..addAll(rows);
+    _importedColumnPageBreaks
+      ..clear()
+      ..addAll(columns);
+  }
+
   /// protection API.
   SmlSheetProtection? protection;
 
@@ -1282,7 +1414,27 @@ class SmlWorksheet {
   SmlRow row(int index) => rows.putIfAbsent(index, () => SmlRow(index));
 
   /// cell API.
-  SmlCell cell(SmlCellRef ref) => row(ref.row).cell(ref.col);
+  SmlCell cell(SmlCellRef ref) {
+    final line = row(ref.row);
+    final old = line.cells[ref.col];
+    if (old != null) return old;
+    final made = line.cell(ref.col);
+    final styles = nativeStyles;
+    if (styles == null) return made;
+    // A file has the format of a whole row or column once, not in its cells.
+    final style =
+        (line.nativeLayout?.customFormat ?? false
+            ? line.nativeLayout?.styleIndex
+            : null) ??
+        int.tryParse(columnProperties[ref.col]?['style'] ?? '');
+    if (style != null && style > 0) {
+      made.applyNativeStyle(styles, style, explicit: true);
+    }
+    return made;
+  }
+
+  /// The formats that rows and columns of an imported file refer to.
+  SmlStyleSheet? nativeStyles;
 
   /// cellA1 API.
   SmlCell cellA1(String a1) => cell(SmlCellRef.parse(a1));
@@ -1582,15 +1734,38 @@ class SmlWorksheet {
         : (col > excelColumnCount ? excelColumnCount : col);
     final defaultWidth = effectiveDefaultColumnWidthPx;
     var x = c * defaultWidth;
-    if (columnWidths.isEmpty) {
-      return x;
-    }
     for (final MapEntry<int, double> e in columnWidths.entries) {
-      if (e.key >= 0 && e.key < c) {
+      if (e.key >= 0 && e.key < c && !isColumnHidden(e.key)) {
         x += e.value - defaultWidth;
       }
     }
+    for (final hidden in columnProperties.keys) {
+      if (hidden >= 0 && hidden < c && isColumnHidden(hidden)) {
+        x -= defaultWidth;
+      }
+    }
     return x;
+  }
+
+  /// Where all columns begin. Hidden ones take no room.
+  SmlAxisOffsets columnOffsets() => SmlAxisOffsets(
+    {
+      ...columnWidths,
+      for (final col in columnProperties.keys)
+        if (isColumnHidden(col)) col: 0,
+    },
+    effectiveDefaultColumnWidthPx,
+    excelColumnCount,
+  );
+
+  /// Hides columns or shows them again.
+  void setColumnHidden(int col, {required bool hidden}) {
+    if (hidden) {
+      (columnProperties[col] ??= <String, String>{})['hidden'] = '1';
+    } else if (columnProperties[col] case final properties?) {
+      properties.remove('hidden');
+      if (properties.isEmpty) columnProperties.remove(col);
+    }
   }
 
   /// Content Y of the top edge of [row] (or the bottom edge when
@@ -1628,37 +1803,8 @@ class SmlWorksheet {
     return SmlAxisOffsets(heights, effectiveDefaultRowHeightPx, excelRowCount);
   }
 
-  /// columnAt API.
-  int columnAt(double x) {
-    if (x <= 0) {
-      return 0;
-    }
-    final defaultWidth = effectiveDefaultColumnWidthPx;
-    if (columnWidths.isEmpty) {
-      return defaultWidth > 0
-          ? (x / defaultWidth).floor().clamp(0, excelColumnCount - 1)
-          : excelColumnCount - 1;
-    }
-    var col = defaultWidth > 0
-        ? (x / defaultWidth).floor().clamp(0, excelColumnCount - 1)
-        : 0;
-    var left = columnLeft(col);
-    var width = columnWidth(col);
-    var guard = 0;
-    while (left > x && col > 0 && guard++ < excelColumnCount) {
-      col--;
-      width = columnWidth(col);
-      left -= width;
-    }
-    while (left + width <= x &&
-        col < excelColumnCount - 1 &&
-        guard++ < excelColumnCount) {
-      left += width;
-      col++;
-      width = columnWidth(col);
-    }
-    return col;
-  }
+  /// The column at [x]. A hidden one is never there.
+  int columnAt(double x) => columnOffsets().indexAt(x);
 
   /// hasContentAt API.
   bool hasContentAt(SmlCellRef ref) {
@@ -2075,6 +2221,15 @@ class SmlWorkbook {
   /// Whether Excel serial zero denotes January 1, 1904.
   bool uses1904Dates;
 
+  /// The value of [cell] as text in its number format, as files have it.
+  String shownText(SmlCell cell) =>
+      styles?.format(
+        cell.value,
+        cell.styleIndex,
+        uses1904Dates: uses1904Dates,
+      ) ??
+      cell.asString;
+
   /// Runtime calculation locale. Workbook files do not store this choice.
   String? formulaLocale;
 
@@ -2127,6 +2282,7 @@ class SmlWorkbook {
             range(sheet.printTitleRows),
             range(sheet.printTitleCols),
             range(sheet.printArea),
+            range(sheet.autoFilter?.range),
           ],
       ],
     ]);
