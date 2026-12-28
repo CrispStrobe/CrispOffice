@@ -6728,73 +6728,115 @@ class WordEditorController extends OfficeController {
     notifyListeners();
   }
 
-  /// Cycles the selected text (or current word) through upper, lower and title case.
-  void cycleTextCase() {
-    if (!config.allowsMutation || document.trackRevisions) return;
+  /// What the last change of case began with and ended in, so that the next one
+  /// brings back what capital letters do not show, such as Greek accents.
+  ({List<(WmlParagraph, int, int)> parts, List<String> from, List<String> to})?
+  _lastTextCase;
+
+  /// The selected parts of paragraphs, or the word at the caret.
+  List<(WmlParagraph, int, int)> _textCaseParts() {
     final paras = _paragraphs;
-    if (paras.isEmpty) return;
     final range = caret.normalizedRange;
     final first = range.startPara;
     final last = range.endPara;
-    if (first < 0 || last >= paras.length) return;
+    if (paras.isEmpty || first < 0 || last >= paras.length) return const [];
     final word = caret.isCollapsed
         ? CaretEngine.wordBounds(paras[first].text, range.startIdx)
         : null;
-    final selected = <(WmlParagraph, int, int)>[];
-    final buffer = StringBuffer();
+    final parts = <(WmlParagraph, int, int)>[];
     for (var p = first; p <= last; p++) {
       final paragraph = paras[p];
       final from = p == first ? word?.start ?? range.startIdx : 0;
       final to = p == last ? word?.end ?? range.endIdx : paragraph.text.length;
       final bounds = WmlRunEdit.normalizeRange(paragraph, from, to);
       if (bounds.start == bounds.end) continue;
-      selected.add((paragraph, bounds.start, bounds.end));
-      buffer.writeln(paragraph.text.substring(bounds.start, bounds.end));
+      parts.add((paragraph, bounds.start, bounds.end));
     }
-    final text = buffer.toString();
-    if (text == text.toLowerCase() && text == text.toUpperCase()) return;
-    final title = text == text.toLowerCase();
-    final upper = !title && text != text.toUpperCase();
-    final before = [for (final (para, _, _) in selected) _cloneInlines(para)];
+    return parts;
+  }
+
+  /// Whether the case of letters can be changed: not in a protected document,
+  /// nor while changes are tracked.
+  bool get canChangeTextCase =>
+      config.allowsMutation && !document.trackRevisions;
+
+  /// Cycles the selected text (or current word) through capital letters, small
+  /// ones, and capitals at the beginning of words.
+  void cycleTextCase() {
+    if (!canChangeTextCase) return;
+    final parts = _textCaseParts();
+    bool isAll(OfficeTextCase kind) => parts.every((part) {
+      final (paragraph, start, end) = part;
+      final text = paragraph.text;
+      return officeTextCase(text, kind, start: start, end: end) ==
+          text.substring(start, end);
+    });
+    final lower = isAll(OfficeTextCase.lower);
+    final upper = isAll(OfficeTextCase.upper);
+    if (lower && upper) return;
+    setTextCase(
+      lower
+          ? OfficeTextCase.words
+          : upper
+          ? OfficeTextCase.lower
+          : OfficeTextCase.upper,
+    );
+  }
+
+  /// Writes the selected text (or current word) in small or capital letters.
+  void setTextCase(OfficeTextCase kind) {
+    if (!canChangeTextCase) return;
+    final parts = _textCaseParts();
+    var from = [for (final (paragraph, _, _) in parts) paragraph.text];
+    final previous = _lastTextCase;
+    if (previous != null &&
+        listEquals(previous.parts, parts) &&
+        listEquals(previous.to, from)) {
+      from = previous.from;
+    }
+    final to = <String>[
+      for (final (index, (_, start, end)) in parts.indexed)
+        from[index].replaceRange(
+          start,
+          end,
+          officeTextCase(from[index], kind, start: start, end: end),
+        ),
+    ];
+    if (parts.indexed.every((e) => e.$2.$1.text == to[e.$1])) return;
+    final before = [for (final (para, _, _) in parts) _cloneInlines(para)];
     commands.commit(
       _CallbackCommand(
         executeFn: () {
-          for (final (index, (para, from, to)) in selected.indexed) {
+          for (final (index, (para, start, end)) in parts.indexed) {
             para.inlines
               ..clear()
               ..addAll(_cloneInlinesFrom(before[index]));
-            WmlRunEdit.splitAt(para, to);
-            WmlRunEdit.splitAt(para, from);
+            WmlRunEdit.splitAt(para, end);
+            WmlRunEdit.splitAt(para, start);
             var offset = 0;
-            var atWordStart = true;
             for (final inline in para.inlines.whereType<WmlRun>()) {
-              final end = offset + inline.text.length;
-              if (!inline.isAtomic && offset >= from && end <= to) {
-                final result = StringBuffer();
-                for (final rune in inline.text.runes) {
-                  final letter = String.fromCharCode(rune);
-                  final next = upper || title && atWordStart
-                      ? letter.toUpperCase()
-                      : letter.toLowerCase();
-                  // Preserve caret and annotation offsets for length-changing folds.
-                  result.write(next.length == letter.length ? next : letter);
-                  atWordStart = letter.trim().isEmpty;
-                }
-                inline.text = result.toString();
+              final next = offset + inline.text.length;
+              if (!inline.isAtomic && offset >= start && next <= end) {
+                inline.text = to[index].substring(offset, next);
               }
-              offset = end;
+              offset = next;
             }
             WmlRunEdit.coalesce(para);
           }
         },
         undoFn: () {
-          for (final (index, (para, _, _)) in selected.indexed) {
+          for (final (index, (para, _, _)) in parts.indexed) {
             para.inlines
               ..clear()
               ..addAll(_cloneInlinesFrom(before[index]));
           }
         },
       ),
+    );
+    _lastTextCase = (
+      parts: parts,
+      from: from,
+      to: [for (final (para, _, _) in parts) para.text],
     );
     relayout();
     _syncImeSelection();

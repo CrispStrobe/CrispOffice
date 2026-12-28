@@ -138,4 +138,42 @@ void main() {
       );
     }
   });
+
+  test('typographic signs are found with those of a keyboard', () {
+    bool finds(
+      String query,
+      String text, {
+      bool exact = false,
+      bool wild = false,
+    }) => OfficeFind.inWord(
+      WmlDocument.empty(text: text),
+      OfficeFindOptions(query: query, matchMarks: exact, wildcards: wild),
+    ).isNotEmpty;
+    expect(finds("don't", 'I DON’T'), isTrue);
+    expect(finds('don’t', "I don't"), isTrue);
+    expect(finds("don't", 'I don’t', exact: true), isFalse);
+    expect(finds('"Haus"', 'das „Haus“'), isTrue);
+    expect(finds('"H*"', 'das „Haus“', wild: true), isTrue);
+    expect(finds('z. B.', 'z.\u00A0B.'), isTrue);
+    expect(finds('צה"ל', 'צַהַ״ל'), isTrue);
+    expect(finds('כל-', 'כָּל־הָעָם'), isTrue);
+    expect(finds("ἀλλ'", 'ἀλλ᾽ ἐγώ'), isTrue);
+    // Signs alone can be told apart, to replace one kind with another.
+    expect(finds('"', '„Haus“'), isFalse);
+    expect(finds('“', '„Haus“'), isTrue);
+  });
+
+  test('İ does not move the places of what follows', () {
+    final document = WmlDocument.empty(text: 'İİ geht’s gut');
+    final hits = OfficeFind.inWord(
+      document,
+      const OfficeFindOptions(query: "Geht's"),
+    );
+    expect([for (final hit in hits) (hit.start, hit.end)], [(3, 9)]);
+    OfficeFind.replaceWord(
+      document,
+      const OfficeFindOptions(query: 'GUT', replaceWith: 'schlecht'),
+    );
+    expect(document.paragraphs.single.text, 'İİ geht’s schlecht');
+  });
 }
