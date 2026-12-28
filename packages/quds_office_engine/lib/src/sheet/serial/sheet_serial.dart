@@ -3335,6 +3335,9 @@ class SheetSerializer {
                   properties.removeAttribute('filterMode');
                 }
               }
+              if (sheet.replacesExtendedValidations) {
+                _removeExtendedValidations(root);
+              }
               _updateWorksheetHyperlinks(
                 root,
                 sheet,
@@ -3343,6 +3346,21 @@ class SheetSerializer {
             }
           : null,
     );
+  }
+
+  static void _removeExtendedValidations(XmlElement root) {
+    final list = root.firstChild('extLst');
+    if (list == null) return;
+    for (final extension in list.childElements.toList()) {
+      final rules = extension.firstChild(
+        'dataValidations',
+        namespaceUri: OfficeNamespaces.x14,
+      );
+      if (rules == null) continue;
+      extension.children.remove(rules);
+      if (extension.childElements.isEmpty) list.children.remove(extension);
+    }
+    if (list.childElements.isEmpty) root.children.remove(list);
   }
 
   static void _writeHeaderFooterText(XmlWriter w, String name, String text) {

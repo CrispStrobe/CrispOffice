@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import '../../office/office_document_properties.dart';
@@ -6,6 +7,7 @@ import '../../opc/opc_archive.dart';
 import '../../opc/package_part.dart';
 import '../../opc/relationships.dart';
 import '../../visual/office_visual.dart';
+import '../formula/formula_refs.dart';
 import '../shared_strings.dart';
 import '../styles/sml_styles.dart';
 import 'sml_analysis.dart';
@@ -1206,6 +1208,71 @@ class SmlWorksheet {
   Iterable<SmlDataValidation> get activeValidations sync* {
     yield* validations;
     yield* importedExtendedValidations;
+  }
+
+  /// Whether [validations] took over the rules of the extension XML, which must
+  /// not be written again then.
+  bool replacesExtendedValidations = false;
+
+  /// Makes [rule] the only one in [range], or leaves it without any. Rules that
+  /// reach beyond [range] stay in the rest of their cells. No rule object is
+  /// changed, so a copy of the lists is enough to undo this.
+  void setValidation(SmlRange range, SmlDataValidation? rule) {
+    bool touches(SmlRange other) =>
+        other.minCol <= range.maxCol &&
+        other.maxCol >= range.minCol &&
+        other.minRow <= range.maxRow &&
+        other.maxRow >= range.minRow;
+    if (importedExtendedValidations.any((rule) => touches(rule.range))) {
+      // Excel reads these rules from either place.
+      validations.addAll(importedExtendedValidations);
+      importedExtendedValidations.clear();
+      replacesExtendedValidations = true;
+    }
+    final kept = [
+      for (final old in validations)
+        if (!touches(old.range)) old else ..._outside(old, range),
+      ?rule?.copyWith(range: range),
+    ];
+    validations
+      ..clear()
+      ..addAll(kept);
+  }
+
+  static Iterable<SmlDataValidation> _outside(
+    SmlDataValidation rule,
+    SmlRange hole,
+  ) sync* {
+    final old = rule.range;
+    final top = math.max(old.minRow, hole.minRow);
+    final bottom = math.min(old.maxRow, hole.maxRow);
+    for (final (c0, r0, c1, r1) in [
+      (old.minCol, old.minRow, old.maxCol, hole.minRow - 1),
+      (old.minCol, top, hole.minCol - 1, bottom),
+      (hole.maxCol + 1, top, old.maxCol, bottom),
+      (old.minCol, hole.maxRow + 1, old.maxCol, old.maxRow),
+    ]) {
+      if (c0 > c1 || r0 > r1) continue;
+      // Formulas are written for the first cell of the range.
+      String moved(String formula) {
+        if (rule.kind == SmlValidationKind.list && !rule.hasListFormula) {
+          return formula;
+        }
+        final sign = formula.startsWith('=') ? '=' : '';
+        return sign +
+            FormulaRefShift.shift(
+              formula.substring(sign.length),
+              rows: r0 - old.minRow,
+              columns: c0 - old.minCol,
+            );
+      }
+
+      yield rule.copyWith(
+        range: SmlRange(SmlCellRef(c0, r0), SmlCellRef(c1, r1)),
+        formula1: moved(rule.formula1),
+        formula2: moved(rule.formula2),
+      );
+    }
   }
 
   /// conditionalFormats API.

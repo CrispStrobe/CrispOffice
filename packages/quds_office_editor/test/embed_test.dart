@@ -2773,6 +2773,9 @@ void main() {
     );
     expect(sheet.sheet.validations, hasLength(1));
     sheet.insertPivot(source: sheet.selection.range, rowField: 0, dataField: 1);
+    expect(sheet.sheet.pivots, isEmpty, reason: 'the sheet is protected');
+    sheet.protectSheet(enabled: false);
+    sheet.insertPivot(source: sheet.selection.range, rowField: 0, dataField: 1);
     expect(sheet.sheet.pivots, hasLength(1));
 
     final SlideEditorController slides = SlideEditorController();

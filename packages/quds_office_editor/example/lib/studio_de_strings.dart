@@ -452,7 +452,6 @@ const Map<String, String> studioGerman = <String, String>{
   'Writer': 'Writer',
   'Wrap': 'Umbruch',
   'Yes': 'Ja',
-  'Yes,No': 'Ja,Nein',
   'Zoom in': 'Vergrößern',
   'Next document': 'Nächstes Dokument',
   'Previous document': 'Vorheriges Dokument',

@@ -1,3 +1,9 @@
+import 'dart:convert';
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
+
 import '../../office/office_collation.dart';
 import '../formula/formula_refs.dart';
 import 'sml_conditional_format.dart';
@@ -1058,6 +1064,94 @@ class SmlSheetProtection {
   /// allowSelectLocked API.
   bool allowSelectLocked;
 
+  /// Protection that only [password] takes off, also after saving. Salted and
+  /// hashed as Excel does it, which takes a moment on purpose.
+  factory SmlSheetProtection.withPassword(String password) {
+    if (password.isEmpty) return SmlSheetProtection();
+    final random = math.Random.secure();
+    final salt = [for (var i = 0; i < 16; i++) random.nextInt(256)];
+    const rounds = 100000;
+    return SmlSheetProtection(
+      nativeAttributes: {
+        'algorithmName': 'SHA-512',
+        'hashValue': base64.encode(_hash(sha512, salt, password, rounds)),
+        'saltValue': base64.encode(salt),
+        'spinCount': '$rounds',
+        'sheet': '1',
+      },
+    );
+  }
+
+  static List<int> _hash(
+    Hash algorithm,
+    List<int> salt,
+    String password,
+    int rounds,
+  ) {
+    var hash = algorithm.convert([
+      ...salt,
+      for (final unit in password.codeUnits) ...[unit & 0xFF, unit >> 8],
+    ]).bytes;
+    final block = Uint8List(hash.length + 4);
+    final counter = ByteData.sublistView(block, hash.length);
+    for (var i = 0; i < rounds; i++) {
+      block.setAll(0, hash);
+      counter.setUint32(0, i, Endian.little);
+      hash = algorithm.convert(block).bytes;
+    }
+    return hash;
+  }
+
+  /// Whether a password is needed to take the protection off.
+  bool get needsPassword =>
+      enabled &&
+      (password.isNotEmpty ||
+          (nativeAttributes['hashValue']?.isNotEmpty ?? false) ||
+          (nativeAttributes['password']?.isNotEmpty ?? false));
+
+  /// Whether [text] is the password. Null if the file protects it in a way that
+  /// cannot be checked here.
+  bool? isPassword(String text) {
+    if (!needsPassword) return true;
+    if (password.isNotEmpty) return text == password;
+    final hash = nativeAttributes['hashValue'] ?? '';
+    if (hash.isNotEmpty) {
+      final algorithm = switch (nativeAttributes['algorithmName']
+          ?.toUpperCase()) {
+        'SHA-512' => sha512,
+        'SHA-384' => sha384,
+        'SHA-256' => sha256,
+        'SHA-1' => sha1,
+        'MD5' => md5,
+        _ => null,
+      };
+      final rounds = int.tryParse(nativeAttributes['spinCount'] ?? '0');
+      // The format allows ten million, which is already a long wait.
+      if (algorithm == null ||
+          rounds == null ||
+          rounds < 0 ||
+          rounds > 10000000) {
+        return null;
+      }
+      try {
+        final salt = base64.decode(nativeAttributes['saltValue'] ?? '');
+        return base64.encode(_hash(algorithm, salt, text, rounds)) ==
+            base64.encode(base64.decode(hash));
+      } on FormatException {
+        return null;
+      }
+    }
+    // Before Excel 2013: 15 bits that many passwords share.
+    final expected = int.tryParse(nativeAttributes['password']!, radix: 16);
+    if (expected == null) return null;
+    var value = 0;
+    for (final unit in text.codeUnits.reversed) {
+      value = (value >> 14 & 1 | value << 1 & 0x7FFF) ^ unit & 0xFFFF;
+    }
+    value = (value >> 14 & 1 | value << 1 & 0x7FFF) ^ text.length ^ 0xCE4B;
+    return value == expected;
+  }
+
   /// Optional plaintext password checked by the host before unprotecting.
   String password;
 
@@ -1164,6 +1258,7 @@ class SmlPivotTable {
     required this.rowField,
     required this.dataField,
     this.name = 'Pivot',
+    this.dataName,
     this.sourceSheetName,
     this.sourcePartUri,
     this.cachePartUri,
@@ -1185,6 +1280,9 @@ class SmlPivotTable {
 
   /// name API.
   String name;
+
+  /// The heading of the sums, if it is not to be `Sum of ` and their column.
+  String? dataName;
 
   /// Evaluates grouped sums: header row + one result row per distinct label.
   List<List<Object?>> evaluate(SmlWorksheet sheet) {
@@ -1209,7 +1307,7 @@ class SmlPivotTable {
     return <List<Object?>>[
       <Object?>[
         labelHeader.isEmpty ? 'Row' : labelHeader,
-        'Sum of $valueHeader',
+        dataName ?? 'Sum of $valueHeader',
       ],
       for (final String key in keys) <Object?>[key, sums[key]],
     ];

@@ -47,6 +47,7 @@ import 'studio_marker_models.dart';
 import 'studio_marks_review_dialog.dart';
 import 'studio_script_marks.dart';
 import 'studio_settings.dart';
+import 'studio_sheet_dialogs.dart';
 import 'studio_shortcuts.dart';
 import 'studio_desktop_menu.dart';
 import 'studio_diagnostics.dart';
@@ -8902,11 +8903,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           _cmd(
             Icons.lock_outline,
             _t('Protect', StudioStrings.de('Protect'), 'حماية'),
-            _canMutate
-                ? () => _sheet.protectSheet(
-                    enabled: !(_sheet.sheet.protection?.enabled ?? false),
-                  )
-                : null,
+            _canMutate ? () => _sheetDialog(showStudioSheetProtection) : null,
             selected: _sheet.sheet.protection?.enabled ?? false,
           ),
           _cmd(
@@ -8921,12 +8918,12 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           _cmd(
             Icons.checklist,
             _t('Validate', StudioStrings.de('Validate'), 'تحقق'),
-            _canMutate ? _studioSheetValidation : null,
+            _canMutate ? () => _sheetDialog(showStudioSheetValidation) : null,
           ),
           _cmd(
             Icons.pivot_table_chart,
             _t('Pivot', StudioStrings.de('Pivot'), 'محور'),
-            _canMutate ? _studioInsertPivot : null,
+            _canMutate ? () => _sheetDialog(showStudioSheetSummary) : null,
           ),
           _cmd(
             Icons.south,
@@ -8941,7 +8938,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           _cmd(
             Icons.adjust,
             _t('Goal seek', StudioStrings.de('Goal seek'), 'هدف'),
-            _canMutate ? _studioGoalSeek : null,
+            _canMutate ? () => _sheetDialog(showStudioGoalSeek) : null,
           ),
           _cmd(
             Icons.table_view,
@@ -12538,14 +12535,24 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     );
   }
 
-  void _studioSheetValidation() {
-    _sheet.addValidation(
-      SmlDataValidation(
-        range: _sheet.selection.range,
-        kind: SmlValidationKind.list,
-        formula1: _t('Yes,No', StudioStrings.de('Yes,No'), 'نعم,لا'),
-      ),
-    );
+  /// Opens a dialog that changes the sheet, once the cell in work is done.
+  void _sheetDialog(
+    Future<void> Function(
+      BuildContext context, {
+      required SheetEditorController controller,
+      required StudioLanguage language,
+    })
+    show,
+  ) {
+    final sheet = _sheet;
+    _navigateOffice(sheet, () {
+      sheet.commitPendingEdits();
+      unawaited(
+        show(context, controller: sheet, language: _language).then((_) {
+          if (mounted && identical(sheet, _sheet)) _sheetFocus.requestFocus();
+        }),
+      );
+    });
   }
 
   void _studioMergePreview() {
@@ -12557,25 +12564,18 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     _word.previewMailMerge(records, index: next);
   }
 
-  void _studioGoalSeek() {
-    final SmlRange range = _sheet.selection.range;
-    _sheet.goalSeek(
-      target: SmlCellRef(range.maxCol, range.maxRow),
-      changing: SmlCellRef(range.minCol, range.minRow),
-      goal: 10,
-    );
-  }
-
-  void _studioImportCsv() {
-    _sheet.importCsv('Name,Amt\nAda,4\nOmar,6');
-  }
-
-  void _studioInsertPivot() {
-    final SmlRange range = _sheet.selection.range;
-    _sheet.insertPivot(
-      source: range,
-      rowField: 0,
-      dataField: range.maxCol > range.minCol ? 1 : 0,
+  Future<void> _studioImportCsv() async {
+    final file = await StudioFiles.pickTable();
+    if (file == null || !mounted) return;
+    _sheetDialog(
+      (context, {required controller, required language}) =>
+          showStudioCsvImport(
+            context,
+            controller: controller,
+            language: language,
+            bytes: file.bytes,
+            name: file.name,
+          ),
     );
   }
 
@@ -17568,8 +17568,15 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           '${_pdf.isDirty ? ' · •' : ''}',
   };
 
-  /// The sum, average and count of the selected cells.
+  /// The note of the selected cell, or the sum, average and count of several.
   String _sheetSummary() {
+    final prompt = _sheet.validationAt(_sheet.activeCell);
+    if (prompt != null &&
+        prompt.prompt.isNotEmpty &&
+        prompt.showInputMessage != false &&
+        _sheet.selection.range.isSingleCell) {
+      return ' · ${prompt.prompt}';
+    }
     final summary = _sheet.selectionSummary;
     if (summary == null || summary.filled < 2) return '';
     final (:filled, :numbers, :sum) = summary;

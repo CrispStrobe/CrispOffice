@@ -44,6 +44,7 @@ export 'src/office/office_mark_folding.dart'
     show hasOptionalMarks, withPlainSigns, withoutOptionalMarks;
 export 'src/office/office_print.dart';
 export 'src/office/office_spell.dart';
+export 'src/office/office_text_encoding.dart';
 export 'src/office/office_text_stats.dart';
 export 'src/opc/content_types.dart';
 export 'src/opc/crypto/office_crypto.dart';

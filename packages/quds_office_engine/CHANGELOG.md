@@ -1477,6 +1477,14 @@ All notable changes to `quds_office_engine` are documented here.
   they are, where `A1>0` was written before.
 - `FormulaRefShift.cycle` fixes the reference at a place in a formula: `A1`,
   `$A$1`, `A$1`, `$A1`.
+- `SmlSheetProtection.withPassword`, `needsPassword` and `isPassword` hash and
+  check the passwords of sheets, in the way before Excel 2013 too.
+- `SmlWorksheet.setValidation` replaces the rules of some cells and keeps those of
+  the cells around them, also if they are in the extension of an XLSX file.
+- `SmlSolver.goalSeek` finds falling, curved and touching results, takes the
+  solution next to the present value, and changes nothing if there is none.
+- `OfficeTextEncoding` reads texts of Windows in Western European languages,
+  Greek, Hebrew, Arabic and Persian.
 
 ## 1.5.0
 

@@ -1102,6 +1102,16 @@ All notable changes to `quds_office_editor` are documented here.
 - The function buttons of Studio total the numbers above or beside the cell. The
   others open an empty call. Before, they wrote ranges that made no sense, or
   included their own cell.
+- Rules for input, conditional formats, names, comments, tables, sparklines, print
+  areas, locks, protection, series, goal seek, CSV and pivot tables count as
+  changes of the sheet and can be undone. Before, closing the file did not ask to
+  save them.
+- Protecting a sheet with a password stores it as Excel does, and a protected
+  sheet from a file asks for its password. Undo is no way around it.
+- `SheetEditorController.setValidation`, `validationAt` and `importRows`.
+- In Studio, dialogs choose what cells allow, set and ask for passwords, search a
+  goal, read CSV files (also from Windows in Greek, Hebrew and Arabic) and
+  summarize a table. Before, these buttons wrote a fixed list, goal or example.
 
 ## 1.6.0
 
