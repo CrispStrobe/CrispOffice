@@ -341,6 +341,7 @@ abstract final class DrawingmlVisualIo {
     var showPercent = false;
     var showAxes = true;
     var showGridlines = false;
+    var showHidden = false;
     var showTitle = false;
     var legendPos = ChartLegendPos.bottom;
     var gapWidth = 120;
@@ -428,6 +429,11 @@ abstract final class DrawingmlVisualIo {
           }
         case 'majorGridlines':
           showGridlines = true;
+        case 'plotVisOnly':
+          showHidden = const {
+            '0',
+            'false',
+          }.contains(reader.getAttribute('val'));
         case 'catAx':
         case 'dateAx':
         case 'valAx':
@@ -500,6 +506,7 @@ abstract final class DrawingmlVisualIo {
         gapWidth: gapWidth,
         firstSliceAng: firstSliceAng,
         holeSize: holeSize,
+        showHidden: showHidden,
       ),
     );
   }

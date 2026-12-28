@@ -1,3 +1,8 @@
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:flutter/rendering.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
 
@@ -129,5 +134,66 @@ void main() {
     expect(series(controller), ['Bread', 'Milk']);
     controller.redo();
     expect(shape(), SheetChartShape.points);
+  });
+
+  testWidgets('a filtered row is not in the chart that the grid paints', (
+    tester,
+  ) async {
+    Future<Uint8List> painted(List<int> rows, {int? hidden}) async {
+      final sheet = SmlWorksheet(name: 'Sales', sheetId: 1);
+      for (final (index, value) in rows.indexed) {
+        sheet.cell(SmlCellRef(0, 60 + index))
+          ..value = 'Row'
+          ..type = SmlCellType.string;
+        sheet.cell(SmlCellRef(1, 60 + index))
+          ..value = value.toDouble()
+          ..type = SmlCellType.number;
+      }
+      final book = SmlWorkbook(sheets: [sheet]);
+      SheetCharts.insert(
+        book,
+        sheet,
+        SmlRange.parse('A61:B${60 + rows.length}'),
+        shape: SheetChartShape.columns,
+        col: 0,
+        row: 0,
+      );
+      if (hidden != null) sheet.hiddenRows.add(60 + hidden);
+      final key = GlobalKey();
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: RepaintBoundary(
+            key: key,
+            child: SheetGrid(
+              sheet: sheet,
+              workbook: book,
+              selection: SelectionMatrix(
+                anchor: const SmlCellRef(20, 20),
+                focus: const SmlCellRef(20, 20),
+              ),
+              config: const OfficeSurfaceConfig(
+                mode: OfficeInteractionMode.viewing,
+                showFormulaBar: false,
+              ),
+              viewport: VirtualViewport(),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      return (await tester.runAsync(() async {
+        final image = await tester
+            .renderObject<RenderRepaintBoundary>(find.byKey(key))
+            .toImage();
+        final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+        image.dispose();
+        return data!.buffer.asUint8List();
+      }))!;
+    }
+
+    final expected = await painted([3, 2, 6]);
+    expect(await painted([3, 9, 2, 6], hidden: 1), expected);
+    expect(await painted([3, 9, 2, 6]), isNot(expected));
   });
 }

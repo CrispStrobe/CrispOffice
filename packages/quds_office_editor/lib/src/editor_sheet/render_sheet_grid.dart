@@ -3414,7 +3414,12 @@ class RenderSheetGrid extends RenderBox
         PaintOfficeVisual.paint(
           canvas,
           box,
-          drawing.visual,
+          SheetChartData.shown(
+            workbook,
+            sheet,
+            drawing,
+            rowHidden: (row) => _rows.offset(row + 1) == _rows.offset(row),
+          ),
           fontFamily: _theme.fontFamily ?? PaintRunText.fontFallbacks.first,
           images: _images,
           onImageReady: super.markNeedsPaint,

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import '../builders/office_markup.dart';
 import '../sheet/formula/formula_eval.dart';
 import '../sheet/model/sml_workbook.dart';
@@ -177,6 +179,46 @@ abstract final class SheetChartData {
       ),
       ...imported.series.skip(1),
     ]);
+  }
+
+  /// The chart of [drawing] as it is seen: hidden and filtered rows and columns
+  /// have no place in it, unless its file says so. [rowHidden] answers for the
+  /// rows of [sheet], if someone knows that already.
+  static OfficeVisual shown(
+    SmlWorkbook? book,
+    SmlWorksheet sheet,
+    SmlDrawing drawing, {
+    bool Function(int row)? rowHidden,
+  }) {
+    final visual = drawing.visual;
+    if (!visual.isChart || visual.chart.showHidden) return visual;
+    final (from, to) = (drawing.sourceFromA1, drawing.sourceToA1);
+    final cells = from == null || to == null
+        ? drawing.pointCells
+        : (
+            sheet: drawing.sourceSheetName,
+            range: SmlRange(SmlCellRef.parse(from), SmlCellRef.parse(to)),
+          );
+    if (cells == null) return visual;
+    final (sheet: name, :range) = cells;
+    final source = name == null ? sheet : book?.sheetByName(name);
+    if (source == null) return visual;
+    final places = <int>{};
+    if (range.minRow == range.maxRow) {
+      for (var col = range.minCol; col <= range.maxCol; col++) {
+        if (source.isColumnHidden(col)) places.add(col - range.minCol);
+      }
+    } else {
+      final hidden = identical(source, sheet) && rowHidden != null
+          ? rowHidden
+          : (int row) => source.isRowHidden(row) || source.isRowFiltered(row);
+      // No chart has more places than these.
+      final last = math.min(range.maxRow, range.minRow + 4095);
+      for (var row = range.minRow; row <= last; row++) {
+        if (hidden(row)) places.add(row - range.minRow);
+      }
+    }
+    return places.isEmpty ? visual : visual.without(places);
   }
 
   /// refreshSheet API.

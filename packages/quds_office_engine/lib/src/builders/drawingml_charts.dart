@@ -398,7 +398,8 @@ abstract final class DrawingmlCharts {
         '<c:date1904 val="0"/><c:lang val="en-US"/><c:roundedCorners val="0"/>'
         '<c:chart>$titleXml<c:autoTitleDeleted val="${hasTitle ? 0 : 1}"/>'
         '<c:plotArea><c:layout/>$plot</c:plotArea>$legend'
-        '<c:plotVisOnly val="1"/><c:dispBlanksAs val="$blanks"/></c:chart>'
+        '<c:plotVisOnly val="${display?.showHidden ?? false ? 0 : 1}"/>'
+        '<c:dispBlanksAs val="$blanks"/></c:chart>'
         '</c:chartSpace>';
   }
 

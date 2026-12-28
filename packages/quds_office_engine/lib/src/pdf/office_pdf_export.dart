@@ -32,6 +32,7 @@ import '../slide/serial/slide_serial.dart';
 import '../visual/drawingml_visual_io.dart';
 import '../visual/office_emf_bitmap.dart';
 import '../visual/office_visual.dart';
+import '../visual/sheet_chart_data.dart';
 import '../word/layout/word_layout.dart';
 import '../word/math/omml_layout.dart';
 import '../word/model/wml_document.dart';
@@ -301,8 +302,9 @@ abstract final class OfficePdfExport {
         _collectShaped(_sheetDisplay(book, sheet, cell).text, cps);
       }
       for (final SmlDrawing drawing in sheet.drawings) {
-        _collectShaped(drawing.visual.title, cps);
-        if (drawing.visual.importedLineChart case final chart?) {
+        final visual = SheetChartData.shown(book, sheet, drawing);
+        _collectShaped(visual.title, cps);
+        if (visual.importedLineChart case final chart?) {
           for (final value in chart.axisTicks) {
             _collectShaped(
               chart.axisLabel(value, locale: book.formulaLocale),
@@ -315,9 +317,9 @@ abstract final class OfficePdfExport {
           for (final series in chart.series) {
             _collectShaped(series.name, cps);
           }
-          _collectShaped(drawing.visual.chart.categoryTitle, cps);
+          _collectShaped(visual.chart.categoryTitle, cps);
         }
-        if (drawing.visual.importedBarChart case final chart?) {
+        if (visual.importedBarChart case final chart?) {
           for (final label in chart.axisLabels(
             chart.axisTicks,
             localeOverride: book.formulaLocale,
@@ -331,7 +333,7 @@ abstract final class OfficePdfExport {
             _collectShaped(series.name, cps);
           }
         }
-        for (final point in drawing.visual.points) {
+        for (final point in visual.points) {
           _collectShaped(point.label, cps);
         }
       }
@@ -10538,7 +10540,7 @@ abstract final class OfficePdfExport {
               drawing.visual.isPicture
                   ? height / scale
                   : math.max(40, height / scale),
-              drawing.visual,
+              SheetChartData.shown(book, sheet, drawing),
               sink.images,
               drawText: sink.drawText,
               measureChartText: sink.measureChartText,
@@ -10585,7 +10587,7 @@ abstract final class OfficePdfExport {
             y,
             drawing.visual.width.clamp(40, math.max(40, remainW - 4)),
             drawing.visual.height.clamp(40, math.max(40, remainH - 4)),
-            drawing.visual,
+            SheetChartData.shown(book, sheet, drawing),
             sink.images,
             drawText: sink.drawText,
             measureChartText: sink.measureChartText,

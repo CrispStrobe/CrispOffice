@@ -5,6 +5,7 @@ import 'package:characters/characters.dart';
 import 'package:intl/intl.dart';
 
 import '../builders/office_markup.dart';
+import '../sheet/serial/sheet_drawing_io.dart' show SmlChartCells;
 import '../sheet/styles/sml_styles.dart' show applyNumberFormat;
 
 /// In-document visual: picture, chart, or SmartArt-style diagram.
@@ -555,7 +556,11 @@ class ChartDisplay {
     this.ring = false,
     this.rtl = false,
     this.view3d = false,
+    this.showHidden = false,
   });
+
+  /// Whether a chart of a sheet shows the cells of hidden rows and columns.
+  bool showHidden;
 
   /// showLegend API.
   bool showLegend;
@@ -671,6 +676,7 @@ class ChartDisplay {
     ring: ring,
     rtl: rtl,
     view3d: view3d,
+    showHidden: showHidden,
   );
 }
 
@@ -1596,6 +1602,44 @@ class OfficeLineChart {
     linkedPointLabels: linkedPointLabels ?? _linkedPointLabels,
   );
 
+  /// This without the categories at [places], which leave no gap.
+  OfficeLineChart without(Set<int> places) {
+    final next = _placesWithout(places, categories.length);
+    return OfficeLineChart(
+      categories: [
+        for (final (index, label) in categories.indexed)
+          if (next.containsKey(index)) label,
+      ],
+      series: [for (final item in series) _seriesAt(item, next)],
+      connectGaps: connectGaps,
+      labelFormats: labelFormats,
+      labelStyles: labelStyles,
+      labelPositions: labelPositions,
+      locale: locale,
+      betweenCategories: betweenCategories,
+      labelsAtZero: labelsAtZero,
+      spreadsheetAxis: spreadsheetAxis,
+      minimum: minimum,
+      maximum: maximum,
+      majorUnit: majorUnit,
+      axisFormat: axisFormat,
+      axisLocale: axisLocale,
+      axisLabelSize: axisLabelSize,
+      axisLabelFamily: axisLabelFamily,
+      lineWidths: lineWidths,
+      markerSizes: markerSizes,
+      smoothSeries: smoothSeries,
+      nativeSeriesIndices: nativeSeriesIndices,
+      linkedPointLabels: [
+        for (final labels in _linkedPointLabels)
+          {
+            for (final MapEntry(:key, :value) in labels.entries)
+              ?next[key]: value,
+          },
+      ],
+    );
+  }
+
   /// Trace a line in display coordinates with gaps and authored smoothing.
   void traceSeries(
     int seriesIndex, {
@@ -1850,6 +1894,25 @@ class OfficeLineChart {
     return '$text$suffix';
   }
 }
+
+/// Where the places below [count] go when those of [hidden] are left out.
+Map<int, int> _placesWithout(Set<int> hidden, int count) {
+  final next = <int, int>{};
+  for (var i = 0; i < count; i++) {
+    if (!hidden.contains(i)) next[i] = next.length;
+  }
+  return next;
+}
+
+ChartSeries _seriesAt(ChartSeries series, Map<int, int> places) => ChartSeries(
+  name: series.name,
+  color: series.color,
+  points: List.unmodifiable([
+    for (final point in series.points)
+      if (places[point.x!.toInt()] case final place?)
+        point.copyWith(x: place.toDouble()),
+  ]),
+);
 
 /// Native DrawingML major gridline styling.
 typedef ChartGridStroke = ({String color, double width, bool dashed});
@@ -2167,6 +2230,32 @@ class OfficeBarChart {
           displayGroupSeparator: symbols.GROUP_SEP,
         ),
     ];
+  }
+
+  /// This without the categories at [places], which leave no gap.
+  OfficeBarChart without(Set<int> places) {
+    final next = _placesWithout(places, categories.length);
+    List<double?> kept(List<double?> values) => [
+      for (final (index, value) in values.indexed)
+        if (next.containsKey(index)) value,
+    ];
+    return withSeries(
+      [for (final item in series) _seriesAt(item, next)],
+      categories: [
+        for (final (index, label) in categories.indexed)
+          if (next.containsKey(index)) label,
+      ],
+      scatter: scatter?.withSeries([
+        for (final look in scatter!.series)
+          (
+            x: kept(look.x),
+            sizes: kept(look.sizes),
+            line: look.line,
+            smooth: look.smooth,
+            dots: look.dots,
+          ),
+      ]),
+    );
   }
 
   /// Copies the chart after refreshing the referenced worksheet values.
@@ -3347,6 +3436,28 @@ class OfficeVisual {
     importedRings: importedRings,
   );
 
+  /// A chart without the categories at [places], which leave no gap.
+  OfficeVisual without(Set<int> places) {
+    final next = _placesWithout(
+      places,
+      [
+        points.length,
+        for (final ring in importedRings ?? const <ChartSeries>[])
+          for (final point in ring.points) point.x!.toInt() + 1,
+      ].fold(0, math.max),
+    );
+    return copy()
+      ..points = [
+        for (final (index, point) in points.indexed)
+          if (next.containsKey(index)) point,
+      ]
+      ..importedLineChart = importedLineChart?.without(places)
+      ..importedBarChart = importedBarChart?.without(places)
+      ..importedRings = importedRings == null
+          ? null
+          : [for (final ring in importedRings!) _seriesAt(ring, next)];
+  }
+
   /// restoreFrom API.
   void restoreFrom(OfficeVisual source) {
     kind = source.kind;
@@ -3613,4 +3724,8 @@ class SmlDrawing {
   /// Whether cells of the chart had something in them. Until then it keeps the
   /// values of its file, and from then on it leaves out empty cells.
   bool followsCells = false;
+
+  /// The cells with the values of the first series of points, which have no
+  /// [sourceFromA1], when the chart was last refreshed.
+  SmlChartCells? pointCells;
 }

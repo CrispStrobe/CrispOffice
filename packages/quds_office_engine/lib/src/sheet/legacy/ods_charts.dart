@@ -268,6 +268,7 @@ abstract final class OdsCharts {
     final heading = title(chart);
     final labels = scatter ? domain ?? categories : categories;
     final display = ChartDisplay(
+      showHidden: property(plot, 'include-hidden-cells') == 'true',
       showLegend: legend != null,
       legendPos: switch (legend?.getAttribute(
         'legend-position',

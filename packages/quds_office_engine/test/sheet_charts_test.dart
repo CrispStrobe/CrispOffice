@@ -497,6 +497,105 @@ void main() {
     }
   });
 
+  test('hidden and filtered rows have no place in a chart', () {
+    for (final shape in SheetChartShape.values) {
+      final data = book([
+        ['City', 'First', 'Second'],
+        ['A', 3, 5],
+        ['B', 4, 4],
+        ['C', 2, 1],
+        ['D', 6, 8],
+      ]);
+      final sheet = data.firstSheet;
+      final drawing = insert(data, shape: shape, range: 'A1:C5');
+      List<Object> seen([SmlWorkbook? of]) {
+        final tab = (of ?? data).firstSheet;
+        final visual = SheetChartData.shown(
+          of ?? data,
+          tab,
+          tab.drawings.single,
+        );
+        final labels = (visual.importedLineChart ?? visual.importedBarChart);
+        return [
+          for (final series in [
+            ...?visual.importedBarChart?.series,
+            ...?visual.importedLineChart?.series,
+            ...?visual.importedRings,
+          ])
+            [for (final point in series.points) (point.x!, point.value)],
+          visual.points.map((point) => point.value).toList(),
+          if (shape == SheetChartShape.pie || shape == SheetChartShape.ring)
+            visual.points.map((point) => point.label).join()
+          else if (labels case final OfficeLineChart chart)
+            chart.categories.join()
+          else if (labels case final OfficeBarChart chart
+              when chart.scatter == null)
+            chart.categories.join(),
+        ];
+      }
+
+      final points = shape.kind == ChartKind.scatter;
+      expect(
+        identical(SheetChartData.shown(data, sheet, drawing), drawing.visual),
+        isTrue,
+      );
+      final all = seen();
+      sheet.hiddenRows.add(2);
+      expect(seen(), [
+        if (shape != SheetChartShape.pie) ...[
+          [(0.0, 3.0), (1.0, 2.0), (2.0, 6.0)],
+          [(0.0, 5.0), (1.0, 1.0), (2.0, 8.0)],
+        ],
+        [
+          if (!points) ...[3.0, 2.0, 6.0],
+        ],
+        if (!points) 'ACD',
+      ], reason: '$shape');
+      expect(OfficePdfExport.workbook(data), isNotEmpty);
+      sheet
+        ..hiddenRows.clear()
+        ..autoFilter = SmlAutoFilter(range: SmlRange.parse('A1:C5'));
+      sheet.autoFilter!.hideValues(sheet, 0, {'A', 'C'});
+      expect(seen(), [
+        if (shape != SheetChartShape.pie) ...[
+          [(0.0, 4.0), (1.0, 6.0)],
+          [(0.0, 4.0), (1.0, 8.0)],
+        ],
+        [
+          if (!points) ...[4.0, 6.0],
+        ],
+        if (!points) 'BD',
+      ], reason: '$shape');
+      // The saved file still has all of the numbers.
+      final again = reopened(data);
+      again.firstSheet
+        ..autoFilter = null
+        ..hiddenRows.clear();
+      expect(seen(again), all, reason: '$shape');
+
+      drawing.visual.chart.showHidden = true;
+      expect(seen(), all, reason: '$shape');
+    }
+  });
+
+  test('a file can say that its chart shows hidden cells', () {
+    final data = book();
+    final drawing = insert(data);
+    final part = data.package!.getPart(drawing.sourceChartPartUri!)!;
+    part.writeText(
+      part.readText().replaceFirst(
+        'plotVisOnly val="1"',
+        'plotVisOnly val="0"',
+      ),
+    );
+    final read = reopened(data);
+    final ods = OdsSheetReader.readBytes(OdsSheetWriter.writeBytes(read));
+    for (final book in [read, ods, reopened(ods)]) {
+      expect(book.firstSheet.drawings.single.visual.chart.showHidden, isTrue);
+    }
+    expect(drawing.visual.chart.showHidden, isFalse);
+  });
+
   test('empty cells count as zero in lines whose file says so', () {
     final data = book([
       ['', 'First', 'Second'],

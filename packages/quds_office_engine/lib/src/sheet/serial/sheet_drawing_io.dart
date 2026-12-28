@@ -694,6 +694,12 @@ abstract final class SheetDrawingIo {
       chart.element,
       Iterable<int>.generate(series.length),
     )) {
+      if (chart.scatter != null && source.index == 0) {
+        drawing.pointCells = (
+          sheet: identical(source.sheet, owner) ? null : source.sheet.name,
+          range: source.range,
+        );
+      }
       final original = series[source.index];
       final range = source.range;
       final vertical = range.minCol == range.maxCol;
