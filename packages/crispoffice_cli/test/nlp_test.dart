@@ -29,7 +29,15 @@ void main() {
         .cast<Map<String, Object?>>();
     expect(
       models.map((m) => m['language']),
-      unorderedEquals(['ar', 'he', 'fa', 'grc', 'la', 'he-biblical']),
+      unorderedEquals([
+        'ar',
+        'he',
+        'fa',
+        'grc',
+        'la',
+        'he-biblical',
+        'ar-tafsir',
+      ]),
     );
     for (final model in CrispNlpModel.values) {
       final entry = models.singleWhere((m) => m['language'] == model.code);
@@ -50,6 +58,21 @@ void main() {
     expect(biblical.uri.path, contains('/hebrew-biblical/'));
     expect(CrispNlpModel.hebrew.filename, isNot(biblical.filename));
   });
+  test(
+    'Qurʾanic Arabic uses the pinned mixed file and Arabic runtime input',
+    () {
+      const tafsir = CrispNlpModel.tafsirArabic;
+      expect(tafsir.code, 'ar-tafsir');
+      expect(tafsir.language, 'ar');
+      expect(tafsir.filename, 'ar_v3_tafsir-mixed.gguf');
+      expect(
+        tafsir.sha256,
+        '99cf2d341f73c90a65ce2ce866e5effa9bd747185c6ea8a0b1cab64e241edd05',
+      );
+      expect(tafsir.uri.path, contains('/arabic-tafsir/'));
+      expect(CrispNlpModel.arabic.filename, isNot(tafsir.filename));
+    },
+  );
   test('usage failures leave files untouched', () async {
     expect(await run(['install']), 64);
     expect(await run(['install', '-l', 'fr']), 64);

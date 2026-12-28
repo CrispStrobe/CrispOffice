@@ -15,7 +15,7 @@ All notable changes to `quds_office_editor` are documented here.
 - Desktop Studio adds read-only [CrispNLP analysis](../../docs/crispnlp.md)
   in the Word Review ribbon, including verified model downloads, local
   inference and navigation from a prediction to the selected source text.
-  Biblical Hebrew has a separate optional checkpoint.
+  Biblical Hebrew and Qurʾanic Arabic have separate optional checkpoints.
 
 - Numbers, percentages, amounts, dates and times can be typed and pasted into
   sheets as they are shown in the region. In German, `1,5` was text before. The

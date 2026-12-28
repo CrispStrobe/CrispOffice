@@ -18,6 +18,12 @@ enum CrispNlpModel {
     5646752,
     'db4ed959f12ca22289a5bfe1a7404a2b47ddb38e39f76b8fbb33df490f07094f',
   ),
+  tafsirArabic(
+    'ar-tafsir',
+    'Qurʾanic Arabic',
+    13985472,
+    '99cf2d341f73c90a65ce2ce866e5effa9bd747185c6ea8a0b1cab64e241edd05',
+  ),
   hebrew(
     'he',
     'Hebrew',
@@ -46,7 +52,11 @@ enum CrispNlpModel {
   const CrispNlpModel(this.code, this.label, this._bytes, this._sha256);
   final String code;
   final String label;
-  String get language => this == biblicalHebrew ? 'he' : code;
+  String get language => switch (this) {
+    biblicalHebrew => 'he',
+    tafsirArabic => 'ar',
+    _ => code,
+  };
   final int _bytes;
   final String _sha256;
 
@@ -95,16 +105,19 @@ enum CrispNlpModel {
   };
 
   ({String variant, int size, String hash})? get _alternative =>
-      (this == biblicalHebrew
-          ? (variant: 'biblical', size: _bytes, hash: _sha256)
-          : null) ??
+      (switch (this) {
+        biblicalHebrew => (variant: 'biblical', size: _bytes, hash: _sha256),
+        tafsirArabic => (variant: 'tafsir', size: _bytes, hash: _sha256),
+        _ => null,
+      }) ??
       (useContinuedNlp ? _continued[code] : null) ??
       (useDistilledNlp ? _distilled[code] : null) ??
       (useRefinedNlp ? _refinements[code] : null);
   int get bytes => _alternative?.size ?? _bytes;
   String get sha256 => _alternative?.hash ?? _sha256;
-  String get filename =>
-      '${language}_v3_${_alternative?.variant ?? "md"}-q8_0.gguf';
+  String get filename => this == tafsirArabic
+      ? 'ar_v3_tafsir-mixed.gguf'
+      : '${language}_v3_${_alternative?.variant ?? "md"}-q8_0.gguf';
   static const revision = '87678f0c067aca28ae0e8730777e9a775290ea35';
   static const _updated = 'b077e72a6a20e0814ed8a4982213e0e1cd4d6127/refinement';
   static const _distilledPath =
@@ -113,6 +126,7 @@ enum CrispNlpModel {
     null => revision,
     'continued' => '534282385c96b41eda3925255e86c92f7f6634fc/followup',
     'distilled' => _distilledPath,
+    'tafsir' => 'f6149b46a98e797c736fdaca165c133b1f2ba4a2/arabic-tafsir',
     'biblical' => 'a63f88828904e1e6f10325caf844c6f6d5e92772/hebrew-biblical',
     _ => _updated,
   };

@@ -52,6 +52,7 @@ const studioLanguageToolsTexts = <String, (String, String)>{
 
   // Desktop CrispNLP
   'Arabic': ('Arabisch', 'العربية'),
+  'Qurʾanic Arabic': ('Koranisches Arabisch', 'العربية القرآنية'),
   'Ancient Greek': ('Altgriechisch', 'اليونانية القديمة'),
   'Hebrew': ('Hebräisch', 'العبرية'),
   'Biblical Hebrew': ('Biblisches Hebräisch', 'العبرية التوراتية'),

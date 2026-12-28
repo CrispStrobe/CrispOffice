@@ -87,10 +87,18 @@ Future<WordEditorController> _start(WidgetTester tester, _Host host) async {
 }
 
 void main() {
-  test('the immutable Q8 URLs match the language and variant', () {
+  test('the immutable model URLs match the language and variant', () {
     expect(
       CrispNlpModel.values.map((m) => m.code),
-      unorderedEquals(['ar', 'he', 'fa', 'grc', 'la', 'he-biblical']),
+      unorderedEquals([
+        'ar',
+        'he',
+        'fa',
+        'grc',
+        'la',
+        'he-biblical',
+        'ar-tafsir',
+      ]),
     );
     for (final model in CrispNlpModel.values) {
       expect(model.uri.host, 'huggingface.co');
@@ -98,6 +106,11 @@ void main() {
         model.uri.path,
         matches(RegExp(r'^/cstr/CrispNLP-GGUF/resolve/[0-9a-f]{40}/')),
       );
+      if (model == CrispNlpModel.tafsirArabic) {
+        expect(model.uri.pathSegments.last, 'ar_v3_tafsir-mixed.gguf');
+        expect(model.sha256, matches(RegExp(r'^[0-9a-f]{64}$')));
+        continue;
+      }
       final variant = model == CrispNlpModel.biblicalHebrew
           ? 'biblical'
           : switch (Platform.environment['CRISPNLP_REFINED']) {
@@ -126,45 +139,49 @@ void main() {
     }
   });
 
-  testWidgets('Studio can select and analyze a Biblical Hebrew paragraph', (
-    tester,
-  ) async {
-    const source = 'וַיְהִי דְבַר יְהוָה';
-    final host = _Host();
-    final controller = WordEditorController(
-      document: WmlDocument(
-        sections: [
-          WmlSection(
-            blocks: [
-              WmlParagraph(inlines: [WmlRun(text: source)]),
-            ],
-          ),
-        ],
-      )..proofingLanguage = 'he',
-      config: const OfficeSurfaceConfig(autofocus: false),
-    );
-    addTearDown(controller.dispose);
-    controller.documentCaret
-      ..paragraphIndex = 0
-      ..logicalIndex = 0;
-    await tester.pumpWidget(
-      MaterialApp(
-        home: StudioCrispNlpDialog(controller: controller, host: host),
-      ),
-    );
-    await tester.tap(find.byKey(const Key('crispnlp-language')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Biblical Hebrew').last);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Download'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Analyze text'));
-    await tester.pump();
-    expect(host.modelUsed, CrispNlpModel.biblicalHebrew);
-    expect(host.input, source);
-    host.answer.complete((tokens: <CrispNlpToken>[], entities: <String>[]));
-    await tester.pumpAndSettle();
-  });
+  for (final (chosen, source) in [
+    (CrispNlpModel.biblicalHebrew, 'וַיְהִי דְבַר יְהוָה'),
+    (CrispNlpModel.tafsirArabic, 'إِذَا جَآءَ نَصْرُ ٱللَّهِ وَٱلْفَتْحُ'),
+  ]) {
+    testWidgets('Studio can select and analyze ${chosen.label}', (
+      tester,
+    ) async {
+      final host = _Host();
+      final controller = WordEditorController(
+        document: WmlDocument(
+          sections: [
+            WmlSection(
+              blocks: [
+                WmlParagraph(inlines: [WmlRun(text: source)]),
+              ],
+            ),
+          ],
+        )..proofingLanguage = chosen.language,
+        config: const OfficeSurfaceConfig(autofocus: false),
+      );
+      addTearDown(controller.dispose);
+      controller.documentCaret
+        ..paragraphIndex = 0
+        ..logicalIndex = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: StudioCrispNlpDialog(controller: controller, host: host),
+        ),
+      );
+      await tester.tap(find.byKey(const Key('crispnlp-language')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(chosen.label).last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Download'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Analyze text'));
+      await tester.pump();
+      expect(host.modelUsed, chosen);
+      expect(host.input, source);
+      host.answer.complete((tokens: <CrispNlpToken>[], entities: <String>[]));
+      await tester.pumpAndSettle();
+    });
+  }
 
   test('a corrupt installation fails before starting any executable', () async {
     final root = await Directory.systemTemp.createTemp('crispnlp-test');
