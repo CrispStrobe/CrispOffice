@@ -1468,6 +1468,13 @@ All notable changes to `quds_office_engine` are documented here.
   `setColumnHidden` hides and shows them.
 - Saving a protected sheet keeps the hash of its password and what it allows.
   Before, both were lost. `sheetProtection` with `sheet="0"` protects nothing.
+- `SmlValidationCheck` checks input against data validation with the workbook at
+  hand: lists, limits and rules may be references, names and formulas. What
+  cannot be calculated refuses nothing.
+- Data validation of XLSX files keeps names and formulas as the source of a list,
+  rules for times, rules with a message only, and all ranges of a rule. Lists in
+  the extension of newer Excel versions are read. ODS files get custom rules as
+  they are, where `A1>0` was written before.
 
 ## 1.5.0
 

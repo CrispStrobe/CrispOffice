@@ -1,4 +1,6 @@
 import 'package:flutter/widgets.dart';
+import 'package:quds_office_editor/quds_office_editor.dart'
+    show SheetEditorController;
 
 import 'studio_de_strings.dart';
 import 'studio_language_tools_strings.dart';
@@ -338,4 +340,43 @@ final class StudioStrings {
     'تعذّر إغلاق اتصال الإرسال بشكل سليم.',
   );
   String get cancel => _t('Cancel', 'Abbrechen', 'إلغاء');
+}
+
+/// Why a sheet refused something, or what one of its rules says. Messages by
+/// the author of the sheet are shown as they are.
+String studioSheetProblem(StudioLanguage language, String message) {
+  final strings = StudioStrings(language);
+  return switch (message) {
+    SheetEditorController.protectedMessage => strings.choose(
+      'The sheet is protected.',
+      'Das Blatt ist geschützt.',
+      'الورقة محمية.',
+    ),
+    SheetEditorController.invalidMessage => strings.choose(
+      'This cell does not allow that value.',
+      'Diese Zelle lässt den Wert nicht zu.',
+      'لا تسمح هذه الخلية بهذه القيمة.',
+    ),
+    'This would move cells off the end of the sheet.' => strings.choose(
+      message,
+      'Dadurch würden Zellen über das Ende des Blatts hinausgeschoben.',
+      'سيؤدي ذلك إلى دفع خلايا خارج نهاية الورقة.',
+    ),
+    'This would delete the header or all rows of a table.' => strings.choose(
+      message,
+      'Dadurch würden die Kopfzeile oder alle Zeilen einer Tabelle gelöscht.',
+      'سيؤدي ذلك إلى حذف رأس جدول أو كل صفوفه.',
+    ),
+    'This would change a pivot table.' => strings.choose(
+      message,
+      'Dadurch würde eine Pivot-Tabelle verändert.',
+      'سيؤدي ذلك إلى تغيير جدول محوري.',
+    ),
+    'Incorrect password.' => strings.choose(
+      message,
+      'Falsches Passwort.',
+      'كلمة المرور غير صحيحة.',
+    ),
+    _ => message,
+  };
 }

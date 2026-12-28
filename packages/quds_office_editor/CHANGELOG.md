@@ -1087,6 +1087,11 @@ All notable changes to `quds_office_editor` are documented here.
 - Long text in a sheet runs over the empty cells beside it, also while it is
   typed. A number that is too wide is rounded, or shown as `###` if it cannot be.
 - Double-clicking the edge of a column or row header fits it to its content.
+- Lists of allowed values that come from cells, names or formulas offer their
+  values. Before, the menu showed the reference, and every input was refused.
+  Rules that only warn let the value in.
+- `SheetEditorController.onInputProblem` tells why a sheet refused something, and
+  `selectionSummary` sums up the selected cells. Studio shows both.
 
 ## 1.6.0
 

@@ -2243,11 +2243,8 @@ class _QudsSheetEditorState extends State<QudsSheetEditor> {
         globalPosition: rect.bottomLeft,
         keyboardNavigation: true,
         actions: [
-          for (final rule in sheet.validations)
-            if (rule.kind == SmlValidationKind.list &&
-                rule.range.containsRef(cell))
-              for (final item in rule.listItems)
-                OfficeContextAction(id: item, label: item),
+          for (final item in _c.validationItems(cell))
+            OfficeContextAction(id: item, label: item),
         ],
         onSelect: (value) {
           _contextMenu = null;

@@ -1198,6 +1198,16 @@ class SmlWorksheet {
   /// validations API.
   final List<SmlDataValidation> validations;
 
+  /// Rules that the preserved XLSX extension XML holds. Excel writes lists
+  /// there that come from another sheet.
+  final List<SmlDataValidation> importedExtendedValidations = [];
+
+  /// All rules that input has to follow.
+  Iterable<SmlDataValidation> get activeValidations sync* {
+    yield* validations;
+    yield* importedExtendedValidations;
+  }
+
   /// conditionalFormats API.
   final List<SmlConditionalRule> conditionalFormats;
 

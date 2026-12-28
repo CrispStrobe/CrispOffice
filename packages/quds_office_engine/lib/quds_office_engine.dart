@@ -101,6 +101,7 @@ export 'src/sheet/model/sml_power_query.dart';
 export 'src/sheet/model/sml_solver.dart';
 export 'src/sheet/model/sml_sparkline.dart';
 export 'src/sheet/model/sml_structure.dart';
+export 'src/sheet/model/sml_validation_check.dart';
 export 'src/sheet/model/sml_workbook.dart';
 export 'src/sheet/serial/sheet_drawing_io.dart';
 export 'src/sheet/serial/sheet_serial.dart';

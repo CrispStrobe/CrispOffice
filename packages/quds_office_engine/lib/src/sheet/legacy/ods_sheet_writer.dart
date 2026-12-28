@@ -1037,7 +1037,7 @@ class _OdsLayout {
     final condition = _validationCondition(rule);
     final buffer = StringBuffer(
       '<table:content-validation table:name="$name" '
-      'table:condition="${_escapeAttr(condition)}" '
+      '${condition.isEmpty ? '' : 'table:condition="${_escapeAttr(condition)}" '}'
       'table:allow-empty-cell="${rule.allowBlank}" '
       'table:base-cell-address="$baseCellAddress">',
     );
@@ -1059,6 +1059,9 @@ class _OdsLayout {
     buffer.write('</table:content-validation>');
     return buffer.toString();
   }
+
+  static String _openFormula(String formula) =>
+      OdsSheetWriter._dropOf(OdsSheetWriter._toOpenFormula(formula));
 
   static String _validationCondition(SmlDataValidation rule) {
     String op(SmlValidationOperator operator) => switch (operator) {
@@ -1090,18 +1093,27 @@ class _OdsLayout {
             : OdsSheetWriter._rangeAddress(sheet, range);
         return 'of:cell-content-is-in-list([$address])';
       }
+      if (rule.hasListFormula) {
+        final source = _openFormula(rule.formula1);
+        return 'of:cell-content-is-in-list($source)';
+      }
       final items = rule.listItems
           .map((item) => '"${item.replaceAll('"', '""')}"')
           .join(';');
       return 'of:cell-content-is-in-list($items)';
     }
     if (rule.kind == SmlValidationKind.custom) {
-      return 'of:is-true-formula([.A1]>0)';
+      final formula = rule.formula1.trim();
+      return formula.isEmpty
+          ? ''
+          : 'of:is-true-formula(${_openFormula(formula)})';
     }
+    if (rule.kind == SmlValidationKind.any) return '';
     final prefix = switch (rule.kind) {
       SmlValidationKind.whole => 'of:cell-content-is-whole-number()',
       SmlValidationKind.decimal => 'of:cell-content-is-decimal-number()',
       SmlValidationKind.date => 'of:cell-content-is-date()',
+      SmlValidationKind.time => 'of:cell-content-is-time()',
       SmlValidationKind.textLength => 'of:cell-content-text-length()',
       _ => 'of:cell-content-is-whole-number()',
     };

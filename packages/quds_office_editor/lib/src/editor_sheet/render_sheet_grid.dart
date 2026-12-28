@@ -2758,7 +2758,7 @@ class RenderSheetGrid extends RenderBox
   }
 
   SmlDataValidation? _listValidationAt(int col, int row) {
-    for (final SmlDataValidation rule in sheet.validations) {
+    for (final SmlDataValidation rule in sheet.activeValidations) {
       if (rule.kind == SmlValidationKind.list &&
           rule.range.contains(col, row)) {
         return rule;

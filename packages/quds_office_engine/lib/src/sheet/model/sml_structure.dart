@@ -331,7 +331,7 @@ class SmlStructureEdit {
   void _moveRules() {
     for (final tab in workbook.sheets) {
       final own = identical(tab, sheet);
-      tab.validations.removeWhere((rule) {
+      bool gone(SmlDataValidation rule) {
         final moved = own ? _range(rule.range) : rule.range;
         if (moved == null) return true;
         rule
@@ -343,7 +343,10 @@ class SmlStructureEdit {
           rule.listSourceRange = _range(source);
         }
         return false;
-      });
+      }
+
+      tab.validations.removeWhere(gone);
+      tab.importedExtendedValidations.removeWhere(gone);
       for (final rules in [
         tab.conditionalFormats,
         tab.importedExtendedConditionalFormats,
@@ -921,7 +924,8 @@ class _StructureState {
         });
       }
       list(tab.validations);
-      for (final rule in tab.validations) {
+      list(tab.importedExtendedValidations);
+      for (final rule in tab.activeValidations) {
         final (range, formula1, formula2, source) = (
           rule.range,
           rule.formula1,

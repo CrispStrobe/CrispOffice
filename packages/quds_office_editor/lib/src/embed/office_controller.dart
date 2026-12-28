@@ -15726,8 +15726,22 @@ class SheetEditorController extends OfficeController {
   /// functionSuggestions API.
   List<FormulaFnDoc> functionSuggestions = const <FormulaFnDoc>[];
 
+  static const protectedMessage = 'The sheet is protected.';
+  static const invalidMessage =
+      'This value does not match the data validation restrictions.';
+
   /// Last data-validation failure, or null.
-  String? lastValidationError;
+  String? get lastValidationError => _lastValidationError;
+  String? _lastValidationError;
+  set lastValidationError(String? message) {
+    _lastValidationError = message;
+    if (message != null) onInputProblem?.call(message, refused: true);
+  }
+
+  /// Tells the host why input was refused, or what a rule of the sheet says
+  /// about a value that was kept all the same. The message is one of this
+  /// class and of [SmlStructureError], or was written by the sheet's author.
+  void Function(String message, {required bool refused})? onInputProblem;
 
   /// functionSuggestionIndex API.
   var functionSuggestionIndex = 0;
@@ -17601,9 +17615,9 @@ class SheetEditorController extends OfficeController {
           final problem = _cellInputError(
             target,
             into,
-            formulas
-                ? cell.source?.formula ?? cell.source?.asString ?? cell.text
-                : cell.source?.asString ?? cell.text,
+            cell.source?.asString ?? cell.text,
+            // A copied number is not read again as text of this region.
+            known: cell.source == null ? null : (cell.source!.value,),
           );
           if (problem != null) {
             error ??= problem;
@@ -17827,7 +17841,7 @@ class SheetEditorController extends OfficeController {
 
   /// Inserts or deletes rows or columns with everything that refers to them.
   void _refuseProtected() {
-    lastValidationError = 'The sheet is protected.';
+    lastValidationError = protectedMessage;
     notifyListeners();
   }
 
@@ -17983,7 +17997,7 @@ class SheetEditorController extends OfficeController {
     commitCellEdit();
     final SmlCell lockedCell = sheet.cell(activeCell);
     if (sheet.protection?.enabled == true && lockedCell.locked) {
-      lastValidationError = 'The sheet is protected.';
+      lastValidationError = protectedMessage;
       notifyListeners();
       return;
     }
@@ -18252,6 +18266,11 @@ class SheetEditorController extends OfficeController {
       notifyListeners();
       return;
     }
+    // Such a rule has a message, but leaves the decision to the user.
+    if (_brokenRule(target, cell, text) case final rule?
+        when rule.showErrorMessage != false) {
+      onInputProblem?.call(_ruleMessage(rule), refused: false);
+    }
     final before = cell.copy();
     commands.commit(
       _CallbackCommand(
@@ -18275,24 +18294,99 @@ class SheetEditorController extends OfficeController {
     _cellTextLastObserved = null;
   }
 
-  String? _cellInputError(SmlWorksheet target, SmlCell cell, String text) {
+  String? _cellInputError(
+    SmlWorksheet target,
+    SmlCell cell,
+    String text, {
+    (Object?,)? known,
+  }) {
     if (target.protection?.enabled == true && cell.locked) {
-      return 'The sheet is protected.';
+      return protectedMessage;
     }
-    if (text.trimLeft().startsWith('=')) {
-      return SmlAnalysis.validateInput(target, cell.ref, text);
+    final rule = _brokenRule(target, cell, text, known: known);
+    return rule == null || rule.onlyWarns ? null : _ruleMessage(rule);
+  }
+
+  static String _ruleMessage(SmlDataValidation rule) =>
+      rule.error.isEmpty ? invalidMessage : rule.error;
+
+  /// The rule that [cell] would break if [text] was typed into it.
+  SmlDataValidation? _brokenRule(
+    SmlWorksheet target,
+    SmlCell cell,
+    String text, {
+    (Object?,)? known,
+  }) {
+    if (!target.activeValidations.any(
+      (rule) => rule.range.containsRef(cell.ref),
+    )) {
+      return null;
     }
-    // Rules are written with a point, whatever the region.
-    final value = readTypedCell(
-      text,
-      locale: workbook.formulaLocale ?? Intl.getCurrentLocale(),
-      uses1904Dates: workbook.uses1904Dates,
-    ).value;
-    final read = SmlAnalysis.validateInput(target, cell.ref, '${value ?? ''}');
-    // Lists and dates may name the text itself.
-    return read == null
-        ? null
-        : SmlAnalysis.validateInput(target, cell.ref, text);
+    var value = known != null
+        ? known.$1
+        : text.trimLeft().startsWith('=')
+        ? evaluateFormula(
+            text.trim(),
+            FormulaContext(workbook: workbook, sheet: target, origin: cell.ref),
+          )
+        : readTypedCell(
+            text,
+            locale: workbook.formulaLocale ?? Intl.getCurrentLocale(),
+            uses1904Dates: workbook.uses1904Dates,
+          ).value;
+    if (value is FormulaSpill) value = value.rows.first.first;
+    return SmlValidationCheck(workbook, target).broken(cell.ref, value, text);
+  }
+
+  /// What the selected cells hold: how many have content, how many of those
+  /// are numbers, and the sum of these. Null for a single cell.
+  ({int filled, int numbers, num sum})? get selectionSummary {
+    final range = selection.range;
+    final merge = sheet.mergeAt(range.minCol, range.minRow);
+    if (range.isSingleCell ||
+        merge != null && merge.c1 >= range.maxCol && merge.r1 >= range.maxRow) {
+      return null;
+    }
+    final key = (contentRevision, sheet, selectionAddress);
+    if (key == _summaryKey) return _summary;
+    var filled = 0;
+    var numbers = 0;
+    num sum = 0;
+    for (final ref in FormulaContext.scanStoredCells(sheet, range, () {})) {
+      if (sheet.isRowHidden(ref.row)) continue;
+      final value = FormulaEvaluator.evaluateCell(
+        workbook,
+        sheet,
+        sheet.cellOrNull(ref)!,
+      );
+      if (value == null || value == '') continue;
+      filled++;
+      if (value is num) {
+        numbers++;
+        sum += value;
+      }
+    }
+    _summaryKey = key;
+    return _summary = (filled: filled, numbers: numbers, sum: sum);
+  }
+
+  Object? _summaryKey;
+  ({int filled, int numbers, num sum})? _summary;
+
+  /// [value] as the active cell would show it.
+  String formatLikeActiveCell(num value) {
+    final cell = sheet.cellOrNull(activeCell);
+    return _formatDisplayedValue(value, cell?.styleIndex ?? 0);
+  }
+
+  /// What the list of [cell] offers, or nothing if it has none.
+  List<String> validationItems(SmlCellRef cell) {
+    final check = SmlValidationCheck(workbook, sheet);
+    return [
+      for (final rule in sheet.activeValidations)
+        if (rule.kind == SmlValidationKind.list && rule.range.containsRef(cell))
+          ...check.items(rule, cell, label: cellDisplayText),
+    ];
   }
 
   @override

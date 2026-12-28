@@ -806,23 +806,7 @@ SmlCell _cloneCell(SmlCell src) => SmlCell(
 )..sourceRichString = src.sourceRichString;
 
 SmlDataValidation _cloneValidation(SmlDataValidation v, SmlRange range) =>
-    SmlDataValidation(
-      range: range,
-      kind: v.kind,
-      formula1: v.formula1,
-      formula2: v.formula2,
-      operator: v.operator,
-      allowBlank: v.allowBlank,
-      promptTitle: v.promptTitle,
-      prompt: v.prompt,
-      errorTitle: v.errorTitle,
-      error: v.error,
-      errorStyle: v.errorStyle,
-      showInputMessage: v.showInputMessage,
-      showErrorMessage: v.showErrorMessage,
-      listSourceRange: v.listSourceRange,
-      listSourceSheet: v.listSourceSheet,
-    );
+    v.copyWith(range: range);
 
 SmlConditionalRule _cloneRule(
   SmlConditionalRule rule,

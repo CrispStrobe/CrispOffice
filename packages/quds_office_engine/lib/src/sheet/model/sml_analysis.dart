@@ -67,7 +67,18 @@ class SmlFormulaName extends SmlDefinedName {
 }
 
 /// How a cell value is validated.
-enum SmlValidationKind { list, whole, decimal, date, textLength, custom }
+enum SmlValidationKind {
+  list,
+  whole,
+  decimal,
+  date,
+  textLength,
+  custom,
+  time,
+
+  /// Everything is allowed. Such a rule only has a message for the cell.
+  any,
+}
 
 /// Comparison operator used by non-list data validations.
 enum SmlValidationOperator {
@@ -101,6 +112,29 @@ class SmlDataValidation {
     this.listSourceRange,
     this.listSourceSheet,
   });
+
+  /// This rule for another range, or with other formulas.
+  SmlDataValidation copyWith({
+    SmlRange? range,
+    String? formula1,
+    String? formula2,
+  }) => SmlDataValidation(
+    range: range ?? this.range,
+    kind: kind,
+    formula1: formula1 ?? this.formula1,
+    formula2: formula2 ?? this.formula2,
+    operator: operator,
+    allowBlank: allowBlank,
+    promptTitle: promptTitle,
+    prompt: prompt,
+    errorTitle: errorTitle,
+    error: error,
+    errorStyle: errorStyle,
+    showInputMessage: showInputMessage,
+    showErrorMessage: showErrorMessage,
+    listSourceRange: listSourceRange,
+    listSourceSheet: listSourceSheet,
+  );
 
   /// range API.
   SmlRange range;
@@ -147,6 +181,26 @@ class SmlDataValidation {
   /// Optional worksheet name for [listSourceRange].
   String? listSourceSheet;
 
+  /// Whether the items of the list come from cells, a name or a formula. Those
+  /// have to be looked up with `SmlValidationCheck`.
+  bool get hasListFormula {
+    final source = formula1.trim();
+    return kind == SmlValidationKind.list &&
+        (source.startsWith('=') || listReference.hasMatch(source));
+  }
+
+  /// A reference to cells, as a list may have it without an equals sign.
+  static final listReference = RegExp(
+    r"^=?(?:(?:'(?:[^']|'')+'|[A-Za-z_][A-Za-z0-9_.]*)!)?"
+    r'\$?[A-Za-z]{1,3}\$?[0-9]{1,7}(?::\$?[A-Za-z]{1,3}\$?[0-9]{1,7})?$',
+  );
+
+  /// Whether a broken rule only warns, and the value may be kept.
+  bool get onlyWarns =>
+      showErrorMessage == false ||
+      errorStyle == 'warning' ||
+      errorStyle == 'information';
+
   /// listItems API.
   List<String> get listItems {
     if (kind != SmlValidationKind.list) {
@@ -176,28 +230,29 @@ class SmlDataValidation {
       case SmlValidationKind.whole:
         final double? n = double.tryParse(raw);
         return n != null && n == n.truncateToDouble() && _inNumericBounds(n);
-      case SmlValidationKind.decimal:
+      case SmlValidationKind.decimal || SmlValidationKind.time:
         final double? n = double.tryParse(raw);
         return n != null && _inNumericBounds(n);
       case SmlValidationKind.date:
-        final value = _dateBound(raw);
-        final lower = _dateBound(formula1);
-        final upper = _dateBound(formula2);
-        return value != null && _inBounds(value, lower, upper);
+        final value = dateSerial(raw);
+        final lower = dateSerial(formula1);
+        final upper = dateSerial(formula2);
+        return value != null && inBounds(value, lower, upper);
       case SmlValidationKind.textLength:
         return _inNumericBounds(raw.length.toDouble());
-      case SmlValidationKind.custom:
-        return raw.isNotEmpty;
+      case SmlValidationKind.custom || SmlValidationKind.any:
+        return true;
     }
   }
 
   bool _inNumericBounds(double value) {
     final lower = double.tryParse(formula1);
     final upper = double.tryParse(formula2);
-    return _inBounds(value, lower, upper);
+    return inBounds(value, lower, upper);
   }
 
-  bool _inBounds(double value, double? lower, double? upper) {
+  /// Whether [value] keeps to the limits as [operator] says.
+  bool inBounds(double value, double? lower, double? upper) {
     switch (operator) {
       case SmlValidationOperator.between:
         return (lower == null || value >= lower) &&
@@ -220,7 +275,8 @@ class SmlDataValidation {
     }
   }
 
-  double? _dateBound(String raw) {
+  /// The number of the day that [raw] names as `2026-12-28`.
+  static double? dateSerial(String raw) {
     final text = raw.trim();
     if (text.isEmpty) return null;
     final serial = double.tryParse(text);
@@ -902,7 +958,7 @@ abstract final class SmlAnalysis {
     SmlCellRef ref,
     String text,
   ) {
-    for (final SmlDataValidation rule in sheet.validations) {
+    for (final SmlDataValidation rule in sheet.activeValidations) {
       if (rule.range.containsRef(ref) && !rule.accepts(text)) {
         return rule.error.isEmpty
             ? 'This value does not match the data validation restrictions.'

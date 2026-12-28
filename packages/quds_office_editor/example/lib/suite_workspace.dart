@@ -2368,7 +2368,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
               _sheet.lastValidationError != error.message) {
             rethrow;
           }
-          _toast(
+          _toastRejected(
             _t(
               'Correct the current cell before closing the file.',
               'Korrigieren Sie die aktuelle Zelle, bevor Sie die Datei schließen.',
@@ -11655,6 +11655,14 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     controller.onShortcutKeyEvent = (event) =>
         _dispatchConfiguredShortcut(event, document: controller) !=
         KeyEventResult.ignored;
+    if (controller is SheetEditorController) {
+      controller.onInputProblem = (message, {required refused}) {
+        if (!mounted || !identical(controller, _sheetController)) return;
+        // Typing on in a protected cell would pile them up.
+        ScaffoldMessenger.of(context).clearSnackBars();
+        _toast(studioSheetProblem(_language, message));
+      };
+    }
     if (controller is WordEditorController) {
       // Harper remains local and initializes only for an English request.
       // Missing optional native/web artifacts are reported in the review UI.
@@ -11756,7 +11764,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           controller.lastValidationError != error.message) {
         rethrow;
       }
-      _toast(
+      _toastRejected(
         _t(
           'Correct the current cell before continuing.',
           'Korrigieren Sie zuerst die aktuelle Zelle.',
@@ -12035,6 +12043,25 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       title.dispose();
       author.dispose();
     }
+  }
+
+  /// Says what to do about a rejected cell, below why it was rejected.
+  void _toastRejected(String message) {
+    final reason = _sheet.lastValidationError;
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (reason != null) Text(studioSheetProblem(_language, reason)),
+              Text(message),
+            ],
+          ),
+        ),
+      );
   }
 
   void _toast(String message) {
@@ -17508,6 +17535,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           '${_word.isDirty ? ' · •' : ''}',
     SuiteApp.excel =>
       '${_sheet.sheet.name}!${_sheet.selectionAddress}'
+          '${_sheetSummary()}'
           '${_sheet.cellEditor.editing ? (_t(' · editing cell', StudioStrings.de(' · editing cell'), ' · تحرير الخلية')) : ''}'
           ' · ${studioSheets(_language, _sheet.workbook.sheets.length)}'
           '${_sheet.selectedDrawing != null ? ' · ${_sheet.selectedDrawing!.visual.title}' : ''}'
@@ -17531,6 +17559,20 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           '${_pdfEvents.last.isEmpty ? '' : ' · ${_pdfEvents.last}'}'
           '${_pdf.isDirty ? ' · •' : ''}',
   };
+
+  /// The sum, average and count of the selected cells.
+  String _sheetSummary() {
+    final summary = _sheet.selectionSummary;
+    if (summary == null || summary.filled < 2) return '';
+    final (:filled, :numbers, :sum) = summary;
+    return [
+      if (numbers > 0) ...[
+        '${_t('Sum', StudioStrings.de('Sum'), 'المجموع')}: ${_sheet.formatLikeActiveCell(sum)}',
+        '${_t('Average', StudioStrings.de('Average'), 'المتوسط')}: ${_sheet.formatLikeActiveCell(sum / numbers)}',
+      ],
+      '${_t('Count', StudioStrings.de('Count'), 'العدد')}: $filled',
+    ].map((part) => ' · $part').join();
+  }
 
   Widget _statusBar() {
     final bool touch = _usesTouchChrome;
