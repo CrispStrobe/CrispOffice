@@ -4507,6 +4507,23 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     commands: commands,
   );
 
+  void _removeSheetDuplicates() {
+    final rows = _sheet.removeDuplicatesInSelection();
+    _toast(
+      rows == 0
+          ? _t(
+              'No row repeats another',
+              'Keine Zeile kommt doppelt vor',
+              'لا توجد صفوف مكررة',
+            )
+          : _t(
+              'Rows removed: $rows',
+              'Entfernte Zeilen: $rows',
+              'الصفوف المحذوفة: $rows',
+            ),
+    );
+  }
+
   StudioCommandMenu _wordCaseMenu() {
     final label = _t('Change case', 'Groß- und Kleinschreibung', 'حالة الأحرف');
     return _ribbonMenu('word-case', Icons.text_format, label, <StudioCmd>[
@@ -8804,10 +8821,37 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         id: 'data',
         title: _t('Data', StudioStrings.de('Data'), 'بيانات'),
         children: <Widget>[
-          _cmd(
+          _ribbonMenu(
+            'sheet-sort',
             Icons.sort_by_alpha,
             _t('Sort', StudioStrings.de('Sort'), 'فرز'),
-            _canMutate ? () => _sheet.sortSelection() : null,
+            <StudioCmd>[
+              for (final ascending in [true, false])
+                StudioCmd(
+                  icon: ascending ? Icons.arrow_downward : Icons.arrow_upward,
+                  label: ascending
+                      ? _t(
+                          'Sort ascending',
+                          'Aufsteigend sortieren',
+                          'فرز تصاعدي',
+                        )
+                      : _t(
+                          'Sort descending',
+                          'Absteigend sortieren',
+                          'فرز تنازلي',
+                        ),
+                  accent: _accent,
+                  foreground: _officeTheme.chromeText,
+                  onPressed: _canMutate
+                      ? () => _sheet.sortSelection(ascending: ascending)
+                      : null,
+                ),
+            ],
+          ),
+          _cmd(
+            Icons.playlist_remove,
+            _t('Remove duplicates', 'Duplikate entfernen', 'إزالة التكرارات'),
+            _canMutate ? _removeSheetDuplicates : null,
           ),
           _cmd(
             Icons.filter_alt,

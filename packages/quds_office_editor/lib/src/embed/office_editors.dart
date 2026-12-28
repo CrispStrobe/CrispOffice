@@ -21,6 +21,7 @@ import 'office_context_menu.dart';
 import 'office_controller.dart';
 import 'office_direction_keys.dart';
 import 'office_theme.dart';
+import 'sheet_filter_menu.dart';
 import 'word_image_import.dart';
 import 'word_notes_pane.dart';
 import 'word_proofing_dialog.dart';
@@ -2202,6 +2203,93 @@ class _QudsSheetEditorState extends State<QudsSheetEditor> {
     );
   }
 
+  final _gridKey = GlobalKey();
+
+  /// Shows the values of the filter or list that [cell] has an arrow for.
+  Future<void> _showList(SmlCellRef cell, Rect rect) async {
+    _dismissContextMenu();
+    try {
+      _c.commitPendingEdits();
+    } on StateError {
+      if (_c.lastValidationError == null) rethrow;
+      return;
+    }
+    final sheet = _c.sheet;
+    final filter = sheet.autoFilter;
+    if (filter == null ||
+        cell.row != filter.range.minRow ||
+        cell.col < filter.range.minCol ||
+        cell.col > filter.range.maxCol) {
+      _c.moveSelectionTo(cell);
+      _contextMenu = OfficeContextMenu.show(
+        context: context,
+        globalPosition: rect.bottomLeft,
+        keyboardNavigation: true,
+        actions: [
+          for (final rule in sheet.validations)
+            if (rule.kind == SmlValidationKind.list &&
+                rule.range.containsRef(cell))
+              for (final item in rule.listItems)
+                OfficeContextAction(id: item, label: item),
+        ],
+        onSelect: (value) {
+          _contextMenu = null;
+          _c.applyValidationChoice(value);
+          _focus.requestFocus();
+        },
+        onDismiss: () {
+          _contextMenu = null;
+          _focus.requestFocus();
+        },
+      );
+      return;
+    }
+    final column = cell.col - filter.range.minCol;
+    // The first cell with a value tells how it is written.
+    final labels = <String, String>{};
+    var blank = false;
+    for (var r = filter.range.minRow + 1; r <= filter.range.maxRow; r++) {
+      final at = sheet.cellOrNull(SmlCellRef(cell.col, r));
+      final value = at?.asString ?? '';
+      if (value.isEmpty) {
+        blank = true;
+      } else {
+        labels[value] ??= _c.cellDisplayText(at!);
+      }
+    }
+    final choice = await showSheetFilterMenu(
+      context,
+      anchor: rect,
+      title: sheet.cellOrNull(cell)?.asString ?? '',
+      values: [
+        for (final value in filter.uniqueValues(sheet, column))
+          (value: value, label: labels[value] ?? value),
+        if (blank) (value: '', label: ''),
+      ],
+      hidden: filter.hiddenIn(sheet, column),
+      language: OfficeUiLanguage.of(widget.config ?? _c.config),
+    );
+    if (!mounted) return;
+    _focus.requestFocus();
+    if (choice == null || !identical(_c.sheet, sheet)) return;
+    if (choice.hidden case final hidden?) {
+      _c.hideFilterValues(column, hidden);
+    } else if (choice.ascending case final ascending?) {
+      // A filter from a file hides rows by their place, which sorting changes.
+      if (filter.retainsNativeSettings &&
+          sheet.hiddenRows.any(
+            (row) => row > filter.range.minRow && row <= filter.range.maxRow,
+          )) {
+        _c.hideFilterValues(column, filter.hiddenIn(sheet, column));
+      }
+      _c.sortSelection(
+        column: cell.col,
+        ascending: ascending,
+        range: filter.range,
+      );
+    }
+  }
+
   void _runSheetContext(String id) {
     switch (id) {
       case 'cut':
@@ -2270,6 +2358,16 @@ class _QudsSheetEditorState extends State<QudsSheetEditor> {
     if (ctrl && event.logicalKey == LogicalKeyboardKey.keyA) {
       _c.selectAll();
       return KeyEventResult.handled;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.arrowDown &&
+        HardwareKeyboard.instance.isAltPressed &&
+        _c.config.allowsMutation) {
+      final grid = _gridKey.currentContext?.findRenderObject();
+      final cell = _c.selection.focus;
+      if (grid is RenderSheetGrid && grid.hasList(cell)) {
+        grid.openList(cell);
+        return KeyEventResult.handled;
+      }
     }
     if (_c.cellEditor.editing && _c.functionSuggestions.isNotEmpty) {
       if (event.logicalKey == LogicalKeyboardKey.arrowDown ||
@@ -2342,6 +2440,13 @@ class _QudsSheetEditorState extends State<QudsSheetEditor> {
       _c.cutToClipboard();
       return KeyEventResult.handled;
     }
+    if (ctrl &&
+        !_c.cellEditor.editing &&
+        (event.logicalKey == LogicalKeyboardKey.keyD ||
+            event.logicalKey == LogicalKeyboardKey.keyR)) {
+      _c.fillSelection(right: event.logicalKey == LogicalKeyboardKey.keyR);
+      return KeyEventResult.handled;
+    }
     if (ctrl && event.logicalKey == LogicalKeyboardKey.keyV) {
       _c.pasteFromClipboard(
         mode: HardwareKeyboard.instance.isShiftPressed
@@ -2387,7 +2492,7 @@ class _QudsSheetEditorState extends State<QudsSheetEditor> {
         HardwareKeyboard.instance.isMetaPressed) {
       return KeyEventResult.ignored;
     }
-    if (ch.length == 1 && ch.codeUnitAt(0) >= 32) {
+    if (ch.isNotEmpty && ch.codeUnitAt(0) >= 32) {
       _c.beginCellEdit(initial: ch, replace: true);
       return KeyEventResult.handled;
     }
@@ -2725,6 +2830,7 @@ class _QudsSheetEditorState extends State<QudsSheetEditor> {
                       value: _c.semanticsValue,
                       readOnly: !config.allowsMutation,
                       child: SheetGrid(
+                        key: _gridKey,
                         sheet: _c.sheet,
                         workbook: _c.workbook,
                         selection: _c.selection,
@@ -2780,6 +2886,7 @@ class _QudsSheetEditorState extends State<QudsSheetEditor> {
                         },
                         onActivate: _c.beginCellEdit,
                         onContextMenu: _showSheetContext,
+                        onOpenList: _showList,
                         onInsertRowAt: (int index) {
                           _c.insertSheetRows(after: false, index: index);
                         },
@@ -3501,7 +3608,7 @@ class _QudsSlideEditorState extends State<QudsSlideEditor>
                       }
                       final String? ch = event.character;
                       if (ch != null &&
-                          ch.length == 1 &&
+                          ch.isNotEmpty &&
                           ch.codeUnitAt(0) >= 32 &&
                           !ctrl) {
                         _c.beginTextEdit(initial: ch, replace: true);

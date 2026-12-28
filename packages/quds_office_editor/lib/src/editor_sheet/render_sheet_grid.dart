@@ -72,6 +72,7 @@ class SheetGrid extends LeafRenderObjectWidget {
     this.onResizeDrawing,
     this.onCommitDrawingTransform,
     this.onContextMenu,
+    this.onOpenList,
     this.onInsertRowAt,
     this.onInsertColAt,
     this.findHits = const <OfficeFindHit>[],
@@ -208,6 +209,10 @@ class SheetGrid extends LeafRenderObjectWidget {
   /// onContextMenu API.
   final ValueChanged<OfficeContextHit>? onContextMenu;
 
+  /// Asks for the values of the filter or of the list that a cell has an arrow
+  /// for. The rectangle is that of the cell on the screen.
+  final void Function(SmlCellRef cell, Rect rect)? onOpenList;
+
   /// onInsertRowAt API.
   final ValueChanged<int>? onInsertRowAt;
 
@@ -265,6 +270,7 @@ class SheetGrid extends LeafRenderObjectWidget {
       onResizeDrawing: onResizeDrawing,
       onCommitDrawingTransform: onCommitDrawingTransform,
       onContextMenu: onContextMenu,
+      onOpenList: onOpenList,
       onInsertRowAt: onInsertRowAt,
       onInsertColAt: onInsertColAt,
       findHits: findHits,
@@ -316,6 +322,7 @@ class SheetGrid extends LeafRenderObjectWidget {
       ..onResizeDrawing = onResizeDrawing
       ..onCommitDrawingTransform = onCommitDrawingTransform
       ..onContextMenu = onContextMenu
+      ..onOpenList = onOpenList
       ..onInsertRowAt = onInsertRowAt
       ..onInsertColAt = onInsertColAt
       ..findHits = findHits
@@ -375,6 +382,7 @@ class RenderSheetGrid extends RenderBox
     this.onResizeDrawing,
     this.onCommitDrawingTransform,
     this.onContextMenu,
+    this.onOpenList,
     this.onInsertRowAt,
     this.onInsertColAt,
     this.findHits = const <OfficeFindHit>[],
@@ -509,6 +517,8 @@ class RenderSheetGrid extends RenderBox
   /// onContextMenu API.
   ValueChanged<OfficeContextHit>? onContextMenu;
 
+  void Function(SmlCellRef cell, Rect rect)? onOpenList;
+
   /// onInsertRowAt API.
   ValueChanged<int>? onInsertRowAt;
 
@@ -558,8 +568,8 @@ class RenderSheetGrid extends RenderBox
   SmlConditionalResolver? _conditionalResolver;
   (int, int, int)? _conditionalDay;
   final _rowHeights = <int, double>{};
-  _SheetAxisOffsets? _columnOffsets;
-  _SheetAxisOffsets? _rowOffsets;
+  SmlAxisOffsets? _columnOffsets;
+  SmlAxisOffsets? _rowOffsets;
   Map<String, int>? _findHitIndices;
   Size? _scrollContentSize;
   double? _scrollContentScale;
@@ -717,34 +727,22 @@ class RenderSheetGrid extends RenderBox
     return _columns.offset(index);
   }
 
-  _SheetAxisOffsets get _columns => _columnOffsets ??= _SheetAxisOffsets(
+  SmlAxisOffsets get _columns => _columnOffsets ??= SmlAxisOffsets(
     sheet.columnWidths,
     sheet.effectiveDefaultColumnWidthPx,
     _excelCols,
   );
 
   double _rowTop(int row) {
-    final index = row.clamp(0, _excelRows);
-    if (sheet.rowHeights.isEmpty) return sheet.rowTop(index);
-    return _rows.offset(index);
+    return _rows.offset(row);
   }
 
-  _SheetAxisOffsets get _rows => _rowOffsets ??= _SheetAxisOffsets(
-    sheet.rowHeights,
-    sheet.effectiveDefaultRowHeightPx,
-    _excelRows,
-  );
+  SmlAxisOffsets get _rows => _rowOffsets ??= sheet.rowOffsets();
 
-  int _columnAt(double x) => sheet.columnWidths.isEmpty
-      ? sheet.columnAt(x)
-      : _columns.indexAt(x, _excelCols);
+  int _columnAt(double x) =>
+      sheet.columnWidths.isEmpty ? sheet.columnAt(x) : _columns.indexAt(x);
 
-  int _rowAt(double y) =>
-      sheet.rowHeights.isEmpty ||
-          sheet.hiddenRows.isNotEmpty ||
-          sheet.autoFilter != null
-      ? sheet.rowAt(y)
-      : _rows.indexAt(y, _excelRows);
+  int _rowAt(double y) => _rows.indexAt(y);
 
   int get _fr {
     final int n = frozenRows > 0 ? frozenRows : sheet.freezeRows;
@@ -1338,54 +1336,40 @@ class RenderSheetGrid extends RenderBox
     return row.clamp(firstRow + 1, _excelRows);
   }
 
-  bool _handleFilterOrValidationTap(Offset local) {
+  /// Opens the filter or list of the cell whose arrow is at [local].
+  bool _handleFilterOrValidationTap(Offset local, PointerDeviceKind kind) {
     if (!config.allowsMutation) {
       return false;
     }
     final SmlCellRef? ref = _hitCell(local);
-    if (ref == null) {
+    if (ref == null || !hasList(ref)) {
       return false;
     }
-    if (_isFilterHeader(ref.col, ref.row) &&
-        _filterArrowRect(ref.col, ref.row).inflate(2).contains(local)) {
-      final SmlAutoFilter filter = sheet.autoFilter!;
-      final int relative = ref.col - filter.range.minCol;
-      final List<String> values = filter.uniqueValues(sheet, relative);
-      if (values.isEmpty) {
-        return true;
-      }
-      final Set<String> hidden = filter.hiddenValues.putIfAbsent(
-        relative,
-        () => <String>{},
-      );
-      if (hidden.isEmpty) {
-        hidden.addAll(values.skip(1));
-      } else {
-        hidden.clear();
-      }
-      if (workbook case final book?) {
-        FormulaEvaluator.recalculate(book);
-        SheetChartData.refreshWorkbook(book);
-      }
-      return true;
+    final arrow = _isFilterHeader(ref.col, ref.row)
+        ? _filterArrowRect(ref.col, ref.row)
+        : _validationArrowRect(ref.col, ref.row);
+    // A finger needs more room than a mouse.
+    if (!arrow
+        .inflate(kind == PointerDeviceKind.touch ? 10 : 2)
+        .contains(local)) {
+      return false;
     }
-    final SmlDataValidation? rule = _listValidationAt(ref.col, ref.row);
-    if (rule != null &&
-        _validationArrowRect(ref.col, ref.row).inflate(2).contains(local)) {
-      final List<String> items = rule.listItems;
-      if (items.isEmpty) {
-        return true;
-      }
-      final SmlCell cell = sheet.cell(ref);
-      final int at = items.indexOf(cell.asString);
-      final String next = items[(at + 1) % items.length];
-      cell
-        ..formula = null
-        ..type = SmlCellType.string
-        ..value = next;
-      return true;
-    }
-    return false;
+    openList(ref);
+    return true;
+  }
+
+  /// Whether [cell] has an arrow for a filter or a list of values.
+  bool hasList(SmlCellRef cell) =>
+      _isFilterHeader(cell.col, cell.row) ||
+      _listValidationAt(cell.col, cell.row) != null;
+
+  /// Opens the filter or list of [cell].
+  void openList(SmlCellRef cell) {
+    final rect = _displayRect(cell.col, cell.row);
+    onOpenList?.call(
+      cell,
+      MatrixUtils.transformRect(getTransformTo(null), rect),
+    );
   }
 
   int? _hitFunctionAssist(Offset local) {
@@ -1625,7 +1609,7 @@ class RenderSheetGrid extends RenderBox
         onChanged?.call();
         return;
       }
-      if (_handleFilterOrValidationTap(event.localPosition)) {
+      if (_handleFilterOrValidationTap(event.localPosition, event.kind)) {
         markNeedsPaint();
         onChanged?.call();
         return;
@@ -2391,6 +2375,14 @@ class RenderSheetGrid extends RenderBox
     }
     if (_isFilterHeader(col, row)) {
       final Rect arrow = _filterArrowRect(col, row);
+      final filters = sheet.autoFilter!.filters(
+        col - sheet.autoFilter!.range.minCol,
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(arrow, const Radius.circular(2)),
+        Paint()
+          ..color = filters ? const Color(0xFF217346) : const Color(0xFFE8F1EC),
+      );
       final Path chevron = Path()
         ..moveTo(arrow.left + 2, arrow.top + 3)
         ..lineTo(arrow.center.dx, arrow.bottom - 3)
@@ -2398,7 +2390,7 @@ class RenderSheetGrid extends RenderBox
       canvas.drawPath(
         chevron,
         Paint()
-          ..color = const Color(0xFF217346)
+          ..color = filters ? const Color(0xFFFFFFFF) : const Color(0xFF217346)
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1.4,
       );
@@ -3358,46 +3350,3 @@ final class _SheetBandPictures {
 }
 
 /// Prefix sums for the sparse authored size overrides used by the grid.
-final class _SheetAxisOffsets {
-  _SheetAxisOffsets(Map<int, double> sizes, this.defaultSize, int limit)
-    : _indices =
-          sizes.keys.where((index) => index >= 0 && index < limit).toList()
-            ..sort() {
-    for (final index in _indices) {
-      _adjustments.add(_adjustments.last + sizes[index]! - defaultSize);
-    }
-  }
-
-  final double defaultSize;
-  final List<int> _indices;
-  final List<double> _adjustments = [0];
-
-  double offset(int index) {
-    var first = 0;
-    var end = _indices.length;
-    while (first < end) {
-      final middle = (first + end) >> 1;
-      if (_indices[middle] < index) {
-        first = middle + 1;
-      } else {
-        end = middle;
-      }
-    }
-    return index * defaultSize + _adjustments[first];
-  }
-
-  int indexAt(double target, int limit) {
-    if (target <= 0) return 0;
-    var start = 0;
-    var end = limit;
-    while (start + 1 < end) {
-      final middle = (start + end) >> 1;
-      if (offset(middle) <= target) {
-        start = middle;
-      } else {
-        end = middle;
-      }
-    }
-    return start;
-  }
-}

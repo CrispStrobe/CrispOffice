@@ -9,6 +9,7 @@ import '../../visual/office_visual.dart';
 import '../shared_strings.dart';
 import '../styles/sml_styles.dart';
 import 'sml_analysis.dart';
+import 'sml_axis_offsets.dart';
 import 'sml_sparkline.dart';
 
 /// Enum SmlCellType.
@@ -369,6 +370,38 @@ class SmlCell {
 
   /// asString API.
   String get asString => value?.toString() ?? '';
+
+  /// Another cell with the same content and format.
+  SmlCell copy() => SmlCell(ref: ref)..assign(this);
+
+  /// Takes the content and format of [source], but not its place.
+  void assign(SmlCell source) {
+    type = source.type;
+    value = source.value;
+    formula = source.formula;
+    sourceRichString = source.sourceRichString;
+    assignFormat(source);
+  }
+
+  /// Takes the format of [source], whose style is one of the same workbook.
+  void assignFormat(SmlCell source) {
+    styleIndex = source.styleIndex;
+    hasExplicitStyleIndex = source.hasExplicitStyleIndex;
+    horizontalAlign = source.horizontalAlign;
+    wrapText = source.wrapText;
+    _fillRgb = source.fillRgb;
+    hasExplicitFillColorEdit = source.hasExplicitFillColorEdit;
+    _fontRgb = source.fontRgb;
+    hasExplicitFontColorEdit = source.hasExplicitFontColorEdit;
+    fontBold = source.fontBold;
+    fontItalic = source.fontItalic;
+    fontSize = source.fontSize;
+    fontFamily = source.fontFamily;
+    borderRgb = source.borderRgb;
+    borderWidth = source.borderWidth;
+    locked = source.locked;
+    hyperlink = source.hyperlink;
+  }
 
   /// hasContent API.
   bool get hasContent {
@@ -1563,17 +1596,36 @@ class SmlWorksheet {
   /// Content Y of the top edge of [row] (or the bottom edge when
   /// [row] == [excelRowCount]), in unscaled pixels.
   double rowTop(int row) {
-    final int r = row < 0 ? 0 : (row > excelRowCount ? excelRowCount : row);
-    var y = r * effectiveDefaultRowHeightPx;
-    if (rowHeights.isEmpty) {
-      return y;
-    }
-    for (final MapEntry<int, double> e in rowHeights.entries) {
-      if (e.key >= 0 && e.key < r) {
-        y += e.value - effectiveDefaultRowHeightPx;
+    return rowOffsets().offset(row);
+  }
+
+  /// Where all rows begin. Hidden and filtered rows take no room, and those
+  /// with several lines take what [rowHeightAt] gives them.
+  SmlAxisOffsets rowOffsets() {
+    final heights = {...rowHeights};
+    for (final entry in rows.entries) {
+      if (heights.containsKey(entry.key)) continue;
+      for (final cell in entry.value.cells.values) {
+        final value = cell.value;
+        if (value is String && value.contains('\n')) {
+          heights[entry.key] = rowHeightAt(entry.key);
+          break;
+        }
       }
     }
-    return y;
+    for (final row in hiddenRows) {
+      heights[row] = 0;
+    }
+    if (autoFilter case final filter? when filter.enabled) {
+      for (
+        var row = filter.range.minRow + 1;
+        row <= filter.range.maxRow;
+        row++
+      ) {
+        if (filter.isRowHidden(this, row)) heights[row] = 0;
+      }
+    }
+    return SmlAxisOffsets(heights, effectiveDefaultRowHeightPx, excelRowCount);
   }
 
   /// columnAt API.
@@ -1793,37 +1845,7 @@ class SmlWorksheet {
   }
 
   /// rowAt API.
-  int rowAt(double y) {
-    if (y <= 0) {
-      return 0;
-    }
-    if (rowHeights.isEmpty) {
-      return (y / effectiveDefaultRowHeightPx).floor().clamp(
-        0,
-        excelRowCount - 1,
-      );
-    }
-    var row = (y / effectiveDefaultRowHeightPx).floor().clamp(
-      0,
-      excelRowCount - 1,
-    );
-    var top = rowTop(row);
-    var height = rowHeightAt(row);
-    var guard = 0;
-    while (top > y && row > 0 && guard++ < excelRowCount) {
-      row--;
-      height = rowHeightAt(row);
-      top -= height;
-    }
-    while (top + height <= y &&
-        row < excelRowCount - 1 &&
-        guard++ < excelRowCount) {
-      top += height;
-      row++;
-      height = rowHeightAt(row);
-    }
-    return row;
-  }
+  int rowAt(double y) => rowOffsets().indexAt(y);
 
   /// Inserts [count] empty rows starting at [index], shifting existing cells down.
   void insertRows(int index, [int count = 1]) {
