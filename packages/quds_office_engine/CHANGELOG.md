@@ -4,6 +4,25 @@ All notable changes to `quds_office_engine` are documented here.
 
 ## Unreleased
 
+- Formulas calculate with every cell of a range. `SUM(A1:A4*B1:B4)`,
+  `SUM(IF(A1:A9>2,A1:A9))` and `SUMPRODUCT(A1:A4*2)` took only the first cell and
+  gave a wrong number. Operators and the functions of one value do so too, and
+  `=A1:A4*2` fills four cells. Formulas from files of older programs keep taking
+  the cell beside them, as `SmlCell.arrayMode` tells.
+- `SUMPRODUCT` keeps the places of blank cells and texts. `CHOOSE({1,2},…)`,
+  `INDEX` with several numbers, `ROW(A1:A9)`, and `SUBTOTAL` of an `OFFSET` for
+  each row give several values.
+- Correct `PMT`, `PV` and `FV`, which left out arguments and interest, and the
+  second argument of `CEILING`, `FLOOR`, `TRUNC` and `WEEKDAY`. `EVEN` and `ODD`
+  go away from zero. `2^3^2` is 64. `ROUND(1.005,2)` is 1.01. `IRR` takes a guess.
+- `MEDIAN`, `STDEV`, `VAR`, `PRODUCT`, `SUMSQ` and `AVEDEV` leave out texts and
+  logical values in cells. `1="1"` and `TRUE=1` are false, and `ISBLANK("")` too.
+- Texts with a date, a time, a percentage or a currency count as numbers in
+  `VALUE`, `YEAR` and such functions, and in `"2026-01-05"+1`. Other texts give
+  `#VALUE!` instead of nothing.
+- `applyNumberFormat` knows exponents, fractions, conditions such as `[>=1000]`,
+  text between the digits as in `000-00-0000`, `General` with other text, and `@`
+  for texts. It rounds the 15 digits of a number, not its binary value.
 - `readTypedCell` reads what is typed into a cell as it is written in a region:
   `1.234,5`, `50 %`, `12 €`, `28.12.2026`. `3-4`, `1/2` and `1.2.3` stay text, and
   so does a number with an apostrophe before it. `writeTypedCell` gives the text

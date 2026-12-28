@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 
 import '../../xml/xml_node.dart';
 import '../../xml/xml_reader.dart';
+import 'number_section.dart';
 
 /// Horizontal cell alignment (`alignment/@horizontal`).
 enum SmlHAlign { general, left, center, right }
@@ -721,7 +722,7 @@ class SmlStyleSheet {
     final sections = _numberFormatSections(code);
     final section = sections[_numberFormatSectionIndex(sections, 0)];
     ({int offset, int count})? spacing;
-    _formatNumberSection(
+    formatNumberSection(
       0,
       section.replaceAll('[Red]', ''),
       '.',
@@ -2371,19 +2372,37 @@ String applyNumberFormat(
 
   // A numeric format applies to numeric cells. Text that looks like a
   // number keeps its saved spelling and separators.
-  if (value is! num) return value.toString();
+  if (value is! num) {
+    if (value is! String || !code.contains('@')) return value.toString();
+    final text = _numberFormatSections(code).last;
+    return _literalFree(text).contains('@') ? _formatText(value, text) : value;
+  }
   final n = value.toDouble();
 
   final List<String> sections = _numberFormatSections(code);
   final sectionIndex = _numberFormatSectionIndex(sections, n);
   final section = sections[sectionIndex];
   // A negative section owns its sign or enclosing parentheses.
-  final shown = sectionIndex == 1 ? -n : n;
+  final shown =
+      n < 0 &&
+          (sectionIndex == 1 && _sectionCondition(sections.first) == null ||
+              _sectionCondition(section) == ('<', 0))
+      ? -n
+      : n;
   final bool negativeRed = section.contains('[Red]');
   final String clean = section.replaceAll('[Red]', '');
 
   String out;
-  if (isSpreadsheetDateFormat(clean) &&
+  if (_literalFree(clean).toLowerCase().contains('general')) {
+    final general = clean.replaceFirst(
+      RegExp('general', caseSensitive: false),
+      '@',
+    );
+    out = _formatText(
+      _generalNumber(shown, displayDecimalSeparator ?? decimalSeparator),
+      general,
+    );
+  } else if (isSpreadsheetDateFormat(clean) &&
       !RegExp(r'[0#?]').hasMatch(_literalFree(clean))) {
     if (!shown.isFinite) return value.toString();
     final calendar = _numberFormatCalendar(shown, uses1904Dates);
@@ -2396,7 +2415,7 @@ String applyNumberFormat(
       dateSeparator: displayDateSeparator,
     );
   } else {
-    out = _formatNumberSection(
+    out = formatNumberSection(
       shown,
       clean,
       decimalSeparator,
@@ -2428,7 +2447,61 @@ String _generalNumber(num value, String decimalSeparator) {
   return parts.length == 1 ? localized : '${localized}e${parts.last}';
 }
 
+/// The condition of a section, such as `[>=1000]`.
+(String, num)? _sectionCondition(String section) {
+  if (!section.contains('[')) return null;
+  final match = _condition.firstMatch(section);
+  return match == null ? null : (match[1]!, num.parse(match[2]!));
+}
+
+final _condition = RegExp(
+  r'^(?:\[[^\]<>=]*\])*\[(<=|>=|<>|<|>|=)\s*(-?\d+(?:\.\d+)?)\]',
+);
+
+/// Writes [text] where [section] has an `@`.
+String _formatText(String text, String section) {
+  final out = StringBuffer();
+  final parts = RegExp(
+    r'"([^"]*)"?|\\(.)|\[\$([^\]-]*)[^\]]*\]|\[[^\]]*\]|(_.)|\*.|(@)|.',
+    dotAll: true,
+  );
+  for (final part in parts.allMatches(section)) {
+    final whole = part[0]!;
+    out.write(
+      part[1] ??
+          part[2] ??
+          part[3] ??
+          (part[4] != null
+              ? ' '
+              : part[5] != null
+              ? text
+              : whole.length > 1
+              ? ''
+              : whole),
+    );
+  }
+  return out.toString();
+}
+
 int _numberFormatSectionIndex(List<String> sections, num value) {
+  final first = _sectionCondition(sections.first);
+  final second = sections.length > 1 ? _sectionCondition(sections[1]) : null;
+  if (first != null || second != null) {
+    bool fits((String, num) condition) => switch (condition.$1) {
+      '<' => value < condition.$2,
+      '<=' => value <= condition.$2,
+      '>' => value > condition.$2,
+      '>=' => value >= condition.$2,
+      '=' => value == condition.$2,
+      _ => value != condition.$2,
+    };
+    if (first == null ? value > 0 : fits(first)) return 0;
+    if (sections.length == 1) return 0;
+    if (second == null ? sections.length == 2 || value < 0 : fits(second)) {
+      return 1;
+    }
+    return sections.length > 2 ? 2 : 1;
+  }
   if (value < 0 && sections.length > 1 && sections[1].isNotEmpty) return 1;
   if (value == 0 && sections.length > 2 && sections[2].isNotEmpty) return 2;
   return 0;
@@ -2456,185 +2529,6 @@ List<String> _numberFormatSections(String code) {
 /// [code] without quoted literals, escapes, and `[…]` blocks.
 String _literalFree(String code) =>
     code.replaceAll(RegExp(r'\\.|"[^"]*"|\[[^\]]*\]'), '');
-
-const _literalGroupingSpacePattern = r'(?:\\[ \u00a0\u202f]|"[ \u00a0\u202f]")';
-final _literalGroupingSpace = RegExp(_literalGroupingSpacePattern);
-final _literalGroupingPattern = RegExp(
-  r'^#+(?:' +
-      _literalGroupingSpacePattern +
-      r'#{3})*' +
-      _literalGroupingSpacePattern +
-      r'#{2}0$',
-);
-
-/// Formats one numeric section: `0` / `#` / `?` digits, `,` grouping and
-/// thousands scaling, `.` decimals, `%`, and literal prefix / suffix text.
-String _formatNumberSection(
-  double n,
-  String code,
-  String decimalSeparator,
-  String groupSeparator,
-  String displayDecimalSeparator,
-  String displayGroupSeparator, {
-  void Function(int offset, int count)? onBlankDigits,
-}) {
-  // Escaped or quoted spaces between integer digit groups are literal
-  // positions. Extra digits extend the first group without adding spaces.
-  if ((code.contains(r'\') || code.contains('"')) &&
-      _literalGroupingPattern.hasMatch(code) &&
-      n.abs() < 1e21) {
-    final whole = n.abs().toStringAsFixed(0);
-    final separators = [
-      for (final match in _literalGroupingSpace.allMatches(code))
-        code[match.start + 1],
-    ];
-    final parts = List<String>.filled(separators.length + 1, '');
-    var end = whole.length;
-    for (var group = parts.length - 1; group > 0; group--) {
-      final start = (end - 3).clamp(0, end);
-      parts[group] = whole.substring(start, end);
-      end = start;
-    }
-    parts[0] = whole.substring(0, end);
-    final sign = n < 0 && whole != '0' ? '-' : '';
-    final formatted = StringBuffer('$sign${parts[0]}');
-    for (final (index, separator) in separators.indexed) {
-      formatted
-        ..write(separator)
-        ..write(parts[index + 1]);
-    }
-    return formatted.toString();
-  }
-  final StringBuffer literal = StringBuffer();
-  final StringBuffer pattern = StringBuffer();
-  var prefix = '';
-  var inPattern = false;
-  var patternDone = false;
-  var percent = false;
-  var i = 0;
-  void emit(String text) {
-    if (patternDone || inPattern) {
-      literal.write(text);
-      patternDone = true;
-      inPattern = false;
-    } else {
-      prefix += text;
-    }
-  }
-
-  while (i < code.length) {
-    final String ch = code[i];
-    if (ch == '"') {
-      final int end = code.indexOf('"', i + 1);
-      emit(code.substring(i + 1, end < 0 ? code.length : end));
-      i = end < 0 ? code.length : end + 1;
-    } else if (ch == r'\' && i + 1 < code.length) {
-      emit(code[i + 1]);
-      i += 2;
-    } else if (ch == '[') {
-      final int end = code.indexOf(']', i + 1);
-      final String inner = code.substring(i + 1, end < 0 ? code.length : end);
-      if (inner.startsWith(r'$')) {
-        final int dash = inner.indexOf('-');
-        emit(inner.substring(1, dash < 0 ? inner.length : dash));
-      }
-      i = end < 0 ? code.length : end + 1;
-    } else if (ch == '_' && i + 1 < code.length) {
-      emit(' ');
-      i += 2;
-    } else if (ch == '*' && i + 1 < code.length) {
-      i += 2;
-    } else if (!patternDone &&
-        ('0#?'.contains(ch) ||
-            ch == decimalSeparator ||
-            ch == groupSeparator)) {
-      inPattern = true;
-      pattern.write(ch);
-      i++;
-    } else {
-      if (ch == '%') {
-        percent = true;
-      }
-      emit(ch);
-      i++;
-    }
-  }
-  final String suffix = literal.toString();
-  final String digits = pattern.toString();
-  if (digits.isEmpty) {
-    final String text = '$prefix$suffix';
-    return text.trim().isEmpty ? _plainNumber(n) : text;
-  }
-  final int dot = digits.indexOf(decimalSeparator);
-  var integerPart = dot < 0 ? digits : digits.substring(0, dot);
-  final String fraction = dot < 0
-      ? ''
-      : digits.substring(dot + 1).replaceAll(groupSeparator, '');
-  var scale = 1.0;
-  while (groupSeparator.isNotEmpty && integerPart.endsWith(groupSeparator)) {
-    scale *= 1000;
-    integerPart = integerPart.substring(
-      0,
-      integerPart.length - groupSeparator.length,
-    );
-  }
-  final bool group =
-      groupSeparator.isNotEmpty && integerPart.contains(groupSeparator);
-  final int minInteger = '0'.allMatches(integerPart).length;
-  final int fixed = fraction.lastIndexOf('0') + 1;
-  final int optional = fraction.length - fixed;
-  var value = (percent ? n * 100 : n) / scale;
-  final bool negative = value < 0;
-  value = value.abs();
-  var text = value.toStringAsFixed(fixed + optional);
-  if (optional > 0 && text.contains('.')) {
-    var end = text.length;
-    final int minEnd = text.indexOf('.') + 1 + fixed;
-    while (end > minEnd && text[end - 1] == '0') {
-      end--;
-    }
-    text = text.substring(0, end);
-    if (text.endsWith('.')) {
-      text = text.substring(0, text.length - 1);
-    }
-  }
-  final int point = text.indexOf('.');
-  var whole = point < 0 ? text : text.substring(0, point);
-  final String decimals = point < 0
-      ? ''
-      : '$displayDecimalSeparator${text.substring(point + 1)}';
-  if (whole == '0' && minInteger == 0) {
-    whole = '';
-  }
-  if (onBlankDigits != null &&
-      n == 0 &&
-      whole.isEmpty &&
-      digits.codeUnits.every((ch) => ch == 0x3f)) {
-    onBlankDigits(prefix.length, digits.length);
-  }
-  whole = whole.padLeft(minInteger, '0');
-  if (group && whole.length > 3) {
-    final StringBuffer grouped = StringBuffer();
-    final int head = whole.length % 3;
-    grouped.write(whole.substring(0, head));
-    for (var g = head; g < whole.length; g += 3) {
-      if (grouped.isNotEmpty) {
-        grouped.write(displayGroupSeparator);
-      }
-      grouped.write(whole.substring(g, g + 3));
-    }
-    whole = grouped.toString();
-  }
-  final bool isZero = RegExp(r'^[0]*$').hasMatch(
-    whole.replaceAll(displayGroupSeparator, '') +
-        decimals.replaceAll(displayDecimalSeparator, ''),
-  );
-  final String sign = negative && !isZero ? '-' : '';
-  return '$sign$prefix$whole$decimals$suffix';
-}
-
-String _plainNumber(double n) =>
-    n == n.roundToDouble() ? '${n.round()}' : n.toString();
 
 /// Whether the number format [code] shows a date or time.
 bool isSpreadsheetDateFormat(String code) {

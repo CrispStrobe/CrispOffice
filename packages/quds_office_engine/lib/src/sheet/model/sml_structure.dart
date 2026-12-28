@@ -252,9 +252,7 @@ class SmlStructureEdit {
       for (final cell in tab.allCells) {
         final formula = cell.formula;
         if (formula != null && formula.isNotEmpty) {
-          final spill = cell.currentSpillRange;
-          cell.formula = _formula(formula, tab);
-          if (spill != null) cell.spillRange = spill;
+          cell.moveFormula(_formula(formula, tab));
         }
         final link = cell.hyperlink;
         if (link != null && link.startsWith('#')) {
@@ -909,11 +907,13 @@ class _StructureState {
         final link = cell.hyperlink;
         final anchor = cell.spillAnchor;
         final spill = cell.currentSpillRange;
+        final mode = cell.arrayMode;
         if (formula == null && link == null && anchor == null) continue;
         final value = cell.value;
         _restore.add(() {
           cell
             ..formula = formula
+            ..arrayMode = mode
             ..hyperlink = link;
           if (anchor != null) {
             cell

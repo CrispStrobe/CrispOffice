@@ -328,7 +328,7 @@ abstract final class SheetRename {
       for (final cell in tab.allCells) {
         final formula = cell.formula;
         if (formula != null) {
-          change(formula, rewrite(formula), (v) => cell.formula = v);
+          change(formula, rewrite(formula), cell.moveFormula);
         }
         final hyperlink = cell.hyperlink;
         if (hyperlink != null && hyperlink.startsWith('#')) {

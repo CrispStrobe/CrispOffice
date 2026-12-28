@@ -274,8 +274,18 @@ class SmlCell {
   /// formula API.
   String? formula;
 
-  /// Excel evaluation mode for an IFNA formula, valid while its text matches.
-  ({String formula, bool scalar})? excelIfNaMode;
+  /// Changes the references of the formula, which stays the same otherwise.
+  void moveFormula(String text) {
+    final spill = currentSpillRange;
+    final mode = arrayMode?.formula == formula ? arrayMode : null;
+    formula = text;
+    if (spill != null) spillRange = spill;
+    if (mode != null) arrayMode = (formula: text, scalar: mode.scalar);
+  }
+
+  /// Whether the formula takes one value from a range where it needs one, as in
+  /// files of older programs, or calculates with each. Valid for this text only.
+  ({String formula, bool scalar})? arrayMode;
 
   /// Metadata retained for an imported array formula occupying one cell.
   ({
@@ -382,6 +392,7 @@ class SmlCell {
     value = source.value;
     formula = source.formula;
     sourceRichString = source.sourceRichString;
+    arrayMode = source.arrayMode;
     assignFormat(source);
   }
 

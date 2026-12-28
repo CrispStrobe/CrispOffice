@@ -153,13 +153,21 @@ final _ifNaCall = RegExp(
   caseSensitive: false,
 );
 
+/// Ranges, or names that can stand for one: in a formula without a mark for
+/// arrays, these give the value beside the formula where one is needed.
+final _rangeOrName = RegExp(
+  r':|(?:^|[^\w.$!"])(?!(?:TRUE|FALSE)\b)(?:[\p{L}_]{4}|[\p{L}]+_)[\w.]*(?![\w.]*\s*[(!])',
+  caseSensitive: false,
+  unicode: true,
+);
+
 SmlRange? _dynamicRange(SmlCell cell) {
   final formula = cell.formula;
   if (formula == null || formula.isEmpty) return null;
   if (cell.currentSpillRange case final range?) return range;
   if (_intrinsicDynamicFormula.hasMatch(formula) ||
       cell.blockedSpillSize != null ||
-      (cell.excelIfNaMode == (formula: formula, scalar: false) &&
+      (cell.arrayMode == (formula: formula, scalar: false) &&
           cell.importedSingleCellArray?.formula != formula)) {
     return SmlRange(cell.ref, cell.ref);
   }

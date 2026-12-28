@@ -1320,10 +1320,13 @@ class SheetDeserializer {
             current.formula = formula;
             if (formulaKind != 'array' &&
                 !dynamicMetadata.contains(cellMetadataIndex) &&
-                _ifNaCall.hasMatch(formula)) {
-              current.excelIfNaMode = (formula: formula, scalar: true);
+                (_ifNaCall.hasMatch(formula) ||
+                    _rangeOrName.hasMatch(formula))) {
+              current.arrayMode = (formula: formula, scalar: true);
             }
-            if (dynamicMetadata.contains(cellMetadataIndex)) {
+            if (dynamicMetadata.contains(cellMetadataIndex) ||
+                _nativeFormulaRange(arrayRange, current.ref) != null &&
+                    _givesArray(formula)) {
               final range =
                   _nativeFormulaRange(arrayRange, current.ref) ??
                   _nativeFormulaRange(
@@ -1620,6 +1623,16 @@ class SheetDeserializer {
       }
     }
     return ranges;
+  }
+
+  /// Whether an array formula of the older kind, which fills a fixed range,
+  /// can fill it as a dynamic array does.
+  static bool _givesArray(String formula) {
+    try {
+      return FormulaFunctions.mayUseArrays(parseFormula(formula));
+    } on Object {
+      return false;
+    }
   }
 
   static SmlRange? _nativeFormulaRange(
