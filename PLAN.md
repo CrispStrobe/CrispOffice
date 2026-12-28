@@ -17,6 +17,10 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
 
 ## Next
 
+- [ ] **Word documents of old versions**
+  - Text boxes, WordArt and pictures that text flows around (VML) are kept, but not seen.
+  - Embedded objects can be resized, cropped and described. A border, a rotation or a place beside the text is not saved.
+
 - [ ] **Portable Zotero libraries** — Qualify the new ZIP picker in installed desktop and web editors, including cancellation, file-provider streaming and collection selection. Check linked user and group items against the original Zotero profile. See [Zotero support](docs/zotero-support.md#portable-crispzotlib-libraries).
 
 - [ ] **Sheets, as people know them from other programs**

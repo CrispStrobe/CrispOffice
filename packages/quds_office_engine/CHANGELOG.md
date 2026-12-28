@@ -4,6 +4,13 @@ All notable changes to `quds_office_engine` are documented here.
 
 ## Unreleased
 
+- Word documents keep their embedded objects, as equations and tables of other programs are. Before,
+  a saved file had only a broken link of them, and other programs did not open it. They are pictures
+  now (`OfficeVisual.object`), seen on pages and in PDF and OpenDocument files, that can be resized,
+  cropped and described. Pictures of old Word documents (`w:pict`) are seen in the same way.
+- A comment that ends between two paragraphs ends there, and no longer goes on to the end of the
+  document and into its headers, which made files that other programs did not open. A comment on
+  several paragraphs is written once.
 - Documents break lines between pictures, between Chinese and Japanese letters, after dashes, and
   inside of words that are wider than the line. Before, all of them ran off the page. Brackets and
   punctuation stay with what they belong to.

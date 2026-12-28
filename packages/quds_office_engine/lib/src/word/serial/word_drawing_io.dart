@@ -19,6 +19,7 @@ import '../../xml/xml_reader.dart';
 import '../../xml/xml_writer.dart';
 import '../model/wml_document.dart';
 import '../properties/wml_properties.dart';
+import 'word_object_io.dart';
 
 /// Word inline pictures (`w:drawing` / `wp:inline` / `pic:pic`).
 abstract final class WordDrawingIo {
@@ -112,6 +113,7 @@ abstract final class WordDrawingIo {
         ids[visual] = found.id;
         continue;
       }
+      if (WordObjectIo.contentOf(visual, package) != null) continue;
       images.add(
         WmlVisualImage(bytes: PngBytes.fromVisual(visual), visual: visual),
       );
