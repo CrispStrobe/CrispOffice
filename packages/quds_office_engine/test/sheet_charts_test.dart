@@ -39,6 +39,10 @@ void main() {
     row: 1,
   );
 
+  /// The fewest series, from two on, that a chart of [shape] can have.
+  int fewest(SheetChartShape shape) =>
+      Iterable<int>.generate(9, (i) => i + 2).firstWhere(shape.suits);
+
   SmlWorkbook reopened(SmlWorkbook book) =>
       SheetDeserializer().readBytes(SheetSerializer().writeBytes(book));
 
@@ -243,14 +247,14 @@ void main() {
 
   test('every shape is saved, read and made of every other one', () {
     for (final from in SheetChartShape.values) {
-      if (from == SheetChartShape.prices) continue;
+      if (!from.suits(2)) continue;
       final data = book();
       final drawing = insert(data, shape: from);
       expect(SheetChartShape.of(drawing.visual), from);
       final read = reopened(data).firstSheet.drawings.single.visual;
       expect(SheetChartShape.of(read), from, reason: '$from read');
       for (final to in SheetChartShape.values) {
-        if (to == SheetChartShape.prices) {
+        if (!to.suits(2)) {
           expect(to.suitsVisual(drawing.visual), isFalse);
           continue;
         }
@@ -375,13 +379,13 @@ void main() {
 
   test('whole columns end with what is in use', () {
     for (final shape in SheetChartShape.values) {
-      final many = shape.suits(2) ? 2 : 3;
+      final many = fewest(shape);
       final data = book([
-        ['', 'First', 'Second', if (many > 2) 'Third'],
-        ['A', 3, 5, if (many > 2) 4],
-        ['B', 4, 4, if (many > 2) 4],
+        ['', 'First', 'Second', if (many > 2) 'Third', if (many > 3) 'Fourth'],
+        ['A', 3, 5, if (many > 2) 4, if (many > 3) 4],
+        ['B', 4, 4, if (many > 2) 4, if (many > 3) 4],
       ]);
-      insert(data, shape: shape, range: many > 2 ? 'A1:D3' : 'A1:C3');
+      insert(data, shape: shape, range: 'A1:${'BCDE'[many - 1]}3');
       final part = data.package!.getPart(
         data.firstSheet.drawings.single.sourceChartPartUri!,
       )!;
@@ -389,7 +393,7 @@ void main() {
       for (final whole in [true, false]) {
         part.writeText(
           original.replaceAllMapped(
-            RegExp(r'\$([A-D])\$2:\$[A-D]\$3'),
+            RegExp(r'\$([A-E])\$2:\$[A-E]\$3'),
             (match) => whole
                 ? '\$${match[1]}:\$${match[1]}'
                 : '\$${match[1]}\$2:\$${match[1]}\$1048576',
@@ -608,6 +612,60 @@ void main() {
     expect(slices[1].sweep, closeTo(slices[0].sweep, 1e-9));
     expect(slices[2].sweep, closeTo(2 * slices[0].sweep, 1e-9));
     expect(slices[1].label, '-3');
+  });
+
+  test('prices can be put over their volumes', () {
+    for (final first in [true, false]) {
+      final data = book([
+        ['Day', 'Volume', if (first) 'Open', 'High', 'Low', 'Close'],
+        ['Mon', 1200, if (first) 44, 55, 41, 50],
+        ['Tue', 900, if (first) 50, 57, 44, 46],
+        ['Wed', 1500, if (first) 46, 50, 41, 48],
+      ]);
+      const shape = SheetChartShape.pricesWithVolumes;
+      expect(
+        () => insert(data, shape: shape, range: 'A1:D4'),
+        throwsArgumentError,
+      );
+      final drawing = insert(
+        data,
+        shape: shape,
+        range: 'A1:${first ? 'F' : 'E'}4',
+      );
+      for (final visual in [
+        drawing.visual,
+        reopened(data).firstSheet.drawings.single.visual,
+        OdsSheetReader.readBytes(
+          OdsSheetWriter.writeBytes(data),
+        ).firstSheet.drawings.single.visual,
+      ]) {
+        expect(SheetChartShape.of(visual), shape);
+        expect(visual.importedBarChart!.series.single.name, 'Volume');
+        final prices = visual.importedLineChart!;
+        expect(prices.series.map((item) => item.name), [
+          if (first) 'Open',
+          'High',
+          'Low',
+          'Close',
+        ]);
+        expect(prices.stock!.rising, first ? isNotNull : isNull);
+        expect(shape.suitsVisual(visual), isTrue);
+        final texts = OfficeBarLayout(visual, 400, 300).labels;
+        expect(texts.map((label) => label.text), contains('60'));
+      }
+      // Limits of the volumes do not become those of lines, or the other way
+      // round.
+      for (final next in [SheetChartShape.lines, shape]) {
+        SheetDrawingIo.changeNativeChart(
+          data,
+          data.firstSheet,
+          drawing,
+          shape: next,
+        );
+        expect(SheetChartShape.of(drawing.visual), next);
+      }
+      expect(drawing.visual.importedLineChart!.stock, isNotNull);
+    }
   });
 
   test('prices can lie in rows, too', () {
@@ -1018,14 +1076,15 @@ void main() {
 
   test('names follow their cells, and hidden columns have no series', () {
     for (final shape in SheetChartShape.values) {
+      final many = fewest(shape);
       final data = book([
-        ['', 'First', 'Second', if (!shape.suits(2)) 'Third'],
-        ['A', 3, 5, if (!shape.suits(2)) 4],
-        ['B', 4, 4, if (!shape.suits(2)) 4],
-        ['C', 2, 1, if (!shape.suits(2)) 1],
+        ['', 'First', 'Second', if (many > 2) 'Third', if (many > 3) 'Fourth'],
+        ['A', 3, 5, if (many > 2) 4, if (many > 3) 4],
+        ['B', 4, 4, if (many > 2) 4, if (many > 3) 4],
+        ['C', 2, 1, if (many > 2) 1, if (many > 3) 2],
       ]);
       final sheet = data.firstSheet;
-      final range = shape.suits(2) ? 'A1:C4' : 'A1:D4';
+      final range = 'A1:${'BCDE'[many - 1]}4';
       final drawing = insert(data, shape: shape, range: range);
       List<String> names(OfficeVisual visual) => [
         for (final series in [
@@ -1047,23 +1106,27 @@ void main() {
       expect(names(shown()), [
         'Renamed',
         'Second',
-        if (!shape.suits(2)) 'Third',
+        if (many > 2) 'Third',
+        if (many > 3) 'Fourth',
       ]);
       expect(names(reopened(data).firstSheet.drawings.single.visual), [
         'Renamed',
         'Second',
-        if (!shape.suits(2)) 'Third',
+        if (many > 2) 'Third',
+        if (many > 3) 'Fourth',
       ], reason: '$shape');
       sheet.setColumnHidden(1, hidden: true);
       expect(names(shown()), [
         'Second',
-        if (!shape.suits(2)) 'Third',
+        if (many > 2) 'Third',
+        if (many > 3) 'Fourth',
       ], reason: '$shape');
       if (shown().importedBarChart != null) {
         OfficeBarLayout(shown(), 400, 300);
       }
       sheet.setColumnHidden(2, hidden: true);
       sheet.setColumnHidden(3, hidden: true);
+      sheet.setColumnHidden(4, hidden: true);
       expect(names(shown()), isEmpty);
       if (shown().importedBarChart != null) {
         final layout = OfficeBarLayout(shown(), 400, 300);
@@ -1074,7 +1137,7 @@ void main() {
         );
       }
       drawing.visual.chart.showHidden = true;
-      expect(names(shown()), hasLength(shape.suits(2) ? 2 : 3));
+      expect(names(shown()), hasLength(many));
     }
   });
 
