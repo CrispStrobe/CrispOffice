@@ -650,6 +650,10 @@ void main() {
       (['ﬁnden, eﬃzient, Aſt'], 'finden', 1),
       (['ﬁnden, eﬃzient, Aſt'], 'effizient', 1),
       (['ﬁnden, eﬃzient, Aſt'], 'ast', 1),
+      // Typographic signs are found with those of a keyboard.
+      (['don’t z.\u00A0B. „so“ כל־העם'], "don't", 1),
+      (['don’t z.\u00A0B. „so“ כל־העם'], 'z. B. "so"', 1),
+      (['don’t z.\u00A0B. „so“ כל־העם'], 'כל-העם', 1),
       // Latin accents count.
       (['schon scho\u0308n'], 'schon', 1),
       (['schon schön'], 'schon', 1),

@@ -166,6 +166,24 @@ String withoutOptionalMarks(String text) {
   return String.fromCharCodes(letters, 0, length);
 }
 
+/// [text] with the signs of a plain keyboard: typographic quotation marks and
+/// apostrophes, geresh and gershayim, spaces and hyphens that do not break, and
+/// maqaf. The length stays the same.
+String withPlainSigns(String text) => text.replaceAllMapped(
+  _signs,
+  (sign) => switch (sign[0]!) {
+    '\u00A0' || '\u2007' || '\u202F' => ' ',
+    '\u05BE' || '\u2010' || '\u2011' => '-',
+    '\u201C' || '\u201D' || '\u201E' || '\u201F' || '\u05F4' => '"',
+    _ => "'",
+  },
+);
+
+final _signs = RegExp(
+  '[\u00A0\u2007\u202F\u05BE\u2010\u2011\u201C-\u201F\u05F4'
+  '\u2018-\u201B\u02BC\u05F3\u1FBD]',
+);
+
 bool _isLetter(int rune) =>
     rune >= 0x370 && rune <= 0x3FF ||
     rune >= 0x1F00 && rune <= 0x1FFF ||

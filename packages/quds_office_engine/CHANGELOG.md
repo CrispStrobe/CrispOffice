@@ -4,6 +4,15 @@ All notable changes to `quds_office_engine` are documented here.
 
 ## Unreleased
 
+- `OfficeFind` finds typographic quotation marks, apostrophes, spaces and hyphens
+  with those of a keyboard, and the other way round: `don't` finds `don’t`. A
+  query without letters finds its own signs only. Add `withPlainSigns`.
+- `OfficeFind` has the right places after an `İ`.
+- The formula `PROPER` begins a word after every character other than a letter,
+  as Excel does. `OfficeSpell` does not split words at their marks.
+- `officeTextCase` writes a text in small letters, capitals, or with a capital at
+  the beginning of words or sentences, without changing its length. Greek
+  capitals have no accents, and a sigma at the end of a word is ς.
 - `compareOfficeText` puts words in the order of a dictionary: letters, then
   their marks, then case. Tables, sheets, formulas, lookups and reports use it.
 - `SmlAnalysis.sort` puts numbers before texts and blank cells last, and equal

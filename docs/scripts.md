@@ -119,6 +119,11 @@ Mail and its archive leave the marks aside altogether, in the query, too, and so
 do mail rules. Mail that was stored before is included: the first search for
 such a word brings the index up to date, which can take a moment.
 
+Quotation marks, apostrophes, spaces and hyphens of a keyboard also find the
+typographic ones: `don't` finds `don’t`, `צה"ל` finds `צה״ל`, `כל-העם` finds `כל־העם`.
+A search for a quotation mark alone finds just that one, so that one kind can be
+replaced with another.
+
 ## Sort words
 
 Tables, sheets, notes, contacts, mail folders and lists of mail are sorted as in
@@ -127,6 +132,23 @@ with vowel signs beside the same word without. The Persian letters have their
 places in the Arabic alphabet, and the ʿ and ʾ of transliterations do not count.
 Languages that put letters with marks at the end of the alphabet, such as
 Swedish, have no order of their own.
+
+## Quotation marks
+
+Typing `"` or `'` in a document gives the quotation marks of the language set for
+its spelling, such as „German“, «Greek» or ”Hebrew”. An apostrophe within or
+after a word stays one. In a Hebrew word, `'` becomes a geresh, and `"` before
+the last letter gershayim (`צה״ל`), whatever the language of the document.
+
+## Small and capital letters
+
+**Home > Change case** writes the selected text, or the word at the caret, in
+capitals, in small letters, or with a capital at the beginning of each word or
+sentence. `Shift+F3` goes through the first three. Greek capitals lose their
+accents and breathings, as in print: `λόγος` becomes `ΛΟΓΟΣ`, and `ΛΟΓΟΣ` becomes
+`λογος` with the ς at its end. Changing the case again right away brings the
+accents back. `ß` becomes `ẞ`, so that it can become `ß` again. While changes are
+tracked, the case of letters cannot be changed.
 
 ## Fonts that show more than the text says
 

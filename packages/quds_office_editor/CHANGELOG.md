@@ -8,6 +8,15 @@ All notable changes to `quds_office_editor` are documented here.
   in the Word Review ribbon, including five verified model downloads, local
   inference and navigation from a prediction to the selected source text.
 
+- Typing `geht's` in German gives `geht’s`, not `geht‘s`. French, Italian of
+  Switzerland, Greek, Russian, Persian, Polish and more get the quotation marks
+  of their language, and Hebrew abbreviations a geresh or gershayim: `צה״ל`.
+- `PdfFind` finds typographic quotation marks, spaces and hyphens with those of
+  a keyboard.
+- `WordEditorController.setTextCase` writes the selection or the word at the
+  caret in small or capital letters. `cycleTextCase` handles final sigma, ß, and
+  words that begin after a bracket, quotation mark or hyphen, and brings Greek
+  accents back that capitals do not show.
 - `PdfFind` finds Hebrew, Greek and Syriac words however they are marked, ignores
   the case of all letters, not only A to Z, and takes Latin ligatures and the
   long s for their letters. The filters for tracked changes ignore marks, too.

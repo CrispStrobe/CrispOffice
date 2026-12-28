@@ -628,7 +628,10 @@ abstract final class FormulaFunctions {
       case 'LOWER':
         return formulaString(vals[0]).toLowerCase();
       case 'PROPER':
-        return formulaString(vals[0]).split(' ').map(_cap).join(' ');
+        // Excel begins a word after every character other than a letter.
+        return formulaString(
+          vals[0],
+        ).replaceAllMapped(_letters, (word) => _cap(word.group(0)!));
       case 'EXACT':
         return formulaString(vals[0]) ==
             formulaString(vals.length > 1 ? vals[1] : '');
@@ -1559,6 +1562,8 @@ abstract final class FormulaFunctions {
   }
 
   static int _clamp(int v, int max) => v < 0 ? 0 : (v > max ? max : v);
+
+  static final _letters = RegExp(r'\p{L}[\p{L}\p{M}]*', unicode: true);
 
   static String _cap(String w) =>
       w.isEmpty ? w : '${w[0].toUpperCase()}${w.substring(1).toLowerCase()}';
