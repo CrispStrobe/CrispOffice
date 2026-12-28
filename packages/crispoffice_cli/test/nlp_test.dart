@@ -38,6 +38,7 @@ void main() {
         'la',
         'he-biblical',
         'he-biblical-broader',
+        'he-biblical-library',
         'ar-tafsir',
         'ar-tafsir-encoder',
       ]),
@@ -64,6 +65,25 @@ void main() {
       'https://huggingface.co/cstr/CrispNLP-GGUF/resolve/'
       'a650cade6273683fc816c88e1c17a358e48e4afc/hebrew-biblical-broader/'
       'he_v3_biblical-broader-q8_0.gguf',
+    );
+    expect(model.filename, isNot(CrispNlpModel.hebrew.filename));
+    expect(model.filename, isNot(CrispNlpModel.biblicalHebrew.filename));
+  });
+  test('31-book Biblical Hebrew resolves a separate pinned GGUF', () {
+    const model = CrispNlpModel.libraryBiblicalHebrew;
+    expect(model.code, 'he-biblical-library');
+    expect(model.language, 'he');
+    expect(model.bytes, 10949408);
+    expect(model.filename, 'he_v3_biblical-library-q8_0.gguf');
+    expect(
+      model.sha256,
+      '6f9487fd1016bd6200d93e7e9914bcbf1180fa481c4cc3f532155cd34e3ac261',
+    );
+    expect(
+      model.uri.toString(),
+      'https://huggingface.co/cstr/CrispNLP-GGUF/resolve/'
+      'e5bacdab0d2fed429e0c82daaf8306572384284b/hebrew-biblical-library/'
+      'he_v3_biblical-library-q8_0.gguf',
     );
     expect(model.filename, isNot(CrispNlpModel.hebrew.filename));
     expect(model.filename, isNot(CrispNlpModel.biblicalHebrew.filename));

@@ -98,6 +98,7 @@ void main() {
         'la',
         'he-biblical',
         'he-biblical-broader',
+        'he-biblical-library',
         'ar-tafsir',
         'ar-tafsir-encoder',
       ]),
@@ -122,6 +123,8 @@ void main() {
           ? 'biblical'
           : model == CrispNlpModel.broaderBiblicalHebrew
           ? 'biblical-broader'
+          : model == CrispNlpModel.libraryBiblicalHebrew
+          ? 'biblical-library'
           : switch (Platform.environment['CRISPNLP_REFINED']) {
               '0' => null,
               '1' => const {'grc': 'expanded', 'he': 'components'}[model.code],
@@ -151,6 +154,7 @@ void main() {
   for (final (chosen, source) in [
     (CrispNlpModel.biblicalHebrew, 'וַיְהִי דְבַר יְהוָה'),
     (CrispNlpModel.broaderBiblicalHebrew, 'וַיְהִי בִּימֵי אֲחַשְׁוֵרוֹשׁ'),
+    (CrispNlpModel.libraryBiblicalHebrew, 'וַיְהִי בִּימֵי אֲחַשְׁוֵרוֹשׁ'),
     (CrispNlpModel.tafsirArabic, 'إِذَا جَآءَ نَصْرُ ٱللَّهِ وَٱلْفَتْحُ'),
     (
       CrispNlpModel.tafsirArabicEncoder,

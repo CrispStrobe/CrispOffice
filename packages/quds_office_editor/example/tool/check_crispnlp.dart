@@ -16,6 +16,7 @@ Future<void> main(List<String> args) async {
     'grc': 'Ὁ παῖς γράφει.',
     'he-biblical': 'וַיְהִי דְבַר יְהוָה אֶל יוֹנָה',
     'he-biblical-broader': 'וַיְהִי בִּימֵי אֲחַשְׁוֵרוֹשׁ',
+    'he-biblical-library': 'וַיְהִי בִּימֵי אֲחַשְׁוֵרוֹשׁ',
     'ar-tafsir': 'إِذَا جَآءَ نَصْرُ ٱللَّهِ وَٱلْفَتْحُ',
     'ar-tafsir-encoder': 'إِذَا جَآءَ نَصْرُ ٱللَّهِ وَٱلْفَتْحُ',
   };
