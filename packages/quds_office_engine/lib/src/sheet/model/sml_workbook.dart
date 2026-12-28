@@ -520,6 +520,48 @@ class SmlHeaderFooter {
   /// Uses the worksheet's horizontal margins for headers and footers.
   bool alignWithMargins;
 
+  /// Takes in the text of a header or footer as files have it, with a mark
+  /// before each of its three parts.
+  void readSections(String raw, {required bool header}) {
+    // Formatting codes (`&"Arial,Bold"`, `&12`, `&B`, `&&`) stay in the
+    // section text; only `&L` / `&C` / `&R` switch sections.
+    final sections = {
+      'L': StringBuffer(),
+      'C': StringBuffer(),
+      'R': StringBuffer(),
+    };
+    var current = sections['C']!;
+    var i = 0;
+    while (i < raw.length) {
+      if (raw[i] != '&' || i + 1 >= raw.length) {
+        current.write(raw[i++]);
+        continue;
+      }
+      final code = raw[i + 1];
+      if (sections[code] case final section?) {
+        current = section;
+        i += 2;
+        continue;
+      }
+      final close = code == '"' ? raw.indexOf('"', i + 2) : i + 1;
+      final end = close < 0 ? raw.length : close + 1;
+      current.write(raw.substring(i, end));
+      i = end;
+    }
+    final left = '${sections['L']}';
+    final center = '${sections['C']}';
+    final right = '${sections['R']}';
+    if (header) {
+      headerLeft = left;
+      headerCenter = center;
+      headerRight = right;
+    } else {
+      footerLeft = left;
+      footerCenter = center;
+      footerRight = right;
+    }
+  }
+
   /// True when any section has text.
   bool get isEmpty =>
       headerLeft.isEmpty &&

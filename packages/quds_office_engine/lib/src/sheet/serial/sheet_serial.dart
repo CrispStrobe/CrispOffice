@@ -465,58 +465,6 @@ class SheetDeserializer {
     return buffer.toString();
   }
 
-  static void _applyHeaderFooterSection(
-    SmlHeaderFooter hf,
-    String raw, {
-    required bool header,
-  }) {
-    // Formatting codes (`&"Arial,Bold"`, `&12`, `&B`, `&&`) stay in the
-    // section text; only `&L` / `&C` / `&R` switch sections.
-    final Map<String, StringBuffer> sections = <String, StringBuffer>{
-      'L': StringBuffer(),
-      'C': StringBuffer(),
-      'R': StringBuffer(),
-    };
-    StringBuffer current = sections['C']!;
-    var i = 0;
-    while (i < raw.length) {
-      final String ch = raw[i];
-      if (ch != '&' || i + 1 >= raw.length) {
-        current.write(ch);
-        i++;
-        continue;
-      }
-      final String code = raw[i + 1];
-      final StringBuffer? target = sections[code];
-      if (target != null) {
-        current = target;
-        i += 2;
-      } else if (code == '"') {
-        final int close = raw.indexOf('"', i + 2);
-        final int end = close < 0 ? raw.length : close + 1;
-        current.write(raw.substring(i, end));
-        i = end;
-      } else {
-        current.write(raw.substring(i, i + 2));
-        i += 2;
-      }
-    }
-    final String left = sections['L'].toString();
-    final String center = sections['C'].toString();
-    final String right = sections['R'].toString();
-    if (header) {
-      hf
-        ..headerLeft = left
-        ..headerCenter = center
-        ..headerRight = right;
-    } else {
-      hf
-        ..footerLeft = left
-        ..footerCenter = center
-        ..footerRight = right;
-    }
-  }
-
   void _readSheet(
     String xml,
     SmlWorksheet sheet,
@@ -682,7 +630,7 @@ class SheetDeserializer {
           reader.localName == 'oddHeader') {
         sheet.headerFooter ??= SmlHeaderFooter();
         final String text = _elementText(reader);
-        _applyHeaderFooterSection(sheet.headerFooter!, text, header: true);
+        sheet.headerFooter!.readSections(text, header: true);
       }
       if (reader.eventType == XmlEventType.startElement &&
           reader.depth == 3 &&
@@ -690,7 +638,7 @@ class SheetDeserializer {
           reader.localName == 'oddFooter') {
         sheet.headerFooter ??= SmlHeaderFooter();
         final String text = _elementText(reader);
-        _applyHeaderFooterSection(sheet.headerFooter!, text, header: false);
+        sheet.headerFooter!.readSections(text, header: false);
       }
       if (reader.eventType == XmlEventType.startElement &&
           reader.localName == 'tabColor') {
@@ -2632,6 +2580,23 @@ class SheetSerializer {
     if (book.uses1904Dates) {
       w.writeEmptyElement('workbookPr', attributes: {'date1904': '1'});
     }
+    // Files that have these keep their own.
+    if (book.locksStructure) {
+      w.writeEmptyElement(
+        'workbookProtection',
+        attributes: {'lockStructure': '1'},
+      );
+    }
+    if (book.importedActiveSheetIndex case final active?
+        when active > 0 && active < book.sheets.length) {
+      w
+        ..writeStartElement('bookViews')
+        ..writeEmptyElement(
+          'workbookView',
+          attributes: {'activeTab': '$active'},
+        )
+        ..writeEndElement();
+    }
     w.writeStartElement('sheets');
     for (int i = 0; i < book.sheets.length; i++) {
       final SmlWorksheet s = book.sheets[i];
@@ -3333,9 +3298,9 @@ class SheetSerializer {
       }
       w.writeEndElement();
     }
-    // The breaks of a sheet from a file are still in its XML.
+    // Breaks that the XML of a sheet from a file already has are kept there.
     void breaks(String name, Iterable<int> places, int max) {
-      if (places.isEmpty || sourceXml?.trim().isNotEmpty == true) return;
+      if (places.isEmpty) return;
       w
         ..writeStartElement(name)
         ..writeAttribute('count', '${places.length}')
