@@ -14,14 +14,13 @@ Future<void> main(List<String> args) async {
     'fa': 'کتاب را می‌خوانم.',
     'la': 'Mārcus librum legit.',
     'grc': 'Ὁ παῖς γράφει.',
+    'he-biblical': 'וַיְהִי דְבַר יְהוָה אֶל יוֹנָה',
+    'ar-tafsir': 'إِذَا جَآءَ نَصْرُ ٱللَّهِ وَٱلْفَتْحُ',
+    'ar-tafsir-encoder': 'إِذَا جَآءَ نَصْرُ ٱللَّهِ وَٱلْفَتْحُ',
   };
   try {
     for (final model in CrispNlpModel.values) {
-      final text = model == CrispNlpModel.tafsirArabic
-          ? 'إِذَا جَآءَ نَصْرُ ٱللَّهِ وَٱلْفَتْحُ'
-          : model == CrispNlpModel.biblicalHebrew
-          ? 'וַיְהִי דְבַר יְהוָה אֶל יוֹנָה'
-          : texts[model.language]!;
+      final text = texts[model.code]!;
       if (!host.installed(model)) await host.install(model);
       final result = await host.analyze(model, text);
       if (result.tokens.isEmpty ||

@@ -4,7 +4,7 @@ import 'nlp_preference.dart' if (dart.library.io) 'nlp_preference_io.dart';
 
 const languageInputLimit = 64 * 1024;
 
-/// Pinned Q8 checkpoints for the standard languages and optional analyses.
+/// Pinned GGUF checkpoints for the standard languages and optional analyses.
 enum CrispNlpModel {
   arabic(
     'ar',
@@ -23,6 +23,12 @@ enum CrispNlpModel {
     'Qurʾanic Arabic',
     13985472,
     '99cf2d341f73c90a65ce2ce866e5effa9bd747185c6ea8a0b1cab64e241edd05',
+  ),
+  tafsirArabicEncoder(
+    'ar-tafsir-encoder',
+    'Qurʾanic Arabic (contextual)',
+    13985472,
+    'bff618aa977b1143dfcd96ae8aca63ac77de66601c3671ed43193ba1febc7cb9',
   ),
   hebrew(
     'he',
@@ -54,7 +60,7 @@ enum CrispNlpModel {
   final String label;
   String get language => switch (this) {
     biblicalHebrew => 'he',
-    tafsirArabic => 'ar',
+    tafsirArabic || tafsirArabicEncoder => 'ar',
     _ => code,
   };
   final int _bytes;
@@ -108,6 +114,11 @@ enum CrispNlpModel {
       (switch (this) {
         biblicalHebrew => (variant: 'biblical', size: _bytes, hash: _sha256),
         tafsirArabic => (variant: 'tafsir', size: _bytes, hash: _sha256),
+        tafsirArabicEncoder => (
+          variant: 'tafsir-encoder',
+          size: _bytes,
+          hash: _sha256,
+        ),
         _ => null,
       }) ??
       (useContinuedNlp ? _continued[code] : null) ??
@@ -115,9 +126,11 @@ enum CrispNlpModel {
       (useRefinedNlp ? _refinements[code] : null);
   int get bytes => _alternative?.size ?? _bytes;
   String get sha256 => _alternative?.hash ?? _sha256;
-  String get filename => this == tafsirArabic
-      ? 'ar_v3_tafsir-mixed.gguf'
-      : '${language}_v3_${_alternative?.variant ?? "md"}-q8_0.gguf';
+  String get filename => switch (this) {
+    tafsirArabic => 'ar_v3_tafsir-mixed.gguf',
+    tafsirArabicEncoder => 'ar_v3_tafsir-encoder-mixed.gguf',
+    _ => '${language}_v3_${_alternative?.variant ?? "md"}-q8_0.gguf',
+  };
   static const revision = '87678f0c067aca28ae0e8730777e9a775290ea35';
   static const _updated = 'b077e72a6a20e0814ed8a4982213e0e1cd4d6127/refinement';
   static const _distilledPath =
@@ -127,6 +140,8 @@ enum CrispNlpModel {
     'continued' => '534282385c96b41eda3925255e86c92f7f6634fc/followup',
     'distilled' => _distilledPath,
     'tafsir' => 'f6149b46a98e797c736fdaca165c133b1f2ba4a2/arabic-tafsir',
+    'tafsir-encoder' =>
+      '37aa8c6bb3e5b745f17bc8a626c0e55a4aced3a6/arabic-tafsir-encoder',
     'biblical' => 'a63f88828904e1e6f10325caf844c6f6d5e92772/hebrew-biblical',
     _ => _updated,
   };

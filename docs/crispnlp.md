@@ -28,13 +28,24 @@ printf '%s\n' 'إِذَا جَآءَ نَصْرُ ٱللَّهِ وَٱلْف�
 
 The [Tafsir Center evaluation](https://github.com/CrispStrobe/CrispEmbed/blob/main/docs/validation/nlp/arabic-tafsir/README.md) measures coarse stem agreement on words from reserved surahs. See the [browser example](https://crispstrobe.github.io/CrispEmbed/nlp/#ar-tafsir).
 
+### Contextual Qurʾanic Arabic
+
+Select **Qurʾanic Arabic (contextual)** in Studio and approve its separate 14 MB download. This optional model (`nlp-ar-v3-tafsir-encoder`) uses a context-adapted encoder and is experimental. **Qurʾanic Arabic** still selects the previous checkpoint and **Arabic** selects the general model.
+
+```sh
+bin/crispoffice nlp install -l ar-tafsir-encoder
+printf '%s\n' 'إِذَا جَآءَ نَصْرُ ٱللَّهِ وَٱلْفَتْحُ' | bin/crispoffice --json nlp analyze -l ar-tafsir-encoder -
+```
+
+See the [CrispEmbed release](https://github.com/CrispStrobe/CrispEmbed/releases/tag/crispnlp-v3-tafsir-encoder) for the held-out comparison and evaluation limitations. Linux preview 5 includes the verified `crisp-ar` helper.
+
 ## Linux preview
 
-The [Linux x64 preview](https://github.com/CrispStrobe/CrispOffice/releases/tag/nlp-linux-preview-4) includes the command line, graphical app, neural parser and Arabic verse scanner. Use an Ubuntu 24.04 x86-64 system with AVX2, GTK 3, and libsecret. Compare the archive with the published SHA-256 before extraction. It is unsigned. Keep the unpacked tree intact. Launch the GUI with `bin/crispoffice-desktop` and the CLI with `bin/crispoffice`. Both launchers use the included helpers unless an administrator has configured other paths. Models are downloaded separately.
+The [Linux x64 preview](https://github.com/CrispStrobe/CrispOffice/releases/tag/nlp-linux-preview-5) includes the command line, graphical app, neural parser and Arabic verse scanner. Use an Ubuntu 24.04 x86-64 system with AVX2, GTK 3, and libsecret. Compare the archive with the published SHA-256 before extraction. It is unsigned. Keep the unpacked tree intact. Launch the GUI with `bin/crispoffice-desktop` and the CLI with `bin/crispoffice`. Both launchers use the included helpers unless an administrator has configured other paths. Models are downloaded separately.
 
 The [new dependency decoder](https://github.com/CrispStrobe/CrispEmbed/blob/639e6d40d/docs/validation/nlp/trees/README.md) picks a complete tree for the predicted root. Hebrew name suggestions recover more named tokens, with more false positives. Set `CRISPEMBED_NLP_LEGACY_DECODE=1` before launch to reproduce the previous decoder. The POS models are unchanged. Keep suggestions separate from the source text.
 
-This preview uses the [updated Arabic entity decoder](https://github.com/CrispStrobe/CrispEmbed/tree/crispnlp-wasm-v3/docs/validation/nlp/arabic-registers) by default. Try “سافر محمد من دمشق إلى بغداد.” and look for محمد as a person and دمشق and بغداد as places. The decoder finds more names on modern Arabic text, with more false positives. See the [package guide](https://github.com/CrispStrobe/CrispOffice/releases/download/nlp-linux-preview-4/crispnlp-linux.md) for commands and checksums.
+This preview uses the [updated Arabic entity decoder](https://github.com/CrispStrobe/CrispEmbed/tree/crispnlp-wasm-v3/docs/validation/nlp/arabic-registers) by default. Try “سافر محمد من دمشق إلى بغداد.” and look for محمد as a person and دمشق and بغداد as places. The decoder finds more names on modern Arabic text, with more false positives. See the [package guide](https://github.com/CrispStrobe/CrispOffice/releases/download/nlp-linux-preview-5/crispnlp-linux.md) for commands and checksums.
 
 ### Verify the Linux installation
 
@@ -136,7 +147,7 @@ python tools/nlp/check_apps.py /path/to/crisp-ar /path/to/models /path/to/folio 
 
 ## Verification
 
-From `packages/quds_office_editor/example` after Flutter package resolution, run the focused tests and check the desktop adapter with the real executable. An empty model directory downloads all five checkpoints in the second command.
+From `packages/quds_office_editor/example` after Flutter package resolution, run the focused tests and check the desktop adapter with the real executable. An empty model directory downloads the standard and optional checkpoints in the second command.
 
 ```sh
 flutter test test/studio_crispnlp_test.dart test/studio_linguistic_analysis_test.dart
