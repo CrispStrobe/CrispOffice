@@ -3,6 +3,7 @@ import '../../xml/xml_node.dart';
 import '../../xml/xml_reader.dart';
 import '../model/pml_numbering.dart';
 import '../model/pml_presentation.dart';
+import 'drawingml.dart' show shadeOf, tintOf;
 
 final _containsSymbol = RegExp(r'[\uF000-\uF0FF]');
 final _symbolSegments = RegExp(r'[\uF000-\uF0FF]+|[^\uF000-\uF0FF]+');
@@ -347,23 +348,13 @@ String _modifyColor(String hex, XmlElement color) {
       case 'lumOff':
         lumOff = amount;
       case 'shade':
-        hex = _mapChannels(hex, (int c) => c * amount);
+        hex = shadeOf(hex, amount);
       case 'tint':
-        hex = _mapChannels(hex, (int c) => c + (255 - c) * (1 - amount));
+        hex = tintOf(hex, amount);
     }
   }
   if (lumMod == 1 && lumOff == 0) return hex;
   return _applyLuminance(hex, lumMod, lumOff);
-}
-
-String _mapChannels(String hex, double Function(int channel) map) {
-  final int rgb = int.parse(hex, radix: 16);
-  final StringBuffer out = StringBuffer();
-  for (final int shift in <int>[16, 8, 0]) {
-    final int c = map((rgb >> shift) & 0xFF).round().clamp(0, 255);
-    out.write(c.toRadixString(16).padLeft(2, '0'));
-  }
-  return out.toString().toUpperCase();
 }
 
 String _applyLuminance(String hex, double lumMod, double lumOff) {

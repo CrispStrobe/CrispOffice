@@ -982,9 +982,9 @@ String? resolveDrawingmlColor(
       case 'lumOff':
         lumOff = amount;
       case 'shade' when hex != null:
-        hex = _mapChannels(hex, (int c) => c * amount);
+        hex = shadeOf(hex, amount);
       case 'tint' when hex != null:
-        hex = _mapChannels(hex, (int c) => c + (255 - c) * (1 - amount));
+        hex = tintOf(hex, amount);
     }
   }
   onOpacity?.call(opacity.clamp(0.0, 1.0));
@@ -1015,6 +1015,30 @@ String? _normalHex(String? hex) {
     return null;
   }
   return hex.toUpperCase();
+}
+
+/// The color [hex] with only this [share] of its light, as in Office: of the
+/// light itself, not of the numbers for it. Half of 4472C4 is 2F528F.
+String shadeOf(String hex, double share) =>
+    _mapChannels(hex, (c) => _number(_light(c) * share));
+
+/// The color [hex] with this [share] of itself, and white for the rest.
+String tintOf(String hex, double share) =>
+    _mapChannels(hex, (c) => _number(1 - (1 - _light(c)) * share));
+
+double _light(int channel) {
+  final value = channel / 255;
+  return value <= .04045
+      ? value / 12.92
+      : math.pow((value + .055) / 1.055, 2.4).toDouble();
+}
+
+double _number(double light) {
+  final value = light.clamp(0.0, 1.0);
+  return 255 *
+      (value <= .0031308
+          ? value * 12.92
+          : 1.055 * math.pow(value, 1 / 2.4) - .055);
 }
 
 String _mapChannels(String hex, double Function(int channel) map) {

@@ -368,7 +368,7 @@ void main() {
     expect(shapes.single.gradient, isNotNull);
     expect(shapes.single.gradient!.stops.map((s) => (s.position, s.color)), [
       (0.0, '800000'),
-      (1.0, '8080FF'),
+      (1.0, 'BCBCFF'),
     ]);
     expect(shapes.single.gradient!.angleDegrees, 90);
   });
