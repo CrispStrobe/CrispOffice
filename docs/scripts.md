@@ -101,6 +101,33 @@ Rules see the words around, not the meaning. Check the result; the
 [benchmarks](https://github.com/CrispStrobe/crisp-diacritics) tell how often
 Hebrew and Greek are right.
 
+## Find words however they are marked
+
+Find (Ctrl+F) takes letters without marks for all their forms: `שלום` finds
+`שָׁלוֹם`, `λογος` finds `λόγος` and `ΛΌΓΟΣ`, `كتاب` finds `كِتَابٌ` and `كتـاب`. Marks that you
+type must be there: `שָׁ` does not find `שִׁ`. A grave counts as an acute, and the
+Persian ی and ک as ي and ك. This also holds for replacing, in documents, sheets
+and slides. **Match points and accents exactly**, under **More**, turns it off.
+Accents on Latin letters always count: `schon` does not find `schön`.
+
+The search in a PDF leaves the marks aside in the text and in the query. It also
+finds `finden` where a ligature is printed, and `ist` where it has a long s.
+
+The searches in Notes, Tasks, Contacts and Calendar, in tracked changes and in
+the outline, form fields and layers of a PDF take marks as Find does. Those in
+Mail and its archive leave the marks aside altogether, in the query, too, and so
+do mail rules. Mail that was stored before is included: the first search for
+such a word brings the index up to date, which can take a moment.
+
+## Sort words
+
+Tables, sheets, notes, contacts, mail folders and lists of mail are sorted as in
+a dictionary: `Österreich` stands after `Ostern`, `ἀρχή` before `βίος`, and a word
+with vowel signs beside the same word without. The Persian letters have their
+places in the Arabic alphabet, and the ʿ and ʾ of transliterations do not count.
+Languages that put letters with marks at the end of the alphabet, such as
+Swedish, have no order of their own.
+
 ## Fonts that show more than the text says
 
 [Tashkeel Kitab](https://github.com/ieasybooks/tashkeel-kitab) shows vowel signs,

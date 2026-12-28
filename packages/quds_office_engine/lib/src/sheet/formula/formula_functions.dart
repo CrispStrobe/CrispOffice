@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:intl/intl.dart';
 
+import '../../office/office_collation.dart';
 import '../model/sml_analysis.dart';
 import '../model/sml_workbook.dart';
 import '../styles/sml_styles.dart';
@@ -2045,7 +2046,7 @@ abstract final class FormulaFunctions {
       };
     }
     return (value) =>
-        value is String && ordered(value.toLowerCase().compareTo(lower));
+        value is String && ordered(compareOfficeText(value, lower));
   }
 
   static bool Function(String)? _criterionWildcard(String pattern) {

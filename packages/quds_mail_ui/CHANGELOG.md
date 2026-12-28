@@ -1,5 +1,7 @@
 ## Unreleased
 
+- `MailMessageList.normalizeSearch` and `compareText` let hosts decide which
+  texts match and how senders and subjects are ordered.
 - Let hosts translate the badges of signed and encrypted messages and the
   notices for pictures and failed actions (`MailReaderLabels.signed`,
   `encrypted`, `hostActionFailed`, `inlineImageFailed`, `inlineImageDecoding`).

@@ -1,3 +1,4 @@
+import '../../office/office_collation.dart';
 import 'sml_conditional_format.dart';
 import 'sml_workbook.dart';
 
@@ -603,19 +604,26 @@ abstract final class SmlAnalysis {
       for (final SmlSortKey key in keys) {
         final String left = sheet.cell(SmlCellRef(key.column, a)).asString;
         final String right = sheet.cell(SmlCellRef(key.column, b)).asString;
+        // Blank cells are last in either direction.
+        if (left.isEmpty || right.isEmpty) {
+          if (left.isEmpty && right.isEmpty) continue;
+          return left.isEmpty ? 1 : -1;
+        }
         final double? ln = double.tryParse(left);
         final double? rn = double.tryParse(right);
-        final int cmp;
-        if (ln != null && rn != null) {
-          cmp = ln.compareTo(rn);
-        } else {
-          cmp = left.toLowerCase().compareTo(right.toLowerCase());
-        }
+        final int cmp = switch ((ln, rn)) {
+          (final double ln, final double rn) => ln.compareTo(rn),
+          // Numbers come before texts.
+          (double(), null) => -1,
+          (null, double()) => 1,
+          _ => compareOfficeText(left, right),
+        };
         if (cmp != 0) {
           return key.ascending ? cmp : -cmp;
         }
       }
-      return 0;
+      // Equal rows keep their order, which List.sort alone does not ensure.
+      return a.compareTo(b);
     });
     final List<Map<int, SmlCell>> snapshot = <Map<int, SmlCell>>[
       for (final int r in body)

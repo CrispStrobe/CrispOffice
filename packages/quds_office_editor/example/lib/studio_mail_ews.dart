@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:quds_office_engine/quds_office_engine.dart'
+    show compareOfficeText;
 import 'package:quds_office_engine/quds_productivity_automation.dart'
     show
         ProductivityAction,
@@ -7900,6 +7902,8 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
           ),
         Expanded(
           child: MailMessageList(
+            normalizeSearch: mailSearchText,
+            compareText: compareOfficeText,
             key: _messageListKey,
             fetchStatus: _fetchActivity,
             searchFolderLabel: widget.strings.mailServerSearch,
