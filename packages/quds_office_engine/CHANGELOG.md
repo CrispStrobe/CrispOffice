@@ -1487,6 +1487,16 @@ All notable changes to `quds_office_engine` are documented here.
   Greek, Hebrew, Arabic and Persian.
 - `SmlFillSeries` continues cells: numbers with their trend, dates, times, names
   of days and months in many languages, and numbers within texts.
+- Data validation in ODS files is written as LibreOffice does it. Limits other
+  than numbers, "not equal", dates and lengths of texts were lost or wrong there,
+  and wrong values were never refused. Limits with times, "not between" and
+  formulas are read as well.
+- A rule for many rows stays one rule in ODS files. From 1,001 rows on, such a
+  file could not be opened again, and a rule for a whole column was not saved.
+- Lists that come from cells in ODS files follow these cells, instead of keeping
+  a copy of what was in them.
+- Named ranges in ODS files no longer move along with the cell that uses them,
+  and days that are counted from 1904 stay the same days.
 
 ## 1.5.0
 

@@ -16,6 +16,7 @@ import '../../opc/zip/zip_reader.dart';
 import '../../visual/office_visual.dart';
 import '../../xml/xml_node.dart';
 import '../../xml/xml_reader.dart';
+import '../formula/formula_refs.dart';
 import '../model/sml_analysis.dart';
 import '../model/sml_workbook.dart';
 import '../styles/sml_styles.dart';
@@ -27,21 +28,10 @@ typedef _OdsImage = ({
   double width,
   double height,
 });
-typedef _OdsValidation = ({
-  SmlValidationKind kind,
-  SmlValidationOperator operator,
-  String formula1,
-  String formula2,
-  List<String> items,
-  bool allowBlank,
-  String promptTitle,
-  String prompt,
-  String errorTitle,
-  String error,
-  String errorStyle,
-  SmlRange? sourceRange,
-  String? sourceSheet,
-});
+
+/// A rule whose range is not known yet, and the cell its references are
+/// written for.
+typedef _OdsValidation = ({SmlDataValidation rule, SmlCellRef? base});
 typedef _OdsCellContent = ({
   Object? value,
   String? formula,
@@ -187,21 +177,23 @@ abstract final class OdsSheetReader {
         _odfDefaultRowHeightPoints;
     // ODF stores shared definitions beside the worksheet tables. Keep legacy
     // table-local definitions scoped to their own sheet for compatibility.
+    final nullDate = spreadsheet
+        .firstChild('calculation-settings', namespaceUri: _table)
+        ?.firstChild('null-date', namespaceUri: _table);
+    if (nullDate != null &&
+        (_attribute(nullDate, 'date-value', _table) ?? '').startsWith(
+          '1904-01-01',
+        )) {
+      book.uses1904Dates = true;
+      budget.firstDay = 1462;
+    }
     final sharedValidations = <String, _OdsValidation>{};
     for (final container in spreadsheet.childrenNamed(
       'content-validations',
       namespaceUri: _table,
     )) {
-      sharedValidations.addAll(_readValidationDefinitions(container));
+      sharedValidations.addAll(_readValidationDefinitions(container, budget));
     }
-    final pendingValidations =
-        <
-          ({
-            SmlWorksheet sheet,
-            List<SmlCellRef> refs,
-            _OdsValidation definition,
-          })
-        >[];
     for (final table in tables) {
       final name = _attribute(table, 'name', _table)?.trim();
       final tableStyle = _styleChain(
@@ -254,9 +246,9 @@ abstract final class OdsSheetReader {
       );
       final validationDefinitions = <String, _OdsValidation>{
         ...sharedValidations,
-        ..._readValidationDefinitions(table),
+        ..._readValidationDefinitions(table, budget),
       };
-      final validationRefs = <String, List<SmlCellRef>>{};
+      final validationAreas = <String, List<SmlRange>>{};
       var rowIndex = 0;
       final pendingRowHeights = <({int start, int count, double height})>[];
       for (final row in _members(table, 'table-row', const {
@@ -307,7 +299,6 @@ abstract final class OdsSheetReader {
                 SmlCell? cell,
                 _OdsAnnotation? annotation,
                 List<_OdsImage> images,
-                String? validationName,
               })
             >[];
         var column = 0;
@@ -362,9 +353,24 @@ abstract final class OdsSheetReader {
             'content-validation-name',
             _table,
           );
-          final hasValidation = validationDefinitions.containsKey(
-            validationName,
-          );
+          if (validationName != null &&
+              validationDefinitions.containsKey(validationName)) {
+            if (column + repeat > SmlWorksheet.excelColumnCount ||
+                rowIndex + rowRepeat > SmlWorksheet.excelRowCount) {
+              throw const OdsSheetFormatException(
+                'ODS data exceeds the supported grid',
+              );
+            }
+            // Rules may cover whole columns, so these are kept as areas.
+            validationAreas
+                .putIfAbsent(validationName, () => <SmlRange>[])
+                .add(
+                  SmlRange(
+                    SmlCellRef(column, rowIndex),
+                    SmlCellRef(column + repeat - 1, rowIndex + rowRepeat - 1),
+                  ),
+                );
+          }
           final explicitStyle = _attribute(element, 'style-name', _table);
           final defaultStyle = explicitStyle ?? rowDefault;
           for (final run in _cellStyleRuns(
@@ -384,12 +390,7 @@ abstract final class OdsSheetReader {
               preserveEmptyStyle:
                   explicitStyle != null && explicitStyle != 'Default',
             );
-            if (cell != null || colSpan > 1 || rowSpan > 1 || hasValidation) {
-              if (cell == null && hasValidation) {
-                // Blank input cells still carry rules. Charge their expanded
-                // references to the same budget as materialized cells.
-                budget.cells(run.repeat * rowRepeat);
-              }
+            if (cell != null || colSpan > 1 || rowSpan > 1) {
               if (run.column + run.repeat + colSpan - 1 > _maxColumns ||
                   rowIndex + rowRepeat + rowSpan - 1 > _maxRows) {
                 throw const OdsSheetFormatException(
@@ -436,7 +437,6 @@ abstract final class OdsSheetReader {
                 cell: cell,
                 annotation: content.annotation,
                 images: content.images,
-                validationName: validationName,
               ));
             }
           }
@@ -479,11 +479,6 @@ abstract final class OdsSheetReader {
             for (final entry in entries) {
               for (var c = 0; c < entry.repeat; c++) {
                 final ref = SmlCellRef(entry.column + c, rowIndex + r);
-                if (entry.validationName case final name?) {
-                  validationRefs
-                      .putIfAbsent(name, () => <SmlCellRef>[])
-                      .add(ref);
-                }
                 if (sheet.merges.isNotEmpty) {
                   budget.mergeCoverage(sheet.merges.length);
                   if (sheet.merges.any((merge) => merge.containsRef(ref))) {
@@ -551,62 +546,19 @@ abstract final class OdsSheetReader {
         _readConditionalFormats(table, styles, budget),
       );
       for (final definition in validationDefinitions.entries) {
-        final refs = validationRefs[definition.key];
-        if (refs == null || refs.isEmpty) continue;
-        if (definition.value.items.isEmpty &&
-            definition.value.sourceRange != null) {
-          pendingValidations.add((
-            sheet: sheet,
-            refs: refs,
-            definition: definition.value,
-          ));
-          continue;
-        }
-        _addValidations(sheet, refs, definition.value, budget);
+        final areas = validationAreas[definition.key];
+        if (areas == null) continue;
+        _addValidations(sheet, areas, definition.value, budget);
       }
       book.sheets.add(sheet);
     }
-    for (final pending in pendingValidations) {
-      final definition = pending.definition;
-      final sourceName = definition.sourceSheet;
-      final sourceRange = definition.sourceRange;
-      if (sourceName == null || sourceRange == null) continue;
-      final source = book.sheetByName(sourceName);
-      if (source == null) continue;
-      if (sourceRange.minRow < 0 ||
-          sourceRange.minCol < 0 ||
-          sourceRange.maxRow >= 1048576 ||
-          sourceRange.maxCol >= 16384) {
-        throw const OdsSheetFormatException(
-          'Invalid ODS validation source range',
-        );
-      }
-      budget.validationSourceCells(
-        sourceRange.maxRow - sourceRange.minRow + 1,
-        sourceRange.maxCol - sourceRange.minCol + 1,
+    // A list from a sheet that is missing cannot be offered.
+    for (final sheet in book.sheets) {
+      sheet.validations.removeWhere(
+        (rule) =>
+            rule.listSourceSheet != null &&
+            book.sheetByName(rule.listSourceSheet!) == null,
       );
-      final items = <String>[];
-      for (final ref in sourceRange.cells) {
-        final value = source.cellOrNull(ref)?.asString ?? '';
-        if (value.isNotEmpty && !items.contains(value)) items.add(value);
-        if (items.length >= 1000) break;
-      }
-      if (items.isEmpty) continue;
-      _addValidations(pending.sheet, pending.refs, (
-        kind: SmlValidationKind.list,
-        operator: SmlValidationOperator.between,
-        formula1: items.join(','),
-        formula2: '',
-        items: items,
-        allowBlank: definition.allowBlank,
-        promptTitle: definition.promptTitle,
-        prompt: definition.prompt,
-        errorTitle: definition.errorTitle,
-        error: definition.error,
-        errorStyle: definition.errorStyle,
-        sourceRange: sourceRange,
-        sourceSheet: sourceName,
-      ), budget);
     }
     _readOdsNamedMetadata(spreadsheet, book);
     return book;
@@ -753,207 +705,291 @@ abstract final class OdsSheetReader {
 
   static void _addValidations(
     SmlWorksheet sheet,
-    List<SmlCellRef> refs,
+    List<SmlRange> areas,
     _OdsValidation definition,
     _OdsBudget budget,
   ) {
-    refs.sort(
-      (a, b) =>
-          a.row == b.row ? a.col.compareTo(b.col) : a.row.compareTo(b.row),
-    );
-    var index = 0;
-    while (index < refs.length) {
-      var end = index;
-      while (end + 1 < refs.length &&
-          refs[end + 1].row == refs[index].row &&
-          refs[end + 1].col == refs[end].col + 1) {
-        end++;
+    // Cells follow each other in rows. Those of one rule become blocks again.
+    final blocks = <SmlRange>[];
+    final open = <(int, int), int>{};
+    for (var i = 0; i < areas.length; i++) {
+      var area = areas[i];
+      while (i + 1 < areas.length &&
+          areas[i + 1].minRow == area.minRow &&
+          areas[i + 1].minCol == area.maxCol + 1) {
+        area = SmlRange(area.start, areas[++i].end);
       }
+      final columns = (area.minCol, area.maxCol);
+      final above = open[columns];
+      if (above != null && blocks[above].maxRow + 1 == area.minRow) {
+        blocks[above] = SmlRange(blocks[above].start, area.end);
+      } else {
+        open[columns] = blocks.length;
+        blocks.add(area);
+      }
+    }
+    final (:rule, :base) = definition;
+    final from = base ?? blocks.first.start;
+    for (final block in blocks) {
+      String moved(String formula) =>
+          formula.isEmpty ||
+              rule.kind == SmlValidationKind.list && !rule.hasListFormula
+          ? formula
+          : FormulaRefShift.shift(
+              formula,
+              rows: block.minRow - from.row,
+              columns: block.minCol - from.col,
+            );
       budget.validation();
       sheet.validations.add(
-        SmlDataValidation(
-          range: SmlRange.parse('${refs[index].a1}:${refs[end].a1}'),
-          kind: definition.kind,
-          operator: definition.operator,
-          formula1: definition.formula1,
-          formula2: definition.formula2,
-          allowBlank: definition.allowBlank,
-          promptTitle: definition.promptTitle,
-          prompt: definition.prompt,
-          errorTitle: definition.errorTitle,
-          error: definition.error,
-          errorStyle: definition.errorStyle,
-          listSourceRange: definition.sourceRange,
-          listSourceSheet: definition.sourceSheet,
+        rule.copyWith(
+          range: block,
+          formula1: moved(rule.formula1),
+          formula2: moved(rule.formula2),
         ),
       );
-      index = end + 1;
     }
   }
 
   static Map<String, _OdsValidation> _readValidationDefinitions(
     XmlElement table,
+    _OdsBudget budget,
   ) {
     final definitions = <String, _OdsValidation>{};
-    final listCondition = RegExp(
-      r'cell-content-is-in-list\((.*)\)\s*$',
-      dotAll: true,
-    );
-    final between = RegExp(r'cell-content-is-between\(([^,]+),([^)]+)\)');
-    final comparison = RegExp(
-      r'cell-content(?:-text-length)?\(\)\s*(>=|<=|<>|!=|>|<|=)\s*([^\s)]+)',
-    );
     for (final validation in _descendants(
       table,
       'content-validation',
       _table,
     )) {
       final name = _attribute(validation, 'name', _table);
-      final condition = _attribute(validation, 'condition', _table);
-      if (name == null || condition == null) continue;
-      final lowerCondition = condition.toLowerCase();
-      final allowBlank =
-          _attribute(validation, 'allow-empty-cell', _table) != 'false';
-      var promptTitle = '';
-      var prompt = '';
-      var errorTitle = _attribute(validation, 'title', _table) ?? '';
-      var error = _attribute(validation, 'message', _table) ?? '';
-      var errorStyle = 'stop';
+      if (name == null) continue;
+      final condition = _attribute(validation, 'condition', _table) ?? '';
+      final rule = _readValidationCondition(condition, budget.firstDay);
+      if (rule == null) continue;
+      rule
+        ..allowBlank =
+            _attribute(validation, 'allow-empty-cell', _table) != 'false'
+        ..errorTitle = _attribute(validation, 'title', _table) ?? ''
+        ..error = _attribute(validation, 'message', _table) ?? '';
+      // Without a message, other values are accepted silently.
+      rule.showErrorMessage =
+          rule.errorTitle.isNotEmpty || rule.error.isNotEmpty;
       for (final child in validation.childElements) {
         final title = _attribute(child, 'title', _table) ?? '';
         final text = _text(child).trim();
+        final shown = _attribute(child, 'display', _table) != 'false';
         if (_is(child, 'help-message', _table)) {
-          promptTitle = title;
-          prompt = text;
+          rule
+            ..promptTitle = title
+            ..prompt = text
+            ..showInputMessage = shown;
         } else if (_is(child, 'error-message', _table)) {
-          errorTitle = title;
-          error = text;
-          errorStyle = _attribute(child, 'message-type', _table) ?? 'stop';
-        }
-      }
-      final listMatch = listCondition.firstMatch(condition);
-      if (listMatch != null) {
-        var argument = listMatch.group(1)!.trim();
-        if (argument.startsWith('[') && argument.endsWith(']')) {
-          argument = argument.substring(1, argument.length - 1).trim();
-        }
-        final items = <String>[];
-        SmlRange? sourceRange;
-        String? sourceSheet;
-        if (argument.contains(':') &&
-            !argument.contains(';') &&
-            !argument.contains('"')) {
-          final parsed = _odsRangeAddress(argument);
-          sourceRange = parsed?.range;
-          sourceSheet = parsed?.sheet;
-        } else {
-          for (final raw in argument.split(';')) {
-            var item = raw.trim();
-            if (item.length >= 2 &&
-                item.startsWith('"') &&
-                item.endsWith('"')) {
-              item = item.substring(1, item.length - 1).replaceAll('""', '"');
+          rule
+            ..errorTitle = title
+            ..error = text
+            ..errorStyle = switch (_attribute(child, 'message-type', _table)) {
+              'warning' => 'warning',
+              'information' => 'information',
+              _ => 'stop',
             }
-            if (item.isNotEmpty) items.add(item);
-          }
+            ..showErrorMessage = shown;
         }
-        if (items.isEmpty && sourceRange == null) continue;
-        definitions[name] = (
-          kind: SmlValidationKind.list,
-          operator: SmlValidationOperator.between,
-          formula1: items.join(','),
-          formula2: '',
-          items: items,
-          allowBlank: allowBlank,
-          promptTitle: promptTitle,
-          prompt: prompt,
-          errorTitle: errorTitle,
-          error: error,
-          errorStyle: errorStyle,
-          sourceRange: sourceRange,
-          sourceSheet: sourceSheet,
-        );
+      }
+      if (rule.kind == SmlValidationKind.any &&
+          rule.promptTitle.isEmpty &&
+          rule.prompt.isEmpty) {
         continue;
       }
-
-      final SmlValidationKind kind;
-      if (lowerCondition.contains('cell-content-is-whole-number')) {
-        kind = SmlValidationKind.whole;
-      } else if (lowerCondition.contains('cell-content-is-decimal-number')) {
-        kind = SmlValidationKind.decimal;
-      } else if (lowerCondition.contains('cell-content-is-date')) {
-        kind = SmlValidationKind.date;
-      } else if (lowerCondition.contains('cell-content-text-length')) {
-        kind = SmlValidationKind.textLength;
-      } else if (lowerCondition.contains('is-true-formula(')) {
-        final start = condition.indexOf('is-true-formula(');
-        final open = condition.indexOf('(', start);
-        final close = condition.lastIndexOf(')');
-        if (open < 0 || close <= open) continue;
-        final expression = condition.substring(open + 1, close).trim();
-        final translated = _translateFormula('of:=$expression');
-        if (translated == null || translated.isEmpty) continue;
-        definitions[name] = (
-          kind: SmlValidationKind.custom,
-          operator: SmlValidationOperator.between,
-          formula1: translated,
-          formula2: '',
-          items: const <String>[],
-          allowBlank: allowBlank,
-          promptTitle: promptTitle,
-          prompt: prompt,
-          errorTitle: errorTitle,
-          error: error,
-          errorStyle: errorStyle,
-          sourceRange: null,
-          sourceSheet: null,
-        );
-        continue;
-      } else {
-        continue;
-      }
-      var operator = SmlValidationOperator.between;
-      var formula1 = '';
-      var formula2 = '';
-      final betweenMatch = between.firstMatch(condition);
-      if (betweenMatch != null) {
-        formula1 = betweenMatch.group(1)!.trim();
-        formula2 = betweenMatch.group(2)!.trim();
-      } else {
-        final comparisonMatch = comparison.firstMatch(condition);
-        if (comparisonMatch == null) continue;
-        formula1 = comparisonMatch.group(2)!.trim();
-        operator = switch (comparisonMatch.group(1)!) {
-          '>=' => SmlValidationOperator.greaterThanOrEqual,
-          '<=' => SmlValidationOperator.lessThanOrEqual,
-          '<>' || '!=' => SmlValidationOperator.notEqual,
-          '>' => SmlValidationOperator.greaterThan,
-          '<' => SmlValidationOperator.lessThan,
-          '=' => SmlValidationOperator.equal,
-          _ => SmlValidationOperator.between,
-        };
-      }
-      if (kind == SmlValidationKind.date) {
-        formula1 = _validationDateValue(formula1);
-        if (formula2.isNotEmpty) formula2 = _validationDateValue(formula2);
-      }
+      final base = RegExp(
+        r'\.\$?([A-Za-z]{1,3})\$?([0-9]{1,7})$',
+      ).firstMatch(_attribute(validation, 'base-cell-address', _table) ?? '');
       definitions[name] = (
-        kind: kind,
-        operator: operator,
-        formula1: formula1,
-        formula2: formula2,
-        items: const <String>[],
-        allowBlank: allowBlank,
-        promptTitle: promptTitle,
-        prompt: prompt,
-        errorTitle: errorTitle,
-        error: error,
-        errorStyle: errorStyle,
-        sourceRange: null,
-        sourceSheet: null,
+        rule: rule,
+        base: base == null
+            ? null
+            : SmlCellRef.parse('${base.group(1)}${base.group(2)}'),
       );
     }
     return definitions;
+  }
+
+  /// What a condition such as `of:cell-content-is-whole-number() and
+  /// cell-content-is-between(1,10)` allows. Null if it is not understood.
+  static SmlDataValidation? _readValidationCondition(
+    String condition,
+    int firstDay,
+  ) {
+    SmlDataValidation made(
+      SmlValidationKind kind, {
+      SmlValidationOperator operator = SmlValidationOperator.between,
+      String formula1 = '',
+      String formula2 = '',
+    }) => SmlDataValidation(
+      range: SmlRange.parse('A1'),
+      kind: kind,
+      operator: operator,
+      formula1: formula1,
+      formula2: formula2,
+    );
+    // The prefix names the language of the formulas in it.
+    final text = condition
+        .trim()
+        .replaceFirst(RegExp(r'^[A-Za-z][A-Za-z0-9]*:(?!:)'), '')
+        .trim();
+    if (text.isEmpty) return made(SmlValidationKind.any);
+    final lower = text.toLowerCase();
+
+    /// The arguments of the function that [name] begins.
+    List<String>? arguments(String name, String separator) {
+      final at = lower.indexOf(name);
+      if (at < 0) return null;
+      final end = text.lastIndexOf(')');
+      final start = at + name.length;
+      return end < start
+          ? null
+          : _splitArguments(text.substring(start, end), separator);
+    }
+
+    String? formula(String source) {
+      try {
+        return _translateFormula('of:=$source');
+      } on OdsSheetFormatException {
+        return null;
+      }
+    }
+
+    if (lower.startsWith('is-true-formula(')) {
+      final end = text.lastIndexOf(')');
+      final start = 'is-true-formula('.length;
+      final translated = end < start
+          ? null
+          : _translateFormula('of:=${text.substring(start, end).trim()}');
+      return translated == null
+          ? null
+          : made(SmlValidationKind.custom, formula1: translated);
+    }
+    if (arguments('cell-content-is-in-list(', ';') case final entries?) {
+      if (entries.length == 1) {
+        final entry = entries.single;
+        final source = entry.startsWith('[') && entry.endsWith(']')
+            ? entry.substring(1, entry.length - 1)
+            : entry;
+        final address = source.startsWith('"')
+            ? null
+            : _odsRangeAddress(source.startsWith('.') ? 'x$source' : source);
+        if (address != null) {
+          final reference = formula('[$source]');
+          if (reference == null) return null;
+          final rule = made(SmlValidationKind.list, formula1: '=$reference');
+          if (!source.startsWith('.')) rule.listSourceSheet = address.sheet;
+          // Other references move along with the cell that the rule is for.
+          if (RegExp(
+            r'^[^:]*\$[A-Za-z]+\$[0-9]+(?::[^:]*\$[A-Za-z]+\$[0-9]+)?$',
+          ).hasMatch(source)) {
+            rule.listSourceRange = address.range;
+          }
+          return rule;
+        }
+        if (!entry.startsWith('"') &&
+            entry.isNotEmpty &&
+            double.tryParse(entry) == null) {
+          final translated = formula(entry);
+          return translated == null
+              ? null
+              : made(SmlValidationKind.list, formula1: '=$translated');
+        }
+      }
+      final items = [
+        for (final entry in entries)
+          if (entry.length >= 2 && entry.startsWith('"') && entry.endsWith('"'))
+            entry.substring(1, entry.length - 1).replaceAll('""', '"')
+          else
+            entry,
+      ].where((item) => item.isNotEmpty);
+      return items.isEmpty
+          ? null
+          : made(SmlValidationKind.list, formula1: items.join(','));
+    }
+
+    final SmlValidationKind kind;
+    if (lower.startsWith('cell-content-is-whole-number()')) {
+      kind = SmlValidationKind.whole;
+    } else if (lower.startsWith('cell-content-is-decimal-number()')) {
+      kind = SmlValidationKind.decimal;
+    } else if (lower.startsWith('cell-content-is-date()')) {
+      kind = SmlValidationKind.date;
+    } else if (lower.startsWith('cell-content-is-time()')) {
+      kind = SmlValidationKind.time;
+    } else if (lower.startsWith('cell-content-text-length')) {
+      kind = SmlValidationKind.textLength;
+    } else {
+      return null;
+    }
+    String? limit(String raw) {
+      final source = raw.trim();
+      if (source.isEmpty) return null;
+      if (kind == SmlValidationKind.date) {
+        final date = _validationDateValue(source);
+        if (date != source) return '${int.parse(date) - firstDay}';
+      }
+      return double.tryParse(source) == null ? formula(source) : source;
+    }
+
+    for (final (name, operator) in const [
+      ('-is-between(', SmlValidationOperator.between),
+      ('-is-not-between(', SmlValidationOperator.notBetween),
+    ]) {
+      final limits = arguments(name, ',');
+      if (limits == null) continue;
+      if (limits.length != 2) return null;
+      final from = limit(limits[0]);
+      final to = limit(limits[1]);
+      return from == null || to == null
+          ? null
+          : made(kind, operator: operator, formula1: from, formula2: to);
+    }
+    final comparison = RegExp(
+      r'(?:cell-content|cell-content-text-length)\(\)\s*(>=|<=|<>|!=|>|<|=)(.*)$',
+      dotAll: true,
+    ).firstMatch(text);
+    final value = comparison == null ? null : limit(comparison.group(2)!);
+    if (value == null) return null;
+    return made(
+      kind,
+      formula1: value,
+      operator: switch (comparison!.group(1)!) {
+        '>=' => SmlValidationOperator.greaterThanOrEqual,
+        '<=' => SmlValidationOperator.lessThanOrEqual,
+        '<>' || '!=' => SmlValidationOperator.notEqual,
+        '>' => SmlValidationOperator.greaterThan,
+        '<' => SmlValidationOperator.lessThan,
+        _ => SmlValidationOperator.equal,
+      },
+    );
+  }
+
+  /// [text] at each [separator] that is not within quotes or brackets.
+  static List<String> _splitArguments(String text, String separator) {
+    final parts = <String>[];
+    var start = 0;
+    var depth = 0;
+    String? quote;
+    for (var i = 0; i < text.length; i++) {
+      final char = text[i];
+      if (quote != null) {
+        if (char == quote) quote = null;
+      } else if (char == '"' || char == "'") {
+        quote = char;
+      } else if (char == '(' || char == '[' || char == '{') {
+        depth++;
+      } else if (char == ')' || char == ']' || char == '}') {
+        depth--;
+      } else if (char == separator && depth == 0) {
+        parts.add(text.substring(start, i).trim());
+        start = i + 1;
+      }
+    }
+    return parts..add(text.substring(start).trim());
   }
 
   static String _validationDateValue(String raw) {
@@ -1534,7 +1570,7 @@ abstract final class OdsSheetReader {
         if (parsed == null) {
           throw const OdsSheetFormatException('Invalid ODS date');
         }
-        value = _excelSerial(parsed);
+        value = _excelSerial(parsed) - budget.firstDay;
       case 'time':
         value = _odfDurationDays(_attribute(element, 'time-value', _office));
         if (value == null) {
@@ -2358,20 +2394,10 @@ class _OdsBudget {
   int _images = 0;
   int _conditionalFormats = 0;
   int _validations = 0;
-  int _validationSourceCells = 0;
 
-  void validationSourceCells(int rows, int columns) {
-    // Check before multiplying: hostile coordinates must not wrap an int and
-    // turn an enormous range into an apparently small work charge.
-    if (rows <= 0 ||
-        columns <= 0 ||
-        rows > (2000000 - _validationSourceCells) ~/ columns) {
-      throw const OdsSheetFormatException(
-        'ODS validation source work limit (2000000 cells)',
-      );
-    }
-    _validationSourceCells += rows * columns;
-  }
+  /// The number that the first day of the workbook has when days are counted
+  /// from 1900: other than 0 if it counts them from 1904.
+  int firstDay = 0;
 
   void comments(int count) {
     if (count > 10000 - _comments) {
@@ -2413,8 +2439,8 @@ class _OdsBudget {
   }
 
   void validation() {
-    if (++_validations > 1000) {
-      throw const OdsSheetFormatException('ODS validation limit (1000)');
+    if (++_validations > 10000) {
+      throw const OdsSheetFormatException('ODS validation limit (10000)');
     }
   }
 

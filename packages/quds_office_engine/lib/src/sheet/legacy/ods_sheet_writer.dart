@@ -171,6 +171,13 @@ abstract final class OdsSheetWriter {
     w.writeEndElement();
     w.writeStartElement('body', prefix: 'office');
     w.writeStartElement('spreadsheet', prefix: 'office');
+    if (book.uses1904Dates) {
+      w.writeRaw(
+        '<table:calculation-settings>'
+        '<table:null-date table:date-value="1904-01-01"/>'
+        '</table:calculation-settings>',
+      );
+    }
     final allValidations = [
       for (final definitions in layout.validationXml) ...definitions,
     ];
@@ -309,15 +316,6 @@ abstract final class OdsSheetWriter {
     for (final row in sheet.rowOutlineLevels.keys) {
       includeRow(row);
     }
-    for (final validation in sheet.validations) {
-      final count =
-          (validation.range.maxRow - validation.range.minRow + 1) *
-          (validation.range.maxCol - validation.range.minCol + 1);
-      if (count <= 100000) {
-        includeColumn(validation.range.maxCol);
-        includeRow(validation.range.maxRow);
-      }
-    }
     // Column declarations do not require empty cells on every worksheet row.
     var lastDeclaredColumn = maxCol;
     for (final col in sheet.columnWidths.keys) {
@@ -325,6 +323,10 @@ abstract final class OdsSheetWriter {
     }
     for (final col in sheet.columnProperties.keys) {
       if (col > lastDeclaredColumn) lastDeclaredColumn = col;
+    }
+    var lastColumn = lastDeclaredColumn;
+    for (final rule in sheet.validations) {
+      if (rule.range.maxCol > lastColumn) lastColumn = rule.range.maxCol;
     }
     for (var col = 0; col <= lastDeclaredColumn; col++) {
       w.writeStartElement('table-column', prefix: 'table');
@@ -338,6 +340,29 @@ abstract final class OdsSheetWriter {
       }
       w.writeEndElement();
     }
+    if (lastColumn > lastDeclaredColumn) {
+      w.writeEmptyElement(
+        'table-column',
+        prefix: 'table',
+        attributes: {
+          'table:default-cell-style-name': 'Default',
+          'table:number-columns-repeated': '${lastColumn - lastDeclaredColumn}',
+        },
+      );
+    }
+    void writeBlankRules(int row, int from) {
+      for (final (:count, :name) in layout.validationRuns(sheet, row, from)) {
+        w.writeEmptyElement(
+          'table-cell',
+          prefix: 'table',
+          attributes: {
+            'table:content-validation-name': ?name,
+            if (count > 1) 'table:number-columns-repeated': '$count',
+          },
+        );
+      }
+    }
+
     var openGroups = 0;
     for (var row = 0; row <= maxRow; row++) {
       final level = sheet.rowOutlineLevels[row] ?? 0;
@@ -364,11 +389,27 @@ abstract final class OdsSheetWriter {
         }
         _writeCell(w, sheet, col, row, merge, layout);
       }
+      writeBlankRules(row, maxCol + 1);
       w.writeEndElement();
     }
     while (openGroups > 0) {
       w.writeEndElement();
       openGroups--;
+    }
+    // Below, only rules are left. Rows that have the same ones are written once.
+    final bounds = {
+      maxRow + 1,
+      for (final rule in sheet.validations) ...[
+        rule.range.minRow,
+        rule.range.maxRow + 1,
+      ],
+    }.where((row) => row > maxRow).toList()..sort();
+    for (var i = 0; i + 1 < bounds.length; i++) {
+      final count = bounds[i + 1] - bounds[i];
+      w.writeStartElement('table-row', prefix: 'table');
+      if (count > 1) w.writeAttribute('table:number-rows-repeated', '$count');
+      writeBlankRules(bounds[i], 0);
+      w.writeEndElement();
     }
     final conditional = StringBuffer();
     for (final rule in sheet.conditionalFormats) {
@@ -729,7 +770,17 @@ abstract final class OdsSheetWriter {
       .replaceAll('"', '&quot;');
 
   static String _rangeAddress(String sheet, SmlRange range) =>
-      '\$${OdsSheetWriter._escapeSheet(sheet)}.${range.start.a1}:.${range.end.a1}';
+      '\$${OdsSheetWriter._escapeSheet(sheet)}${_absoluteCells(range)}';
+
+  /// Without the signs, a name or a list would move along with the cell that
+  /// uses it.
+  static String _absoluteCells(SmlRange range) {
+    String cell(SmlCellRef ref) => ref.a1.replaceFirstMapped(
+      RegExp(r'([A-Z]+)([0-9]+)'),
+      (match) => '.\$${match[1]}\$${match[2]}',
+    );
+    return '${cell(range.start)}:${cell(range.end)}';
+  }
 
   static String _baseAddress(String sheet) =>
       '\$${OdsSheetWriter._escapeSheet(sheet)}.\$A\$1';
@@ -886,9 +937,7 @@ class _OdsLayout {
             '${OdsSheetWriter._plainSheet(sheet.name)}.${rule.range.start.a1}',
           ),
         );
-        for (final ref in rule.range.cells) {
-          validationNames['${sheet.name}:${ref.a1}'] = name;
-        }
+        validationNames.putIfAbsent(sheet, () => []).add((rule.range, name));
       }
       this.validationXml.add(validationXml);
       tableStyle.add('ta$sheetIndex');
@@ -1009,7 +1058,9 @@ class _OdsLayout {
   final Map<String, String> conditionalStyles = {};
   final List<String> validationDefinitions = [];
   final List<List<String>> validationXml = [];
-  final Map<String, String> validationNames = {};
+  final Map<SmlWorksheet, List<(SmlRange, String)>> validationNames = {};
+  (SmlWorksheet, int)? _rulesOf;
+  List<(SmlRange, String)> _rowRules = const [];
   final Map<String, List<int>> media = {};
   final Map<String, List<_WriterImage>> images = {};
   var _validationCount = 0;
@@ -1024,8 +1075,47 @@ class _OdsLayout {
   List<_WriterImage> imagesAt(SmlWorksheet sheet, int col, int row) =>
       images['${sheet.name}:$col:$row'] ?? const <_WriterImage>[];
 
-  String? validationName(SmlWorksheet sheet, int col, int row) =>
-      validationNames['${sheet.name}:${SmlCellRef(col, row).a1}'];
+  /// The rules in [row], the one that counts first.
+  List<(SmlRange, String)> _rulesIn(SmlWorksheet sheet, int row) {
+    if (_rulesOf != (sheet, row)) {
+      _rulesOf = (sheet, row);
+      _rowRules = [
+        for (final (range, name)
+            in (validationNames[sheet] ?? const <(SmlRange, String)>[])
+                .reversed)
+          if (range.minRow <= row && range.maxRow >= row) (range, name),
+      ];
+    }
+    return _rowRules;
+  }
+
+  String? validationName(SmlWorksheet sheet, int col, int row) {
+    for (final (range, name) in _rulesIn(sheet, row)) {
+      if (range.minCol <= col && range.maxCol >= col) return name;
+    }
+    return null;
+  }
+
+  /// The rules of the cells in [row] from the column [from] on.
+  Iterable<({int count, String? name})> validationRuns(
+    SmlWorksheet sheet,
+    int row,
+    int from,
+  ) sync* {
+    final bounds = {
+      from,
+      for (final (range, _) in _rulesIn(sheet, row)) ...[
+        range.minCol,
+        range.maxCol + 1,
+      ],
+    }.where((col) => col >= from).toList()..sort();
+    for (var i = 0; i + 1 < bounds.length; i++) {
+      yield (
+        count: bounds[i + 1] - bounds[i],
+        name: validationName(sheet, bounds[i], row),
+      );
+    }
+  }
 
   static String _escapeAttr(String value) => OdsSheetWriter._escapeAttr(value);
 
@@ -1044,15 +1134,20 @@ class _OdsLayout {
     if (rule.promptTitle.isNotEmpty || rule.prompt.isNotEmpty) {
       buffer.write(
         '<table:help-message table:title="${_escapeAttr(rule.promptTitle)}" '
-        'table:display="true"><text:p>${_escapeAttr(rule.prompt)}</text:p>'
+        'table:display="${rule.showInputMessage != false}"><text:p>${_escapeAttr(rule.prompt)}</text:p>'
         '</table:help-message>',
       );
     }
-    if (rule.errorTitle.isNotEmpty || rule.error.isNotEmpty) {
+    // Without this element, every value would be accepted.
+    if (rule.kind != SmlValidationKind.any &&
+        (rule.showErrorMessage != false ||
+            rule.errorTitle.isNotEmpty ||
+            rule.error.isNotEmpty)) {
       buffer.write(
         '<table:error-message table:message-type="${rule.errorStyle}" '
         'table:title="${_escapeAttr(rule.errorTitle)}" '
-        'table:display="true"><text:p>${_escapeAttr(rule.error)}</text:p>'
+        'table:display="${rule.showErrorMessage != false}">'
+        '<text:p>${_escapeAttr(rule.error)}</text:p>'
         '</table:error-message>',
       );
     }
@@ -1064,38 +1159,29 @@ class _OdsLayout {
       OdsSheetWriter._dropOf(OdsSheetWriter._toOpenFormula(formula));
 
   static String _validationCondition(SmlDataValidation rule) {
-    String op(SmlValidationOperator operator) => switch (operator) {
-      SmlValidationOperator.between => 'between',
-      SmlValidationOperator.notBetween => 'not-between',
-      SmlValidationOperator.equal => '=',
-      SmlValidationOperator.notEqual => '<>',
-      SmlValidationOperator.greaterThan => '>',
-      SmlValidationOperator.lessThan => '<',
-      SmlValidationOperator.greaterThanOrEqual => '>=',
-      SmlValidationOperator.lessThanOrEqual => '<=',
-    };
     String value(String raw) {
-      if (rule.kind == SmlValidationKind.date) {
-        final serial = double.tryParse(raw);
-        if (serial != null) {
-          final date = excelSerialToDate(serial);
-          return '${date.year}-${date.month}-${date.day}';
-        }
-      }
-      return raw;
+      final text = raw.trim();
+      if (double.tryParse(text) != null) return text;
+      // A date in letters would be a subtraction in a formula.
+      final date = rule.kind == SmlValidationKind.date
+          ? SmlDataValidation.dateSerial(text)
+          : null;
+      return date == null
+          ? _openFormula(text)
+          : '${date == date.roundToDouble() ? date.round() : date}';
     }
 
     if (rule.kind == SmlValidationKind.list) {
-      if (rule.listSourceRange case final range?) {
-        final sheet = rule.listSourceSheet;
-        final address = sheet == null || sheet.isEmpty
-            ? '.${range.start.a1}:.${range.end.a1}'
-            : OdsSheetWriter._rangeAddress(sheet, range);
-        return 'of:cell-content-is-in-list([$address])';
-      }
       if (rule.hasListFormula) {
         final source = _openFormula(rule.formula1);
         return 'of:cell-content-is-in-list($source)';
+      }
+      if (rule.listSourceRange case final range?) {
+        final sheet = rule.listSourceSheet;
+        final address = sheet == null || sheet.isEmpty
+            ? OdsSheetWriter._absoluteCells(range)
+            : OdsSheetWriter._rangeAddress(sheet, range);
+        return 'of:cell-content-is-in-list([$address])';
       }
       final items = rule.listItems
           .map((item) => '"${item.replaceAll('"', '""')}"')
@@ -1109,24 +1195,29 @@ class _OdsLayout {
           : 'of:is-true-formula(${_openFormula(formula)})';
     }
     if (rule.kind == SmlValidationKind.any) return '';
-    final prefix = switch (rule.kind) {
-      SmlValidationKind.whole => 'of:cell-content-is-whole-number()',
-      SmlValidationKind.decimal => 'of:cell-content-is-decimal-number()',
-      SmlValidationKind.date => 'of:cell-content-is-date()',
-      SmlValidationKind.time => 'of:cell-content-is-time()',
-      SmlValidationKind.textLength => 'of:cell-content-text-length()',
-      _ => 'of:cell-content-is-whole-number()',
+    final length = rule.kind == SmlValidationKind.textLength;
+    final kind = switch (rule.kind) {
+      SmlValidationKind.decimal => 'cell-content-is-decimal-number() and ',
+      SmlValidationKind.date => 'cell-content-is-date() and ',
+      SmlValidationKind.time => 'cell-content-is-time() and ',
+      SmlValidationKind.textLength => '',
+      _ => 'cell-content-is-whole-number() and ',
     };
-    if (rule.operator == SmlValidationOperator.between ||
-        rule.operator == SmlValidationOperator.notBetween) {
-      final between = rule.operator == SmlValidationOperator.between
-          ? 'between'
-          : 'not-between';
-      return '$prefix and cell-content-is-$between('
-          '${value(rule.formula1)},${value(rule.formula2)})';
-    }
-    return '$prefix and cell-content()${op(rule.operator)}'
-        '${value(rule.formula1)}';
+    final subject = length ? 'cell-content-text-length' : 'cell-content';
+    final first = value(rule.formula1);
+    final comparison = switch (rule.operator) {
+      SmlValidationOperator.between =>
+        '-is-between($first,${value(rule.formula2)})',
+      SmlValidationOperator.notBetween =>
+        '-is-not-between($first,${value(rule.formula2)})',
+      SmlValidationOperator.equal => '()=$first',
+      SmlValidationOperator.notEqual => '()!=$first',
+      SmlValidationOperator.greaterThan => '()>$first',
+      SmlValidationOperator.lessThan => '()<$first',
+      SmlValidationOperator.greaterThanOrEqual => '()>=$first',
+      SmlValidationOperator.lessThanOrEqual => '()<=$first',
+    };
+    return 'of:$kind$subject$comparison';
   }
 
   String conditionalStyle(SmlConditionalRule rule) {
