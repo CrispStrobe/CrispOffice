@@ -118,8 +118,10 @@ void main() {
 
   testWidgets('chevron keeps its inward notch', (tester) async {
     final List<int> pixels = await _render(tester, 'chevron');
+    // The notch and the tip are half as deep as the shape is high.
     expect(_pixel(pixels, 35, 80), 0xFFFFFF);
-    expect(_pixel(pixels, 35, 35), 0xFF0000);
-    expect(_pixel(pixels, 80, 80), 0xFF0000);
+    expect(_pixel(pixels, 70, 80), 0xFFFFFF);
+    expect(_pixel(pixels, 45, 35), 0xFF0000);
+    expect(_pixel(pixels, 100, 80), 0xFF0000);
   });
 }

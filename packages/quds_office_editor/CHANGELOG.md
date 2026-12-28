@@ -4,6 +4,7 @@ All notable changes to `quds_office_editor` are documented here.
 
 ## Unreleased
 
+- Corners, tips and notches of ready-made shapes are as large as the file says.
 - Text boxes, arrows and other shapes of sheets are shown, over and under the charts as
   in their file, and sheets scroll as far as they go.
 - Charts and pictures on sheets that go to the left begin at the right side of their

@@ -632,6 +632,7 @@ class PmlShape {
     this.pathWidth,
     this.pathHeight,
     this.roundedCallout,
+    Map<String, int>? guides,
     this.visual,
     this.isBackgroundPicture = false,
     this.isBackgroundGradient = false,
@@ -662,7 +663,8 @@ class PmlShape {
     this.lineStart = PmlLineEnd.none,
     this.lineEnd = PmlLineEnd.none,
     this.hyperlinkUrl = '',
-  }) : textInsetOverrides = {...?textInsetOverrides},
+  }) : guides = guides ?? {},
+       textInsetOverrides = {...?textInsetOverrides},
        _textScale = _autofitRatio(textScale, 'textScale'),
        _lineSpacingReduction = _autofitRatio(
          lineSpacingReduction,
@@ -741,6 +743,10 @@ class PmlShape {
   int? pathWidth;
   int? pathHeight;
   PmlRoundedCallout? roundedCallout;
+
+  /// How large the corners and tips of a ready-made shape are, by the names
+  /// that the file format has for them.
+  Map<String, int> guides;
 
   /// visual API.
   OfficeVisual? visual;
@@ -1019,6 +1025,7 @@ class PmlShape {
       pathWidth: pathWidth,
       pathHeight: pathHeight,
       roundedCallout: roundedCallout,
+      guides: {...guides},
       visual: visual?.copy(),
       isBackgroundPicture: isBackgroundPicture,
       isBackgroundGradient: isBackgroundGradient,

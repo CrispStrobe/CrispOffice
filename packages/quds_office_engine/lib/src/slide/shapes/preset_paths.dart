@@ -20,6 +20,33 @@ abstract final class PresetPaths {
     return path.points;
   }
 
+  /// The outline of [shape] in units of a file for a place of [width] and
+  /// [height] points, or null if its kind says it all: rectangles, ellipses and
+  /// lines. Free ones have their own.
+  static List<PmlPathPoint>? ofShape(
+    PmlShape shape,
+    double width,
+    double height,
+  ) {
+    final (w, h) = (width * 12700, height * 12700);
+    switch (shape.preset) {
+      case PmlShapePreset.rect ||
+          PmlShapePreset.ellipse ||
+          PmlShapePreset.connector ||
+          PmlShapePreset.freeform:
+        return null;
+      case PmlShapePreset.roundRect when shape.roundedCallout != null:
+        final callout = shape.roundedCallout!;
+        return of('wedgeRoundRectCallout', w, h, {
+          'adj1': callout.tipX,
+          'adj2': callout.tipY,
+          'adj3': callout.corner,
+        });
+      case final preset:
+        return of(preset.name, w, h, shape.guides);
+    }
+  }
+
   /// How far a straight piece goes in a round part, in degrees.
   static const _step = 10.0;
 
@@ -35,6 +62,62 @@ abstract final class PresetPaths {
         side == 0 ? 0 : share * length / side;
 
     switch (preset) {
+      case 'rect':
+        p.polygon([(0, 0), (w, 0), (w, h), (0, h)]);
+      case 'roundRect':
+        final d = side * part('adj', 16667, 0.5);
+        p.corners([d, d, d, d], round: 15);
+      case 'ellipse':
+        p.oval(x, y, x, y);
+      case 'triangle':
+        p.polygon([(w * part('adj', 50000), 0), (w, h), (0, h)]);
+      case 'diamond':
+        p.polygon([(x, 0), (w, y), (x, h), (0, y)]);
+      case 'hexagon':
+        final d = side * part('adj', 25000, most(w, 0.5));
+        final high = y * free('vf', 115470) * math.sin(math.pi / 3);
+        p.polygon([
+          (0, y), (d, y - high), (w - d, y - high), //
+          (w, y), (w - d, y + high), (d, y + high),
+        ]);
+      case 'pentagon':
+        final (wide, high) = (free('hf', 105146), free('vf', 110557));
+        p.polygon([
+          for (var i = 0; i < 5; i++)
+            (
+              x + x * wide * math.sin(math.pi * 0.4 * i),
+              y * high - y * high * math.cos(math.pi * 0.4 * i),
+            ),
+        ]);
+      case 'homePlate' || 'chevron':
+        final d = side * part('adj', 50000, most(w));
+        p.polygon([
+          (0, 0), (w - d, 0), (w, y), (w - d, h), (0, h), //
+          if (preset == 'chevron') (d, y),
+        ]);
+      case 'parallelogram':
+        final d = side * part('adj', 25000, most(w));
+        p.polygon([(d, 0), (w, 0), (w - d, h), (0, h)]);
+      case 'trapezoid':
+        final d = side * part('adj', 25000, most(w, 0.5));
+        p.polygon([(d, 0), (w - d, 0), (w, h), (0, h)]);
+      case 'rightArrow' || 'leftArrow' || 'downArrow' || 'upArrow':
+        final flat = preset == 'rightArrow' || preset == 'leftArrow';
+        final back = preset == 'leftArrow' || preset == 'upArrow';
+        final (long, wide) = flat ? (w, h) : (h, w);
+        final half = wide * part('adj1', 50000) / 2;
+        final neck = long - side * part('adj2', 50000, most(long));
+        p.polygon([
+          for (final (along, across) in [
+            (0.0, wide / 2 - half), (neck, wide / 2 - half), (neck, 0.0), //
+            (long, wide / 2), (neck, wide), (neck, wide / 2 + half),
+            (0.0, wide / 2 + half),
+          ])
+            switch ((flat, back ? long - along : along)) {
+              (true, final along) => (along, across),
+              (false, final along) => (across, along),
+            },
+        ]);
       case 'rtTriangle':
         p.polygon([(0, h), (0, 0), (w, h)]);
       case 'octagon':
@@ -588,6 +671,8 @@ abstract final class PresetPaths {
           (8, 10),
           (2, 10),
         ]);
+      case 'flowChartInputOutput':
+        p.polygon([(w / 5, 0), (w, 0), (w * 4 / 5, h), (0, h)]);
       case 'flowChartManualInput':
         p.grid(5, 5, const [(0, 1), (5, 0), (5, 5), (0, 5)]);
       case 'flowChartManualOperation':

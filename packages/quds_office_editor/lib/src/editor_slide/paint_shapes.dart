@@ -251,68 +251,59 @@ mixin _ShapePainting {
   }
 
   void _paintOutline(Canvas canvas, PmlShape shape, Rect r, Paint paint) {
+    final callout = shape.roundedCallout;
+    if (shape.preset == PmlShapePreset.roundRect && callout != null) {
+      canvas.drawPath(_roundedCalloutPath(r, callout), paint);
+      return;
+    }
+    if (PresetPaths.ofShape(shape, r.width, r.height) case final outline?) {
+      canvas.drawPath(
+        _pathOf(outline, r, 1 / 12700, 1 / 12700, closed: true),
+        paint,
+      );
+      return;
+    }
     switch (shape.preset) {
-      case PmlShapePreset.rect:
-        canvas.drawRect(r, paint);
-      case PmlShapePreset.roundRect:
-        final callout = shape.roundedCallout;
-        if (callout != null) {
-          canvas.drawPath(_roundedCalloutPath(r, callout), paint);
-          return;
-        }
-        final double radius = math.min(8, r.shortestSide / 4);
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(r, Radius.circular(radius)),
-          paint,
-        );
       case PmlShapePreset.ellipse:
         canvas.drawOval(r, paint);
-      case PmlShapePreset.triangle:
-        canvas.drawPath(
-          Path()
-            ..moveTo(r.center.dx, r.top)
-            ..lineTo(r.right, r.bottom)
-            ..lineTo(r.left, r.bottom)
-            ..close(),
-          paint,
-        );
       case PmlShapePreset.connector:
         break;
-      case PmlShapePreset.freeform:
-        final Path path = Path();
-        if (shape.path.isNotEmpty) {
-          final w = shape.pathWidth;
-          final h = shape.pathHeight;
-          final sx = w != null && w > 0 ? r.width / w : 1 / 12700;
-          final sy = h != null && h > 0 ? r.height / h : 1 / 12700;
-          for (final (index, point) in shape.path.indexed) {
-            if (point.close) {
-              path.close();
-            } else if (index == 0 || point.move) {
-              path.moveTo(r.left + point.x * sx, r.top + point.y * sy);
-            } else {
-              path.lineTo(r.left + point.x * sx, r.top + point.y * sy);
-            }
-          }
-          if (w == null) path.close();
-        } else {
-          path.addRect(r);
-        }
-        canvas.drawPath(path, paint);
-      case PmlShapePreset.downArrow:
-      case PmlShapePreset.upArrow:
-      case PmlShapePreset.leftArrow:
-      case PmlShapePreset.rightArrow:
-        canvas.drawPath(_arrowPath(r, shape.preset), paint);
-      case PmlShapePreset.diamond:
-      case PmlShapePreset.hexagon:
-      case PmlShapePreset.pentagon:
-      case PmlShapePreset.homePlate:
-      case PmlShapePreset.chevron:
-      case PmlShapePreset.parallelogram:
-      case PmlShapePreset.trapezoid:
-        canvas.drawPath(_shapePath(r, shape.preset), paint);
+      case PmlShapePreset.freeform when shape.path.isNotEmpty:
+        final (w, h) = (shape.pathWidth, shape.pathHeight);
+        canvas.drawPath(
+          _pathOf(
+            shape.path,
+            r,
+            w != null && w > 0 ? r.width / w : 1 / 12700,
+            h != null && h > 0 ? r.height / h : 1 / 12700,
+            closed: w == null,
+          ),
+          paint,
+        );
+      default:
+        canvas.drawRect(r, paint);
     }
+  }
+
+  static Path _pathOf(
+    List<PmlPathPoint> points,
+    Rect r,
+    double sx,
+    double sy, {
+    required bool closed,
+  }) {
+    final path = Path();
+    for (final (index, point) in points.indexed) {
+      if (point.close) {
+        path.close();
+      } else if (index == 0 || point.move) {
+        path.moveTo(r.left + point.x * sx, r.top + point.y * sy);
+      } else {
+        path.lineTo(r.left + point.x * sx, r.top + point.y * sy);
+      }
+    }
+    if (closed) path.close();
+    return path;
   }
 
   Path _roundedCalloutPath(Rect r, PmlRoundedCallout callout) {
@@ -357,150 +348,6 @@ mixin _ShapePainting {
     round(Offset(r.left + corner, r.bottom - corner), math.pi / 2);
     if (!vertical && dx <= 0) tail(Offset(r.left, y2), Offset(r.left, y1));
     return path..close();
-  }
-
-  Path _arrowPath(Rect r, PmlShapePreset preset) {
-    final bool vertical =
-        preset == PmlShapePreset.downArrow || preset == PmlShapePreset.upArrow;
-    final double shaft = (vertical ? r.width : r.height) * 0.48;
-    final double head = (vertical ? r.height : r.width) * 0.48;
-    final Path path = Path();
-    switch (preset) {
-      case PmlShapePreset.downArrow:
-        final double left = r.left + (r.width - shaft) / 2;
-        final double bottom = r.bottom - head;
-        path
-          ..moveTo(left, r.top)
-          ..lineTo(left + shaft, r.top)
-          ..lineTo(left + shaft, bottom)
-          ..lineTo(r.right, bottom)
-          ..lineTo(r.center.dx, r.bottom)
-          ..lineTo(r.left, bottom)
-          ..lineTo(left, bottom)
-          ..close();
-      case PmlShapePreset.upArrow:
-        final double left = r.left + (r.width - shaft) / 2;
-        final double top = r.top + head;
-        path
-          ..moveTo(left, r.bottom)
-          ..lineTo(left + shaft, r.bottom)
-          ..lineTo(left + shaft, top)
-          ..lineTo(r.right, top)
-          ..lineTo(r.center.dx, r.top)
-          ..lineTo(r.left, top)
-          ..lineTo(left, top)
-          ..close();
-      case PmlShapePreset.leftArrow:
-        final double top = r.top + (r.height - shaft) / 2;
-        final double right = r.right - head;
-        path
-          ..moveTo(r.right, top)
-          ..lineTo(r.right, top + shaft)
-          ..lineTo(right, top + shaft)
-          ..lineTo(right, r.bottom)
-          ..lineTo(r.left, r.center.dy)
-          ..lineTo(right, r.top)
-          ..lineTo(right, top)
-          ..close();
-      case PmlShapePreset.rightArrow:
-        final double top = r.top + (r.height - shaft) / 2;
-        final double left = r.left + head;
-        path
-          ..moveTo(r.left, top)
-          ..lineTo(r.left, top + shaft)
-          ..lineTo(left, top + shaft)
-          ..lineTo(left, r.bottom)
-          ..lineTo(r.right, r.center.dy)
-          ..lineTo(left, r.top)
-          ..lineTo(left, top)
-          ..close();
-      case PmlShapePreset.diamond:
-      case PmlShapePreset.hexagon:
-      case PmlShapePreset.pentagon:
-      case PmlShapePreset.homePlate:
-      case PmlShapePreset.chevron:
-      case PmlShapePreset.parallelogram:
-      case PmlShapePreset.trapezoid:
-        return _shapePath(r, preset);
-      case PmlShapePreset.rect:
-      case PmlShapePreset.roundRect:
-      case PmlShapePreset.ellipse:
-      case PmlShapePreset.triangle:
-      case PmlShapePreset.connector:
-      case PmlShapePreset.freeform:
-        path.addRect(r);
-    }
-    return path;
-  }
-
-  Path _shapePath(Rect r, PmlShapePreset preset) {
-    final Path path = Path();
-    switch (preset) {
-      case PmlShapePreset.diamond:
-        path
-          ..moveTo(r.center.dx, r.top)
-          ..lineTo(r.right, r.center.dy)
-          ..lineTo(r.center.dx, r.bottom)
-          ..lineTo(r.left, r.center.dy);
-      case PmlShapePreset.hexagon:
-        path
-          ..moveTo(r.left + r.width * 0.25, r.top)
-          ..lineTo(r.left + r.width * 0.75, r.top)
-          ..lineTo(r.right, r.center.dy)
-          ..lineTo(r.left + r.width * 0.75, r.bottom)
-          ..lineTo(r.left + r.width * 0.25, r.bottom)
-          ..lineTo(r.left, r.center.dy);
-      case PmlShapePreset.pentagon:
-        // A regular pentagon normalized to its bounding rectangle.
-        final double inset = (3 - math.sqrt(5)) / 4;
-        path
-          ..moveTo(r.left, r.top + r.height * inset * 2)
-          ..lineTo(r.center.dx, r.top)
-          ..lineTo(r.right, r.top + r.height * inset * 2)
-          ..lineTo(r.right - r.width * inset, r.bottom)
-          ..lineTo(r.left + r.width * inset, r.bottom);
-      case PmlShapePreset.homePlate:
-        final double head = r.shortestSide / 2;
-        path
-          ..moveTo(r.left, r.top)
-          ..lineTo(r.right - head, r.top)
-          ..lineTo(r.right, r.center.dy)
-          ..lineTo(r.right - head, r.bottom)
-          ..lineTo(r.left, r.bottom);
-      case PmlShapePreset.chevron:
-        path
-          ..moveTo(r.left, r.top)
-          ..lineTo(r.left + r.width * 0.75, r.top)
-          ..lineTo(r.right, r.center.dy)
-          ..lineTo(r.left + r.width * 0.75, r.bottom)
-          ..lineTo(r.left, r.bottom)
-          ..lineTo(r.left + r.width * 0.25, r.center.dy);
-      case PmlShapePreset.parallelogram:
-        path
-          ..moveTo(r.left + r.width * 0.25, r.top)
-          ..lineTo(r.right, r.top)
-          ..lineTo(r.left + r.width * 0.75, r.bottom)
-          ..lineTo(r.left, r.bottom);
-      case PmlShapePreset.trapezoid:
-        path
-          ..moveTo(r.left + r.width * 0.2, r.top)
-          ..lineTo(r.left + r.width * 0.8, r.top)
-          ..lineTo(r.right, r.bottom)
-          ..lineTo(r.left, r.bottom);
-      case PmlShapePreset.rect:
-      case PmlShapePreset.roundRect:
-      case PmlShapePreset.ellipse:
-      case PmlShapePreset.triangle:
-      case PmlShapePreset.connector:
-      case PmlShapePreset.freeform:
-      case PmlShapePreset.downArrow:
-      case PmlShapePreset.upArrow:
-      case PmlShapePreset.leftArrow:
-      case PmlShapePreset.rightArrow:
-        path.addRect(r);
-    }
-    path.close();
-    return path;
   }
 
   TextPainter _shapePainter(PmlShape shape, String text, Rect r, Color color) {

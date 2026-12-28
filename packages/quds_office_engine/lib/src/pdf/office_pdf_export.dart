@@ -11761,16 +11761,12 @@ abstract final class OfficePdfExport {
     double h,
   ) {
     var (path, width, height) = (shape.path, shape.pathWidth, shape.pathHeight);
-    if (shape.roundedCallout case final callout?
-        when shape.preset == PmlShapePreset.roundRect) {
-      (width, height) = ((w * 12700).round(), (h * 12700).round());
-      path =
-          PresetPaths.of('wedgeRoundRectCallout', w * 12700, h * 12700, {
-            'adj1': callout.tipX,
-            'adj2': callout.tipY,
-            'adj3': callout.corner,
-          }) ??
-          const [];
+    if (PresetPaths.ofShape(shape, w, h) case final own?) {
+      (path, width, height) = (
+        own,
+        math.max(1, (w * 12700).round()),
+        math.max(1, (h * 12700).round()),
+      );
     } else if (shape.preset != PmlShapePreset.freeform) {
       return false;
     }
@@ -11806,34 +11802,9 @@ abstract final class OfficePdfExport {
         break;
       case PmlShapePreset.rect:
         canvas.rect(x, y, w, h);
-      case PmlShapePreset.roundRect:
-        canvas.roundedRect(x, y, w, h, math.min(8, math.min(w, h) / 4));
       case PmlShapePreset.ellipse:
         canvas.ellipse(x, y, w, h);
-      case PmlShapePreset.triangle:
-        canvas.moveTo(x + w / 2, y);
-        canvas.lineTo(x + w, y + h);
-        canvas.lineTo(x, y + h);
-        canvas.closePath();
-      case PmlShapePreset.diamond:
-      case PmlShapePreset.hexagon:
-      case PmlShapePreset.pentagon:
-      case PmlShapePreset.homePlate:
-      case PmlShapePreset.chevron:
-      case PmlShapePreset.parallelogram:
-      case PmlShapePreset.trapezoid:
-        _shapePath(canvas, shape.preset, x, y, w, h);
-      case PmlShapePreset.downArrow:
-        _arrowPath(canvas, x, y, w, h, _ArrowDirection.down);
-      case PmlShapePreset.upArrow:
-        _arrowPath(canvas, x, y, w, h, _ArrowDirection.up);
-      case PmlShapePreset.leftArrow:
-        _arrowPath(canvas, x, y, w, h, _ArrowDirection.left);
-      case PmlShapePreset.rightArrow:
-        _arrowPath(canvas, x, y, w, h, _ArrowDirection.right);
-      case PmlShapePreset.connector:
-        canvas.rect(x, y, w, h);
-      case PmlShapePreset.freeform:
+      default:
         canvas.rect(x, y, w, h);
     }
     canvas.clip();
@@ -11902,133 +11873,6 @@ abstract final class OfficePdfExport {
     return stops.last.color;
   }
 
-  static void _shapePath(
-    PdfCanvas canvas,
-    PmlShapePreset preset,
-    double x,
-    double y,
-    double w,
-    double h,
-  ) {
-    switch (preset) {
-      case PmlShapePreset.diamond:
-        canvas.moveTo(x + w / 2, y);
-        canvas.lineTo(x + w, y + h / 2);
-        canvas.lineTo(x + w / 2, y + h);
-        canvas.lineTo(x, y + h / 2);
-      case PmlShapePreset.hexagon:
-        canvas.moveTo(x + w * 0.25, y);
-        canvas.lineTo(x + w * 0.75, y);
-        canvas.lineTo(x + w, y + h / 2);
-        canvas.lineTo(x + w * 0.75, y + h);
-        canvas.lineTo(x + w * 0.25, y + h);
-        canvas.lineTo(x, y + h / 2);
-      case PmlShapePreset.pentagon:
-        // A regular pentagon normalized to its bounding rectangle.
-        final double inset = (3 - math.sqrt(5)) / 4;
-        canvas.moveTo(x, y + h * inset * 2);
-        canvas.lineTo(x + w / 2, y);
-        canvas.lineTo(x + w, y + h * inset * 2);
-        canvas.lineTo(x + w * (1 - inset), y + h);
-        canvas.lineTo(x + w * inset, y + h);
-      case PmlShapePreset.homePlate:
-        final double head = math.min(w, h) / 2;
-        canvas.moveTo(x, y);
-        canvas.lineTo(x + w - head, y);
-        canvas.lineTo(x + w, y + h / 2);
-        canvas.lineTo(x + w - head, y + h);
-        canvas.lineTo(x, y + h);
-      case PmlShapePreset.chevron:
-        canvas.moveTo(x, y);
-        canvas.lineTo(x + w * 0.75, y);
-        canvas.lineTo(x + w, y + h / 2);
-        canvas.lineTo(x + w * 0.75, y + h);
-        canvas.lineTo(x, y + h);
-        canvas.lineTo(x + w * 0.25, y + h / 2);
-      case PmlShapePreset.parallelogram:
-        canvas.moveTo(x + w * 0.25, y);
-        canvas.lineTo(x + w, y);
-        canvas.lineTo(x + w * 0.75, y + h);
-        canvas.lineTo(x, y + h);
-      case PmlShapePreset.trapezoid:
-        canvas.moveTo(x + w * 0.2, y);
-        canvas.lineTo(x + w * 0.8, y);
-        canvas.lineTo(x + w, y + h);
-        canvas.lineTo(x, y + h);
-      case PmlShapePreset.rect:
-      case PmlShapePreset.roundRect:
-      case PmlShapePreset.ellipse:
-      case PmlShapePreset.triangle:
-      case PmlShapePreset.connector:
-      case PmlShapePreset.freeform:
-      case PmlShapePreset.downArrow:
-      case PmlShapePreset.upArrow:
-      case PmlShapePreset.leftArrow:
-      case PmlShapePreset.rightArrow:
-        canvas.rect(x, y, w, h);
-    }
-    canvas.closePath();
-  }
-
-  static void _arrowPath(
-    PdfCanvas canvas,
-    double x,
-    double y,
-    double w,
-    double h,
-    _ArrowDirection direction,
-  ) {
-    final bool vertical =
-        direction == _ArrowDirection.down || direction == _ArrowDirection.up;
-    final double shaft = (vertical ? w : h) * 0.48;
-    final double head = (vertical ? h : w) * 0.48;
-    void point(double px, double py) => canvas.lineTo(px, py);
-    void move(double px, double py) => canvas.moveTo(px, py);
-    switch (direction) {
-      case _ArrowDirection.down:
-        final double left = x + (w - shaft) / 2;
-        final double bottom = y + h - head;
-        move(left, y);
-        point(left + shaft, y);
-        point(left + shaft, bottom);
-        point(x + w, bottom);
-        point(x + w / 2, y + h);
-        point(x, bottom);
-        point(left, bottom);
-      case _ArrowDirection.up:
-        final double left = x + (w - shaft) / 2;
-        final double top = y + head;
-        move(left, y + h);
-        point(left + shaft, y + h);
-        point(left + shaft, top);
-        point(x + w, top);
-        point(x + w / 2, y);
-        point(x, top);
-        point(left, top);
-      case _ArrowDirection.left:
-        final double top = y + (h - shaft) / 2;
-        final double right = x + w - head;
-        move(x + w, top);
-        point(x + w, top + shaft);
-        point(right, top + shaft);
-        point(right, y + h);
-        point(x, y + h / 2);
-        point(right, y);
-        point(right, top);
-      case _ArrowDirection.right:
-        final double top = y + (h - shaft) / 2;
-        final double left = x + head;
-        move(x, top);
-        point(x, top + shaft);
-        point(left, top + shaft);
-        point(left, y + h);
-        point(x + w, y + h / 2);
-        point(left, y);
-        point(left, top);
-    }
-    canvas.closePath();
-  }
-
   static void _strokePreset(
     PdfCanvas canvas,
     PmlShape shape,
@@ -12064,45 +11908,14 @@ abstract final class OfficePdfExport {
       return;
     }
     switch (shape.preset) {
-      case PmlShapePreset.roundRect:
-        canvas.roundedRect(x, y, w, h, 8);
-        canvas.stroke();
       case PmlShapePreset.ellipse:
         canvas.ellipse(x, y, w, h);
-        canvas.stroke();
-      case PmlShapePreset.triangle:
-        canvas.moveTo(x + w / 2, y);
-        canvas.lineTo(x + w, y + h);
-        canvas.lineTo(x, y + h);
-        canvas.closePath();
         canvas.stroke();
       case PmlShapePreset.connector:
         canvas.moveTo(flipH ? x + w : x, flipV ? y + h : y);
         canvas.lineTo(flipH ? x : x + w, flipV ? y : y + h);
         canvas.stroke();
-      case PmlShapePreset.downArrow:
-        _arrowPath(canvas, x, y, w, h, _ArrowDirection.down);
-        canvas.stroke();
-      case PmlShapePreset.upArrow:
-        _arrowPath(canvas, x, y, w, h, _ArrowDirection.up);
-        canvas.stroke();
-      case PmlShapePreset.leftArrow:
-        _arrowPath(canvas, x, y, w, h, _ArrowDirection.left);
-        canvas.stroke();
-      case PmlShapePreset.rightArrow:
-        _arrowPath(canvas, x, y, w, h, _ArrowDirection.right);
-        canvas.stroke();
-      case PmlShapePreset.diamond:
-      case PmlShapePreset.hexagon:
-      case PmlShapePreset.pentagon:
-      case PmlShapePreset.homePlate:
-      case PmlShapePreset.chevron:
-      case PmlShapePreset.parallelogram:
-      case PmlShapePreset.trapezoid:
-        _shapePath(canvas, shape.preset, x, y, w, h);
-        canvas.stroke();
-      case PmlShapePreset.freeform:
-      case PmlShapePreset.rect:
+      default:
         canvas.rect(x, y, w, h);
         canvas.stroke();
     }
@@ -12177,17 +11990,8 @@ abstract final class OfficePdfExport {
       return;
     }
     switch (shape.preset) {
-      case PmlShapePreset.roundRect:
-        canvas.roundedRect(x, y, w, h, 8);
-        canvas.fill();
       case PmlShapePreset.ellipse:
         canvas.ellipse(x, y, w, h);
-        canvas.fill();
-      case PmlShapePreset.triangle:
-        canvas.moveTo(x + w / 2, y);
-        canvas.lineTo(x + w, y + h);
-        canvas.lineTo(x, y + h);
-        canvas.closePath();
         canvas.fill();
       case PmlShapePreset.connector:
         canvas.setStrokeColor(fill);
@@ -12195,29 +11999,7 @@ abstract final class OfficePdfExport {
         canvas.moveTo(flipH ? x + w : x, flipV ? y + h : y);
         canvas.lineTo(flipH ? x : x + w, flipV ? y : y + h);
         canvas.stroke();
-      case PmlShapePreset.downArrow:
-        _arrowPath(canvas, x, y, w, h, _ArrowDirection.down);
-        canvas.fill();
-      case PmlShapePreset.upArrow:
-        _arrowPath(canvas, x, y, w, h, _ArrowDirection.up);
-        canvas.fill();
-      case PmlShapePreset.leftArrow:
-        _arrowPath(canvas, x, y, w, h, _ArrowDirection.left);
-        canvas.fill();
-      case PmlShapePreset.rightArrow:
-        _arrowPath(canvas, x, y, w, h, _ArrowDirection.right);
-        canvas.fill();
-      case PmlShapePreset.diamond:
-      case PmlShapePreset.hexagon:
-      case PmlShapePreset.pentagon:
-      case PmlShapePreset.homePlate:
-      case PmlShapePreset.chevron:
-      case PmlShapePreset.parallelogram:
-      case PmlShapePreset.trapezoid:
-        _shapePath(canvas, shape.preset, x, y, w, h);
-        canvas.fill();
-      case PmlShapePreset.freeform:
-      case PmlShapePreset.rect:
+      default:
         canvas.rect(x, y, w, h);
         canvas.fill();
     }
@@ -12913,8 +12695,6 @@ typedef _WorksheetPrintPlan = ({
 });
 
 enum _ColumnPrintRowPitch { standard, arial, fallback }
-
-enum _ArrowDirection { down, up, left, right }
 
 class _RichSegment {
   _RichSegment({

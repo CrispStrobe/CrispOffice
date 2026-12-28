@@ -684,15 +684,24 @@ void _resolveGroupGeometry(String xml, List<PmlShape> shapes) {
           final value = int.tryParse(formula.substring(4).trim());
           if (value != null) guides[name] = value;
         }
-        final path = PresetPaths.of(
-          preset.getAttribute('prst') ?? '',
-          shape.transform.cx.toDouble(),
-          shape.transform.cy.toDouble(),
-          guides,
-        );
-        // Rounded callouts have a kind of their own.
-        if (path != null &&
-            preset.getAttribute('prst') != 'wedgeRoundRectCallout') {
+        final name = preset.getAttribute('prst') ?? '';
+        // Those with a kind of their own get their outline by it.
+        final modeled =
+            name == 'wedgeRoundRectCallout' ||
+            PmlShapePreset.values.any((kind) => kind.name == name);
+        shape.guides = {
+          if (name == 'flowChartTerminator') 'adj': 50000,
+          if (modeled) ...guides,
+        };
+        final path = modeled
+            ? null
+            : PresetPaths.of(
+                name,
+                shape.transform.cx.toDouble(),
+                shape.transform.cy.toDouble(),
+                guides,
+              );
+        if (path != null) {
           shape
             ..preset = PmlShapePreset.freeform
             ..path = path
@@ -1469,31 +1478,24 @@ void _writeSlideShape(XmlWriter w, PmlShape shape) {
     w.writeEndElement();
     w.writeEndElement();
   } else {
-    w.writeEmptyElement(
-      'prstGeom',
-      prefix: 'a',
-      attributes: <String, String>{
-        'prst': switch (shape.preset) {
-          PmlShapePreset.roundRect => 'roundRect',
-          PmlShapePreset.ellipse => 'ellipse',
-          PmlShapePreset.triangle => 'triangle',
-          PmlShapePreset.connector => 'straightConnector1',
-          PmlShapePreset.freeform => 'rect',
-          PmlShapePreset.downArrow => 'downArrow',
-          PmlShapePreset.upArrow => 'upArrow',
-          PmlShapePreset.leftArrow => 'leftArrow',
-          PmlShapePreset.rightArrow => 'rightArrow',
-          PmlShapePreset.diamond => 'diamond',
-          PmlShapePreset.hexagon => 'hexagon',
-          PmlShapePreset.pentagon => 'pentagon',
-          PmlShapePreset.homePlate => 'homePlate',
-          PmlShapePreset.chevron => 'chevron',
-          PmlShapePreset.parallelogram => 'parallelogram',
-          PmlShapePreset.trapezoid => 'trapezoid',
-          PmlShapePreset.rect => 'rect',
-        },
-      },
-    );
+    w.writeStartElement('prstGeom', prefix: 'a');
+    w.writeAttribute('prst', switch (shape.preset) {
+      PmlShapePreset.connector => 'straightConnector1',
+      PmlShapePreset.freeform => 'rect',
+      final preset => preset.name,
+    });
+    if (shape.guides.isNotEmpty) {
+      w.writeStartElement('avLst', prefix: 'a');
+      for (final MapEntry(:key, :value) in shape.guides.entries) {
+        w.writeEmptyElement(
+          'gd',
+          prefix: 'a',
+          attributes: {'name': key, 'fmla': 'val $value'},
+        );
+      }
+      w.writeEndElement();
+    }
+    w.writeEndElement();
   }
   final PmlGradientFill? gradient = shape.gradient;
   if (gradient != null && gradient.stops.length >= 2) {

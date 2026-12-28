@@ -4,6 +4,9 @@ All notable changes to `quds_office_engine` are documented here.
 
 ## Unreleased
 
+- Corners, tips and notches of ready-made shapes on slides and sheets are as large as the
+  file says (`PmlShape.guides`), and stay so when it is saved. `PresetPaths.ofShape` gives
+  their outline.
 - Text boxes, arrows and other shapes of old `.xls` files are read, with their texts, colors
   and outlines, and stay when the file is saved.
 - Letters in colors that an `.xls` file defines itself have these colors, and the usual

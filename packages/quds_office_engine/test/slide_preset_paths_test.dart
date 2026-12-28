@@ -2,7 +2,6 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:quds_office_engine/quds_office_engine.dart';
-import 'package:quds_office_engine/src/slide/shapes/preset_paths.dart';
 import 'package:test/test.dart';
 
 const _p = 'http://schemas.openxmlformats.org/presentationml/2006/main';
@@ -61,7 +60,6 @@ void main() {
       expect(path.first.move, isTrue, reason: name);
       expect(_area(path) / 2e8, closeTo(share, 0.04), reason: name);
     }
-    expect(PresetPaths.of('rect', 1, 1), isNull);
     expect(PresetPaths.of('somethingNew', 1, 1), isNull);
     expect(PresetPaths.of('star5', 0, 0), isNull);
   });
@@ -198,6 +196,46 @@ void main() {
         expect(point.x, inInclusiveRange(0, 20000), reason: name);
         expect(point.y, inInclusiveRange(0, 10000), reason: name);
       }
+    }
+  });
+
+  test('corners and tips are as large as the file says', () {
+    final arrow = _read(
+      'rightArrow',
+      guides:
+          '<a:gd name="adj1" fmla="val 20000"/>'
+          '<a:gd name="adj2" fmla="val 100000"/>',
+    );
+    expect(arrow.preset, PmlShapePreset.rightArrow);
+    expect(arrow.guides, {'adj1': 20000, 'adj2': 100000});
+    // 100 by 50 points, with a tip as long as the short side.
+    final path = PresetPaths.ofShape(arrow, 100, 50)!;
+    expect((path[1].x, path[1].y), (50 * 12700, 20 * 12700));
+    expect((path[3].x, path[3].y), (100 * 12700, 25 * 12700));
+    // A longer arrow keeps its tip.
+    expect(PresetPaths.ofShape(arrow, 300, 50)![1].x, 250 * 12700);
+
+    final again = parseSlideShapes(
+      slideToXml(PmlSlide(id: 256, shapes: [arrow.copy()..textSource = null])),
+    ).single;
+    expect(again.guides, arrow.guides);
+    expect(PresetPaths.ofShape(_read('rect'), 100, 50), isNull);
+    for (final (name, share) in [
+      ('roundRect', 0.99),
+      ('triangle', 0.5),
+      ('hexagon', 0.875),
+      ('homePlate', 0.875),
+      ('chevron', 0.75),
+      ('parallelogram', 0.875),
+      ('trapezoid', 0.875),
+      ('leftArrow', 0.5),
+      ('downArrow', 0.5),
+    ]) {
+      expect(
+        _area(PresetPaths.of(name, 20000, 10000)!) / 2e8,
+        closeTo(share, 0.02),
+        reason: name,
+      );
     }
   });
 }
