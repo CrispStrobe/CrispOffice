@@ -628,11 +628,10 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   /// Everything the Word chrome shows that typing can change.
   List<Object?> _wordChromeKey() {
     final WordEditorController w = _word;
-    final List<WmlParagraph> paras = w.isEditingHeaderFooter
-        ? const <WmlParagraph>[]
-        : w.document.paragraphs.toList();
     final int at = w.documentCaret.paragraphIndex;
-    final WmlParagraph? para = at >= 0 && at < paras.length ? paras[at] : null;
+    final para = at < 0 || w.isEditingHeaderFooter
+        ? null
+        : w.document.paragraphs.skip(at).firstOrNull;
     final WmlParagraphProps? pp = para?.properties;
     // Body typing: derive caret run, table and section from the paragraph
     // already found instead of walking the document once per getter (each

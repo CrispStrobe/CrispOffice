@@ -308,6 +308,18 @@ void main() {
     final controller = _controller(text: 'Feler is are Feler.');
     await _mount(tester, controller);
     expect(controller.proofing.summary.issues, hasLength(3));
+    final visibleFindings = find.byWidgetPredicate((widget) {
+      final key = widget.key;
+      return widget is ListTile &&
+          key is ValueKey<String> &&
+          key.value.startsWith('live-proofing-item-');
+    });
+    expect(visibleFindings, findsNothing);
+    await _tap(tester, _key('live-proofing-list'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(visibleFindings, findsNWidgets(3));
+    await _tap(tester, visibleFindings.last);
+    expect(controller.selectedProofingIssue?.finding.start, 13);
     await _tap(tester, _key('live-proofing-filter'));
     await _tap(tester, find.text('Grammar').last);
     expect(_text(tester, 'live-proofing-message'), 'Use one verb.');

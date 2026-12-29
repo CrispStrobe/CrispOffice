@@ -684,25 +684,34 @@ class _WordReviewPaneState extends State<WordReviewPane> {
             tilePadding: EdgeInsets.zero,
             title: Text(_s('All shown findings', 'كل النتائج المعروضة')),
             children: <Widget>[
-              for (final issue in issues)
-                ListTile(
-                  key: ValueKey<String>(
-                    'live-proofing-item-${issue.finding.blockId}-${issue.finding.providerId}-${issue.finding.ruleId}-${issue.finding.start}',
-                  ),
-                  dense: true,
-                  selected: identical(issue, selected),
-                  title: Text(
-                    issue.finding.originalText.isEmpty
-                        ? issue.finding.message
-                        : issue.finding.originalText,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  subtitle: Text(
-                    '${_categoryLabel(issue.finding.category)} · ${officeStory(issue.story, _language)}',
-                  ),
-                  onTap: waiting ? null : () => _selectIssue(issue),
+              // ExpansionTile mounts its body when expanded. Defer creating
+              // rows too, so a typing or proofing update only builds visible UI.
+              Builder(
+                builder: (context) => Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final issue in issues)
+                      ListTile(
+                        key: ValueKey<String>(
+                          'live-proofing-item-${issue.finding.blockId}-${issue.finding.providerId}-${issue.finding.ruleId}-${issue.finding.start}',
+                        ),
+                        dense: true,
+                        selected: identical(issue, selected),
+                        title: Text(
+                          issue.finding.originalText.isEmpty
+                              ? issue.finding.message
+                              : issue.finding.originalText,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        subtitle: Text(
+                          '${_categoryLabel(issue.finding.category)} · ${officeStory(issue.story, _language)}',
+                        ),
+                        onTap: waiting ? null : () => _selectIssue(issue),
+                      ),
+                  ],
                 ),
+              ),
             ],
           ),
       ] else

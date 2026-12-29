@@ -402,12 +402,15 @@ void main() {
       final handler = <double>[];
       final frame = <double>[];
       final background = <double>[];
-      var janky = 0;
+      final overBudget =
+          <({int key, double frameMs, int workspace, int pane})>[];
       String? lastLabel = _visibleLabel();
       final script = _script();
       var burstProviderCalls = 0;
       for (final step in script) {
         final beforeKey = stats.providerCalls;
+        final workspaceBefore = stats.rebuilds['workspace'] ?? 0;
+        final paneBefore = stats.rebuilds['writingPane'] ?? 0;
         final value = controller.input.value;
         final at = value.selection.extentOffset.clamp(0, value.text.length);
         final next = TextEditingValue(
@@ -434,7 +437,14 @@ void main() {
           ..start();
         await tester.pump();
         frame.add(watch.elapsedMicroseconds / 1000);
-        if (handler.last + frame.last > 1000 / 60) janky++;
+        if (handler.last + frame.last > 1000 / 60) {
+          overBudget.add((
+            key: stats.keystroke,
+            frameMs: frame.last,
+            workspace: (stats.rebuilds['workspace'] ?? 0) - workspaceBefore,
+            pane: (stats.rebuilds['writingPane'] ?? 0) - paneBefore,
+          ));
+        }
         _recordLabel(stats, lastLabel, (l) => lastLabel = l);
         watch
           ..reset()
@@ -477,7 +487,19 @@ void main() {
         'handlerMs': _distribution(handler),
         'frameMs': _distribution(frame),
         'backgroundMsPerGap': _distribution(background),
-        'jankyKeystrokeFrames': janky,
+        'jankyKeystrokeFrames': overBudget.length,
+        'slowFrames': [
+          for (final slow
+              in (overBudget..sort((a, b) => b.frameMs.compareTo(a.frameMs)))
+                  .take(8))
+            {
+              'key': slow.key,
+              'handlerMs': handler[slow.key],
+              'frameMs': slow.frameMs,
+              'workspaceRebuilds': slow.workspace,
+              'writingPaneRebuilds': slow.pane,
+            },
+        ],
         'proofingPasses': stats.passes,
         'sessionPasses': controller.proofing.passCount - sessionPassesBefore,
         'providerCalls': stats.providerCalls - providerCallsBefore,
