@@ -563,8 +563,8 @@ class ChartDisplay {
     this.ink,
   });
 
-  /// The color behind a chart that has no frame and no color of its own, as
-  /// those on slides. Null for one with a white ground and a frame.
+  /// The underlying page color for a frameless chart. The page itself may
+  /// also contain pictures or gradients. Null for a chart with a white frame.
   String? ground;
 
   /// The color of the letters, or null for dark ones.

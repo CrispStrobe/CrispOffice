@@ -26,7 +26,7 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
   - Pivot tables have one field for the rows, one for the columns and one for the values. Those from Excel with more fields, filters or groups are kept, but cannot be calculated again here.
   - Surface charts become columns in `.xls` and ODS files.
   - Old `.xls` files lose pictures of the kind PICT, from old Macs.
-  - Charts on slides with a picture behind them have a white ground if their letters are dark.
+  - Charts over pictures and gradients keep an explicit transparent fill. Charts with dark text and unspecified fills still use a white backing for readability.
   - External references use saved cells and complete rectangles. Whole columns, relative defined names and incomplete external ranges still need their saved results. Linked files stay closed.
 
 ## Vowel points and accents by a model (`packages/crisp_marker`)
