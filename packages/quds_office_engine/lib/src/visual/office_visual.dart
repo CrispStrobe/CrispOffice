@@ -3706,13 +3706,16 @@ class OfficeVisualObject {
     required this.width,
     required this.height,
     required this.picture,
+    this.offsetX = 0,
+    this.offsetY = 0,
   });
 
   final WmlOpaqueBlock content;
   final Uint8List preview;
 
-  /// The size and the look that it has in [content].
+  /// The size, position, and appearance that it has in [content].
   final double width, height;
+  final double offsetX, offsetY;
   final PictureAdjust picture;
 }
 
