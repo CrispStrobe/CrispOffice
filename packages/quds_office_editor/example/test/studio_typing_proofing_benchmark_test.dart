@@ -301,6 +301,15 @@ void main() {
       expect(initial.hasResults, isTrue);
       expect(initial.checking || initial.scheduled, isFalse);
 
+      if (Platform.environment['QUDS_TYPING_BENCHMARK_REVIEW_PANE'] == '1') {
+        controller.openReviewPane();
+        await tester.pump();
+        expect(
+          find.byKey(const ValueKey<String>('word-review-pane')),
+          findsOneWidget,
+        );
+      }
+
       // Caret at the end of a German paragraph in the middle of the document.
       const paragraphIndex = 90;
       controller.caret.paragraphIndex = paragraphIndex;
@@ -346,7 +355,9 @@ void main() {
       debugOnRebuildDirtyWidget = (element, _) {
         final widget = element.widget;
         String? key;
-        if (widget is SuiteWorkspace) {
+        if (widget.key == const ValueKey<String>('word-review-pane')) {
+          key = 'writingPane';
+        } else if (widget is SuiteWorkspace) {
           key = 'workspace';
         } else if (widget is QudsWordEditor) {
           key = 'wordEditor';
