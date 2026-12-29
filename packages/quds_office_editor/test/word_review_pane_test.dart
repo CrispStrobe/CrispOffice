@@ -320,6 +320,9 @@ void main() {
     expect(visibleFindings, findsNWidgets(3));
     await _tap(tester, visibleFindings.last);
     expect(controller.selectedProofingIssue?.finding.start, 13);
+    final list = tester.widget<ListView>(_key('live-review-proofing-content'));
+    list.controller!.jumpTo(0);
+    await tester.pump();
     await _tap(tester, _key('live-proofing-filter'));
     await _tap(tester, find.text('Grammar').last);
     expect(_text(tester, 'live-proofing-message'), 'Use one verb.');
