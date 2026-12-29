@@ -575,9 +575,10 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       _wordChromeTimer = Timer(_wordChromeSettle, () {
         _wordChromeTimer = null;
         if (_app == SuiteApp.pdf) return;
-        _rebuild();
-        // The editor may already be idle. _rebuild queues a post-frame
-        // callback, which by itself does not request the frame it needs.
+        // The idle timer runs outside the frame. Mark the workspace dirty
+        // now so the requested frame can render the updated chrome.
+        _rebuild(afterFrame: false);
+        // A refresh already queued by another listener still needs a frame.
         WidgetsBinding.instance.ensureVisualUpdate();
       });
       return;
@@ -756,7 +757,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     _rebuild();
   }
 
-  void _rebuild() {
+  void _rebuild({bool afterFrame = true}) {
     if (_pdfNavigationMenu != null &&
         !identical(_pdfNavigationMenuFile, _pdfController?.file)) {
       _dismissPdfNavigationMenu();
@@ -775,9 +776,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     if (!mounted || _rebuildScheduled) {
       return;
     }
-    _rebuildScheduled = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _rebuildScheduled = false;
+    void updateWorkspace() {
       if (mounted) {
         setState(() {
           if (_app == SuiteApp.word &&
@@ -791,7 +790,17 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         StudioWindow.setTitle('$_chromeTitle — CrispOffice');
         _syncSlideshowFullscreen();
       }
-    });
+    }
+
+    if (afterFrame) {
+      _rebuildScheduled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _rebuildScheduled = false;
+        updateWorkspace();
+      });
+    } else {
+      updateWorkspace();
+    }
   }
 
   void _syncSlideshowFullscreen() {

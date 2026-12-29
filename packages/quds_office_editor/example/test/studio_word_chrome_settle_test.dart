@@ -165,8 +165,11 @@ void main() {
         isTrue,
         reason: 'The 400 ms refresh must not wait for another user action.',
       );
-      await _frames(tester);
-      expect(find.text('${heading}AB'), findsOneWidget);
+      expect(
+        find.text('${heading}AB'),
+        findsOneWidget,
+        reason: 'The outline should refresh in the first requested frame.',
+      );
       expect(find.text('${heading}A'), findsNothing);
       expect(tester.takeException(), isNull);
 
