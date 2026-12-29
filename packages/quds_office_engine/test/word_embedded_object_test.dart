@@ -111,6 +111,56 @@ void main() {
     expect(again.picture.altDescription, 'a "sum" & more');
   });
 
+  test('border and rotation edits keep the equation and its preview', () async {
+    final document = WordDeserializer().read(_package(_inText(_object())));
+    _picture(document).picture
+      ..rotationDeg = 37.5
+      ..borderColor = '2B579A'
+      ..borderWidth = 2.25;
+    final bytes = await OfficeIsolateSave.word(document);
+    final saved = OpcPackage.openBytes(bytes);
+    _expectWhole(saved);
+    expect(_xml(saved), contains('width:60pt;height:30pt;rotation:37.5'));
+    expect(_xml(saved), contains('strokecolor="#2B579A"'));
+    expect(_xml(saved), contains('strokeweight="2.25pt"'));
+    final reopened = WordDeserializer().readBytes(bytes);
+    final look = _picture(reopened).picture;
+    expect(
+      (look.rotationDeg, look.borderColor, look.borderWidth),
+      (37.5, '2B579A', 2.25),
+    );
+    _expectWhole(WordSerializer().write(reopened));
+  });
+
+  test('reads a native stroke and can remove it and reset rotation', () {
+    final object = _object(style: 'width:60pt;height:30pt;rotation:-15')
+        .replaceFirst(
+          '<v:imagedata',
+          '<v:stroke on="t" color="#268" weight="4px" dashstyle="dash"/>'
+              '<v:imagedata',
+        );
+    final document = WordDeserializer().read(_package(_inText(object)));
+    final look = _picture(document).picture;
+    expect(
+      (look.rotationDeg, look.borderColor, look.borderWidth),
+      (345, '226688', 3),
+    );
+    expect(_xml(WordSerializer().write(document)), contains('rotation:-15'));
+    look
+      ..rotationDeg = 0
+      ..borderColor = ''
+      ..borderWidth = 0;
+    final saved = WordSerializer().write(document);
+    _expectWhole(saved);
+    expect(_xml(saved), contains('dashstyle="dash"'));
+    expect(_xml(saved), contains('stroked="f"'));
+    final again = _picture(WordDeserializer().readBytes(saved.save())).picture;
+    expect(
+      (again.rotationDeg, again.borderColor, again.borderWidth),
+      (0, '', 0),
+    );
+  });
+
   test('another picture in its place is only a picture', () {
     final document = WordDeserializer().read(_package(_inText(_object())));
     final other = Uint8List.fromList([..._png, 0]);

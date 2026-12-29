@@ -18,7 +18,7 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
 
 - [ ] **Word documents of old versions**
   - Text boxes, WordArt and pictures that text flows around (VML) are kept, but not seen.
-  - Embedded objects can be resized, cropped and described. A border, a rotation or a place beside the text is not saved.
+  - Inline embedded objects keep their size, crop, description, rotation and solid border. Floating object previews and wrap edits still need support.
 
 - [ ] **Portable Zotero libraries** — Check linked user and group items against the original Zotero profile. The [Linux desktop and web picker checks](docs/release-qualification.md#restore-a-disposable-library-through-zotero) passed with synthetic data.
 

@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../../builders/office_markup.dart';
 import '../../opc/opc_archive.dart';
 import '../../opc/relationships.dart';
 import '../../visual/office_visual.dart';
@@ -63,11 +64,16 @@ abstract final class WordObjectIo {
     } on FormatException {
       return null;
     }
+    final rotation = double.tryParse(style['rotation'] ?? '');
+    final border = _readBorder(shape);
     final picture = PictureAdjust(
       cropLeft: _part(image.getAttribute('cropleft')),
       cropTop: _part(image.getAttribute('croptop')),
       cropRight: _part(image.getAttribute('cropright')),
       cropBottom: _part(image.getAttribute('cropbottom')),
+      rotationDeg: rotation != null && rotation.isFinite ? rotation % 360 : 0,
+      borderColor: border.color,
+      borderWidth: border.width,
       altDescription: shape.getAttribute('alt') ?? '',
     );
     return OfficeVisual(
@@ -90,7 +96,8 @@ abstract final class WordObjectIo {
   /// What to write for [visual] in place of a picture. Null if it is only a
   /// picture, has got another one, or if [package] lacks parts of its object.
   /// An old picture that has got a look which it can't have becomes a new one.
-  /// An object stays what it is, without that look.
+  /// An object keeps its embedded data and updates the modeled properties of
+  /// its VML preview.
   static WmlOpaqueBlock? contentOf(OfficeVisual visual, OpcPackage package) {
     final object = visual.object;
     if (object == null ||
@@ -110,24 +117,33 @@ abstract final class WordObjectIo {
     final named = look.altDescription != old.altDescription;
     final root = XmlDocument.parse(object.content.xml).root!;
     if (root.localName == 'pict' && !_sameLook(look, old)) return null;
-    if (!sized && !cropped && !named) return object.content;
+    final rotated =
+        look.rotationDeg.isFinite && look.rotationDeg != old.rotationDeg;
+    final borderChanged =
+        look.borderColor != old.borderColor ||
+        look.borderWidth != old.borderWidth;
+    if (!sized && !cropped && !named && !rotated && !borderChanged) {
+      return object.content;
+    }
     void change(XmlElement shape) {
-      final image = shape.childElements
-          .where((part) => part.localName == 'imagedata')
-          .firstOrNull;
+      final image = shape.firstChild('imagedata', namespaceUri: _v);
       if (image == null) {
         shape.childElements.forEach(change);
         return;
       }
-      if (sized) {
-        final style = _style(shape)
-          ..['width'] = '${_number(visual.width)}pt'
-          ..['height'] = '${_number(visual.height)}pt';
+      if (sized || rotated) {
+        final style = _style(shape);
+        if (sized) {
+          style['width'] = '${_number(visual.width)}pt';
+          style['height'] = '${_number(visual.height)}pt';
+        }
+        if (rotated) style['rotation'] = _number(look.rotationDeg % 360);
         shape.setAttribute(
           'style',
           style.entries.map((part) => '${part.key}:${part.value}').join(';'),
         );
       }
+      if (borderChanged) _writeBorder(shape, look);
       if (named) shape.setAttribute('alt', look.altDescription);
       if (cropped) {
         for (final (name, part) in [
@@ -147,6 +163,55 @@ abstract final class WordObjectIo {
       sourcePartUri: object.content.sourcePartUri,
       relationships: object.content.relationships,
     );
+  }
+
+  static ({String color, double width}) _readBorder(XmlElement shape) {
+    final stroke = shape.firstChild('stroke', namespaceUri: _v);
+    final enabled = shape.getAttribute('stroked')?.toLowerCase();
+    final on = stroke?.getAttribute('on')?.toLowerCase();
+    const off = {'f', 'false', '0'};
+    if (off.contains(enabled) || off.contains(on)) return (color: '', width: 0);
+
+    final color =
+        stroke?.getAttribute('color') ?? shape.getAttribute('strokecolor');
+    final weight =
+        stroke?.getAttribute('weight') ?? shape.getAttribute('strokeweight');
+    // Picture shapetypes commonly suppress the outline. Only project a border
+    // when the preview explicitly enables or styles its stroke.
+    if (enabled == null && on == null && color == null && weight == null) {
+      return (color: '', width: 0);
+    }
+    final rgb = _borderColor(color ?? '000000');
+    final width = weight == null ? 1.0 : _points(weight);
+    if (rgb == null || width == null || !width.isFinite || width <= 0) {
+      return (color: '', width: 0);
+    }
+    return (color: rgb, width: width);
+  }
+
+  static final _rgb = RegExp(r'^#?(?:[a-fA-F0-9]{3}|[a-fA-F0-9]{6})$');
+
+  static String? _borderColor(String color) {
+    final value = color.trim();
+    if (value.toLowerCase() == 'black') return '000000';
+    if (value.toLowerCase() == 'white') return 'FFFFFF';
+    return _rgb.hasMatch(value) ? OfficeMarkup.srgb(value) : null;
+  }
+
+  static void _writeBorder(XmlElement shape, PictureAdjust picture) {
+    final stroke = shape.firstChild('stroke', namespaceUri: _v);
+    final color = _borderColor(picture.borderColor);
+    final width = picture.borderWidth;
+    final enabled = color != null && width.isFinite && width > 0;
+    shape.setAttribute('stroked', enabled ? 't' : 'f');
+    stroke?.setAttribute('on', enabled ? 't' : 'f');
+    if (enabled) {
+      final weight = '${_number(width)}pt';
+      shape.setAttribute('strokecolor', '#$color');
+      shape.setAttribute('strokeweight', weight);
+      stroke?.setAttribute('color', '#$color');
+      stroke?.setAttribute('weight', weight);
+    }
   }
 
   static bool _sameLook(PictureAdjust a, PictureAdjust b) =>
