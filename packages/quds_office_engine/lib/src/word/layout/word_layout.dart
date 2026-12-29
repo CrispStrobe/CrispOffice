@@ -2330,8 +2330,7 @@ class WordLayoutEngine {
       return null;
     }
     final int sectionCount = document.sections.length;
-    final List<List<WmlBlock>> blocks = <List<WmlBlock>>[];
-    final List<List<String>> texts = <List<String>>[];
+    final visibleBlocksBySection = <List<WmlBlock>>[];
     var firstSection = -1;
     var firstBlock = 0;
     var lastSection = -1;
@@ -2345,17 +2344,15 @@ class WordLayoutEngine {
       final List<WmlBlock> now = WordTree.visibleBlocks(
         section.blocks,
       ).toList();
-      final List<String> nowTexts = <String>[
-        for (final b in now) _blockText(b),
-      ];
-      blocks.add(now);
-      texts.add(nowTexts);
+      visibleBlocksBySection.add(now);
       final int n = now.length;
       final int m = record.blocks.length;
+      // Only a block whose layout may be reused needs a text comparison.
+      // Blocks in the reflowed range get a fresh snapshot from the recorder.
       bool clean(int i, int j) =>
           identical(now[i], record.blocks[j]) &&
-          nowTexts[i] == record.texts[j] &&
-          !_blockContainsAny(now[i], dirtyParagraphs);
+          !_blockContainsAny(now[i], dirtyParagraphs) &&
+          _blockText(now[i]) == record.texts[j];
       var p = 0;
       while (p < n && p < m && clean(p, p)) {
         p++;
@@ -2493,6 +2490,7 @@ class WordLayoutEngine {
         pages,
         sectionIndex: firstSection,
         paragraphIndex: cp.paragraphIndex,
+        visibleBlocks: visibleBlocksBySection[firstSection],
         resume: (
           block: firstBlock,
           checkpoint: cp,
@@ -2511,6 +2509,7 @@ class WordLayoutEngine {
           pages,
           sectionIndex: s,
           paragraphIndex: paragraphIndex,
+          visibleBlocks: visibleBlocksBySection[s],
         );
       }
       final _Splice? splice = recorder.splice;
@@ -2674,6 +2673,7 @@ class WordLayoutEngine {
     List<LaidOutPage> pages, {
     required int sectionIndex,
     required int paragraphIndex,
+    List<WmlBlock>? visibleBlocks,
     ({
       int block,
       _Checkpoint checkpoint,
@@ -2687,6 +2687,7 @@ class WordLayoutEngine {
     pages,
     sectionIndex: sectionIndex,
     paragraphIndex: paragraphIndex,
+    visibleBlocks: visibleBlocks,
     resume: resume,
   ).last.paragraphIndex!;
 
@@ -2695,6 +2696,7 @@ class WordLayoutEngine {
     List<LaidOutPage> pages, {
     required int sectionIndex,
     required int paragraphIndex,
+    List<WmlBlock>? visibleBlocks,
     ({
       int block,
       _Checkpoint checkpoint,
@@ -2758,9 +2760,8 @@ class WordLayoutEngine {
       adjacentParagraph = cp.adjacentParagraph;
       _recorder?.begin(section, sectionIndex, prefix: resume.prefix);
     }
-    final List<WmlBlock> blocks = WordTree.visibleBlocks(
-      section.blocks,
-    ).toList();
+    final blocks =
+        visibleBlocks ?? WordTree.visibleBlocks(section.blocks).toList();
     final canBalance =
         _hasColumnBalancing(section) &&
         blocks.every(
