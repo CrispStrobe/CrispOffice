@@ -758,8 +758,7 @@ class _QudsWordEditorState extends State<QudsWordEditor>
       // actions in place during typing. Host builders may inspect any part
       // of the controller, so continue to refresh those on every change.
       if (!identical(_builtConfig, widget.config ?? _c.config) ||
-          _builtReviewPane ||
-          _c.reviewPaneVisible ||
+          _builtReviewTab != _visibleReviewTab ||
           _builtConfig?.showNotesPane == true ||
           widget.toolbarBuilder != null ||
           widget.findBarBuilder != null ||
@@ -1859,14 +1858,17 @@ class _QudsWordEditorState extends State<QudsWordEditor>
   }
 
   OfficeSurfaceConfig? _builtConfig;
-  bool _builtReviewPane = false;
+  WordReviewPaneTab? _builtReviewTab;
+
+  WordReviewPaneTab? get _visibleReviewTab =>
+      _c.reviewPaneVisible ? _c.reviewPaneTab : null;
 
   @override
   /// build API.
   Widget build(BuildContext context) {
     final OfficeSurfaceConfig config = widget.config ?? _c.config;
     _builtConfig = config;
-    _builtReviewPane = _c.reviewPaneVisible;
+    final reviewTab = _builtReviewTab = _visibleReviewTab;
     return Directionality(
       textDirection: config.textDirection,
       child: Column(
@@ -2006,11 +2008,11 @@ class _QudsWordEditorState extends State<QudsWordEditor>
                       ),
                   ],
                 );
-                final pane = !_c.reviewPaneVisible
+                final pane = reviewTab == null
                     ? null
                     : WordReviewPane(
                         controller: _c,
-                        initialTab: _c.reviewPaneTab,
+                        initialTab: reviewTab,
                         onTabChanged: _c.setReviewPaneTab,
                         onClose: _c.closeReviewPane,
                         onMoreOptions: _openReviewOptions,
