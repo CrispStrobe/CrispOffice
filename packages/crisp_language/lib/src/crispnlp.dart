@@ -69,8 +69,8 @@ enum CrispNlpModel {
   cliticBiblicalHebrew(
     'he-biblical-clitics',
     'Biblical Hebrew (clitics)',
-    11519296,
-    '37dad7f30ef56d09d04f735c70ef135d5c1edd20f1211ace27aa95e548f04832',
+    11636608,
+    '8b07df28a77f446125eacdaa0c1b7a650b8ed8331c5a956e0365e2066e9ea30b',
   ),
   persian(
     'fa',
@@ -212,7 +212,7 @@ enum CrispNlpModel {
     'biblical-expanded' =>
       '81ff1d3c7c0d7964764e12e9c94fc7b253d7240e/hebrew-biblical-expanded',
     'biblical-clitics' =>
-      'bc7173d3941a5092a55b76ef952a9758c78e43b0/hebrew-biblical-clitics',
+      '8e6f759c7c38dbd937db371765fded995a007165/hebrew-biblical-clitics',
     _ => _updated,
   };
   Uri get uri => Uri.https(
