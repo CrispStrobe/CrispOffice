@@ -100,6 +100,7 @@ void main() {
         'he-biblical-broader',
         'he-biblical-library',
         'he-biblical-library-names',
+        'he-biblical-expanded',
         'ar-tafsir',
         'ar-tafsir-encoder',
       ]),
@@ -128,6 +129,8 @@ void main() {
           ? 'biblical-library'
           : model == CrispNlpModel.namesBiblicalHebrew
           ? 'biblical-library-names'
+          : model == CrispNlpModel.expandedBiblicalHebrew
+          ? 'biblical-expanded'
           : switch (Platform.environment['CRISPNLP_REFINED']) {
               '0' => null,
               '1' => const {'grc': 'expanded', 'he': 'components'}[model.code],
@@ -159,6 +162,7 @@ void main() {
     (CrispNlpModel.broaderBiblicalHebrew, 'וַיְהִי בִּימֵי אֲחַשְׁוֵרוֹשׁ'),
     (CrispNlpModel.libraryBiblicalHebrew, 'וַיְהִי בִּימֵי אֲחַשְׁוֵרוֹשׁ'),
     (CrispNlpModel.namesBiblicalHebrew, 'וַיְהִי בִּימֵי אֲחַשְׁוֵרוֹשׁ'),
+    (CrispNlpModel.expandedBiblicalHebrew, 'וְלֹא שָׁמַע אֶל דְּבַר יְהוָה'),
     (CrispNlpModel.tafsirArabic, 'إِذَا جَآءَ نَصْرُ ٱللَّهِ وَٱلْفَتْحُ'),
     (
       CrispNlpModel.tafsirArabicEncoder,
@@ -192,7 +196,10 @@ void main() {
       );
       await tester.tap(find.byKey(const Key('crispnlp-language')));
       await tester.pumpAndSettle();
-      await tester.tap(find.text(chosen.label).last);
+      final option = find.text(chosen.label).last;
+      await tester.ensureVisible(option);
+      await tester.pumpAndSettle();
+      await tester.tap(option);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Download'));
       await tester.pumpAndSettle();
