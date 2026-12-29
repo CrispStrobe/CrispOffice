@@ -76,6 +76,10 @@ const studioLanguageToolsTexts = <String, (String, String)>{
     'Biblisches Hebräisch (erweiterte Wortklassen)',
     'العبرية التوراتية (أقسام كلام موسّعة)',
   ),
+  'Biblical Hebrew (clitics)': (
+    'Biblisches Hebräisch (Klitika)',
+    'العبرية التوراتية (اللواصق)',
+  ),
   'Persian': ('Persisch', 'الفارسية'),
   'Latin': ('Latein', 'اللاتينية'),
   'Find a command': ('Befehl suchen', 'البحث عن أمر'),
