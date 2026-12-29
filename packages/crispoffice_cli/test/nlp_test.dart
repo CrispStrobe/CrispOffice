@@ -112,28 +112,25 @@ void main() {
       expect(model.filename, isNot(CrispNlpModel.biblicalHebrew.filename));
     },
   );
-  test(
-    'expanded Biblical Hebrew resolves a separate pinned GGUF',
-    () {
-      const model = CrispNlpModel.expandedBiblicalHebrew;
-      expect(model.code, 'he-biblical-expanded');
-      expect(model.language, 'he');
-      expect(model.bytes, 11009984);
-      expect(model.filename, 'he_v3_biblical-expanded-q8_0.gguf');
-      expect(
-        model.sha256,
-        'cb07da2893a377c8cb7c91dc1f3b4995e2bd1d71c5b706ced9eebc32e2ef4b67',
-      );
-      expect(
-        model.uri.toString(),
-        'https://huggingface.co/cstr/CrispNLP-GGUF/resolve/'
-        '81ff1d3c7c0d7964764e12e9c94fc7b253d7240e/hebrew-biblical-expanded/'
-        'he_v3_biblical-expanded-q8_0.gguf',
-      );
-      expect(model.filename, isNot(CrispNlpModel.hebrew.filename));
-      expect(model.filename, isNot(CrispNlpModel.biblicalHebrew.filename));
-    },
-  );
+  test('expanded Biblical Hebrew resolves a separate pinned GGUF', () {
+    const model = CrispNlpModel.expandedBiblicalHebrew;
+    expect(model.code, 'he-biblical-expanded');
+    expect(model.language, 'he');
+    expect(model.bytes, 11009984);
+    expect(model.filename, 'he_v3_biblical-expanded-q8_0.gguf');
+    expect(
+      model.sha256,
+      'cb07da2893a377c8cb7c91dc1f3b4995e2bd1d71c5b706ced9eebc32e2ef4b67',
+    );
+    expect(
+      model.uri.toString(),
+      'https://huggingface.co/cstr/CrispNLP-GGUF/resolve/'
+      '81ff1d3c7c0d7964764e12e9c94fc7b253d7240e/hebrew-biblical-expanded/'
+      'he_v3_biblical-expanded-q8_0.gguf',
+    );
+    expect(model.filename, isNot(CrispNlpModel.hebrew.filename));
+    expect(model.filename, isNot(CrispNlpModel.biblicalHebrew.filename));
+  });
   test('Biblical Hebrew uses its own file and the Hebrew runtime language', () {
     const biblical = CrispNlpModel.biblicalHebrew;
     expect(biblical.code, 'he-biblical');
