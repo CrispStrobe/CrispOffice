@@ -4,6 +4,15 @@ In the desktop Word editor, place the cursor in a body or table paragraph, or se
 
 Choose **Analyze text**. Studio shows predicted parts of speech, grammatical splits where available, dependencies, heads and any detected names. Select the location icon beside a token to return to its original spelling in the document. An edit invalidates earlier results. This is a read-only analysis tool and never applies grammar corrections.
 
+## General Hebrew with vowel points
+
+Select **Hebrew** in **Review → Language analysis → CrispNLP**. The updated helper uses bare spelling internally and returns the original spelling, including niqqud and cantillation. The CLI and desktop use the same model file. [Linux NLP preview 11](https://github.com/CrispStrobe/CrispOffice/releases/tag/nlp-linux-preview-11) · [Benchmark](https://github.com/CrispStrobe/CrispEmbed/blob/main/docs/validation/nlp/hebrew-clitics/README.md#pointed-input-in-general-hebrew)
+
+```sh
+bin/crispoffice nlp install -l he
+printf '%s\n' 'הַשַּׁעַר הָרִאשׁוֹן בְּבֵאוּר הַתְּשׁוּבָה' | bin/crispoffice --json nlp analyze -l he -
+```
+
 ## Biblical Hebrew
 
 Choose **Biblical Hebrew** under **Review → Language analysis → CrispNLP** and approve its separate 9 MB download. Then analyze the selected text or paragraph. The default Hebrew model remains listed as **Hebrew**.
@@ -107,7 +116,7 @@ The first command checks the scanner connection. Its short input can be unrecogn
 
 ## Desktop setup
 
-Use a trusted build of [CrispEmbed with v3 support](https://github.com/CrispStrobe/CrispEmbed/tree/feature/crisp-arabic). Build the standalone tool in that checkout.
+Use a trusted build of [CrispEmbed with v3 support](https://github.com/CrispStrobe/CrispEmbed/tree/7b2febb5ba716a91116e9480ad480642bbfd7784). Build the standalone tool in that checkout.
 
 ```sh
 git submodule update --init ggml
