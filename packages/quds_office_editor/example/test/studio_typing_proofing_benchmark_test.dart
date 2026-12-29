@@ -7,7 +7,7 @@
 //   * per-keystroke handler time (IME update through controller listeners),
 //   * the following frame (build/layout/paint) time,
 //   * UI-isolate time spent in timers between keystrokes (proofing passes),
-//   * proofing passes, paragraphs sent to providers, language detections,
+//   * proofing passes, provider calls during bursts and in total, detections,
 //   * rebuild counts of the Studio status line, review strip, workspace,
 //     ribbon and Word editor, and the number of status label changes.
 // A second test prints `TYPING_BENCHMARK_KEYS {json}`: controller-level
@@ -51,6 +51,7 @@ final class _CountingProvider extends OfficeProofingProvider {
   @override
   Future<OfficeProofingResult> check(OfficeProofingRequest request) async {
     stats.providerCalls++;
+    stats.lastText[id] = request.text;
     final watch = Stopwatch()..start();
     try {
       return await inner.check(request);
@@ -92,6 +93,7 @@ final class _Stats {
   int keystroke = 0;
   final List<int> passEndedAt = <int>[];
   int providerCalls = 0;
+  final lastText = <String, String>{};
   int providerMicros = 0;
   int detectorCalls = 0;
   int detectorTexts = 0;
@@ -267,12 +269,14 @@ void main() {
       final controller = editor.controller;
       final stats = _Stats();
       final vocabulary = controller.proofing.vocabulary;
+      final spelling = GermanSpellingProvider(vocabulary: vocabulary);
+      final grammar = GermanWritingRulesProvider();
       controller.proofing.configure(
         OfficeProofingService(
           providers: [
             for (final provider in <OfficeProofingProvider>[
-              GermanSpellingProvider(vocabulary: vocabulary),
-              GermanWritingRulesProvider(),
+              spelling,
+              grammar,
               ArabicWritingRulesProvider(),
             ])
               _CountingProvider(provider, stats),
@@ -390,7 +394,9 @@ void main() {
       var janky = 0;
       String? lastLabel = _visibleLabel();
       final script = _script();
+      var burstProviderCalls = 0;
       for (final step in script) {
+        final beforeKey = stats.providerCalls;
         final value = controller.input.value;
         final at = value.selection.extentOffset.clamp(0, value.text.length);
         final next = TextEditingValue(
@@ -424,10 +430,16 @@ void main() {
           ..start();
         await tester.pump(step.gap);
         background.add(watch.elapsedMicroseconds / 1000);
+        // Exclude the script's single 1.2 s thinking pause and final settle.
+        if (step.gap < const Duration(seconds: 1)) {
+          burstProviderCalls += stats.providerCalls - beforeKey;
+        }
         _recordLabel(stats, lastLabel, (l) => lastLabel = l);
       }
-      // Settle: the final check after typing stops.
+      // A word check can clear summary.scheduled before the grammar pause.
+      // Let the entire pause elapse before inspecting the final publication.
       final settle = Stopwatch()..start();
+      await tester.pump(controller.proofing.debounce);
       for (var i = 0; i < 100; i++) {
         await tester.pump(const Duration(milliseconds: 100));
         _recordLabel(stats, lastLabel, (l) => lastLabel = l);
@@ -442,6 +454,8 @@ void main() {
           .elementAt(paragraphIndex)
           .text;
       expect(typed.length, greaterThan(300));
+      expect(stats.lastText[spelling.id], typed);
+      expect(stats.lastText[grammar.id], typed);
       final summary = controller.proofing.summary;
       expect(summary.hasResults, isTrue);
       expect(summary.checking || summary.scheduled, isFalse);
@@ -456,6 +470,7 @@ void main() {
         'proofingPasses': stats.passes,
         'sessionPasses': controller.proofing.passCount - sessionPassesBefore,
         'providerCalls': stats.providerCalls - providerCallsBefore,
+        'burstProviderCalls': burstProviderCalls,
         'perKeystroke': {
           'providerCalls':
               (stats.providerCalls - providerCallsBefore) / script.length,
