@@ -401,13 +401,14 @@ final class WordProofingSession extends ChangeNotifier {
     if (!value.hideTypingErrors && previous.hideTypingErrors) {
       _typing = null;
     }
-    _cancelAutomaticTimers();
-    if (_automatic) {
-      // Pick up whatever the new schedule now covers once typing pauses.
-      _timer = Timer(value.pause, _afterPause);
-    }
-    if (_pendingPublish == null && !_published.checking) {
-      _republish(scheduled: _automatic && _timer != null);
+    // A schedule change supersedes an automatic pass, even if it is
+    // awaiting a provider. An explicit check already covers all groups.
+    if (_explicitCheck == null) {
+      final publishNow = _pendingPublish == null;
+      _invalidate();
+      if (publishNow && _cache.isNotEmpty) {
+        _republish(scheduled: _automatic);
+      }
     }
     notifyListeners();
   }
@@ -460,6 +461,9 @@ final class WordProofingSession extends ChangeNotifier {
 
   /// A completion pass the pause can reuse, until another edit invalidates it.
   Future<void>? _completionPass;
+
+  /// Distinguish an explicit check from automatic work across async gaps.
+  Object? _explicitCheck;
   DateTime? _lastTypingAt;
   Duration _typingGap = const Duration(milliseconds: 1000);
   Timer? _backgroundTimer;
@@ -1061,6 +1065,12 @@ final class WordProofingSession extends ChangeNotifier {
     scheduleMicrotask(() {
       _typingEvaluationQueued = false;
       if (_disposed) return;
+      // F7 may have been pressed in the same event as the edit. Preserve
+      // its decision to show every finding, including the word at the caret.
+      if (_explicitCheck != null) {
+        _caretSample = _sampleCaret();
+        return;
+      }
       _scheduleCompletion(_typingTrigger());
     });
   }
@@ -1263,6 +1273,7 @@ final class WordProofingSession extends ChangeNotifier {
 
   void _invalidate({bool keepCompletion = false}) {
     _generation++;
+    _explicitCheck = null;
     _completionPass = null;
     if (!keepCompletion) _cancelCompletion();
     _timer?.cancel();
@@ -1891,10 +1902,15 @@ final class WordProofingSession extends ChangeNotifier {
   Future<WordProofingSummary> checkNow({
     bool includeManualProviders = true,
   }) async {
-    await _runPass(_Trigger.explicit, includeManual: includeManualProviders);
-    // Only an explicit caller needs the current summary. A cancelled
-    // automatic pass must never flush a newer edit's lazy publication.
-    return _summary;
+    final token = _explicitCheck = Object();
+    try {
+      await _runPass(_Trigger.explicit, includeManual: includeManualProviders);
+      // Only an explicit caller needs the current summary. A cancelled
+      // automatic pass must never flush a newer edit's lazy publication.
+      return _summary;
+    } finally {
+      if (identical(token, _explicitCheck)) _explicitCheck = null;
+    }
   }
 
   /// The providers of [kinds], or null for all of them.

@@ -649,6 +649,55 @@ void main() {
     expect(h.flagged(1, 'repeat'), isTrue);
   });
 
+  testWidgets('manual mode cancels pending and in-flight automatic checks', (
+    tester,
+  ) async {
+    final h = _setup();
+    await _settle(tester, h.controller);
+    h.clearCalls();
+    h.caretAtEnd(1);
+    final gate = h.spelling.gate = Completer<void>();
+    await h.type(tester, ' Feler ');
+    await tester.pump(_afterWord);
+    expect(h.spellingCalls, [h.paragraph(1).text]);
+    h.session.schedule = const WordProofingSchedule(
+      mode: WordProofingMode.manual,
+    );
+    expect(h.session.summary.scheduled, isFalse);
+    gate.complete();
+    h.spelling.gate = null;
+    await tester.pump(WordProofingTiming.backgroundIdle);
+    expect(h.calls, 1);
+    expect(h.painted(1, 'spelling'), isFalse);
+    await _complete(tester, h.controller.checkDocumentProofing());
+    expect(h.painted(1, 'spelling'), isTrue);
+    expect(h.session.summary.complete, isTrue);
+  });
+
+  testWidgets('an immediate explicit check keeps the caret word visible', (
+    tester,
+  ) async {
+    final h = _setup();
+    await _settle(tester, h.controller);
+    h.clearCalls();
+    h.caretAtEnd(1);
+    final gate = h.grammar.gate = Completer<void>();
+    h.controller.insertText(' Feler');
+    // Start the explicit check before the queued typing observation runs.
+    final check = h.controller.checkDocumentProofing();
+    await tester.pump(_afterWord);
+    expect(h.grammarCalls, [h.paragraph(1).text]);
+    h.session.schedule = const WordProofingSchedule(
+      mode: WordProofingMode.manual,
+    );
+    expect(h.controller.checkDocumentProofing(), same(check));
+    gate.complete();
+    await _complete(tester, check);
+    expect(h.calls, 2);
+    expect(h.painted(1, 'spelling'), isTrue);
+    expect(h.session.summary.complete, isTrue);
+  });
+
   testWidgets('spelling and grammar while typing can be turned off', (
     tester,
   ) async {
