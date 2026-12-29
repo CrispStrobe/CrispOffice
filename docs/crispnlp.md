@@ -17,6 +17,15 @@ printf '%s\n' 'וַיְהִי דְבַר יְהוָה אֶל יוֹנָה' | bin
 
 The [Biblical Hebrew evaluation](https://github.com/CrispStrobe/CrispEmbed/blob/main/docs/validation/nlp/hebrew-biblical/README.md) measured limited stem-tag agreement on pointed Jonah. The model remains experimental. Try the same checkpoint in the [browser demo](https://crispstrobe.github.io/CrispEmbed/nlp/#he-biblical).
 
+### Expanded Biblical Hebrew POS
+
+Choose **Biblical Hebrew (expanded POS)** in Linux preview 9 or a newer build with support for this checkpoint. The model learns from the same 31 books and adds 37,829 labels, including particles and participles. It includes the STEPBible name dictionary. [Training, evaluation and corpus credits](https://github.com/CrispStrobe/CrispEmbed/blob/main/docs/validation/nlp/hebrew-expanded/README.md)
+
+```sh
+bin/crispoffice nlp install -l he-biblical-expanded
+printf '%s\n' 'וְלֹא שָׁמַע אֶל דְּבַר יְהוָה' | bin/crispoffice --json nlp analyze -l he-biblical-expanded -
+```
+
 ### 31 books with a proper-name dictionary
 
 Choose **Biblical Hebrew (31 books, names)** in Linux preview 8 or a newer build with dictionary support. This 11 MB option combines the 31-book model with headwords from STEPBible.org and Tyndale House Cambridge under CC BY 4.0. CrispNLP uses the written forms and grammatical labels, omitting definitions and verse references. The download has its own file and checksum. [Benchmark and data credits](https://github.com/CrispStrobe/CrispEmbed/blob/main/docs/validation/nlp/hebrew-names/README.md)
