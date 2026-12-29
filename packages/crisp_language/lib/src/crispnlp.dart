@@ -54,6 +54,12 @@ enum CrispNlpModel {
     10949408,
     '6f9487fd1016bd6200d93e7e9914bcbf1180fa481c4cc3f532155cd34e3ac261',
   ),
+  namesBiblicalHebrew(
+    'he-biblical-library-names',
+    'Biblical Hebrew (31 books, names)',
+    11009664,
+    '234ccea5b9310ad0e1586ceaf9eb9a051f216ef88385178b80c37ffab8e56baa',
+  ),
   persian(
     'fa',
     'Persian',
@@ -71,7 +77,10 @@ enum CrispNlpModel {
   final String code;
   final String label;
   String get language => switch (this) {
-    biblicalHebrew || broaderBiblicalHebrew || libraryBiblicalHebrew => 'he',
+    biblicalHebrew ||
+    broaderBiblicalHebrew ||
+    libraryBiblicalHebrew ||
+    namesBiblicalHebrew => 'he',
     tafsirArabic || tafsirArabicEncoder => 'ar',
     _ => code,
   };
@@ -135,6 +144,11 @@ enum CrispNlpModel {
           size: _bytes,
           hash: _sha256,
         ),
+        namesBiblicalHebrew => (
+          variant: 'biblical-library-names',
+          size: _bytes,
+          hash: _sha256,
+        ),
         tafsirArabic => (variant: 'tafsir', size: _bytes, hash: _sha256),
         tafsirArabicEncoder => (
           variant: 'tafsir-encoder',
@@ -169,6 +183,8 @@ enum CrispNlpModel {
       'a650cade6273683fc816c88e1c17a358e48e4afc/hebrew-biblical-broader',
     'biblical-library' =>
       'e5bacdab0d2fed429e0c82daaf8306572384284b/hebrew-biblical-library',
+    'biblical-library-names' =>
+      '411f3f9bb15480503872024e84037224106a1ba0/hebrew-biblical-library-names',
     _ => _updated,
   };
   Uri get uri => Uri.https(

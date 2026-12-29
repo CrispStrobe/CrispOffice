@@ -17,6 +17,15 @@ printf '%s\n' 'וַיְהִי דְבַר יְהוָה אֶל יוֹנָה' | bin
 
 The [Biblical Hebrew evaluation](https://github.com/CrispStrobe/CrispEmbed/blob/main/docs/validation/nlp/hebrew-biblical/README.md) measured limited stem-tag agreement on pointed Jonah. The model remains experimental. Try the same checkpoint in the [browser demo](https://crispstrobe.github.io/CrispEmbed/nlp/#he-biblical).
 
+### 31 books with a proper-name dictionary
+
+Choose **Biblical Hebrew (31 books, names)** in Linux preview 8 or a newer build with dictionary support. This 11 MB option combines the 31-book model with headwords from STEPBible.org and Tyndale House Cambridge under CC BY 4.0. CrispNLP uses the written forms and grammatical labels, omitting definitions and verse references. The download has its own file and checksum. [Benchmark and data credits](https://github.com/CrispStrobe/CrispEmbed/blob/main/docs/validation/nlp/hebrew-names/README.md)
+
+```sh
+bin/crispoffice nlp install -l he-biblical-library-names
+printf '%s\n' 'וַיְהִי דְבַר יְהוָה אֶל יוֹנָה' | bin/crispoffice --json nlp analyze -l he-biblical-library-names -
+```
+
 ### 31 books
 
 For biblical passages choose **Biblical Hebrew (31 books)**. This 11 MB option learns from 31 books and uses separate embeddings for additional vowel marks. The [training report](https://github.com/CrispStrobe/CrispEmbed/blob/main/docs/validation/nlp/hebrew-library/README.md) compares both spelling views in five reserved books and documents the MACULA Hebrew and Open Scriptures credits. Its scores cover selected stem classes on supplied words. The previous downloads keep their own cache entries.
