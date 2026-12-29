@@ -804,22 +804,33 @@ class WordEditorController extends OfficeController {
   /// visuals API.
   List<WmlVisual> get visuals => document.visuals.toList();
 
-  WmlParagraph get _activeParagraph {
-    final List<WmlParagraph> paras = _paragraphs;
-    if (paras.isEmpty) {
-      final WmlParagraph created = WmlParagraph();
-      if (isEditingComment) {
-        selectedComment!.paragraphs.add(created);
-        return created;
-      }
-      if (isEditingHeaderFooter) {
-        _ensureHeaderFooterParagraphs().add(created);
-        return created;
-      }
-      sectionAtCaret.blocks.add(created);
-      return created;
+  /// Keep the clamped caret semantics without allocating every paragraph
+  /// of a long document to read the one being typed in.
+  WmlParagraph? get _existingActiveParagraph {
+    final paragraphs = isEditingComment || isEditingHeaderFooter
+        ? _paragraphs
+        : document.paragraphs;
+    var index = caret.paragraphIndex;
+    WmlParagraph? last;
+    for (final paragraph in paragraphs) {
+      if (index-- <= 0) return paragraph;
+      last = paragraph;
     }
-    return paras[caret.paragraphIndex.clamp(0, paras.length - 1)];
+    return last;
+  }
+
+  WmlParagraph get _activeParagraph {
+    final existing = _existingActiveParagraph;
+    if (existing != null) return existing;
+    final created = WmlParagraph();
+    if (isEditingComment) {
+      selectedComment!.paragraphs.add(created);
+    } else if (isEditingHeaderFooter) {
+      _ensureHeaderFooterParagraphs().add(created);
+    } else {
+      sectionAtCaret.blocks.add(created);
+    }
+    return created;
   }
 
   WmlParagraph get _paragraphForCaretDisplay {
@@ -7440,7 +7451,11 @@ class WordEditorController extends OfficeController {
         incoming == _textBeforeLocalEdit;
   }
 
-  TextEditingValue _autocorrectImeValue(TextEditingValue value, String old) {
+  TextEditingValue _autocorrectImeValue(
+    TextEditingValue value,
+    String old,
+    WmlParagraph paragraph,
+  ) {
     if (!value.selection.isCollapsed ||
         value.composing.isValid && !value.composing.isCollapsed ||
         value.text == old) {
@@ -7452,7 +7467,10 @@ class WordEditorController extends OfficeController {
       text: value.text,
       offset: insertion.offset,
       inserted: insertion.text,
-      language: _autocorrectLanguage,
+      language:
+          paragraph.properties.proofingLanguage ??
+          document.proofingLanguage ??
+          'de-DE',
     );
     if (corrected.text == value.text) return value;
     final extent = (value.selection.extentOffset + corrected.caretDelta).clamp(
@@ -7478,11 +7496,6 @@ class WordEditorController extends OfficeController {
     return (offset: prefix, text: next[prefix]);
   }
 
-  String get _autocorrectLanguage =>
-      _activeParagraph.properties.proofingLanguage ??
-      document.proofingLanguage ??
-      'de-DE';
-
   void _onIme(TextEditingValue value) {
     if (_applyingIme ||
         !config.allowsMutation ||
@@ -7498,7 +7511,7 @@ class WordEditorController extends OfficeController {
     }
     final WmlParagraph para = _activeParagraph;
     final String old = para.text;
-    final corrected = _autocorrectImeValue(value, old);
+    final corrected = _autocorrectImeValue(value, old, para);
     final autocorrected = corrected.text != value.text;
     value = corrected;
     final void Function(String, int)? phase = debugEditPhase;
@@ -7517,7 +7530,9 @@ class WordEditorController extends OfficeController {
       _commitParagraphInlines(para, () => _setParagraphText(para, value.text));
       _applyingIme = false;
       lap('undo');
-      relayout(localEdit: true);
+      // IME text replaces inlines of precisely this paragraph. Reuse it for
+      // incremental layout and the IME target instead of walking the body.
+      relayout(localEdit: true, dirty: [para]);
       lap('layout');
       caret.logicalIndex = value.selection.extentOffset.clamp(
         0,
@@ -7540,7 +7555,7 @@ class WordEditorController extends OfficeController {
       caret.selectionAnchorParagraph = caret.paragraphIndex;
     }
     caret.resetBlink();
-    _imeValueTarget = _imeEditingTarget;
+    _imeValueTarget = _imeTargetFor(para);
     lap('caret');
     if (autocorrected) input.setValue(value);
     notifyListeners();
@@ -8174,7 +8189,7 @@ class WordEditorController extends OfficeController {
 
   /// sectionIndexAtCaret API.
   int get sectionIndexAtCaret {
-    if (document.sections.isEmpty) {
+    if (document.sections.length <= 1) {
       return 0;
     }
     if (isEditingHeaderFooter) {
@@ -8624,13 +8639,8 @@ class WordEditorController extends OfficeController {
   }
 
   void _syncEmptyParagraphDirection() {
-    final List<WmlParagraph> paras = _paragraphs;
-    if (paras.isEmpty) {
-      return;
-    }
-    final WmlParagraph para =
-        paras[caret.paragraphIndex.clamp(0, paras.length - 1)];
-    if (para.text.trim().isEmpty) {
+    final para = _existingActiveParagraph;
+    if (para != null && para.text.trim().isEmpty) {
       _syncParagraphDirection(para);
     }
   }

@@ -119,8 +119,8 @@ later pass adds only the missing group to results for the same text.
 
 | Trigger (default mode "While typing") | Providers | Scope | Delay | Shows "Checking…" |
 |---|---|---|---|---|
-| **Word completed**: a space or punctuation typed at the caret | Spelling | The paragraph being typed | 150 ms, not postponed by further typing | Never |
-| **Sentence completed**: `. ! ? … ؟ 。` typed, or Enter after typing | Spelling + grammar | Edited paragraphs | 150 ms | Never |
+| **Word completed**: a space or punctuation typed at the caret | Spelling | The paragraph being typed | 150–350 ms without further input | Never |
+| **Sentence completed**: `. ! ? … ؟ 。` typed, or Enter after typing | Spelling + grammar | Edited paragraphs | 150–350 ms without further input | Never |
 | **Pause**: no edit for the pause (default 1.5 s) | Spelling + grammar | Edited paragraphs (typed in, changed elsewhere by paste/undo/replace, or new) | Pause | Never |
 | **Idle**: no input for 3 s | Spelling + grammar | Every unchecked paragraph: visible pages and their neighbours first, then outward from the caret | 3 s since the last input | After 1 s |
 | **Load / configuration change** (nothing cached yet) | Spelling + grammar | Whole document | Pause | After 1 s |
@@ -128,9 +128,14 @@ later pass adds only the missing group to results for the same text.
 
 Rules:
 
-- **No forced passes during continuous typing.** The 2.5 s deadline is gone.
-  Letters alone never start a check; only completing a word or sentence, a
-  pause, or idle time does.
+- **Continuous typing (29 December 2026).** A word or sentence boundary
+  queues a check. Every subsequent keystroke restarts its timer. The delay
+  rises from 150 to 250 or 350 ms as the typing cadence increases. A space
+  after sentence punctuation keeps grammar queued. A shorter configured
+  pause takes precedence. If a completion check is still running at the
+  pause, its results supply the provider groups already covered for that
+  revision. A new edit releases that wait immediately. Late replies cannot
+  trigger a full document capture for the newer text.
 - **The word being typed is never flagged.** An edit counts as typing when
   the caret moved by exactly the length change of its paragraph (typing or
   deleting at the caret; undo, corrections and replacements do not). While
@@ -188,11 +193,15 @@ mode. Invalid stored values fall back to their defaults one by one.
 ### Tests
 
 `packages/quds_office_editor/test/word_typing_proofing_schedule_test.dart`
-(fake time, a spelling-only and a grammar provider): the loaded document is
-checked once after the pause; no provider call while a word is typed, one
-spelling call per completed word; continuous typing (6 s of letters) makes no
-call; the word under the caret is never flagged, even by the pause pass, and
-is shown when completed; an existing flag stays hidden until the caret leaves
+uses a fake clock with separate spelling and grammar providers. The loaded
+document is checked once after the pause. A continuous IME burst through a sentence
+boundary makes no provider calls until the first gap, then both groups check
+the latest text once. A slow spelling check crossing the pause runs once.
+A stale grammar reply neither reads an untouched paragraph nor replaces the
+remapped spelling underline.
+
+The word under the caret stays hidden through the pause and appears when
+completed; an existing flag stays hidden until the caret leaves
 and is then shown without a provider call; hiding can be turned off; grammar
 runs at sentence end and after the pause, not at word completion; Enter checks
 the completed paragraph's grammar; "When I pause" and an adjustable pause;
@@ -216,7 +225,7 @@ Updated expectations of the old schedule: the notes pane waited 1 s for the
 old 600 ms pause; an inline-correction test expected the interrupted third
 paragraph to be rechecked at the next pause instead of in idle time.
 
-### Typing benchmark
+### Typing benchmark (historical, 21 November 2026)
 
 `example/test/studio_typing_proofing_benchmark_test.dart`
 (`QUDS_TYPING_BENCHMARK=1`; described in
