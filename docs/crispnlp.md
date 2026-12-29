@@ -17,6 +17,15 @@ printf '%s\n' 'וַיְהִי דְבַר יְהוָה אֶל יוֹנָה' | bin
 
 The [Biblical Hebrew evaluation](https://github.com/CrispStrobe/CrispEmbed/blob/main/docs/validation/nlp/hebrew-biblical/README.md) measured limited stem-tag agreement on pointed Jonah. The model remains experimental. Try the same checkpoint in the [browser demo](https://crispstrobe.github.io/CrispEmbed/nlp/#he-biblical).
 
+### Biblical Hebrew clitics
+
+Choose **Biblical Hebrew (clitics)** in Linux preview 10 or a newer build with support for this checkpoint. The analysis displays the literal pieces of a written word with their predicted parts of speech. The JSON field `segment_pos` corresponds to `segments` in order. Other token fields describe the complete written word. [Training, held-out benchmark and credits](https://github.com/CrispStrobe/CrispEmbed/blob/main/docs/validation/nlp/hebrew-clitics/README.md)
+
+```sh
+bin/crispoffice nlp install -l he-biblical-clitics
+printf '%s\n' 'וַיְהִ֗י וְלֹא שָׁמַע אֶל דְּבַר יְהוָה' | bin/crispoffice --json nlp analyze -l he-biblical-clitics -
+```
+
 ### Expanded Biblical Hebrew POS
 
 Choose **Biblical Hebrew (expanded POS)** in Linux preview 9 or a newer build with support for this checkpoint. The model learns from the same 31 books and adds 37,829 labels, including particles and participles. It includes the STEPBible name dictionary. [Training, evaluation and corpus credits](https://github.com/CrispStrobe/CrispEmbed/blob/main/docs/validation/nlp/hebrew-expanded/README.md)

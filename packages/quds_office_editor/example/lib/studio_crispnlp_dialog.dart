@@ -242,7 +242,7 @@ class _StudioCrispNlpDialogState extends State<StudioCrispNlpDialog> {
                     subtitle: Text(
                       [
                         if (token.segments.isNotEmpty)
-                          token.segments.join(' + '),
+                          formatCrispNlpSegments(token),
                         strings.filled('Dependency: {} · Head: {}', [
                           token.dependency,
                           token.head == i

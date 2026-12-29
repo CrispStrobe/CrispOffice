@@ -101,6 +101,7 @@ void main() {
         'he-biblical-library',
         'he-biblical-library-names',
         'he-biblical-expanded',
+        'he-biblical-clitics',
         'ar-tafsir',
         'ar-tafsir-encoder',
       ]),
@@ -131,6 +132,8 @@ void main() {
           ? 'biblical-library-names'
           : model == CrispNlpModel.expandedBiblicalHebrew
           ? 'biblical-expanded'
+          : model == CrispNlpModel.cliticBiblicalHebrew
+          ? 'biblical-clitics'
           : switch (Platform.environment['CRISPNLP_REFINED']) {
               '0' => null,
               '1' => const {'grc': 'expanded', 'he': 'components'}[model.code],
@@ -163,6 +166,10 @@ void main() {
     (CrispNlpModel.libraryBiblicalHebrew, 'וַיְהִי בִּימֵי אֲחַשְׁוֵרוֹשׁ'),
     (CrispNlpModel.namesBiblicalHebrew, 'וַיְהִי בִּימֵי אֲחַשְׁוֵרוֹשׁ'),
     (CrispNlpModel.expandedBiblicalHebrew, 'וְלֹא שָׁמַע אֶל דְּבַר יְהוָה'),
+    (
+      CrispNlpModel.cliticBiblicalHebrew,
+      'וַיְהִ֗י וְלֹא שָׁמַע אֶל דְּבַר יְהוָה',
+    ),
     (CrispNlpModel.tafsirArabic, 'إِذَا جَآءَ نَصْرُ ٱللَّهِ وَٱلْفَتْحُ'),
     (
       CrispNlpModel.tafsirArabicEncoder,
@@ -207,8 +214,39 @@ void main() {
       await tester.pump();
       expect(host.modelUsed, chosen);
       expect(host.input, source);
-      host.answer.complete((tokens: <CrispNlpToken>[], entities: <String>[]));
+      if (chosen == CrispNlpModel.cliticBiblicalHebrew) {
+        final word = source.split(' ').first;
+        host.answer.complete(
+          decodeCrispNlp(
+            source,
+            jsonEncode({
+              'text': source,
+              'tokens': [
+                {
+                  'text': word,
+                  'start': 0,
+                  'end': utf8.encode(word).length,
+                  'pos': 'VERB',
+                  'dep': 'root',
+                  'head': 0,
+                  'segments': ['וַ', word.substring(2)],
+                  'segment_pos': ['CCONJ', 'VERB'],
+                },
+              ],
+              'entities': <Object>[],
+            }),
+          ),
+        );
+      } else {
+        host.answer.complete((tokens: <CrispNlpToken>[], entities: <String>[]));
+      }
       await tester.pumpAndSettle();
+      if (chosen == CrispNlpModel.cliticBiblicalHebrew) {
+        expect(
+          find.textContaining('וַ (CCONJ) + יְהִ֗י (VERB)'),
+          findsOneWidget,
+        );
+      }
     });
   }
 

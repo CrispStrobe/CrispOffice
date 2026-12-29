@@ -195,6 +195,7 @@ final class _NlpAnalyze extends _NlpCommand {
               'dep': t.dependency,
               'head': t.head,
               'segments': t.segments,
+              if (t.segmentPos.isNotEmpty) 'segment_pos': t.segmentPos,
             },
         ],
         'entities': result.entities,
@@ -203,7 +204,7 @@ final class _NlpAnalyze extends _NlpCommand {
       context.out.writeln('index\ttext\tpos\tdep\thead\tsegments');
       for (final (i, t) in result.tokens.indexed) {
         context.out.writeln(
-          '$i\t${t.text}\t${t.pos}\t${t.dependency}\t${t.head}\t${t.segments.join(" + ")}',
+          '$i\t${t.text}\t${t.pos}\t${t.dependency}\t${t.head}\t${formatCrispNlpSegments(t)}',
         );
       }
       for (final entity in result.entities) {

@@ -66,6 +66,12 @@ enum CrispNlpModel {
     11009984,
     'cb07da2893a377c8cb7c91dc1f3b4995e2bd1d71c5b706ced9eebc32e2ef4b67',
   ),
+  cliticBiblicalHebrew(
+    'he-biblical-clitics',
+    'Biblical Hebrew (clitics)',
+    11519296,
+    '37dad7f30ef56d09d04f735c70ef135d5c1edd20f1211ace27aa95e548f04832',
+  ),
   persian(
     'fa',
     'Persian',
@@ -87,7 +93,8 @@ enum CrispNlpModel {
     broaderBiblicalHebrew ||
     libraryBiblicalHebrew ||
     namesBiblicalHebrew ||
-    expandedBiblicalHebrew => 'he',
+    expandedBiblicalHebrew ||
+    cliticBiblicalHebrew => 'he',
     tafsirArabic || tafsirArabicEncoder => 'ar',
     _ => code,
   };
@@ -161,6 +168,11 @@ enum CrispNlpModel {
           size: _bytes,
           hash: _sha256,
         ),
+        cliticBiblicalHebrew => (
+          variant: 'biblical-clitics',
+          size: _bytes,
+          hash: _sha256,
+        ),
         tafsirArabic => (variant: 'tafsir', size: _bytes, hash: _sha256),
         tafsirArabicEncoder => (
           variant: 'tafsir-encoder',
@@ -199,6 +211,8 @@ enum CrispNlpModel {
       '411f3f9bb15480503872024e84037224106a1ba0/hebrew-biblical-library-names',
     'biblical-expanded' =>
       '81ff1d3c7c0d7964764e12e9c94fc7b253d7240e/hebrew-biblical-expanded',
+    'biblical-clitics' =>
+      'bc7173d3941a5092a55b76ef952a9758c78e43b0/hebrew-biblical-clitics',
     _ => _updated,
   };
   Uri get uri => Uri.https(
@@ -215,9 +229,15 @@ typedef CrispNlpToken = ({
   String dependency,
   int head,
   List<String> segments,
+  List<String> segmentPos,
 });
 
 typedef CrispNlpResult = ({List<CrispNlpToken> tokens, List<String> entities});
+
+String formatCrispNlpSegments(CrispNlpToken token) => [
+  for (final (i, part) in token.segments.indexed)
+    token.segmentPos.isEmpty ? part : '$part (${token.segmentPos[i]})',
+].join(' + ');
 
 /// Interpret half-open UTF-8 byte ranges exactly once. Never search the source
 /// by token value, which is ambiguous for repeated words and combining marks.
@@ -270,6 +290,7 @@ CrispNlpResult decodeCrispNlp(String source, String json) {
     final pos = raw['pos'];
     final dep = raw['dep'];
     final parts = raw['segments'];
+    final tags = raw['segment_pos'];
     if (start < previous ||
         text != raw['text'] ||
         head is! int ||
@@ -279,7 +300,13 @@ CrispNlpResult decodeCrispNlp(String source, String json) {
         pos.isEmpty ||
         dep is! String ||
         parts is! List<Object?> ||
-        parts.any((p) => p is! String)) {
+        parts.any((p) => p is! String) ||
+        tags != null &&
+            (tags is! List<Object?> ||
+                parts.length < 2 ||
+                tags.length != parts.length ||
+                tags.any((tag) => tag is! String || tag.isEmpty) ||
+                parts.join() != text)) {
       throw const FormatException('Invalid token fields');
     }
     previous = end;
@@ -291,6 +318,7 @@ CrispNlpResult decodeCrispNlp(String source, String json) {
       dependency: dep,
       head: head,
       segments: parts.cast<String>(),
+      segmentPos: tags is List<Object?> ? tags.cast<String>() : const [],
     ));
   }
   final names = <String>[];

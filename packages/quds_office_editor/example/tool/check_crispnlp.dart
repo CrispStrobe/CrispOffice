@@ -19,6 +19,7 @@ Future<void> main(List<String> args) async {
     'he-biblical-library': 'וַיְהִי בִּימֵי אֲחַשְׁוֵרוֹשׁ',
     'he-biblical-library-names': 'וַיְהִי בִּימֵי אֲחַשְׁוֵרוֹשׁ',
     'he-biblical-expanded': 'וְלֹא שָׁמַע אֶל דְּבַר יְהוָה',
+    'he-biblical-clitics': 'וַיְהִ֗י וְלֹא שָׁמַע אֶל דְּבַר יְהוָה',
     'ar-tafsir': 'إِذَا جَآءَ نَصْرُ ٱللَّهِ وَٱلْفَتْحُ',
     'ar-tafsir-encoder': 'إِذَا جَآءَ نَصْرُ ٱللَّهِ وَٱلْفَتْحُ',
   };
