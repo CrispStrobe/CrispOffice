@@ -117,6 +117,10 @@ class _WordReviewPaneState extends State<WordReviewPane> {
   String? _notice;
   bool _textOptionsWereVisible = false;
   int _textOptionsRequest = -1;
+  Timer? _writingRefreshTimer;
+  int? _writingRefreshGeneration;
+
+  static final _writingWaiting = WordProofingSummary(scheduled: true);
 
   WordEditorController get _c => widget.controller;
   OfficeUiLanguage get _language => OfficeUiLanguage.of(_c.config);
@@ -139,6 +143,7 @@ class _WordReviewPaneState extends State<WordReviewPane> {
   void didUpdateWidget(WordReviewPane oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.controller, _c)) {
+      _delayWritingRefresh(null);
       _author.text = _c.revisionAuthor;
       _filter = _ProofingFilter.all;
       _changeSearch.clear();
@@ -152,6 +157,7 @@ class _WordReviewPaneState extends State<WordReviewPane> {
       _scheduleInitialCheck();
     }
     if (oldWidget.initialTab != widget.initialTab) {
+      _delayWritingRefresh(null);
       _tab = widget.initialTab;
       _notice = null;
       _scheduleInitialCheck();
@@ -160,6 +166,7 @@ class _WordReviewPaneState extends State<WordReviewPane> {
 
   @override
   void dispose() {
+    _writingRefreshTimer?.cancel();
     _author.dispose();
     _changeSearch.dispose();
     _scroll.dispose();
@@ -173,7 +180,7 @@ class _WordReviewPaneState extends State<WordReviewPane> {
       if (!mounted ||
           !identical(controller, _c) ||
           _tab != WordReviewPaneTab.proofing ||
-          controller.proofing.summary.hasResults ||
+          controller.proofing.publishedSummary.hasResults ||
           controller.proofing.checking) {
         return;
       }
@@ -211,6 +218,7 @@ class _WordReviewPaneState extends State<WordReviewPane> {
 
   void _setTab(WordReviewPaneTab tab) {
     if (_tab == tab) return;
+    _delayWritingRefresh(null);
     setState(() {
       _tab = tab;
       _notice = null;
@@ -458,16 +466,39 @@ class _WordReviewPaneState extends State<WordReviewPane> {
     },
   );
 
+  void _delayWritingRefresh(int? generation) {
+    if (_writingRefreshGeneration == generation) return;
+    _writingRefreshTimer?.cancel();
+    _writingRefreshGeneration = generation;
+    _writingRefreshTimer = generation == null
+        ? null
+        : Timer(WordProofingTiming.idle, () {
+            setState(() => _writingRefreshTimer = null);
+          });
+  }
+
   List<Widget> _proofingContent() {
     final session = _c.proofing;
-    final summary = session.summary;
+    final generation = session.checkGeneration;
+    // Reading the current summary can rebind findings across every story.
+    // Keep the published list during typing and settle it once after a pause,
+    // even when automatic providers are disabled or publish quietly.
+    final waiting =
+        session.reviewWaitingForTyping &&
+        (_writingRefreshGeneration != generation ||
+            _writingRefreshTimer != null);
+    _delayWritingRefresh(waiting ? generation : null);
+    final summary = waiting ? session.publishedSummary : session.summary;
     final issues = summary.issues.where(_matchesFilter).toList();
-    final controllerSelection = _c.selectedProofingIssue;
+    final controllerSelection = waiting
+        ? _c.chosenProofingIssue
+        : _c.selectedProofingIssue;
     final selected = issues.contains(controllerSelection)
         ? controllerSelection
         : issues.firstOrNull;
     final selectedIndex = selected == null ? -1 : issues.indexOf(selected);
-    final actionable = selected != null && session.isCurrent(selected);
+    final actionable =
+        !waiting && selected != null && session.isCurrent(selected);
     final problems = <String>{
       for (final report in summary.reports)
         for (final result in report.results)
@@ -491,7 +522,7 @@ class _WordReviewPaneState extends State<WordReviewPane> {
         value: session.enabled,
         onChanged: (value) => session.enabled = value,
       ),
-      if (summary.checking)
+      if (!waiting && summary.checking)
         const LinearProgressIndicator(
           key: ValueKey<String>('live-proofing-progress'),
         ),
@@ -499,7 +530,7 @@ class _WordReviewPaneState extends State<WordReviewPane> {
       Semantics(
         liveRegion: true,
         child: Text(
-          summary.messageFor(_c.config),
+          (waiting ? _writingWaiting : summary).messageFor(_c.config),
           key: const ValueKey<String>('live-proofing-status'),
           style: Theme.of(context).textTheme.bodySmall,
         ),
@@ -586,10 +617,10 @@ class _WordReviewPaneState extends State<WordReviewPane> {
               ),
         previousKey: 'live-proofing-previous',
         nextKey: 'live-proofing-next',
-        onPrevious: issues.isEmpty
+        onPrevious: waiting || issues.isEmpty
             ? null
             : () => _selectIssue(issues[(selectedIndex - 1) % issues.length]),
-        onNext: issues.isEmpty
+        onNext: waiting || issues.isEmpty
             ? null
             : () => _selectIssue(issues[(selectedIndex + 1) % issues.length]),
       ),
@@ -618,7 +649,7 @@ class _WordReviewPaneState extends State<WordReviewPane> {
                   subtitle: Text(
                     '${_categoryLabel(issue.finding.category)} · ${officeStory(issue.story, _language)}',
                   ),
-                  onTap: () => _selectIssue(issue),
+                  onTap: waiting ? null : () => _selectIssue(issue),
                 ),
             ],
           ),
@@ -626,7 +657,7 @@ class _WordReviewPaneState extends State<WordReviewPane> {
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 12),
           child: Text(
-            summary.checking
+            waiting || summary.checking
                 ? _s(
                     'New results will appear here.',
                     'ستظهر النتائج الجديدة هنا.',
@@ -957,7 +988,7 @@ class _WordReviewPaneState extends State<WordReviewPane> {
               ),
           ],
         ),
-        if (!canApply && finding.replacements.isNotEmpty)
+        if (current && !canApply && finding.replacements.isNotEmpty)
           Text(
             _s(
               'Corrections are unavailable for this text in the current editing mode.',

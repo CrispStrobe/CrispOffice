@@ -66,6 +66,18 @@ class _PaneProvider extends OfficeProofingProvider {
   }
 }
 
+final class _CountedParagraph extends WmlParagraph {
+  _CountedParagraph() : super(inlines: [WmlRun(text: 'Unchanged Feler.')]);
+
+  int reads = 0;
+
+  @override
+  String get text {
+    reads++;
+    return super.text;
+  }
+}
+
 Finder _key(String value) => find.byKey(ValueKey<String>(value));
 
 WordEditorController _controller({
@@ -448,6 +460,45 @@ void main() {
       );
     },
   );
+
+  testWidgets('the writing pane waits for a pause before rebinding results', (
+    tester,
+  ) async {
+    final other = _CountedParagraph();
+    final first = WmlParagraph(inlines: [WmlRun(text: 'Ein Feler.')]);
+    final controller = _controller(
+      document: WmlDocument(
+        sections: [
+          WmlSection(blocks: [first, other]),
+        ],
+      ),
+    );
+    controller.proofing.enabled = true;
+    await _mount(tester, controller);
+    controller.caret
+      ..logicalIndex = first.text.length
+      ..collapseSelection();
+    controller.refreshView();
+    await tester.pump();
+
+    for (final char in ['a', 'b', 'c']) {
+      controller.insertText(char);
+      // Layout may read the other paragraph while applying the edit. The
+      // pane's rebuild should not scan it again for a proofing report.
+      other.reads = 0;
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(other.reads, 0);
+      expect(_text(tester, 'live-proofing-message'), 'Check this spelling.');
+      expect(_enabled(tester, 'live-proofing-replace-0'), isFalse);
+    }
+
+    await _drain(tester);
+    expect(_enabled(tester, 'live-proofing-replace-0'), isTrue);
+    expect(
+      controller.proofing.publishedSummary.issues.first.sourceText,
+      'Ein Feler.abc',
+    );
+  });
 
   for (final arabic in <bool>[false, true]) {
     testWidgets(

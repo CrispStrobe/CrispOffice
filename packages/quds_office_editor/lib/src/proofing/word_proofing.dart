@@ -561,6 +561,15 @@ final class WordProofingSession extends ChangeNotifier {
   }
 
   WordProofingSummary get summary => _summary;
+
+  /// The last published results, including while a text edit is pending.
+  /// Review actions must use the current [summary] and validate their issue.
+  WordProofingSummary get publishedSummary => _published;
+
+  /// A review surface can keep its last results visible until typing pauses.
+  bool get reviewWaitingForTyping =>
+      _pendingPublish != null && (_typingEvaluationQueued || _typing != null);
+
   bool get checking => _pendingPublish == null && _published.checking;
 
   /// Coalesced state for status chrome; see [WordProofingStatus].

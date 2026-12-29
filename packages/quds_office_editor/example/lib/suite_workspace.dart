@@ -12153,7 +12153,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                   _word.selectedCommentId == comment.id,
               config: _word.config.copyWith(showRulers: false),
               selectedCommentId: comment.id,
-              proofingFindings: _word.proofing.findingsByParagraph,
+              proofingLookup: _word.proofing.paintFindingsLookup,
               onReviewTap: _showCommentReview,
               onContextMenu: (hit) => _showCommentContext(comment, hit),
               onChanged: () {
