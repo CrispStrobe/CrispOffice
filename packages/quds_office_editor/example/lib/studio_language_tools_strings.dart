@@ -68,6 +68,10 @@ const studioLanguageToolsTexts = <String, (String, String)>{
     'Biblisches Hebräisch (31 Bücher)',
     'العبرية التوراتية (٣١ سفرًا)',
   ),
+  'Biblical Hebrew (31 books, names)': (
+    'Biblisches Hebräisch (31 Bücher, Eigennamen)',
+    'العبرية التوراتية (٣١ سفرًا، أسماء الأعلام)',
+  ),
   'Persian': ('Persisch', 'الفارسية'),
   'Latin': ('Latein', 'اللاتينية'),
   'Find a command': ('Befehl suchen', 'البحث عن أمر'),
