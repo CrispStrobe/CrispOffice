@@ -481,6 +481,7 @@ void main() {
     controller.refreshView();
     await tester.pump();
 
+    Widget? displayedMessage;
     for (final char in ['a', 'b', 'c']) {
       controller.insertText(char);
       // Layout may read the other paragraph while applying the edit. The
@@ -490,6 +491,9 @@ void main() {
       expect(other.reads, 0);
       expect(_text(tester, 'live-proofing-message'), 'Check this spelling.');
       expect(_enabled(tester, 'live-proofing-replace-0'), isFalse);
+      final message = tester.widget<Text>(_key('live-proofing-message'));
+      expect(message, same(displayedMessage ?? message));
+      displayedMessage = message;
     }
 
     await _drain(tester);

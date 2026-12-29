@@ -119,6 +119,10 @@ class _WordReviewPaneState extends State<WordReviewPane> {
   int _textOptionsRequest = -1;
   Timer? _writingRefreshTimer;
   int? _writingRefreshGeneration;
+  final _controllerChanges = ValueNotifier<int>(0);
+  late int _lastControllerRevision;
+  var _controllerChangeQueued = false;
+  Object? _displayedWritingState;
 
   static final _writingWaiting = WordProofingSummary(scheduled: true);
 
@@ -133,6 +137,8 @@ class _WordReviewPaneState extends State<WordReviewPane> {
   @override
   void initState() {
     super.initState();
+    _lastControllerRevision = _c.contentRevision;
+    _c.addListener(_controllerChanged);
     _tab = widget.initialTab;
     _author = TextEditingController(text: _c.revisionAuthor);
     _textOptionsWereVisible = _c.reviewTextProofingOptionsVisible;
@@ -143,7 +149,11 @@ class _WordReviewPaneState extends State<WordReviewPane> {
   void didUpdateWidget(WordReviewPane oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.controller, _c)) {
+      oldWidget.controller.removeListener(_controllerChanged);
+      _lastControllerRevision = _c.contentRevision;
+      _c.addListener(_controllerChanged);
       _delayWritingRefresh(null);
+      _displayedWritingState = null;
       _author.text = _c.revisionAuthor;
       _filter = _ProofingFilter.all;
       _changeSearch.clear();
@@ -158,6 +168,7 @@ class _WordReviewPaneState extends State<WordReviewPane> {
     }
     if (oldWidget.initialTab != widget.initialTab) {
       _delayWritingRefresh(null);
+      _displayedWritingState = null;
       _tab = widget.initialTab;
       _notice = null;
       _scheduleInitialCheck();
@@ -166,6 +177,8 @@ class _WordReviewPaneState extends State<WordReviewPane> {
 
   @override
   void dispose() {
+    _c.removeListener(_controllerChanged);
+    _controllerChanges.dispose();
     _writingRefreshTimer?.cancel();
     _author.dispose();
     _changeSearch.dispose();
@@ -219,6 +232,7 @@ class _WordReviewPaneState extends State<WordReviewPane> {
   void _setTab(WordReviewPaneTab tab) {
     if (_tab == tab) return;
     _delayWritingRefresh(null);
+    _displayedWritingState = null;
     setState(() {
       _tab = tab;
       _notice = null;
@@ -303,7 +317,7 @@ class _WordReviewPaneState extends State<WordReviewPane> {
 
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
-    animation: _c,
+    animation: _controllerChanges,
     builder: (context, child) {
       final theme = Theme.of(context);
       final textOptionsVisible = _c.reviewTextProofingOptionsVisible;
@@ -466,6 +480,43 @@ class _WordReviewPaneState extends State<WordReviewPane> {
     },
   );
 
+  void _controllerChanged() {
+    if (_controllerChangeQueued) return;
+    _controllerChangeQueued = true;
+    // Let the session classify the edit after the controller moves the caret.
+    scheduleMicrotask(() {
+      _controllerChangeQueued = false;
+      if (!mounted || _c.isDisposed) return;
+      final revision = _c.contentRevision;
+      final contentChanged = revision != _lastControllerRevision;
+      _lastControllerRevision = revision;
+      if (contentChanged &&
+          _displayedWritingState != null &&
+          !_c.reviewTextProofingOptionsVisible) {
+        final session = _c.proofing;
+        if (session.reviewWaitingForTyping &&
+            _displayedWritingState == _writingState(session)) {
+          _delayWritingRefresh(session.checkGeneration);
+          return;
+        }
+      }
+      _controllerChanges.value++;
+    });
+  }
+
+  Object _writingState(WordProofingSession session) => (
+    _c.document,
+    _c.config,
+    _c.document.proofingLanguage,
+    session.publishedSummary,
+    session.enabled,
+    _c.chosenProofingIssue,
+    _c.canApplyProofingSuggestions,
+    _c.canUndo,
+    _c.canRedo,
+    _c.onManageProofingDownloads,
+  );
+
   void _delayWritingRefresh(int? generation) {
     if (_writingRefreshGeneration == generation) return;
     _writingRefreshTimer?.cancel();
@@ -488,6 +539,7 @@ class _WordReviewPaneState extends State<WordReviewPane> {
         (_writingRefreshGeneration != generation ||
             _writingRefreshTimer != null);
     _delayWritingRefresh(waiting ? generation : null);
+    _displayedWritingState = waiting ? _writingState(session) : null;
     final summary = waiting ? session.publishedSummary : session.summary;
     final issues = summary.issues.where(_matchesFilter).toList();
     final controllerSelection = waiting
