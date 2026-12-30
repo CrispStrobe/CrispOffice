@@ -215,6 +215,24 @@ void main() {
     );
   });
 
+  test('incremental layout detects an equal-text paragraph replacement', () {
+    final blocks = document.sections.first.blocks;
+    final original = blocks[10] as WmlParagraph;
+    final replacement = _p(
+      original.text,
+      props: WmlRunProps(fontSizeHalfPoints: 48),
+    );
+    blocks[10] = replacement;
+    relayout([]);
+
+    expect(WordIncrementalLayoutStats.incremental, 1);
+    final sources = laid.pages
+        .expand((page) => page.lines)
+        .map((line) => line.sourceParagraph);
+    expect(sources, contains(same(replacement)));
+    expect(sources, isNot(contains(same(original))));
+  });
+
   test(
     'changing contextual spacing and style invalidates the adjacent gap',
     () {

@@ -2341,9 +2341,11 @@ class WordLayoutEngine {
       final WmlSection section = document.sections[s];
       final _SectionRecord? record = old.sections[s];
       if (record == null || !identical(record.section, section)) return null;
-      final List<WmlBlock> now = WordTree.visibleBlocks(
-        section.blocks,
-      ).toList();
+      // The recorded order already is the visible order when it matches the
+      // live top-level blocks. Keep that snapshot for text-only edits.
+      final List<WmlBlock> now = _sameObjects(section.blocks, record.blocks)
+          ? record.blocks
+          : WordTree.visibleBlocks(section.blocks).toList();
       visibleBlocksBySection.add(now);
       final int n = now.length;
       final int m = record.blocks.length;
