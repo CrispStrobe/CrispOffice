@@ -212,8 +212,17 @@ List<ShapedGlyph> _measureWordRuns({
   required Map<int, ({String text, int end, double scale, bool note})> labels,
   required Set<int> pictures,
   required WordRunMeasure measure,
+  double Function(ShapedGlyph glyph)? fallbackAdvance,
 }) {
   final result = List<ShapedGlyph>.of(glyphs);
+  void restoreAdvance(int index) {
+    final glyph = glyphs[index];
+    final advance = fallbackAdvance?.call(glyph);
+    if (advance != null && advance != glyph.advance) {
+      result[index] = _withMeasuredAdvance(glyph, advance);
+    }
+  }
+
   bool separator(ShapedGlyph glyph) =>
       glyph.isDiscretionaryHyphen ||
       glyph.codePoint == 0x09 ||
@@ -245,6 +254,7 @@ List<ShapedGlyph> _measureWordRuns({
   while (start < glyphs.length) {
     final first = glyphs[start];
     if (separator(first)) {
+      if (fallbackAdvance != null) restoreAdvance(start);
       start++;
       continue;
     }
@@ -295,6 +305,7 @@ List<ShapedGlyph> _measureWordRuns({
         offsets.add(glyphs[i].logicalIndex - first.logicalIndex);
       }
     }
+    List<double>? advances;
     if (runText.isNotEmpty) {
       final measured = measure(
         runText,
@@ -302,14 +313,18 @@ List<ShapedGlyph> _measureWordRuns({
         props,
         first.level,
       );
-      final advances = _clusterAdvances(runText, offsets, measured);
-      if (advances != null) {
-        for (var i = start; i < end; i++) {
-          final advance = advances[i - start];
-          if (!identical(glyphs[i].advance, advance)) {
-            result[i] = _withMeasuredAdvance(glyphs[i], advance);
-          }
+      advances = _clusterAdvances(runText, offsets, measured);
+    }
+    if (advances != null) {
+      for (var i = start; i < end; i++) {
+        final advance = advances[i - start];
+        if (!identical(glyphs[i].advance, advance)) {
+          result[i] = _withMeasuredAdvance(glyphs[i], advance);
         }
+      }
+    } else if (fallbackAdvance != null) {
+      for (var i = start; i < end; i++) {
+        restoreAdvance(i);
       }
     }
     start = end;

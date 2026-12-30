@@ -4282,7 +4282,10 @@ class WordLayoutEngine {
       return result;
     }
 
-    List<ShapedGlyph> measureHostRuns(List<ShapedGlyph> presented) {
+    List<ShapedGlyph> measureHostRuns(
+      List<ShapedGlyph> presented, {
+      double Function(ShapedGlyph glyph)? fallbackAdvance,
+    }) {
       final host = measureRun;
       if (host == null) return measureTabs(presented);
       return measureTabs(
@@ -4293,34 +4296,32 @@ class WordLayoutEngine {
           labels: displayLabels ?? const {},
           pictures: pictureOffsets,
           measure: host,
+          fallbackAdvance: fallbackAdvance,
         ),
       );
     }
 
-    ShapedGlyph scalarGlyph(ShapedGlyph glyph) {
+    double scalarAdvance(ShapedGlyph glyph) {
       final index = fallbackGlyphs;
       final offset = glyph.logicalIndex;
       if (index != null) {
         final original = offset < index.length ? index[offset] : null;
-        if (original == null ||
-            original.codePoint != glyph.codePoint ||
-            original.glyphId != glyph.glyphId ||
-            original.advance == glyph.advance) {
-          return glyph;
-        }
-        // Retain display and source ownership on a selected hyphen.
-        return _withMeasuredAdvance(glyph, original.advance);
+        return original != null &&
+                original.codePoint == glyph.codePoint &&
+                original.glyphId == glyph.glyphId
+            ? original.advance
+            : glyph.advance;
       }
-      final advance = labelAdvances?[(offset, glyph.codePoint, glyph.glyphId)];
-      return advance == null || advance == glyph.advance
-          ? glyph
-          : _withMeasuredAdvance(glyph, advance);
+      return labelAdvances?[(offset, glyph.codePoint, glyph.glyphId)] ??
+          glyph.advance;
     }
 
+    // A successful fragment measurement replaces all of that run's advances.
+    // Only restore scalar widths for fragments the host declined or skipped.
     List<ShapedGlyph> measuredLine(List<ShapedGlyph> presented) =>
         measureRun == null
         ? measureTabs(presented)
-        : measureHostRuns([for (final glyph in presented) scalarGlyph(glyph)]);
+        : measureHostRuns(presented, fallbackAdvance: scalarAdvance);
 
     List<ShapedGlyph> measuredRuns(List<ShapedGlyph> source) {
       final presented = displayLabels == null
