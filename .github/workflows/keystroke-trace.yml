@@ -9,6 +9,14 @@ name: Keystroke trace
 on:
   workflow_dispatch:
     inputs:
+      paired_base:
+        description: Compare this baseline and the branch in profile mode on one Linux runner
+        required: false
+        default: ''
+      writing_pane:
+        description: Open the Writing pane during the paired profile runs
+        type: boolean
+        default: false
       defines:
         description: Extra --dart-define flags, e.g. "--dart-define=X=true"
         required: false
@@ -21,7 +29,84 @@ on:
       - 'tool/perf/**'
 
 jobs:
+  paired-profile:
+    if: inputs.paired_base
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Linux build dependencies
+        run: sudo apt-get update && sudo apt-get install -y ninja-build libgtk-3-dev libsecret-1-dev clang cmake g++ pkg-config xvfb
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.47.8
+          cache: true
+      - name: Compare native typing traces
+        env:
+          BASE: ${{ inputs.paired_base }}
+          WRITING_PANE: ${{ inputs.writing_pane && 'true' || 'false' }}
+          CXXFLAGS: -Wno-deprecated-literal-operator
+        shell: bash
+        run: |
+          before="$(git rev-parse --verify --end-of-options "${BASE}^{commit}")"
+          after="$(git rev-parse HEAD)"
+          studio=packages/quds_office_editor/example
+          target=integration_test/typing_profile_test.dart
+          fixture=test/studio_typing_proofing_benchmark_test.dart
+          reports="$RUNNER_TEMP/typing-profile"
+          mkdir -p "$reports"
+          cp "$studio/$target" "$RUNNER_TEMP/typing_profile_test.dart"
+          cp "$studio/$fixture" "$RUNNER_TEMP/studio_typing_proofing_benchmark_test.dart"
+          for variant in before after; do
+            revision="$before"
+            if [[ "$variant" == after ]]; then revision="$after"; fi
+            git switch --detach "$revision"
+            cp "$RUNNER_TEMP/typing_profile_test.dart" "$studio/$target"
+            cp "$RUNNER_TEMP/studio_typing_proofing_benchmark_test.dart" "$studio/$fixture"
+            flutter pub get --enforce-lockfile
+            (
+              cd "$studio"
+              flutter build linux --profile --no-pub --target "$target" \
+                "--dart-define=QUDS_TYPING_PROFILE_WRITING_PANE=$WRITING_PANE"
+            )
+            cp -a "$studio/build/linux/x64/profile/bundle" "$RUNNER_TEMP/typing-$variant"
+            git restore -- "$studio/$target" "$studio/$fixture"
+          done
+          round=0
+          for variant in before after after before; do
+            round=$((round + 1))
+            revision="$before"
+            if [[ "$variant" == after ]]; then revision="$after"; fi
+            report="$reports/$round-$variant.json"
+            settings="$RUNNER_TEMP/typing-settings/$round"
+            (
+              cd "$studio"
+              export XDG_CONFIG_HOME="$settings/config"
+              export XDG_DATA_HOME="$settings/data"
+              export XDG_CACHE_HOME="$settings/cache"
+              xvfb-run -a -s "-screen 0 1600x1100x24" flutter drive --profile --no-build -d linux \
+                --use-application-binary "$RUNNER_TEMP/typing-$variant/crispoffice" \
+                --driver=test_driver/typing_profile_driver.dart --target "$target"
+              mv build/typing_profile.json "$report"
+            )
+            {
+              echo "### $variant $revision, round $round"
+              echo '~~~'
+              python3 tool/perf/keystroke_trace_report.py "$report"
+              echo '~~~'
+            } | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: paired-typing-profile
+          path: ${{ runner.temp }}/typing-profile/*.json
+
   debug:
+    if: ${{ !inputs.paired_base }}
     name: debug benchmark ${{ matrix.variant }} (ubuntu-latest)
     runs-on: ubuntu-latest
     strategy:
@@ -57,6 +142,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   profile:
+    if: ${{ !inputs.paired_base }}
     name: profile drive ${{ matrix.variant }} (linux)
     runs-on: ubuntu-latest
     strategy:

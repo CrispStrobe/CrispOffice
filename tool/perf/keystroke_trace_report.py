@@ -7,6 +7,12 @@ import json
 import sys
 
 
+def percentile(sorted_values, fraction):
+    if not sorted_values:
+        return 0
+    return sorted_values[round((len(sorted_values) - 1) * fraction)]
+
+
 def main(path):
     data = json.load(open(path))
     keys = data.get("keys", [])
@@ -66,9 +72,14 @@ def main(path):
     handler = [k["handlerMs"] for k in keys]
     order = sorted(range(len(handler)), key=lambda i: -handler[i])
     srt = sorted(handler)
-    pct = lambda p: srt[round((len(srt) - 1) * p)] if srt else 0
-    print(f"keystrokes {len(handler)} handler p50 {pct(.5):.2f} p95 {pct(.95):.2f} "
+    if "writingPane" in data:
+        print(f"Writing pane open: {data['writingPane']}")
+        print(f"Proofing passes: {data['proofingPasses']}")
+    print(f"keystrokes {len(handler)} handler p50 {percentile(srt, .5):.2f} "
+          f"p95 {percentile(srt, .95):.2f} "
           f"max {max(handler) if handler else 0:.2f} ms")
+    if handler:
+        print(f"first handler {handler[0]:.2f} ms")
     print(f"idle-time GC (NotifyIdle, between frames) {idle:.1f} ms")
     print(f"GC events {len(gc)}, total {sum(t - s for s, t, _ in gc) / 1000:.1f} ms; "
           f"GC inside handlers {sum(v[0] for v in gc_in.values()):.1f} ms")
@@ -76,8 +87,10 @@ def main(path):
     if frames:
         b = sorted(f["buildMs"] for f in frames)
         r = sorted(f["rasterMs"] for f in frames)
-        print(f"frames {len(frames)} build p50 {b[len(b)//2]:.2f} max {b[-1]:.2f}; "
-              f"raster p50 {r[len(r)//2]:.2f} max {r[-1]:.2f} ms")
+        print(f"frames {len(frames)} build p50 {percentile(b, .5):.2f} "
+              f"p95 {percentile(b, .95):.2f} max {b[-1]:.2f}; "
+              f"raster p50 {percentile(r, .5):.2f} "
+              f"p95 {percentile(r, .95):.2f} max {r[-1]:.2f} ms")
     print("slowest keystrokes:")
     for i in order[:10]:
         ph = keys[i].get("phases", {})

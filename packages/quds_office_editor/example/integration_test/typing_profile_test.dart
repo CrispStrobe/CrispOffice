@@ -21,6 +21,7 @@ import '../test/studio_typing_proofing_benchmark_test.dart' as bench;
 
 void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  const writingPane = bool.fromEnvironment('QUDS_TYPING_PROFILE_WRITING_PANE');
 
   testWidgets('typing profile', (tester) async {
     WordEditorController.debugTimeListeners = true;
@@ -36,6 +37,11 @@ void main() {
     for (var i = 0; i < 60; i++) {
       await tester.pump(const Duration(milliseconds: 100));
       await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    if (writingPane) {
+      controller.openReviewPane();
+      await tester.pump();
+      expect(find.byKey(const ValueKey('word-review-pane')), findsOneWidget);
     }
     const paragraphIndex = 90;
     final length = controller.document.paragraphs
@@ -54,6 +60,7 @@ void main() {
     }
     expect(controller.input.isAttached, isTrue);
 
+    final passesBefore = controller.proofing.passCount;
     final frames = <ui.FrameTiming>[];
     void onTimings(List<ui.FrameTiming> timings) => frames.addAll(timings);
     SchedulerBinding.instance.addTimingsCallback(onTimings);
@@ -102,6 +109,9 @@ void main() {
     WordEditorController.debugEditPhase = null;
     WordEditorController.debugTimeListeners = false;
     binding.reportData ??= <String, dynamic>{};
+    binding.reportData!['writingPane'] = writingPane;
+    binding.reportData!['proofingPasses'] =
+        controller.proofing.passCount - passesBefore;
     binding.reportData!['keys'] = keys;
     binding.reportData!['frames'] = [
       for (final f in frames)
