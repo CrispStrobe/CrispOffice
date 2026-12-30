@@ -17,6 +17,10 @@ on:
         description: Open the Writing pane during the paired profile runs
         type: boolean
         default: false
+      after_min_gap_ms:
+        description: Minimum typing gap in milliseconds for the after profile runs
+        type: number
+        default: 0
       defines:
         description: Extra --dart-define flags, e.g. "--dart-define=X=true"
         required: false
@@ -48,11 +52,16 @@ jobs:
         env:
           BASE: ${{ inputs.paired_base }}
           WRITING_PANE: ${{ inputs.writing_pane && 'true' || 'false' }}
+          AFTER_MIN_GAP_MS: ${{ inputs.after_min_gap_ms }}
           CXXFLAGS: -Wno-deprecated-literal-operator
         shell: bash
         run: |
           before="$(git rev-parse --verify --end-of-options "${BASE}^{commit}")"
           after="$(git rev-parse HEAD)"
+          if [[ ! "$AFTER_MIN_GAP_MS" =~ ^[0-9]+$ ]]; then
+            echo '::error::after_min_gap_ms must be a nonnegative integer'
+            exit 1
+          fi
           studio=packages/quds_office_editor/example
           target=integration_test/typing_profile_test.dart
           fixture=test/studio_typing_proofing_benchmark_test.dart
@@ -62,7 +71,10 @@ jobs:
           cp "$studio/$fixture" "$RUNNER_TEMP/studio_typing_proofing_benchmark_test.dart"
           for variant in before after; do
             revision="$before"
-            if [[ "$variant" == after ]]; then revision="$after"; fi
+            if [[ "$variant" == after ]]; then
+              revision="$after"
+              if [[ "$before" == "$after" ]]; then continue; fi
+            fi
             git switch --detach "$revision"
             cp "$RUNNER_TEMP/typing_profile_test.dart" "$studio/$target"
             cp "$RUNNER_TEMP/studio_typing_proofing_benchmark_test.dart" "$studio/$fixture"
@@ -79,7 +91,15 @@ jobs:
           for variant in before after after before; do
             round=$((round + 1))
             revision="$before"
-            if [[ "$variant" == after ]]; then revision="$after"; fi
+            bundle="$RUNNER_TEMP/typing-before"
+            min_gap_ms=0
+            if [[ "$variant" == after ]]; then
+              revision="$after"
+              min_gap_ms="$AFTER_MIN_GAP_MS"
+              if [[ "$before" != "$after" ]]; then
+                bundle="$RUNNER_TEMP/typing-after"
+              fi
+            fi
             report="$reports/$round-$variant.json"
             settings="$RUNNER_TEMP/typing-settings/$round"
             (
@@ -87,8 +107,9 @@ jobs:
               export XDG_CONFIG_HOME="$settings/config"
               export XDG_DATA_HOME="$settings/data"
               export XDG_CACHE_HOME="$settings/cache"
+              export QUDS_TYPING_PROFILE_MIN_GAP_MS="$min_gap_ms"
               xvfb-run -a -s "-screen 0 1600x1100x24" flutter drive --profile --no-build -d linux \
-                --use-application-binary "$RUNNER_TEMP/typing-$variant/crispoffice" \
+                --use-application-binary "$bundle/crispoffice" \
                 --driver=test_driver/typing_profile_driver.dart --target "$target"
               mv build/typing_profile.json "$report"
             )

@@ -8,6 +8,7 @@
 //     --driver=test_driver/typing_profile_driver.dart \
 //     --target=integration_test/typing_profile_test.dart
 import 'dart:developer' as developer;
+import 'dart:io' show Platform;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -22,6 +23,9 @@ import '../test/studio_typing_proofing_benchmark_test.dart' as bench;
 void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   const writingPane = bool.fromEnvironment('QUDS_TYPING_PROFILE_WRITING_PANE');
+  final minGapMs = int.parse(
+    Platform.environment['QUDS_TYPING_PROFILE_MIN_GAP_MS'] ?? '0',
+  );
 
   testWidgets('typing profile', (tester) async {
     WordEditorController.debugTimeListeners = true;
@@ -69,7 +73,7 @@ void main() {
       current[phase] = (current[phase] ?? 0) + micros / 1000;
     };
     final keys = <Map<String, Object>>[];
-    await binding.traceAction(() async {
+    Future<void> typeKeys() async {
       var text = controller.input.value.text;
       var at = controller.input.value.selection.extentOffset;
       if (at < 0) at = text.length;
@@ -77,6 +81,7 @@ void main() {
         text = text.replaceRange(at, at, step.char);
         at++;
         current = <String, double>{};
+        WordIncrementalLayoutStats.reset();
         final watch = Stopwatch()..start();
         final task = developer.TimelineTask()
           ..start('KEY_HANDLER', arguments: {'key': '${keys.length}'});
@@ -88,18 +93,39 @@ void main() {
         );
         task.finish();
         final handler = watch.elapsedMicroseconds / 1000;
+        final gap = step.gap.inMilliseconds < minGapMs
+            ? Duration(milliseconds: minGapMs)
+            : step.gap;
+        final layoutStats = {
+          'incremental': WordIncrementalLayoutStats.incremental,
+          'converged': WordIncrementalLayoutStats.converged,
+          'fallbacks': WordIncrementalLayoutStats.fallbacks,
+          'blocksLaidOut': WordIncrementalLayoutStats.blocksLaidOut,
+          'blocksTranslated': WordIncrementalLayoutStats.blocksTranslated,
+          'breaksReused': WordIncrementalLayoutStats.breaksReused,
+        };
         await tester.pump();
         keys.add({
           'handlerMs': handler,
+          'scriptGapMs': step.gap.inMilliseconds,
+          'gapMs': gap.inMilliseconds,
+          'layoutStats': layoutStats,
           'phases': {
             for (final e in current.entries)
               if (e.value > 0.2)
                 e.key: double.parse(e.value.toStringAsFixed(2)),
           },
         });
-        await Future<void>.delayed(step.gap);
+        await Future<void>.delayed(gap);
       }
-    }, reportKey: 'timeline');
+    }
+
+    // Native API events can displace earlier keys from the VM timeline.
+    await binding.traceAction(
+      typeKeys,
+      streams: const ['Dart', 'GC'],
+      reportKey: 'timeline',
+    );
     SchedulerBinding.instance.removeTimingsCallback(onTimings);
     // Every keystroke must have reached the editor (layout phase recorded).
     expect(
@@ -110,6 +136,7 @@ void main() {
     WordEditorController.debugTimeListeners = false;
     binding.reportData ??= <String, dynamic>{};
     binding.reportData!['writingPane'] = writingPane;
+    binding.reportData!['minGapMs'] = minGapMs;
     binding.reportData!['proofingPasses'] =
         controller.proofing.passCount - passesBefore;
     binding.reportData!['keys'] = keys;
