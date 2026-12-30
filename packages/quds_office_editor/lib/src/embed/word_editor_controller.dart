@@ -7523,7 +7523,13 @@ class WordEditorController extends OfficeController {
     }
 
     if (value.text != old) {
-      _setParagraphText(WmlClone.paragraph(para), value.text);
+      // Rehearse structured edits before changing direction or undo history.
+      // Ordinary text runs have no field or content-control boundary to check.
+      if (para.properties.fieldInstruction != null ||
+          para.contentControlWrappers.isNotEmpty ||
+          para.inlines.any((inline) => inline is! WmlRun || inline.isAtomic)) {
+        _setParagraphText(WmlClone.paragraph(para), value.text);
+      }
       _applyingIme = true;
       _syncParagraphDirection(para, incoming: value.text);
       lap('model');
