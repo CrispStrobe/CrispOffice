@@ -497,8 +497,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     _syncLanguageId();
     unawaited(studioLanguageIdHost.load().catchError((Object _) {}));
     _word.addListener(_rebuildWord);
-    // Proofing results and settings reach panes and comment canvases built
-    // here; they notify rarely, unlike edits (see _rebuildWord).
+    // Comment canvases hosted by Studio need a refresh with new findings.
     _wordProofing = _word.proofing..addListener(_rebuildWordProofing);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       StudioWindow.setTitle('$_chromeTitle — CrispOffice');
@@ -589,14 +588,16 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   }
 
   void _rebuildWordProofing() {
-    // Background proofing remains available when the user returns to Word.
-    if (_app != SuiteApp.pdf) _rebuild();
+    // The editor, Writing pane and footer listen for their own results.
+    if (_app == SuiteApp.word && _showComments) _rebuild();
   }
 
   final _wordViewportPage = ValueNotifier<int>(0);
+  final _wordFooterRefresh = ValueNotifier<int>(0);
   late Listenable _wordStatusChanges = Listenable.merge([
     _word,
     _wordViewportPage,
+    _wordFooterRefresh,
   ]);
   double _wordPointerScale = 1;
 
@@ -678,6 +679,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       w.pictureCropMode,
       w.noteEditingTarget == null,
       w.proofing.draftConfigurationKey,
+      w.proofing.schedule.mode,
       w.document.trackRevisions,
       run.styleId,
       run.bold,
@@ -953,6 +955,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       }
     }
     _wordFooterTimer?.cancel();
+    _wordFooterRefresh.dispose();
     _wordOpenPreview?.dispose();
     _ribbonPreferences.removeListener(_ribbonPreferencesChanged);
     if (widget.ribbonPreferences == null) _ribbonPreferences.dispose();
@@ -15755,7 +15758,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       _wordFooterTimer?.cancel();
       _wordFooterTimer = Timer(_wordFooterDelay, () {
         _wordFooterTimer = null;
-        if (mounted) setState(count);
+        if (mounted && count() != cached) _wordFooterRefresh.value++;
       });
     }
     return cached;

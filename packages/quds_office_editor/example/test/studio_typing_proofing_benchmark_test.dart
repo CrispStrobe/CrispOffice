@@ -407,6 +407,7 @@ void main() {
       String? lastLabel = _visibleLabel();
       final script = _script();
       var burstProviderCalls = 0;
+      Map<String, Object>? pause;
       for (final step in script) {
         final beforeKey = stats.providerCalls;
         final workspaceBefore = stats.rebuilds['workspace'] ?? 0;
@@ -449,12 +450,32 @@ void main() {
         watch
           ..reset()
           ..start();
-        await tester.pump(step.gap);
-        background.add(watch.elapsedMicroseconds / 1000);
-        // Exclude the script's single 1.2 s thinking pause and final settle.
         if (step.gap < const Duration(seconds: 1)) {
+          await tester.pump(step.gap);
           burstProviderCalls += stats.providerCalls - beforeKey;
+        } else {
+          // A single large pump coalesces idle timers into one test frame.
+          // Give each scheduled frame time to run before typing resumes.
+          final beforePause = Map<String, int>.of(stats.rebuilds);
+          const interval = Duration(milliseconds: 16);
+          final pausePumps = <double>[];
+          for (var left = step.gap; left > Duration.zero; left -= interval) {
+            final tick = Stopwatch()..start();
+            await tester.pump(left < interval ? left : interval);
+            pausePumps.add(tick.elapsedMicroseconds / 1000);
+          }
+          pause = {
+            'pumpMs': _distribution(pausePumps),
+            'workspaceRebuilds':
+                (stats.rebuilds['workspace'] ?? 0) -
+                (beforePause['workspace'] ?? 0),
+            'writingPaneRebuilds':
+                (stats.rebuilds['writingPane'] ?? 0) -
+                (beforePause['writingPane'] ?? 0),
+            'providerCalls': stats.providerCalls - beforeKey,
+          };
         }
+        background.add(watch.elapsedMicroseconds / 1000);
         _recordLabel(stats, lastLabel, (l) => lastLabel = l);
       }
       // A word check can clear summary.scheduled before the grammar pause.
@@ -487,6 +508,7 @@ void main() {
         'handlerMs': _distribution(handler),
         'frameMs': _distribution(frame),
         'backgroundMsPerGap': _distribution(background),
+        'pause': pause,
         'jankyKeystrokeFrames': overBudget.length,
         'slowFrames': [
           for (final slow

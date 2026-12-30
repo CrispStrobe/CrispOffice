@@ -144,11 +144,11 @@ void main() {
       expect(find.text('${heading}A'), findsOneWidget);
       expect(tester.binding.hasScheduledFrame, isFalse);
 
-      word.insertText('B');
+      word.insertText(' B');
       await _frames(tester);
-      expect(word.document.paragraphs.single.text, '${heading}AB');
+      expect(word.document.paragraphs.single.text, '${heading}A B');
       expect(find.text('${heading}A'), findsOneWidget);
-      expect(find.text('${heading}AB'), findsNothing);
+      expect(find.text('${heading}A B'), findsNothing);
       expect(tester.binding.hasScheduledFrame, isFalse);
 
       // Observe the timer before pump draws a frame. The production timer
@@ -166,12 +166,31 @@ void main() {
         reason: 'The 400 ms refresh must not wait for another user action.',
       );
       expect(
-        find.text('${heading}AB'),
+        find.text('${heading}A B'),
         findsOneWidget,
         reason: 'The outline should refresh in the first requested frame.',
       );
       expect(find.text('${heading}A'), findsNothing);
       expect(tester.takeException(), isNull);
+
+      String? footerText() => tester
+          .widget<Text>(find.byKey(const ValueKey('studio-word-status-text')))
+          .data;
+      expect(footerText(), contains('2 words'));
+      var workspaceRebuilds = 0;
+      final previousOnRebuild = debugOnRebuildDirtyWidget;
+      debugOnRebuildDirtyWidget = (element, builtOnce) {
+        previousOnRebuild?.call(element, builtOnce);
+        if (element.widget is SuiteWorkspace) workspaceRebuilds++;
+      };
+      try {
+        await tester.pump(const Duration(milliseconds: 700));
+        await tester.pump(const Duration(milliseconds: 90));
+        expect(footerText(), contains('3 words'));
+        expect(workspaceRebuilds, 0);
+      } finally {
+        debugOnRebuildDirtyWidget = previousOnRebuild;
+      }
 
       // A later pending refresh is owned by this workspace and is cancelled
       // when it closes, without waking a disposed controller or widget.
