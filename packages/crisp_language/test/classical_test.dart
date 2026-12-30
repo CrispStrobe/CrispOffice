@@ -23,7 +23,7 @@ void main() {
     const word = 'القبلة';
     String response(int selected) => jsonEncode({
       'text': word,
-      'entities': [],
+      'entities': <Object?>[],
       'tokens': [
         {
           'text': word,
@@ -31,12 +31,12 @@ void main() {
           'end': utf8.encode(word).length,
           'head': 0,
           'dep': 'root',
-          'segments': [],
+          'segments': <String>[],
           'pos': 'PROPN',
           'classical_rule': 'prayer-direction',
           'selected': selected,
           'analyses': [
-            {},
+            <String, String>{},
             {
               'lex': 'قِبْلَة',
               'diac': 'القِبْلَةِ',
