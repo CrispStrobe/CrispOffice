@@ -73,6 +73,14 @@ printf '%s\n' 'וַיְהִי דְבַר יְהוָה אֶל יוֹנָה' | bin
 
 In the [held-out comparison](https://github.com/CrispStrobe/CrispEmbed/blob/main/docs/validation/nlp/hebrew-broader-books/README.md), coarse agreement rose from 64.38% to 75.59% on pointed Jonah and from 62.85% to 70.62% on pointed Esther. These figures cover selected stem classes on supplied words. Use the general Hebrew checkpoint for modern writing.
 
+## Arabic part-of-speech evidence
+
+The continued Arabic GGUF is the default choice for **Arabic** in the Studio
+preview and CLI. On 57 overlap-screened passages it scores 78.01% POS on
+matched written spans and 82.18% on matched literal component spans. The two
+comparisons use different matched subsets. Use the predicted clitic splits
+and POS as reading aids. [Hadith, jurisprudence and modern passage results](https://github.com/CrispStrobe/CrispEmbed/blob/main/docs/validation/nlp/arabic-morph-rerank/README.md#independent-classical-and-modern-passage-audit)
+
 ## Qurʾanic Arabic
 
 In Studio, open **Review → Language analysis → CrispNLP** and select **Qurʾanic Arabic**. Approve the separate 14 MB download. For general Arabic, choose the standard Arabic model.
