@@ -195,6 +195,14 @@ final class _NlpAnalyze extends _NlpCommand {
               'dep': t.dependency,
               'head': t.head,
               'segments': t.segments,
+              if (t.classical case final reading?)
+                'classical': {
+                  'diac': reading.diac,
+                  'lemma': reading.lemma,
+                  'root': reading.root,
+                  'pos': reading.pos,
+                  'rule': reading.rule,
+                },
               if (t.segmentPos.isNotEmpty) 'segment_pos': t.segmentPos,
             },
         ],

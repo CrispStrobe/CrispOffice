@@ -221,7 +221,46 @@ enum CrispNlpModel {
   );
 }
 
+typedef ClassicalReading = ({
+  String diac,
+  String lemma,
+  String root,
+  String pos,
+  String rule,
+});
+
+ClassicalReading? _classicalReading(Map<String, Object?> token) {
+  final rule = token['classical_rule'];
+  if (rule == null) return null;
+  final analyses = token['analyses'];
+  final selected = token['selected'];
+  if (rule is String &&
+      rule.isNotEmpty &&
+      analyses is List &&
+      selected is int &&
+      selected >= 0 &&
+      selected < analyses.length) {
+    final row = analyses[selected];
+    if (row case {
+      'diac': final String diac,
+      'lex': final String lemma,
+      'pos': final String pos,
+    }) {
+      final root = row['root'];
+      return (
+        diac: diac,
+        lemma: lemma,
+        pos: pos,
+        rule: rule,
+        root: root is String && root != 'NTWS' && root != 'UNK' ? root : '',
+      );
+    }
+  }
+  throw const FormatException('Invalid classical reading');
+}
+
 typedef CrispNlpToken = ({
+  ClassicalReading? classical,
   String text,
   int start,
   int end,
@@ -312,6 +351,7 @@ CrispNlpResult decodeCrispNlp(String source, String json) {
     previous = end;
     result.add((
       text: text,
+      classical: _classicalReading(raw),
       start: start,
       end: end,
       pos: pos,

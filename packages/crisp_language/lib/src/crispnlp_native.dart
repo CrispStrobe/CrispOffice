@@ -138,7 +138,13 @@ final class NativeCrispNlpHost implements CrispNlpHost {
     if (_closed) throw StateError('Closed');
     final process = await Process.start(
       executable,
-      ['--language', model.language, '--model', file.absolute.path],
+      [
+        '--language',
+        model.language,
+        '--model',
+        file.absolute.path,
+        ...classicalArabicArguments(model.language, Platform.environment),
+      ],
       // Older helpers require a positive flag. Preserve the operator's opt-out.
       environment: {
         'CRISPEMBED_ARABIC_NLP':
@@ -175,4 +181,24 @@ final class NativeCrispNlpHost implements CrispNlpHost {
     _process?.kill(ProcessSignal.sigkill);
     _client?.close(force: true);
   }
+}
+
+/// Opt in only with a pinned local morphology bundle and an updated crisp-ar.
+/// Leave model-only installs and other languages on the existing invocation.
+List<String> classicalArabicArguments(
+  String language,
+  Map<String, String> env,
+) {
+  if (language != 'ar' || env['CRISPNLP_CLASSICAL'] != '1') return const [];
+  final manifest = env['CRISPNLP_AR_MANIFEST'];
+  final digest = env['CRISPNLP_AR_SHA256'];
+  if (manifest == null ||
+      manifest.trim().isEmpty ||
+      digest == null ||
+      !RegExp(r'^[0-9a-f]{64}$').hasMatch(digest)) {
+    throw const FormatException(
+      'Classical Arabic needs CRISPNLP_AR_MANIFEST and CRISPNLP_AR_SHA256',
+    );
+  }
+  return ['--classical', '--manifest', manifest, '--sha256', digest];
 }
