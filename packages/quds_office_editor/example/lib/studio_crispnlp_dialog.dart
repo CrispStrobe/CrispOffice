@@ -59,8 +59,7 @@ class _StudioCrispNlpDialogState extends State<StudioCrispNlpDialog> {
       setState(() {
         _result = null;
         _snapshot = null;
-        _message =
-            'The text or language changed. Analyze again to see current results.';
+        _message = 'The text or language changed. Analyze again to see current results.';
       });
     }
   }
@@ -124,8 +123,7 @@ class _StudioCrispNlpDialogState extends State<StudioCrispNlpDialog> {
       _message =
           'Check that the model and crisp-ar executable match this release.';
     } on Object {
-      _message =
-          'Analysis could not finish. Check the local installation and try again.';
+      _message = 'Analysis could not finish. Check the local installation and try again.';
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -211,9 +209,7 @@ class _StudioCrispNlpDialogState extends State<StudioCrispNlpDialog> {
                     Text(
                       strings.filled(
                         'Download {} from cstr/CrispNLP-GGUF on Hugging Face. Only the model is transferred.',
-                        [
-                          '${_model.filename} (${(_model.bytes / 1048576).toStringAsFixed(1)} MiB)',
-                        ],
+                        ['${_model.filename} (${(_model.bytes / 1048576).toStringAsFixed(1)} MiB)'],
                       ),
                     )
                   else
@@ -241,6 +237,13 @@ class _StudioCrispNlpDialogState extends State<StudioCrispNlpDialog> {
                     title: Text('${i + 1}. ${token.text} · ${token.pos}'),
                     subtitle: Text(
                       [
+                        if (token.classical case final reading?)
+                          [
+                            reading.diac,
+                            reading.lemma,
+                            reading.root,
+                            reading.pos,
+                          ].where((s) => s.isNotEmpty).join(' · '),
                         if (token.segments.isNotEmpty)
                           formatCrispNlpSegments(token),
                         strings.filled('Dependency: {} · Head: {}', [
