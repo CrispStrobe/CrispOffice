@@ -235,3 +235,18 @@ python tools/nlp/check_apps.py "$CRISPOFFICE_CRISP_AR" "$CRISPOFFICE_CRISPNLP_MO
 The hosted run exercised the [other CLI providers](../packages/crispoffice_cli/README.md#other-local-language-tools) with their separate data files. German, English and French spaCy returned successful analyses. Camel Morph returned readings with and without contextual ranking. CLD3 identified the English sample. The conversion checks stripped Hebrew points and converted Greek Beta Code. The English and German thesauri returned senses. AyaSpell used its verified Arabic dictionary. Harper's debug library exceeded the 15-second timeout during a concurrent Flutter run and passed in 10 seconds on the idle worker with the same timeout. Prefer an optimized native build for deployment.
 
 To include live proofing cases, set `QUDS_HARPER_TEST_LIBRARY` and `QUDS_HUNSPELL_TEST_LIBRARY` to the respective library paths. Point `QUDS_HUNSPELL_TEST_ROOT` at a data directory with `ayaspell-ar` installed. Run `dart test test/proof_test.dart` from the CLI package. The editor checks are `flutter test test/word_thesaurus*test.dart` from `packages/quds_office_editor`.
+
+## Optional classical Arabic morphology
+
+Use an updated standalone `crisp-ar` with the
+[CrispNLP classical pass](https://github.com/CrispStrobe/CrispEmbed/blob/main/docs/classical-arabic.md).
+Set `CRISPNLP_CLASSICAL=1`, `CRISPNLP_AR_MANIFEST` to the local CAMeL
+morphology manifest and `CRISPNLP_AR_SHA256` to its lowercase SHA-256 digest.
+Enable the helper's morphology runtime with `CRISPEMBED_AR_MORPH=1`.
+The Arabic GGUF is still needed. The app does not download the morphology bundle.
+
+The desktop analysis dialog shows the selected form, lemma, available root
+and morphological category alongside the neural POS. CLI JSON includes
+`classical` with the rule identifier on supported tokens. Unset
+`CRISPNLP_CLASSICAL` to restore model-only operation. Other languages
+ignore this setting.
