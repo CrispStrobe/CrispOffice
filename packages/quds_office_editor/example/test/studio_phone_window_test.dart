@@ -103,6 +103,29 @@ void main() {
     expect(find.byKey(const ValueKey('studio-more-menu')), findsNothing);
   });
 
+  testWidgets('phone command search runs Undo on the current document', (
+    tester,
+  ) async {
+    await _open(tester, phone);
+    final word = tester
+        .widget<QudsWordEditor>(find.byType(QudsWordEditor))
+        .controller;
+    final before = word.document.paragraphs.first.text;
+    word.insertText('New draft');
+    await _settle(tester);
+    expect(word.document.paragraphs.first.text, isNot(before));
+    await tester.tap(find.byKey(const ValueKey('studio-more-menu')));
+    await _settle(tester);
+    await tester.tap(find.text('Find a command'));
+    await _settle(tester);
+    await tester.enterText(find.byType(TextField), 'Undo');
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('command-edit.undo')));
+    await _settle(tester);
+    await tester.pump();
+    expect(word.document.paragraphs.first.text, before);
+  });
+
   testWidgets('one menu switches between the apps on a phone', (tester) async {
     await _open(tester, phone);
     expect(find.byTooltip('Undo'), findsOneWidget);

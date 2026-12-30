@@ -191,3 +191,7 @@ Archive of completed tasks moved out of [PLAN.md](PLAN.md) so the active plan re
 - **[x] Problems of a report in German and Arabic**, also those with values in them (`Unknown function X()`), and why a file, a font or a map could not be read.
 - **[x] Menu of the text in German and Arabic**: the part for spelling, changes and the thesaurus was still in English.
 - **[x] Report designer and Report Studio in German** (`report_designer_german.dart`, `studio_strings.dart`): about 650 texts. Texts that were English in Arabic too now have both: crosstab, subreport, margins, the names of the bands on the page, the kinds of charts, and messages with values in them. A test goes through every property of every element in the templates and finds what has no translation.
+
+## Portable Zotero restore qualification (28 December 2026)
+
+- **[x] CLI-21** — Zotero 11 restored and re-exported a disposable 501-reference library on macOS and Linux. The four-page PDF retained its original bytes and attachment relationship. The installed Linux editor and the release web build both opened the exported ZIP and selected the one reference in its nested collection. See [release qualification](docs/release-qualification.md#restore-a-disposable-library-through-zotero).

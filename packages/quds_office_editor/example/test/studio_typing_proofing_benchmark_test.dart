@@ -7,7 +7,7 @@
 //   * per-keystroke handler time (IME update through controller listeners),
 //   * the following frame (build/layout/paint) time,
 //   * UI-isolate time spent in timers between keystrokes (proofing passes),
-//   * proofing passes, paragraphs sent to providers, language detections,
+//   * proofing passes, provider calls during bursts and in total, detections,
 //   * rebuild counts of the Studio status line, review strip, workspace,
 //     ribbon and Word editor, and the number of status label changes.
 // A second test prints `TYPING_BENCHMARK_KEYS {json}`: controller-level
@@ -51,6 +51,7 @@ final class _CountingProvider extends OfficeProofingProvider {
   @override
   Future<OfficeProofingResult> check(OfficeProofingRequest request) async {
     stats.providerCalls++;
+    stats.lastText[id] = request.text;
     final watch = Stopwatch()..start();
     try {
       return await inner.check(request);
@@ -92,6 +93,7 @@ final class _Stats {
   int keystroke = 0;
   final List<int> passEndedAt = <int>[];
   int providerCalls = 0;
+  final lastText = <String, String>{};
   int providerMicros = 0;
   int detectorCalls = 0;
   int detectorTexts = 0;
@@ -267,12 +269,14 @@ void main() {
       final controller = editor.controller;
       final stats = _Stats();
       final vocabulary = controller.proofing.vocabulary;
+      final spelling = GermanSpellingProvider(vocabulary: vocabulary);
+      final grammar = GermanWritingRulesProvider();
       controller.proofing.configure(
         OfficeProofingService(
           providers: [
             for (final provider in <OfficeProofingProvider>[
-              GermanSpellingProvider(vocabulary: vocabulary),
-              GermanWritingRulesProvider(),
+              spelling,
+              grammar,
               ArabicWritingRulesProvider(),
             ])
               _CountingProvider(provider, stats),
@@ -296,6 +300,15 @@ void main() {
       final initial = controller.proofing.summary;
       expect(initial.hasResults, isTrue);
       expect(initial.checking || initial.scheduled, isFalse);
+
+      if (Platform.environment['QUDS_TYPING_BENCHMARK_REVIEW_PANE'] == '1') {
+        controller.openReviewPane();
+        await tester.pump();
+        expect(
+          find.byKey(const ValueKey<String>('word-review-pane')),
+          findsOneWidget,
+        );
+      }
 
       // Caret at the end of a German paragraph in the middle of the document.
       const paragraphIndex = 90;
@@ -342,7 +355,9 @@ void main() {
       debugOnRebuildDirtyWidget = (element, _) {
         final widget = element.widget;
         String? key;
-        if (widget is SuiteWorkspace) {
+        if (widget.key == const ValueKey<String>('word-review-pane')) {
+          key = 'writingPane';
+        } else if (widget is SuiteWorkspace) {
           key = 'workspace';
         } else if (widget is QudsWordEditor) {
           key = 'wordEditor';
@@ -387,10 +402,16 @@ void main() {
       final handler = <double>[];
       final frame = <double>[];
       final background = <double>[];
-      var janky = 0;
+      final overBudget =
+          <({int key, double frameMs, int workspace, int pane})>[];
       String? lastLabel = _visibleLabel();
       final script = _script();
+      var burstProviderCalls = 0;
+      Map<String, Object>? pause;
       for (final step in script) {
+        final beforeKey = stats.providerCalls;
+        final workspaceBefore = stats.rebuilds['workspace'] ?? 0;
+        final paneBefore = stats.rebuilds['writingPane'] ?? 0;
         final value = controller.input.value;
         final at = value.selection.extentOffset.clamp(0, value.text.length);
         final next = TextEditingValue(
@@ -417,17 +438,50 @@ void main() {
           ..start();
         await tester.pump();
         frame.add(watch.elapsedMicroseconds / 1000);
-        if (handler.last + frame.last > 1000 / 60) janky++;
+        if (handler.last + frame.last > 1000 / 60) {
+          overBudget.add((
+            key: stats.keystroke,
+            frameMs: frame.last,
+            workspace: (stats.rebuilds['workspace'] ?? 0) - workspaceBefore,
+            pane: (stats.rebuilds['writingPane'] ?? 0) - paneBefore,
+          ));
+        }
         _recordLabel(stats, lastLabel, (l) => lastLabel = l);
         watch
           ..reset()
           ..start();
-        await tester.pump(step.gap);
+        if (step.gap < const Duration(seconds: 1)) {
+          await tester.pump(step.gap);
+          burstProviderCalls += stats.providerCalls - beforeKey;
+        } else {
+          // A single large pump coalesces idle timers into one test frame.
+          // Give each scheduled frame time to run before typing resumes.
+          final beforePause = Map<String, int>.of(stats.rebuilds);
+          const interval = Duration(milliseconds: 16);
+          final pausePumps = <double>[];
+          for (var left = step.gap; left > Duration.zero; left -= interval) {
+            final tick = Stopwatch()..start();
+            await tester.pump(left < interval ? left : interval);
+            pausePumps.add(tick.elapsedMicroseconds / 1000);
+          }
+          pause = {
+            'pumpMs': _distribution(pausePumps),
+            'workspaceRebuilds':
+                (stats.rebuilds['workspace'] ?? 0) -
+                (beforePause['workspace'] ?? 0),
+            'writingPaneRebuilds':
+                (stats.rebuilds['writingPane'] ?? 0) -
+                (beforePause['writingPane'] ?? 0),
+            'providerCalls': stats.providerCalls - beforeKey,
+          };
+        }
         background.add(watch.elapsedMicroseconds / 1000);
         _recordLabel(stats, lastLabel, (l) => lastLabel = l);
       }
-      // Settle: the final check after typing stops.
+      // A word check can clear summary.scheduled before the grammar pause.
+      // Let the entire pause elapse before inspecting the final publication.
       final settle = Stopwatch()..start();
+      await tester.pump(controller.proofing.debounce);
       for (var i = 0; i < 100; i++) {
         await tester.pump(const Duration(milliseconds: 100));
         _recordLabel(stats, lastLabel, (l) => lastLabel = l);
@@ -442,6 +496,8 @@ void main() {
           .elementAt(paragraphIndex)
           .text;
       expect(typed.length, greaterThan(300));
+      expect(stats.lastText[spelling.id], typed);
+      expect(stats.lastText[grammar.id], typed);
       final summary = controller.proofing.summary;
       expect(summary.hasResults, isTrue);
       expect(summary.checking || summary.scheduled, isFalse);
@@ -452,10 +508,24 @@ void main() {
         'handlerMs': _distribution(handler),
         'frameMs': _distribution(frame),
         'backgroundMsPerGap': _distribution(background),
-        'jankyKeystrokeFrames': janky,
+        'pause': pause,
+        'jankyKeystrokeFrames': overBudget.length,
+        'slowFrames': [
+          for (final slow
+              in (overBudget..sort((a, b) => b.frameMs.compareTo(a.frameMs)))
+                  .take(8))
+            {
+              'key': slow.key,
+              'handlerMs': handler[slow.key],
+              'frameMs': slow.frameMs,
+              'workspaceRebuilds': slow.workspace,
+              'writingPaneRebuilds': slow.pane,
+            },
+        ],
         'proofingPasses': stats.passes,
         'sessionPasses': controller.proofing.passCount - sessionPassesBefore,
         'providerCalls': stats.providerCalls - providerCallsBefore,
+        'burstProviderCalls': burstProviderCalls,
         'perKeystroke': {
           'providerCalls':
               (stats.providerCalls - providerCallsBefore) / script.length,

@@ -1,0 +1,6 @@
+# The CLI and editor verify these packs by digest. Checkout must preserve
+# the published bytes, including the compiler and original license notices.
+packages/quds_office_editor/assets/thesaurus/** -text
+packages/quds_office_engine/third_party/thesaurus/notices/** -text
+packages/quds_office_engine/third_party/thesaurus/sources/** -text
+tools/thesaurus/build_packs.py text eol=lf

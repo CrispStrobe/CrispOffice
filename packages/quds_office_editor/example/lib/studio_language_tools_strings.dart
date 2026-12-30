@@ -16,6 +16,101 @@ const studioLanguageToolsTexts = <String, (String, String)>{
   'English': ('Englisch', 'الإنجليزية'),
   'French': ('Französisch', 'الفرنسية'),
 
+  // Arabic verse
+  'Arabic metre': ('Arabisches Versmaß', 'العَروض'),
+  'Scan verse': ('Vers prüfen', 'قطّع البيت'),
+  'Scan the selection or current paragraph. Put one vowelled verse per line and separate its halves with # or three spaces.': (
+    'Auswahl oder aktuellen Absatz prüfen. Je Zeile einen vokalisierten Vers eingeben und die Halbverse mit # oder drei Leerzeichen trennen.',
+    'افحص التحديد أو الفقرة الحالية. ضع بيتًا مشكولًا في كل سطر وافصل الشطرين بعلامة # أو ثلاث مسافات.',
+  ),
+  'Install crisp-arud on PATH or set CRISP_ARUD_EXECUTABLE and restart Studio.': (
+    'crisp-arud in PATH installieren oder CRISP_ARUD_EXECUTABLE setzen und Studio neu starten.',
+    'ثبّت crisp-arud في PATH أو اضبط CRISP_ARUD_EXECUTABLE ثم أعد تشغيل Studio.',
+  ),
+  'Exact metre match': ('Versmaß stimmt überein', 'الوزن مطابق'),
+  'Check the first half.': ('Ersten Halbvers prüfen.', 'راجع الصدر.'),
+  'Check the second half.': ('Zweiten Halbvers prüfen.', 'راجع العجز.'),
+  'Check both halves.': ('Beide Halbverse prüfen.', 'راجع الشطرين.'),
+  'The halves fit different metres.': (
+    'Die Halbverse haben verschiedene Versmaße.',
+    'الشطران على بحرين مختلفين.',
+  ),
+  'Add vowel marks to both halves.': (
+    'Beide Halbverse vokalisieren.',
+    'شكّل الشطرين.',
+  ),
+  'Separate the halves with # or three spaces.': (
+    'Halbverse mit # oder drei Leerzeichen trennen.',
+    'افصل الشطرين بعلامة # أو ثلاث مسافات.',
+  ),
+  'Invalid UTF-8 input.': ('Ungültige UTF-8-Eingabe.', 'إدخال UTF-8 غير صالح.'),
+  'Ending {}': ('Versende {}', 'النهاية {}'),
+  'Review {} ({}) at half {}, position {}.': (
+    '{} ({}) in Halbvers {} an Position {} prüfen.',
+    'راجع {} ({}) في الشطر {} عند الموضع {}.',
+  ),
+
+  // Desktop CrispNLP
+  'Arabic': ('Arabisch', 'العربية'),
+  'Qurʾanic Arabic': ('Koranisches Arabisch', 'العربية القرآنية'),
+  'Qurʾanic Arabic (contextual)': (
+    'Koranisches Arabisch (kontextbezogen)',
+    'العربية القرآنية (سياقية)',
+  ),
+  'Ancient Greek': ('Altgriechisch', 'اليونانية القديمة'),
+  'Hebrew': ('Hebräisch', 'العبرية'),
+  'Biblical Hebrew': ('Biblisches Hebräisch', 'العبرية التوراتية'),
+  'Biblical Hebrew (broader books)': (
+    'Biblisches Hebräisch (mehr Bücher)',
+    'العبرية التوراتية (أسفار أكثر)',
+  ),
+  'Biblical Hebrew (31 books)': (
+    'Biblisches Hebräisch (31 Bücher)',
+    'العبرية التوراتية (٣١ سفرًا)',
+  ),
+  'Biblical Hebrew (31 books, names)': (
+    'Biblisches Hebräisch (31 Bücher, Eigennamen)',
+    'العبرية التوراتية (٣١ سفرًا، أسماء الأعلام)',
+  ),
+  'Biblical Hebrew (expanded POS)': (
+    'Biblisches Hebräisch (erweiterte Wortklassen)',
+    'العبرية التوراتية (أقسام كلام موسّعة)',
+  ),
+  'Biblical Hebrew (clitics)': (
+    'Biblisches Hebräisch (Klitika)',
+    'العبرية التوراتية (اللواصق)',
+  ),
+  'Persian': ('Persisch', 'الفارسية'),
+  'Latin': ('Latein', 'اللاتينية'),
+  'Find a command': ('Befehl suchen', 'البحث عن أمر'),
+  'No matching commands': ('Keine passenden Befehle', 'لا توجد أوامر مطابقة'),
+  'Model verified.': ('Modell geprüft.', 'تم التحقق من النموذج.'),
+  'Verify and repair': ('Prüfen und reparieren', 'التحقق والإصلاح'),
+  'Analyze the selection or current paragraph locally. Check experimental predictions before using them.': (
+    'Auswahl oder aktuellen Absatz lokal analysieren. Prüfen Sie die experimentellen Ergebnisse vor der Verwendung.',
+    'حلّل التحديد أو الفقرة الحالية محليًا. راجع النتائج التجريبية قبل استخدامها.',
+  ),
+  'Set CRISPOFFICE_CRISP_AR to the absolute path of crisp-ar and restart Studio.': (
+    'Setzen Sie CRISPOFFICE_CRISP_AR auf den absoluten Pfad zu crisp-ar und starten Sie Studio neu.',
+    'اضبط CRISPOFFICE_CRISP_AR على المسار المطلق لملف crisp-ar وأعد تشغيل Studio.',
+  ),
+  'Download {} from cstr/CrispNLP-GGUF on Hugging Face. Only the model is transferred.': (
+    '{} von cstr/CrispNLP-GGUF auf Hugging Face herunterladen. Nur das Modell wird übertragen.',
+    'نزّل {} من cstr/CrispNLP-GGUF على Hugging Face. يُنقل النموذج وحده.',
+  ),
+  'Model download failed. Check your connection and storage.': (
+    'Der Modelldownload ist fehlgeschlagen. Prüfen Sie die Verbindung und den Speicherplatz.',
+    'تعذر تنزيل النموذج. تحقّق من الاتصال ومساحة التخزين.',
+  ),
+  'Select a shorter passage.': (
+    'Wählen Sie eine kürzere Textstelle aus.',
+    'حدّد مقطعًا أقصر.',
+  ),
+  'Check that the model and crisp-ar executable match this release.': (
+    'Prüfen Sie, ob das Modell und die ausführbare Datei crisp-ar zu dieser Version passen.',
+    'تأكد من توافق النموذج وملف crisp-ar التنفيذي مع هذا الإصدار.',
+  ),
+
   // Why something failed (studio_error_text.dart)
   'The download was cancelled.': (
     'Der Download wurde abgebrochen.',

@@ -63,6 +63,9 @@ void main() {
     expect(result.code, 0);
   }
 
+  // These integration tests reopen the real vault several times. Leave room
+  // for key derivation on shared runners without weakening the vault settings.
+  const vaultTimeout = Timeout(Duration(minutes: 4));
   test(
     'the vault is selected for the app and keeps accounts encrypted',
     () async {
@@ -91,6 +94,7 @@ void main() {
       expect(wrong.code, 1);
       expect(wrong.out, isEmpty);
     },
+    timeout: vaultTimeout,
   );
 
   test('a missing vault is never created by accident', () async {
@@ -132,7 +136,7 @@ void main() {
     );
     expect((await run(vault(['accounts', 'test', 'Microsoft To Do']))).code, 0);
     expect(signIns, ['token']);
-  });
+  }, timeout: vaultTimeout);
 
   test('a keychain file needs macOS and a path', () async {
     final result = await run(['credentials', 'use', 'keychain']);

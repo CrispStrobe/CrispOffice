@@ -29,6 +29,7 @@ Future<void> showStudioDownloadsManager(
   StudioLanguage language = StudioLanguage.en,
   StudioFontPackHost? fontPacks,
   StudioOcrModel? ocrModel,
+  WidgetBuilder? crispNlp,
   bool ocrOnly = false,
 }) {
   // Dialogs are pushed on the root navigator, above the workspace's own
@@ -49,6 +50,7 @@ Future<void> showStudioDownloadsManager(
         fontPacks: fontPacks ?? studioFontPackHost,
         ocrModel: ocrModel ?? studioOcrModel,
         markers: studioMarkerModels,
+        crispNlp: crispNlp,
         ocrOnly: ocrOnly,
       ),
     ),
@@ -69,6 +71,7 @@ class StudioDownloadsManager extends StatefulWidget {
     this.fontPacks,
     this.ocrModel,
     this.markers,
+    this.crispNlp,
     this.ocrOnly = false,
     this.activity,
     this.openLicence,
@@ -82,6 +85,7 @@ class StudioDownloadsManager extends StatefulWidget {
   final StudioFontPackHost? fontPacks;
   final StudioOcrModel? ocrModel;
   final StudioMarkerModels? markers;
+  final WidgetBuilder? crispNlp;
   final bool ocrOnly;
 
   /// The UI language of the dialog's own text.
@@ -426,6 +430,19 @@ class _StudioDownloadsManagerState extends State<StudioDownloadsManager> {
       color: theme.colorScheme.onSurfaceVariant,
     );
     final children = <Widget>[
+      if (!widget.ocrOnly && widget.crispNlp != null)
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.text_snippet_outlined),
+          title: const Text('CrispNLP'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: _busy
+              ? null
+              : () => showDialog<void>(
+                  context: context,
+                  builder: widget.crispNlp!,
+                ),
+        ),
       if (!widget.ocrOnly)
         ExpansionTile(
           key: const PageStorageKey<String>('downloads-section-link-safety'),

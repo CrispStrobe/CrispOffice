@@ -13,6 +13,17 @@ final marked = applyChanges(text, marker.changes(text));
 `steps` marks many texts and lets a page draw in between. The models are not in
 this repository; `src/models.dart` names their files with length and SHA-256.
 
+## Experimental Arabic model
+
+`arabicMarkerModel` (Ichkil) remains the preferred Arabic choice.
+`tashkeelMarkerModel` (`marks-tashkeel`) is an opt-in Q8_0 pilot from
+[CrispStrobe](https://huggingface.co/cstr/CrispTashkeel-GGUF), trained on
+al-Mawardi (ClArTTS) and al-Kulayni (Thaqalayn) and distributed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The comparisons
+and confidence thresholds below have not been validated for this pilot.
+For an experimental model, review every word reported by `steps`, including
+those without alternatives. Studio does this before insertion.
+
 ## Models or rules
 
 Words with all marks right, on texts that neither was trained on, as far as

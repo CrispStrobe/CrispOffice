@@ -9,6 +9,7 @@ final class MarkerModel {
     required this.source,
     required this.licence,
     required this.credit,
+    this.experimental = false,
   });
 
   final String id, title;
@@ -22,6 +23,9 @@ final class MarkerModel {
 
   /// Who made it, for the user to see.
   final String credit;
+
+  /// Uncalibrated models require review even for high-scoring words.
+  final bool experimental;
 }
 
 /// More of the words come out right than by the rules of `crisp_diacritics`.
@@ -68,4 +72,24 @@ const greekMarkerModel = MarkerModel(
       'Perseus Digital Library',
 );
 
-const markerModels = [arabicMarkerModel, hebrewMarkerModel, greekMarkerModel];
+/// An opt-in Arabic pilot. Keep Ichkil as the preferred Arabic model.
+const tashkeelMarkerModel = MarkerModel(
+  id: 'marks-tashkeel',
+  title: 'CrispTashkeel, experimental Arabic vowel signs',
+  language: 'ar',
+  bytes: 3081536,
+  sha256: '9f4d5564611149d8f062fb1580c5e6bda22ef7e105ae34f1e5c9408c1c4b73ae',
+  source:
+      'https://huggingface.co/cstr/CrispTashkeel-GGUF/resolve/78e7ed684af9add2dd2b4f2e60e8e5fd0ca88d77/arabic-q8_0.gguf',
+  licence: 'CC BY 4.0',
+  credit:
+      'CrispTashkeel by CrispStrobe, trained on al-Mawardi (ClArTTS) and al-Kulayni (Thaqalayn)',
+  experimental: true,
+);
+
+const markerModels = [
+  arabicMarkerModel,
+  hebrewMarkerModel,
+  greekMarkerModel,
+  tashkeelMarkerModel,
+];

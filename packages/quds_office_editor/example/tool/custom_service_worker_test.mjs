@@ -5,7 +5,7 @@ import vm from 'node:vm';
 
 const source = await readFile(new URL('../web/custom_service_worker.js', import.meta.url), 'utf8');
 
-function worker(response = new Response('asset', { status: 200 })) {
+function worker(response = new Response('asset', { status: 200 }), options = {}) {
   const handlers = new Map();
   const stored = [];
   let opened = 0;
@@ -14,6 +14,7 @@ function worker(response = new Response('asset', { status: 200 })) {
     location: new URL('https://office.example/app/flutter_service_worker.js?v=1'),
     registration: { scope: 'https://office.example/app/' },
     addEventListener: (type, handler) => handlers.set(type, handler),
+    skipWaiting: async () => {},
   };
   vm.runInNewContext(source, {
     self, URL, Request, Response, Headers,
@@ -21,12 +22,15 @@ function worker(response = new Response('asset', { status: 200 })) {
       open: async () => {
         opened++;
         return {
-          match: async () => undefined,
-          put: async (request, value) => stored.push({ request, value }),
+          match: async () => options.cached,
+          put: async (request, value) => {
+            if (options.full) throw new Error('quota exceeded');
+            stored.push({ request, value });
+          },
         };
       },
     },
-    fetch: async () => { fetched++; return response; },
+    fetch: async () => { fetched++; if (options.offline) throw new Error("offline"); return response; },
   });
   return {
     stored,
@@ -37,6 +41,11 @@ function worker(response = new Response('asset', { status: 200 })) {
       let result;
       handlers.get('fetch')({ request, respondWith(value) { intercepted = true; result = value; } });
       return { intercepted, result };
+    },
+    async install() {
+      let done;
+      handlers.get('install')({ waitUntil(value) { done = value; } });
+      await done;
     },
     async message(data) {
       let done;
@@ -79,7 +88,7 @@ for (const directive of ['private, max-age=60', 'no-store']) {
     const runtime = worker(new Response('private response', {
       headers: { 'Cache-Control': directive },
     }));
-    const event = runtime.dispatch(new Request('https://office.example/v1/models'));
+    const event = runtime.dispatch(new Request('https://office.example/app/assets/models.json'));
     await event.result;
     assert.equal(runtime.stored.length, 0);
   });
@@ -118,5 +127,47 @@ test('startup caching ignores other messages', async () => {
   const runtime = worker();
   await runtime.message({ type: 'other', urls: ['https://office.example/app/main.dart.js'] });
   await runtime.message(undefined);
+  assert.equal(runtime.opened, 0);
+});
+
+test('same-origin API data and unrelated apps never enter the offline cache', () => {
+  const runtime = worker();
+  for (const path of ['app/account.json', 'app/api/inbox', 'other/main.dart.js']) {
+    assert.equal(runtime.dispatch(new Request('https://office.example/' + path)).intercepted, false);
+  }
+  assert.equal(runtime.opened, 0);
+});
+
+test('offline reload can use the shell and bundled dictionaries', async () => {
+  const runtime = worker(undefined, { offline: true, cached: new Response('cached') });
+  const shell = runtime.dispatch({
+    method: 'GET', mode: 'navigate', headers: new Headers(), url: 'https://office.example/app/',
+  });
+  assert.equal(await (await shell.result).text(), 'cached');
+  const dictionary = worker(undefined, { offline: true, cached: new Response('dictionary') });
+  const resource = dictionary.dispatch(new Request('https://office.example/app/assets/arabic.cdr'));
+  assert.equal(await (await resource.result).text(), 'dictionary');
+  assert.equal(dictionary.fetched, 0);
+});
+
+test('an exhausted cache quota still permits online startup', async () => {
+  const runtime = worker(undefined, {full: true});
+  const event = runtime.dispatch(new Request('https://office.example/app/main.dart.wasm'));
+  assert.equal(await (await event.result).text(), 'asset');
+});
+
+test('installation requires a cacheable shell and never writes a private response', async () => {
+  const locked = worker(new Response('login', { headers: { 'Cache-Control': 'private' } }));
+  await assert.rejects(locked.install(), /Uncacheable/);
+  assert.equal(locked.stored.length, 0);
+  const runtime = worker();
+  await runtime.install();
+  assert.equal(runtime.stored[0].request.url, 'https://office.example/app/index.html');
+});
+
+test('asset URLs with private parameters bypass even populated caches', () => {
+  const runtime = worker(undefined, { cached: new Response('unrelated') });
+  const event = runtime.dispatch(new Request('https://office.example/app/assets/a?token=sample'));
+  assert.equal(event.intercepted, false);
   assert.equal(runtime.opened, 0);
 });

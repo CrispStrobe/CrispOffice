@@ -605,7 +605,9 @@ final class _Mcp extends _Command {
           timeoutMs: number('timeout-ms'),
         ),
         fontFiles: argResults!.multiOption('font'),
-        extraTools: productivity ? _buildProductivityMcpTools(context) : const [],
+        extraTools: productivity
+            ? _buildProductivityMcpTools(context)
+            : const [],
       );
     } on DocException catch (error) {
       usageException(error.message);

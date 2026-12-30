@@ -38,7 +38,7 @@ jobs:
           - { name: crispoffice-linux-x64, os: ubuntu-22.04, exe: '' }
           - { name: crispoffice-linux-arm64, os: ubuntu-22.04-arm, exe: '' }
           - { name: crispoffice-windows-x64, os: windows-latest, exe: .exe }
-          - { name: crispoffice-macos-arm64, os: macos-14, exe: '' }
+          - { name: crispoffice-macos-arm64, os: macos-15, exe: '' }
     steps:
       - uses: actions/checkout@v4
       - name: Allow long paths
