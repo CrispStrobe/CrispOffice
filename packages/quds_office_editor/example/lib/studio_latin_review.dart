@@ -1,5 +1,7 @@
 import 'package:crisp_language/classical.dart';
+import 'package:crispoffice_cli/georges.dart';
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'studio_strings.dart';
 
@@ -11,9 +13,11 @@ class StudioLatinReview extends StatefulWidget {
     required this.analysis,
     required this.onReveal,
     required this.onApply,
+    this.lookup,
   });
 
   final LanguageAnalysis analysis;
+  final Future<Map<int, GeorgesHint>> Function(GeorgesQuery)? lookup;
   final ValueChanged<AnalysisToken> onReveal;
   final ValueChanged<List<MarkEdit>>? onApply;
 
@@ -23,6 +27,26 @@ class StudioLatinReview extends StatefulWidget {
 
 class _StudioLatinReviewState extends State<StudioLatinReview> {
   bool _predict = false;
+  late final _query = GeorgesQuery(widget.analysis);
+  Map<int, GeorgesHint>? _hints;
+  bool _lookingUp = false;
+  bool _unavailable = false;
+
+  Future<void> _lookup() async {
+    setState(() {
+      _lookingUp = true;
+      _unavailable = false;
+    });
+    try {
+      final hints = await (widget.lookup?.call(_query) ?? _query.send());
+      if (mounted) setState(() => _hints = hints);
+    } on Exception {
+      if (mounted) setState(() => _unavailable = true);
+    } finally {
+      if (mounted) setState(() => _lookingUp = false);
+    }
+  }
+
   late final _certain = widget.analysis.changes();
   late final _tentative = widget.analysis.changes(predict: true);
 
@@ -68,6 +92,30 @@ class _StudioLatinReviewState extends State<StudioLatinReview> {
                     child: Text(t('Apply macrons')),
                   ),
                 ),
+              if (!_query.empty) ...[
+                const Divider(),
+                if (_query.tooLong)
+                  Text(t('Select a shorter passage for Georges 1843.'))
+                else if (_lookingUp)
+                  const LinearProgressIndicator()
+                else if (_hints == null)
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: TextButton.icon(
+                      onPressed: _lookup,
+                      icon: const Icon(Icons.menu_book_outlined),
+                      label: Text(
+                        t(
+                          'Send this passage to local Georges 1843 (127.0.0.1)',
+                        ),
+                      ),
+                    ),
+                  )
+                else if (_hints!.isEmpty)
+                  Text(t('No contextual Georges suggestions.')),
+                if (_unavailable)
+                  Text(t('Check the local Georges helper on 127.0.0.1:8766.')),
+              ],
             ],
           ),
         ),
@@ -87,6 +135,7 @@ class _StudioLatinReviewState extends State<StudioLatinReview> {
     final related = token.agreesWith;
     final reading = token.preferred;
     final suggestions = token.suggestions;
+    final hint = _hints?[index];
     final info = [
       if (reading != null)
         [
@@ -96,6 +145,8 @@ class _StudioLatinReviewState extends State<StudioLatinReview> {
         ].where((s) => s.isNotEmpty).join(' · ')
       else
         t('No known reading.'),
+      if (hint != null)
+        'Georges 1843 · ${hint.reviewed ? t('Reviewed') : t('Unverified OCR')} · ${hint.sense.definition}',
       if (token.syllables.isNotEmpty)
         [
           for (final (i, syllable) in token.syllables.indexed)
@@ -122,6 +173,30 @@ class _StudioLatinReviewState extends State<StudioLatinReview> {
       title: Text('${index + 1}. ${token.text}'),
       subtitle: Text(info.join('\n')),
       children: [
+        if (hint != null) ...[
+          Text(
+            '${hint.sense.id} · ${strings.filled('Cosine gap {}', [hint.gap.toStringAsFixed(3)])}',
+          ),
+          for (final other in hint.alternatives)
+            Text(
+              '${t('Alternative')} · ${other.reviewed ? t('Reviewed') : t('Unverified OCR')} · ${other.id} · ${other.definition}',
+            ),
+          TextButton.icon(
+            icon: const Icon(Icons.open_in_new, size: 16),
+            label: Text(t('Open the scan at ETH Zürich')),
+            onPressed: () async {
+              final opened = await launchUrl(
+                Uri.parse(hint.url),
+                mode: LaunchMode.externalApplication,
+              ).catchError((_) => false);
+              if (!opened && context.mounted) {
+                ScaffoldMessenger.of(
+                  context,
+                ).showSnackBar(SnackBar(content: SelectableText(hint.url)));
+              }
+            },
+          ),
+        ],
         if (token.evidence.isNotEmpty)
           Text(strings.filled('Evidence: {}', [token.evidence.join(' · ')])),
         for (final r in token.readings)
