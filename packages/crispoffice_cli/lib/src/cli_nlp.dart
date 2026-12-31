@@ -207,6 +207,12 @@ final class _NlpAnalyze extends _NlpCommand {
             },
         ],
         'entities': result.entities,
+        if (selected == CrispNlpModel.latin)
+          'analysis': analyzeLatinResult(
+            text,
+            result,
+            model: selected.filename,
+          ).toJson(),
       });
     } else {
       context.out.writeln('index\ttext\tpos\tdep\thead\tsegments');
@@ -217,6 +223,132 @@ final class _NlpAnalyze extends _NlpCommand {
       }
       for (final entity in result.entities) {
         context.out.writeln('Entity\t$entity');
+      }
+    }
+  }
+}
+
+final class _NlpLatin extends _Command {
+  _NlpLatin(super.context) {
+    argParser
+      ..addFlag(
+        'document',
+        negatable: false,
+        help: 'Extract plain text from an Office document or PDF first.',
+      )
+      ..addFlag(
+        'predict',
+        negatable: false,
+        help: 'Include tentative macrons on ambiguous forms.',
+      )
+      ..addFlag(
+        'apply',
+        negatable: false,
+        help: 'Write marked text to stdout. The input file stays unchanged.',
+      );
+  }
+
+  @override
+  final name = 'latin';
+  @override
+  final description = 'Inspect Latin readings and preview macrons offline.';
+  @override
+  String get invocation => 'crispoffice nlp latin [options] FILE|-';
+
+  @override
+  Future<void> run() async {
+    final file = onlyArgument;
+    final document = argResults!.flag('document');
+    if (document && file == '-') {
+      usageException('--document requires a file path.');
+    }
+    final String text;
+    try {
+      text = await _readLinguisticInput(context, file, document);
+    } on DocException catch (error) {
+      throw CliException(error.message);
+    }
+    final analysis = analyzeLatin(text);
+    final predict = argResults!.flag('predict');
+    final apply = argResults!.flag('apply');
+    final preview = analysis.preview(predict: predict);
+    if (asJson) {
+      context.json({
+        ...analysis.toJson(),
+        'preview': preview,
+        'predict': predict,
+        'changes': [
+          for (final edit in analysis.changes(predict: predict))
+            {
+              'start': edit.start,
+              'end': edit.end,
+              'replacement': edit.replacement,
+            },
+        ],
+        if (apply) 'output': preview,
+      });
+    } else if (apply) {
+      context.out.write(preview);
+    } else {
+      context.out.writeln('Macron preview\t$preview');
+      for (final (i, token) in analysis.tokens.indexed) {
+        final suggestions = token.suggestions;
+        context.out.writeln(
+          [
+            i,
+            token.text,
+            token.syllables.join('·'),
+            if (token.stress case final stress?) 'stress=${stress + 1}',
+            if (token.agreesWith case final head?) 'related=$head',
+            ?token.agreement,
+            if (token.issue case final issue?) 'check=$issue',
+            if (suggestions.isNotEmpty) 'suggest=${suggestions.join(", ")}',
+          ].join('\t'),
+        );
+        for (final r in token.readings) {
+          context.out.writeln(
+            '${r.id == token.preferred?.id ? "*" : " "}\t${_readingRow(r)}',
+          );
+        }
+      }
+    }
+  }
+}
+
+String _readingRow(Reading reading) => [
+  reading.form,
+  reading.lemma,
+  reading.pos,
+  reading.features,
+  reading.citation,
+  reading.source,
+].join('\t');
+
+final class _NlpInflect extends _Command {
+  _NlpInflect(super.context);
+  @override
+  final name = 'inflect';
+  @override
+  final description = 'List known Latin inflections for one lemma.';
+  @override
+  String get invocation => 'crispoffice nlp inflect LEMMA';
+  @override
+  Future<void> run() async {
+    final lemma = onlyArgument.trim();
+    if (lemma.isEmpty || RegExp(r'\s').hasMatch(lemma)) {
+      usageException('Specify one Latin lemma.');
+    }
+    final forms = inflectLatin(lemma);
+    if (asJson) {
+      context.json({
+        'language': 'la',
+        'lemma': lemma,
+        'forms': [for (final form in forms) form.toJson()],
+      });
+    } else {
+      context.out.writeln('form\tlemma\tpos\tfeatures\tcitation\tsource');
+      for (final form in forms) {
+        context.out.writeln(_readingRow(form));
       }
     }
   }

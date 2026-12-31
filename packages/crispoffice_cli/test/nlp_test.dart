@@ -220,6 +220,86 @@ void main() {
     expect(path.readAsStringSync(), 'bad');
   });
 
+  test('offline readings keep original offsets and flag agreement', () async {
+    const input = '😀 amo legit. puella bonus.';
+    expect(
+      await runCrispOffice(
+        ['--json', 'nlp', 'latin', '-'],
+        output: output,
+        errors: errors,
+        readStdin: () async => input,
+      ),
+      0,
+      reason: errors.toString(),
+    );
+    final doc = jsonDecode(output.toString()) as Map<String, Object?>;
+    expect(doc['text'], input);
+    expect(doc['preview'], '😀 amō legit. puella bonus.');
+    expect(doc, isNot(contains('output')));
+    final tokens = (doc['tokens'] as List<Object?>)
+        .cast<Map<String, Object?>>();
+    expect(tokens.first['start'], 3);
+    expect(tokens.first['byteStart'], 5);
+    expect(tokens[1]['ambiguous'], true);
+    expect(tokens.last['issue'], 'agreement');
+    expect(tokens.last['suggestions'], contains('bona'));
+    expect(tokens.last['agreesWith'], 2);
+    expect(tokens.last['agreement'], 'Gender=Fem');
+    expect(doc['changes'], [
+      {'start': 5, 'end': 6, 'replacement': 'ō'},
+    ]);
+  });
+
+  test(
+    'explicit apply writes only marked text and leaves files intact',
+    () async {
+      const input = 'amo legit.\n';
+      final file = File(p.join(dir.path, 'input.txt'))
+        ..writeAsStringSync(input);
+      for (final predict in [false, true]) {
+        output.clear();
+        expect(
+          await runCrispOffice(
+            ['nlp', 'latin', '--apply', if (predict) '--predict', file.path],
+            output: output,
+            errors: errors,
+          ),
+          0,
+          reason: errors.toString(),
+        );
+        expect(output.toString(), predict ? 'amō lēgit.\n' : 'amō legit.\n');
+        expect(file.readAsStringSync(), input);
+      }
+    },
+  );
+
+  test('offline inflection includes the case and headword', () async {
+    expect(
+      await runCrispOffice(
+        ['--json', 'nlp', 'inflect', 'puella'],
+        output: output,
+        errors: errors,
+      ),
+      0,
+      reason: errors.toString(),
+    );
+    final doc = jsonDecode(output.toString()) as Map<String, Object?>;
+    final forms = (doc['forms'] as List<Object?>).cast<Map<String, Object?>>();
+    expect(
+      forms.any(
+        (r) =>
+            r['lemma'] == 'puella' &&
+            r['form'] == 'puellam' &&
+            (r['features'] as String).contains('Case=Acc'),
+      ),
+      isTrue,
+    );
+    expect(
+      await runCrispOffice(['nlp', 'inflect', 'two words'], errors: errors),
+      64,
+    );
+  });
+
   // Exercise the real document extractor, stdin, argument parser and I/O
   // whenever a hosted worker provides the helper and pinned compact models.
   final executable = Platform.environment['CRISPOFFICE_CRISP_AR'];
@@ -251,6 +331,14 @@ void main() {
         expect(tokens.first['text'], 'Mārcus');
         expect(tokens.first['end'], 6);
         expect(result['offsetUnit'], 'utf16');
+        final analysis = result['analysis'] as Map<String, Object?>;
+        final words = (analysis['tokens'] as List<Object?>)
+            .cast<Map<String, Object?>>();
+        expect(words.first['text'], 'Mārcus');
+        expect(words.first['byteEnd'], 7);
+        expect(words.first['end'], 6);
+        expect((words.first['prediction'] as Map)['pos'], tokens.first['pos']);
+        expect(words[1]['readings'], isNotEmpty);
       }
     });
   }

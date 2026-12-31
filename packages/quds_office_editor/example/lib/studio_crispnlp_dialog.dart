@@ -1,11 +1,14 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crisp_diacritics/crisp_diacritics.dart' show latinMarkChanges;
+import 'package:crisp_language/classical.dart';
 import 'package:crisp_language/crispnlp.dart';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import 'package:quds_office_editor/quds_office_editor.dart';
 
+import 'studio_latin_review.dart';
 import 'studio_linguistic_analysis.dart';
 import 'studio_native_paths.dart';
 import 'studio_strings.dart';
@@ -34,6 +37,17 @@ class _StudioCrispNlpDialogState extends State<StudioCrispNlpDialog> {
   CrispNlpModel _model = CrispNlpModel.arabic;
   StudioAnalysisSnapshot? _snapshot;
   CrispNlpResult? _result;
+  LanguageAnalysis? _latin;
+  WordTextScope? _scope;
+
+  void _clearResults() {
+    _snapshot = null;
+    _result = null;
+    _latin = null;
+    _scope = null;
+    _message = null;
+  }
+
   String? _message;
   bool _busy = false;
 
@@ -57,9 +71,9 @@ class _StudioCrispNlpDialogState extends State<StudioCrispNlpDialog> {
     final snap = _snapshot;
     if (snap != null && !snap.isCurrent(widget.controller, _model.sha256)) {
       setState(() {
-        _result = null;
-        _snapshot = null;
-        _message = 'The text or language changed. Analyze again to see current results.';
+        _clearResults();
+        _message =
+            'The text or language changed. Analyze again to see current results.';
       });
     }
   }
@@ -85,12 +99,10 @@ class _StudioCrispNlpDialogState extends State<StudioCrispNlpDialog> {
     }
   }
 
-  Future<void> _analyze() async {
+  Future<void> _analyze({bool offline = false}) async {
     setState(() {
       _busy = true;
-      _result = null;
-      _snapshot = null;
-      _message = null;
+      _clearResults();
     });
     try {
       final StudioAnalysisSnapshot snap;
@@ -115,27 +127,72 @@ class _StudioCrispNlpDialogState extends State<StudioCrispNlpDialog> {
         return;
       }
       _snapshot = snap;
+      if (_model == CrispNlpModel.latin) {
+        _scope = widget.controller.captureTextScope(currentParagraphOnly: true);
+        if (offline) {
+          _latin = analyzeLatin(text);
+          return;
+        }
+      }
       final result = await _host.analyze(_model, text);
       if (!mounted) return;
       _changed();
-      if (identical(_snapshot, snap)) _result = result;
+      if (identical(_snapshot, snap)) {
+        _result = result;
+        if (_model == CrispNlpModel.latin) {
+          _latin = analyzeLatinResult(text, result, model: _model.filename);
+        }
+      }
     } on FormatException {
       _message =
           'Check that the model and crisp-ar executable match this release.';
     } on Object {
-      _message = 'Analysis could not finish. Check the local installation and try again.';
+      _message =
+          'Analysis could not finish. Check the local installation and try again.';
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
-  void _reveal(CrispNlpToken token) {
+  void _applyLatin(List<MarkEdit> edits) {
+    final snap = _snapshot;
+    final scope = _scope;
+    if (snap == null || scope == null || edits.isEmpty) return;
+    final controller = widget.controller;
+    controller.commitPendingEdits();
+    if (!snap.isCurrent(controller, _model.sha256)) {
+      _changed();
+      return;
+    }
+    final changes = latinMarkChanges(snap.request.text, edits);
+    final origin = snap.request.startOffset;
+    final count = controller.applyTextChanges(scope, [
+      [
+        for (final change in changes)
+          (
+            start: origin + change.start,
+            end: origin + change.end,
+            text: change.text,
+          ),
+      ],
+    ]);
+    setState(() {
+      _clearResults();
+      _message = count == changes.length
+          ? 'Macrons applied. Use Undo to restore the original text.'
+          : count == null || count == 0
+          ? 'The text could not be changed.'
+          : 'Some macrons were skipped in protected text. Use Undo to revert.';
+    });
+  }
+
+  void _reveal(int start, int end, String text) {
     if (_snapshot?.revealRange(
           widget.controller,
           _model.sha256,
-          token.start,
-          token.end,
-          token.text,
+          start,
+          end,
+          text,
         ) !=
         true) {
       setState(
@@ -192,13 +249,17 @@ class _StudioCrispNlpDialogState extends State<StudioCrispNlpDialog> {
                             if (value != null) {
                               setState(() {
                                 _model = value;
-                                _snapshot = null;
-                                _message = null;
-                                _result = null;
+                                _clearResults();
                               });
                             }
                           },
                   ),
+                  if (_model == CrispNlpModel.latin)
+                    TextButton.icon(
+                      onPressed: _busy ? null : () => _analyze(offline: true),
+                      icon: const Icon(Icons.menu_book),
+                      label: Text(t('Inspect Latin offline')),
+                    ),
                   if (!available)
                     Text(
                       t(
@@ -209,7 +270,9 @@ class _StudioCrispNlpDialogState extends State<StudioCrispNlpDialog> {
                     Text(
                       strings.filled(
                         'Download {} from cstr/CrispNLP-GGUF on Hugging Face. Only the model is transferred.',
-                        ['${_model.filename} (${(_model.bytes / 1048576).toStringAsFixed(1)} MiB)'],
+                        [
+                          '${_model.filename} (${(_model.bytes / 1048576).toStringAsFixed(1)} MiB)',
+                        ],
                       ),
                     )
                   else
@@ -226,6 +289,14 @@ class _StudioCrispNlpDialogState extends State<StudioCrispNlpDialog> {
                 ],
               ),
             ),
+            if (_latin case final latin?)
+              StudioLatinReview(
+                key: ObjectKey(latin),
+                analysis: latin,
+                onReveal: (token) =>
+                    _reveal(token.start, token.end, token.text),
+                onApply: _scope == null || _busy ? null : _applyLatin,
+              ),
             if (result != null)
               SliverList.builder(
                 itemCount: result.tokens.length,
@@ -256,7 +327,8 @@ class _StudioCrispNlpDialogState extends State<StudioCrispNlpDialog> {
                     ),
                     trailing: IconButton(
                       tooltip: t('Select token in document'),
-                      onPressed: () => _reveal(token),
+                      onPressed: () =>
+                          _reveal(token.start, token.end, token.text),
                       icon: const Icon(Icons.my_location),
                     ),
                   );

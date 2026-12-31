@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:args/args.dart';
 import 'package:args/command_runner.dart';
+import 'package:crisp_language/classical.dart';
 import 'package:crisp_language/crispnlp.dart';
 import 'package:crisp_marker/crisp_marker.dart' as markers;
 import 'package:crispoffice_doc/crispoffice_device_policy.dart';
@@ -235,6 +236,8 @@ Future<int> runCrispOffice(
             _NlpModels(context),
             _NlpInstall(context),
             _NlpAnalyze(context),
+            _NlpLatin(context),
+            _NlpInflect(context),
           ]),
         )
         ..addCommand(
