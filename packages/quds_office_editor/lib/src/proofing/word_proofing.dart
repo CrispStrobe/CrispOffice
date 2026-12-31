@@ -2621,7 +2621,10 @@ final class WordProofingSession extends ChangeNotifier {
       final issueStart = issues.length;
       final range = previousRanges[snapshot.paragraph];
       final first = range == null ? null : previousIssues[range.start];
-      final sameSnapshot = first?._snapshot.key == snapshot.key;
+      final canReuseIssues =
+          first != null &&
+          first.finding.revision == revision &&
+          first._snapshot.key == snapshot.key;
       for (var index = 0; index < snapshot.segments.length; index++) {
         final segment = snapshot.segments[index];
         final report = _reportForPublication(
@@ -2656,11 +2659,10 @@ final class WordProofingSession extends ChangeNotifier {
           // Keep a current finding's identity when only progress changes, so
           // an open suggestion menu remains usable while other text is checked.
           WordProofingIssue? existing;
-          if (range != null && sameSnapshot) {
+          if (range != null && canReuseIssues) {
             existing = previousIssue(finding, range, paragraphFindings.length);
             if (existing?.language != segment.language) existing = null;
             if (existing == null &&
-                first!.finding.revision == revision &&
                 !(previousReports ??= HashSet<OfficeProofingReport>.identity()
                       ..addAll(previous.reports))
                     .contains(report)) {
