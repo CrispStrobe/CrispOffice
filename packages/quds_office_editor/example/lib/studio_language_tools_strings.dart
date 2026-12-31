@@ -51,6 +51,49 @@ const studioLanguageToolsTexts = <String, (String, String)>{
   ),
 
   // Desktop CrispNLP
+  'Inspect Latin offline': (
+    'Latein offline untersuchen',
+    'تحليل اللاتينية دون اتصال',
+  ),
+  'Macron preview': ('Vorschau der Längenzeichen', 'معاينة علامات المدّ'),
+  'Include tentative macrons': (
+    'Unsichere Längenzeichen einbeziehen',
+    'تضمين علامات المدّ المحتملة',
+  ),
+  'Apply macrons': ('Längenzeichen übernehmen', 'تطبيق علامات المدّ'),
+  'No new macrons in this preview.': (
+    'Keine neuen Längenzeichen in dieser Vorschau.',
+    'لا توجد علامات مدّ جديدة في هذه المعاينة.',
+  ),
+  'Editing requires writable text with Track changes off.': (
+    'Zum Bearbeiten muss der Text beschreibbar und die Änderungsverfolgung ausgeschaltet sein.',
+    'يتطلب التحرير نصًا قابلًا للتعديل وإيقاف تعقّب التغييرات.',
+  ),
+  'Macrons applied. Use Undo to restore the original text.': (
+    'Längenzeichen eingefügt. Mit Rückgängig stellen Sie den ursprünglichen Text wieder her.',
+    'أُضيفت علامات المدّ. استخدم التراجع لاستعادة النص الأصلي.',
+  ),
+  'The text could not be changed.': (
+    'Der Text konnte nicht geändert werden.',
+    'تعذّر تغيير النص.',
+  ),
+  'Some macrons were skipped in protected text. Use Undo to revert.': (
+    'Im geschützten Text wurden einige Längenzeichen ausgelassen. Mit Rückgängig setzen Sie die Änderungen zurück.',
+    'تم تخطّي بعض علامات المدّ في النص المحمي. استخدم التراجع لاستعادة النص.',
+  ),
+  'No known reading.': ('Keine bekannte Lesart.', 'لا توجد قراءة معروفة.'),
+  'Check agreement with {} ({})': (
+    'Kongruenz mit {} prüfen ({})',
+    'راجع المطابقة مع {} ({})',
+  ),
+  'Agrees with {} ({})': ('Kongruent mit {} ({})', 'يطابق {} ({})'),
+  'Evidence: {}': ('Hinweise: {}', 'القرائن: {}'),
+  'Suggested forms: {}': ('Vorgeschlagene Formen: {}', 'الصيغ المقترحة: {}'),
+  'Inflect {}': ('{} flektieren', 'تصريف {}'),
+  'No known inflections.': (
+    'Keine bekannten Flexionsformen.',
+    'لا توجد تصريفات معروفة.',
+  ),
   'Arabic': ('Arabisch', 'العربية'),
   'Qurʾanic Arabic': ('Koranisches Arabisch', 'العربية القرآنية'),
   'Qurʾanic Arabic (contextual)': (

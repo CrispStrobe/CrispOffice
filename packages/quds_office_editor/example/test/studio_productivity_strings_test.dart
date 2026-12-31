@@ -34,6 +34,7 @@ const _languageToolFiles = [
   'studio_arud_dialog.dart',
   'studio_command_search.dart',
   'studio_crispnlp_dialog.dart',
+  'studio_latin_review.dart',
   'studio_font_pack_setup.dart',
   'studio_hunspell_setup.dart',
   'studio_linguistic_analysis.dart',

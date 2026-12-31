@@ -1,0 +1,32 @@
+{
+  "repository": "https://github.com/CrispStrobe/CrispEmbed",
+  "packageTree": "47ebdf738aad437e925e6619d8bdd530fd4f9e6e",
+  "sha256": {
+    "LICENSE": "ddce111598e179ca6118a86ec7d1a62aaaab6fb007df49d7236b78d9085f3641",
+    "README.md": "f5c6c5896d37bb27659c60b4849a6ea6a45c1eb06a5842047dbebde10f38b202",
+    "analysis_options.yaml": "7f3a0a0b90aa386ad097790ccafec22a1197a114f0274b060381dc680e14804a",
+    "lib/analysis.dart": "bfddbe0be283c2ff1165b208bef9fe36bb9d798195fba2b9400e1686a508cd7c",
+    "lib/arud.dart": "fad298c5127a2a2ea86da8a86fd4eacd7e83c0c294bd04c37cc7c3f34f9e46be",
+    "lib/classical.dart": "3c01ff3d417ee40b8c5296a168e138dcc601b6ff37e71f8a3260f8ac851eceae",
+    "lib/crispnlp.dart": "5e1df3848b74ca34870720ee1cb315a86060e276999653c4ac52564ef185985e",
+    "lib/src/crispnlp.dart": "e803a5ad637b968168e655213c8dda8982de5692145353017083ef2599522f82",
+    "lib/src/crispnlp_native.dart": "79eacc810bf989c8d9557cd9637f69289f767ed8abd3edf02617c9452e017bb7",
+    "lib/src/latin_rules.dart": "24f31a8c7611fb26066833225ef8e2afee54b8f5826040a05a2378a77c73b9d5",
+    "lib/src/nlp_preference.dart": "75fe9226416eed89c5c898cec9abe34c0d564f81ebefdb047b8a913c085310c6",
+    "lib/src/nlp_preference_io.dart": "678cec063ef44e3e6440b28661a4b1b46372086b57b605e5142990173683a49d",
+    "lib/src/words.dart": "20847ea7abf105b721b8feacb52c06834ec72181f80d050fe76a780f8159fae1",
+    "lib/src/words_endings.dart": "68422f3daea5103a828d9e7a92ea94b3bb3aa6a5421fc2f83ced3601e8b2c122",
+    "lib/src/words_stems1.dart": "849116505c4b3cd924d22427e2d2e8564b09e5f93cf68e7c0711432e4d0b4b5d",
+    "lib/src/words_stems2.dart": "afd95c6714dd68b0ff1fc05a0051894fa1c2409ba960393c5c1728d8dc904c49",
+    "pubspec.yaml": "5c1af362761384d34b4ec6a6ce57bc93ddb59fe8705607ca4935048dff9426d4",
+    "test/analysis_test.dart": "be41df858fe4eb6a8be0617eaf5f8a4c5b44e64915e7d9fa2069ccf74e2a6ffd",
+    "test/classical_test.dart": "09a05e5ac8a3fc2e96bcdca21e57d3a530ed1d554e3931cf50066c8cb7a6c1cd",
+    "test/gender_options_test.dart": "28d575de1567ffb8fcd3cde7cff5284330b944908ef7ff5514b97b3199b5350a",
+    "test/native_model_test.dart": "462caaed0832d6e6bacee33fb38ee2aaf97b6108b9eddb93393e6913ebcc777e",
+    "test/portable_test.dart": "22fae7b46f93e5f863585c6b044c46e154c4c6fafebb2a671fbece4480cac5ac",
+    "test/words_test.dart": "bcce739a9be64a1b9fcf895546c0fcf2233f1aae4a7c314ddef999c45165d789",
+    "tool/parity.dart": "e4677d8506ab44fdac9fa1f4617b8ac6ff4bb5e3f6ff5a9a4938532b2b3888f5",
+    "tool/words.py": "2b6345339a493955f990d6d7a454f025f62e7a08c50d530de8f5c832bc99a066",
+    "tool/words_NOTICE.md": "4da0b2dda6634b0a16297bdca6d4fb9c0e342f36df03a54b35977b6eb12e3887"
+  }
+}

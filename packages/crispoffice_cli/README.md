@@ -27,7 +27,7 @@ crispoffice --json nlp analyze -l la --document chapter.docx
 
 Choose `ar`, `grc`, `he`, `fa` or `la`. Only `install` downloads a model.
 It verifies existing files instead of replacing them. Specify `--model-dir`
-on any subcommand to override `CRISPOFFICE_CRISPNLP_MODELS`, and
+on `models`, `install` or `analyze` to override `CRISPOFFICE_CRISPNLP_MODELS`, and
 `--executable` on `analyze` to override the helper. Analysis accepts a UTF-8
 file or standard input, or uses the same text extraction as `doc extract --as
 text` with `--document`. Inputs over 64 KiB are rejected. JSON includes
@@ -35,6 +35,34 @@ the analyzed text, zero-based half-open UTF-16 token ranges, POS, grammatical
 segments, dependencies, zero-based token heads and entity descriptions.
 Offsets refer to extracted text for Office documents and PDFs. Roots point
 to themselves.
+
+### Latin readings and macrons
+
+Word’s CrispNLP dialog offers **Latin → Inspect Latin offline** for the
+selection or current paragraph. Expand a word to inspect readings and
+inflections. Review possible agreement problems and check the preview
+before choosing **Apply macrons**. One Undo restores the passage. Editing
+requires writable text with tracking off. **Analyze text** also uses a
+locally installed model to rank readings.
+
+The following commands work without a model or helper.
+
+```sh
+printf 'Marcus in horto librum legit.' | crispoffice --json nlp latin -
+crispoffice nlp inflect puella
+crispoffice nlp latin --document chapter.docx
+crispoffice nlp latin --apply passage.txt > marked.txt
+```
+
+By default, the preview adds macrons shared by the candidate forms.
+`--predict` includes tentative marks from the first reading. Check them
+against the source. `--apply` writes the preview as plain text on stdout
+(or in the JSON `output` field) and leaves the input unchanged. The command
+accepts the same 64 KiB limit as `nlp analyze`. JSON includes UTF-16 ranges,
+UTF-8 byte ranges, alternative readings, evidence, and suggested changes.
+Token references and stress indices in JSON count from zero.
+`--json nlp analyze -l la` keeps the original model tokens and adds the
+aligned Latin readings in `analysis`.
 
 ### Other local language tools
 

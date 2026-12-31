@@ -9,7 +9,7 @@ environment:
   flutter: ">=3.44.0"
 
 dependencies:
-  crisp_language: ^0.1.0
+  crisp_language: ^0.2.0
   crisp_link_safety_flutter:
     path: ../../crisp_link_safety_flutter
   archive: ^4.6.0
