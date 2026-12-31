@@ -3097,6 +3097,13 @@ final class WordProofingSession extends ChangeNotifier {
           // alongside the Word runs and resolve each intersection once.
           final detectedSegments =
               detection?.segments ?? const <DetectedSegment>[];
+          // Revision and inline exclusions arrive in separate groups. Keep
+          // their snapshot order and traverse a sorted copy for routing.
+          final orderedExclusions = exclusions.length < 2
+              ? exclusions
+              : (List.of(exclusions)
+                  ..sort((left, right) => left.start.compareTo(right.start)));
+          var exclusionIndex = 0;
           var detectedIndex = 0;
           var languageIndex = 0;
           var routedRun = -1;
@@ -3106,9 +3113,12 @@ final class WordProofingSession extends ChangeNotifier {
           for (final end in GraphemeClusters.endOffsets(text)) {
             final start = nextStart;
             nextStart = end;
-            if (exclusions.any(
-              (range) => start < range.end && end > range.start,
-            )) {
+            while (exclusionIndex < orderedExclusions.length &&
+                orderedExclusions[exclusionIndex].end <= start) {
+              exclusionIndex++;
+            }
+            if (exclusionIndex < orderedExclusions.length &&
+                orderedExclusions[exclusionIndex].start < end) {
               paragraphSkipped = true;
               continue;
             }
