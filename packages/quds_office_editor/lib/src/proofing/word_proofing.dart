@@ -1861,14 +1861,9 @@ final class WordProofingSession extends ChangeNotifier {
     _ParagraphSnapshot snapshot,
     int start,
     int end,
-  ) {
-    final boundaries = <int>{
-      0,
-      for (final cluster in GraphemeClusters.segment(snapshot.text))
-        cluster.end,
-    };
-    return boundaries.contains(start) && boundaries.contains(end);
-  }
+  ) =>
+      snapshot.graphemeBoundaries.contains(start) &&
+      snapshot.graphemeBoundaries.contains(end);
 
   bool _canEditSnapshotRange(_ParagraphSnapshot snapshot, int start, int end) {
     if (!_hasRangeBoundaries(snapshot, start, end)) {
@@ -3427,7 +3422,7 @@ final class _Segment {
 }
 
 final class _ParagraphSnapshot {
-  const _ParagraphSnapshot(
+  _ParagraphSnapshot(
     this.paragraph,
     this.story,
     this.text,
@@ -3441,6 +3436,7 @@ final class _ParagraphSnapshot {
   final WmlParagraph paragraph;
   final String story;
   final String text;
+  late final GraphemeBoundaries graphemeBoundaries = GraphemeBoundaries(text);
   final String key;
   final String configuration;
   final bool locked;
