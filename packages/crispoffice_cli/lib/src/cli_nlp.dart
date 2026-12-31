@@ -237,6 +237,12 @@ final class _NlpLatin extends _Command {
         help: 'Extract plain text from an Office document or PDF first.',
       )
       ..addFlag(
+        'georges',
+        negatable: false,
+        help:
+            'Send the input text to local Georges at 127.0.0.1:8766 for German suggestions.',
+      )
+      ..addFlag(
         'predict',
         negatable: false,
         help: 'Include tentative macrons on ambiguous forms.',
@@ -271,10 +277,29 @@ final class _NlpLatin extends _Command {
     final analysis = analyzeLatin(text);
     final predict = argResults!.flag('predict');
     final apply = argResults!.flag('apply');
+    final georges = argResults!.flag('georges');
+    if (georges && apply && !asJson) {
+      usageException('Use --json to combine --georges with --apply.');
+    }
+    final Map<int, GeorgesHint> hints;
+    try {
+      hints = georges ? await GeorgesQuery(analysis).send() : {};
+    } on FormatException catch (error) {
+      throw CliException(error.message);
+    }
     final preview = analysis.preview(predict: predict);
     if (asJson) {
       context.json({
         ...analysis.toJson(),
+        if (georges)
+          'georges': {
+            'source': georgesSource,
+            'model': georgesModel,
+            'results': [
+              for (final entry in hints.entries)
+                {'token': entry.key, ...entry.value.toJson()},
+            ],
+          },
         'preview': preview,
         'predict': predict,
         'changes': [
@@ -291,6 +316,9 @@ final class _NlpLatin extends _Command {
       context.out.write(preview);
     } else {
       context.out.writeln('Macron preview\t$preview');
+      if (georges && hints.isEmpty) {
+        context.out.writeln('No contextual Georges suggestions.');
+      }
       for (final (i, token) in analysis.tokens.indexed) {
         final suggestions = token.suggestions;
         context.out.writeln(
@@ -305,6 +333,17 @@ final class _NlpLatin extends _Command {
             if (suggestions.isNotEmpty) 'suggest=${suggestions.join(", ")}',
           ].join('\t'),
         );
+        if (hints[i] case final hint?) {
+          context.out.writeln(
+            'Georges 1843\t${hint.sense.id}\t${hint.sense.definition}\t'
+            'gap=${hint.gap}\treviewed=${hint.reviewed}\t${hint.url}',
+          );
+          for (final alt in hint.alternatives) {
+            context.out.writeln(
+              'Alternative\t${alt.id}\t${alt.definition}\treviewed=${alt.reviewed}',
+            );
+          }
+        }
         for (final r in token.readings) {
           context.out.writeln(
             '${r.id == token.preferred?.id ? "*" : " "}\t${_readingRow(r)}',

@@ -4,6 +4,24 @@ In the desktop Word editor, place the cursor in a body or table paragraph, or se
 
 Choose **Analyze text**. Studio shows predicted parts of speech, grammatical splits where available, dependencies, heads and any detected names. Select the location icon beside a token to return to its original spelling in the document. An edit invalidates earlier results. This is a read-only analysis tool and never applies grammar corrections.
 
+## German suggestions from Georges 1843
+
+Start the [CrispNLP Georges helper](https://github.com/CrispStrobe/CrispEmbed/blob/main/tools/nlp/georges.py) with a prepared local index and Latin BERT files. Run `python3 georges.py serve DIR` from the helper directory. Use only a local service you trust. Office never installs this index automatically.
+
+In the Word editor, select Latin text within one paragraph and choose **Review → Language analysis → CrispNLP → Latin → Inspect Latin offline**. You can also use **Analyze text**. Choose **Send this passage to local Georges 1843 (127.0.0.1)** to send the selection or current paragraph with eligible word positions, lemmas and parts of speech to port 8766. No text is sent while opening or inspecting the paragraph. Editing the text clears the results. Use short passages of at most 16,384 UTF-16 units and 256 eligible words.
+
+A German suggestion appears under its word. Expand it to compare alternatives and see the difference between cosine scores. A larger gap indicates greater separation between the top candidates. It is not a probability. Review labels refer to the transcription only. Check OCR against the page using **Open the scan at ETH Zürich**. This external link opens only on request. Suggestions leave document text and the macron preview unchanged. Ambiguous lemmas, possible proper names flagged by the model, spelling guesses and unclear rankings may produce no result.
+
+The command line offers the same option through `nlp latin --georges`. The output under `georges.results` points into `tokens` by zero-based index. The helper uses UTF-8 byte positions to distinguish repeated words.
+
+```sh
+printf 'Deus creavit caelum et terram.' | crispoffice --json nlp latin --georges -
+```
+
+To verify the connection against a prepared index containing the reviewed *creo* article, run `CRISPOFFICE_GEORGES_LIVE=1 dart test test/georges_test.dart` in `packages/crispoffice_cli`. Without that opt-in, the tests do not contact the helper.
+
+Source credit goes to Karl Ernst Georges, *Lateinisch-deutsches Handwörterbuch*, Leipzig 1843, [ETH-Bibliothek Zürich, Rar 45845](https://doi.org/10.3931/e-rara-102286). The helper uses this edition’s sense identifiers.
+
 ## General Hebrew with vowel points
 
 Select **Hebrew** in **Review → Language analysis → CrispNLP**. The updated helper uses bare spelling internally and returns the original spelling, including niqqud and cantillation. The CLI and desktop use the same model file. [Linux NLP preview 11](https://github.com/CrispStrobe/CrispOffice/releases/tag/nlp-linux-preview-11) · [Benchmark](https://github.com/CrispStrobe/CrispEmbed/blob/main/docs/validation/nlp/hebrew-clitics/README.md#pointed-input-in-general-hebrew)

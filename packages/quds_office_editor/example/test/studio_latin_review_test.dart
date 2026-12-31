@@ -1,8 +1,13 @@
+import 'dart:async';
+
+import 'package:crisp_language/classical.dart';
 import 'package:crisp_language/crispnlp.dart';
+import 'package:crispoffice_cli/georges.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
 import 'package:quds_office_studio/studio_crispnlp_dialog.dart';
+import 'package:quds_office_studio/studio_latin_review.dart';
 
 const _source = 'amo amo';
 const _preview = 'amō amō';
@@ -53,6 +58,99 @@ Future<WordEditorController> _open(
 }
 
 void main() {
+  testWidgets('Georges is opt-in and keeps the second occurrence separate', (
+    tester,
+  ) async {
+    final analysis = analyzeLatin(_source);
+    var requests = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: CustomScrollView(
+            slivers: [
+              StudioLatinReview(
+                analysis: analysis,
+                onReveal: (_) {},
+                onApply: null,
+                lookup: (query) async {
+                  expect(query.analysis, same(analysis));
+                  if (++requests == 1) throw const FormatException();
+                  return {
+                    1: const GeorgesHint(
+                      sense: (
+                        id: 'demo.1',
+                        definition: 'lieben',
+                        reviewed: false,
+                      ),
+                      gap: 0.09,
+                      alternatives: [
+                        (id: 'demo.2', definition: 'mögen', reviewed: true),
+                      ],
+                      url:
+                          'https://www.e-rara.ch/zut/content/pageview/28180404',
+                    ),
+                  };
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    final button = find.textContaining('Send this passage');
+    expect(requests, 0);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Check the local Georges'), findsOneWidget);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(requests, 2);
+    expect(find.textContaining('Check the local Georges'), findsNothing);
+    final second = find.byKey(const PageStorageKey('latin-word-1'));
+    expect(
+      find.descendant(
+        of: second,
+        matching: find.textContaining('Unverified OCR · lieben'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining('lieben'), findsOneWidget);
+    await tester.tap(find.text('2. amo'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Cosine gap 0.090'), findsOneWidget);
+    expect(find.textContaining('demo.2 · mögen'), findsOneWidget);
+    expect(find.text(_preview), findsOneWidget);
+  });
+
+  testWidgets('a late response does not cross analysis snapshots', (
+    tester,
+  ) async {
+    final pending = Completer<Map<int, GeorgesHint>>();
+    Widget page(LanguageAnalysis analysis) => MaterialApp(
+      home: Scaffold(
+        body: CustomScrollView(
+          slivers: [
+            StudioLatinReview(
+              key: ObjectKey(analysis),
+              analysis: analysis,
+              onReveal: (_) {},
+              onApply: null,
+              lookup: (_) => pending.future,
+            ),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpWidget(page(analyzeLatin('amo')));
+    await tester.tap(find.textContaining('Send this passage'));
+    await tester.pump();
+    await tester.pumpWidget(page(analyzeLatin('creavit')));
+    pending.complete({});
+    await tester.pumpAndSettle();
+    expect(find.textContaining('No contextual Georges'), findsNothing);
+    expect(find.text('1. creavit'), findsOneWidget);
+  });
+
   testWidgets('review and reveal preserve the selection scope for one undo', (
     tester,
   ) async {

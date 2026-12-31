@@ -55,6 +55,33 @@ const studioLanguageToolsTexts = <String, (String, String)>{
     'Latein offline untersuchen',
     'تحليل اللاتينية دون اتصال',
   ),
+  'Select a shorter passage for Georges 1843.': (
+    'Wählen Sie für Georges 1843 einen kürzeren Abschnitt.',
+    'اختر مقطعًا أقصر لمعجم Georges 1843.',
+  ),
+  'Send this passage to local Georges 1843 (127.0.0.1)': (
+    'Diesen Abschnitt an den lokalen Georges 1843 senden (127.0.0.1)',
+    'إرسال هذا المقطع إلى معجم Georges 1843 المحلي (127.0.0.1)',
+  ),
+  'No contextual Georges suggestions.': (
+    'Keine passenden Vorschläge aus Georges.',
+    'لا توجد اقتراحات سياقية من معجم Georges.',
+  ),
+  'Check the local Georges helper on 127.0.0.1:8766.': (
+    'Prüfen Sie den lokalen Georges-Dienst unter 127.0.0.1:8766.',
+    'تحقق من خدمة Georges المحلية على 127.0.0.1:8766.',
+  ),
+  'Reviewed': ('Geprüft', 'تمت المراجعة'),
+  'Unverified OCR': ('Ungeprüfte Texterkennung', 'نص آلي غير مُراجع'),
+  'Cosine gap {}': (
+    'Differenz der Kosinusähnlichkeiten {}',
+    'فرق التشابه الجيبي {}',
+  ),
+  'Alternative': ('Alternative', 'بديل'),
+  'Open the scan at ETH Zürich': (
+    'Digitalisat der ETH Zürich öffnen',
+    'فتح صورة الصفحة لدى ETH Zürich',
+  ),
   'Macron preview': ('Vorschau der Längenzeichen', 'معاينة علامات المدّ'),
   'Include tentative macrons': (
     'Unsichere Längenzeichen einbeziehen',

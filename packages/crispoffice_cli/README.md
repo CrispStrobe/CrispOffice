@@ -64,6 +64,12 @@ Token references and stress indices in JSON count from zero.
 `--json nlp analyze -l la` keeps the original model tokens and adds the
 aligned Latin readings in `analysis`.
 
+With the [optional Georges helper](../../docs/crispnlp.md#german-suggestions-from-georges-1843)
+running, `--json nlp latin --georges FILE` sends the input text and target
+word metadata to 127.0.0.1 on port 8766. The read-only German suggestions
+include alternatives, transcription status, scan links and cosine score gaps.
+Keep `--json` when combining this option with `--apply`.
+
 ### Other local language tools
 
 `crispoffice linguistics` uses the editor’s analysis libraries. The same
