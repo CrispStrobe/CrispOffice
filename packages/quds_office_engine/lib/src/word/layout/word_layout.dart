@@ -2353,8 +2353,7 @@ class WordLayoutEngine {
       // Blocks in the reflowed range get a fresh snapshot from the recorder.
       bool clean(int i, int j) =>
           identical(now[i], record.blocks[j]) &&
-          !_blockContainsAny(now[i], dirtyParagraphs) &&
-          _blockText(now[i]) == record.texts[j];
+          _matchesBlockText(now[i], record.texts[j], dirtyParagraphs);
       var p = 0;
       while (p < n && p < m && clean(p, p)) {
         p++;
