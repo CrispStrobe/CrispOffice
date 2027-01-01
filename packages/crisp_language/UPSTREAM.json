@@ -1,6 +1,6 @@
 {
   "repository": "https://github.com/CrispStrobe/CrispEmbed",
-  "packageTree": "47ebdf738aad437e925e6619d8bdd530fd4f9e6e",
+  "packageTree": "7c4aa1146b1f36d81d6a71c794f9972edc4c9109",
   "sha256": {
     "LICENSE": "ddce111598e179ca6118a86ec7d1a62aaaab6fb007df49d7236b78d9085f3641",
     "README.md": "f5c6c5896d37bb27659c60b4849a6ea6a45c1eb06a5842047dbebde10f38b202",
@@ -9,6 +9,7 @@
     "lib/arud.dart": "fad298c5127a2a2ea86da8a86fd4eacd7e83c0c294bd04c37cc7c3f34f9e46be",
     "lib/classical.dart": "3c01ff3d417ee40b8c5296a168e138dcc601b6ff37e71f8a3260f8ac851eceae",
     "lib/crispnlp.dart": "5e1df3848b74ca34870720ee1cb315a86060e276999653c4ac52564ef185985e",
+    "lib/latin_senses.dart": "c64aa3a86bfcde408b20f525871f0dd004502c8b0f53e8206d074e7ab94342bb",
     "lib/src/crispnlp.dart": "e803a5ad637b968168e655213c8dda8982de5692145353017083ef2599522f82",
     "lib/src/crispnlp_native.dart": "79eacc810bf989c8d9557cd9637f69289f767ed8abd3edf02617c9452e017bb7",
     "lib/src/latin_rules.dart": "24f31a8c7611fb26066833225ef8e2afee54b8f5826040a05a2378a77c73b9d5",
@@ -22,11 +23,16 @@
     "test/analysis_test.dart": "be41df858fe4eb6a8be0617eaf5f8a4c5b44e64915e7d9fa2069ccf74e2a6ffd",
     "test/classical_test.dart": "09a05e5ac8a3fc2e96bcdca21e57d3a530ed1d554e3931cf50066c8cb7a6c1cd",
     "test/gender_options_test.dart": "28d575de1567ffb8fcd3cde7cff5284330b944908ef7ff5514b97b3199b5350a",
+    "test/latin_domains_test.dart": "fcd5bb2675c17334e09f3aa07b39365af1b88bdb841350b746cda2f971514c17",
+    "test/latin_senses_test.dart": "61f11c62bd8f8801af681c4b73208683b4d6de36526b9d5f732edddab63a3966",
     "test/native_model_test.dart": "462caaed0832d6e6bacee33fb38ee2aaf97b6108b9eddb93393e6913ebcc777e",
     "test/portable_test.dart": "22fae7b46f93e5f863585c6b044c46e154c4c6fafebb2a671fbece4480cac5ac",
     "test/words_test.dart": "bcce739a9be64a1b9fcf895546c0fcf2233f1aae4a7c314ddef999c45165d789",
+    "tool/latin_domains.dart": "b38ed1219c52b746e0430661a26720c868b0db7a5c35f671d01d7236bb3c0c4b",
+    "tool/latin_domains.json": "c046fe3f377bcb1a72759e6e9a09baa82ef0ad9d1cb3265fbaccfd8f5d35be61",
+    "tool/latin_domains.md": "15de543d7223b4f46c03e607d510982259b5593523e2bb96c164a9ddb1adc7fb",
     "tool/parity.dart": "e4677d8506ab44fdac9fa1f4617b8ac6ff4bb5e3f6ff5a9a4938532b2b3888f5",
-    "tool/words.py": "2b6345339a493955f990d6d7a454f025f62e7a08c50d530de8f5c832bc99a066",
-    "tool/words_NOTICE.md": "4da0b2dda6634b0a16297bdca6d4fb9c0e342f36df03a54b35977b6eb12e3887"
+    "tool/words.py": "2c5a66c47818381325f2b761ddf69957317fa653e686f02a0ba629fc6ca45861",
+    "tool/words_NOTICE.md": "14516cb5bb1207cd0b02f5299eb4f4ef1c7d08d25858815123bc087b728dda79"
   }
 }
