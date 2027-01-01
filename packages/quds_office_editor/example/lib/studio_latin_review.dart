@@ -177,6 +177,30 @@ class _StudioLatinReviewState extends State<StudioLatinReview> {
           Text(
             '${hint.sense.id} · ${strings.filled('Cosine gap {}', [hint.gap.toStringAsFixed(3)])}',
           ),
+          if (hint.reviewed && hint.examples.isNotEmpty)
+            ExpansionTile(
+              key: PageStorageKey('georges-examples-$index'),
+              title: Text(t('Why this meaning?')),
+              children: [
+                Text(
+                  t(
+                    'The model compares your passage with normalized or expanded dictionary examples.',
+                  ),
+                ),
+                for (final example in hint.examples)
+                  ListTile(
+                    title: SelectableText(
+                      example.text,
+                      key: PageStorageKey(example.text),
+                    ),
+                    subtitle: Text(
+                      strings.filled('Cosine similarity {}', [
+                        example.cosine.toStringAsFixed(3),
+                      ]),
+                    ),
+                  ),
+              ],
+            ),
           for (final other in hint.alternatives)
             Text(
               '${t('Alternative')} · ${other.reviewed ? t('Reviewed') : t('Unverified OCR')} · ${other.id} · ${other.definition}',

@@ -49,6 +49,48 @@ void main() {
     expect(suggestions[1]!.reviewed, isFalse);
   });
 
+  test('only complete ranked examples for the reviewed sense survive JSON', () {
+    const first = {'id': 'example.1', 'text': 'creavit', 'cosine': 0.9};
+    const second = {'id': 'example.1', 'text': 'creare', 'cosine': 0.8};
+    GeorgesHint decode(Object? pair, {bool reviewed = true}) => query.decode(
+      response([
+        {...result, 'reviewed': reviewed, 'model_examples': pair},
+      ]),
+    )[1]!;
+    const pair = [first, second];
+    expect(decode(pair).toJson()['model_examples'], pair);
+    expect(decode(pair, reviewed: false).examples, isEmpty);
+    for (final invalid in [
+      null,
+      [first],
+      [second, first],
+      [
+        first,
+        {...first, 'text': ' creavit '},
+      ],
+      [
+        first,
+        {...second, 'id': 'example.2'},
+      ],
+      [
+        first,
+        {...second, 'cosine': double.nan},
+      ],
+      [
+        first,
+        {...second, 'cosine': -1.1},
+      ],
+      [
+        first,
+        {...second, 'text': 'a' * 321},
+      ],
+    ]) {
+      final hint = decode(invalid);
+      expect(hint.sense.definition, 'erschaffen');
+      expect(hint.toJson().containsKey('model_examples'), isFalse);
+    }
+  });
+
   test('spelling suggestions never become dictionary targets', () {
     final analysis = analyzeLatin('presbitero creavit');
     expect(analysis.tokens.first.issue, 'spelling');
@@ -136,6 +178,7 @@ void main() {
     expect(doc['text'], sentence);
     expect(sense['definition'], contains('erschaffen'));
     expect(sense['alternatives'], isNotEmpty);
+    expect(sense['model_examples'], hasLength(2));
     expect(sense['url'], result['url']);
   }, skip: Platform.environment['CRISPOFFICE_GEORGES_LIVE'] != '1');
 

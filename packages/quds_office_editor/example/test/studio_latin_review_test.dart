@@ -80,9 +80,13 @@ void main() {
                       sense: (
                         id: 'demo.1',
                         definition: 'lieben',
-                        reviewed: false,
+                        reviewed: true,
                       ),
                       gap: 0.09,
+                      examples: [
+                        (text: 'amo te', cosine: 0.91),
+                        (text: 'amo patriam', cosine: 0.83),
+                      ],
                       alternatives: [
                         (id: 'demo.2', definition: 'mögen', reviewed: true),
                       ],
@@ -110,7 +114,7 @@ void main() {
     expect(
       find.descendant(
         of: second,
-        matching: find.textContaining('Unverified OCR · lieben'),
+        matching: find.textContaining('Reviewed · lieben'),
       ),
       findsOneWidget,
     );
@@ -119,6 +123,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('Cosine gap 0.090'), findsOneWidget);
     expect(find.textContaining('demo.2 · mögen'), findsOneWidget);
+    expect(find.text('amo te'), findsNothing);
+    await tester.ensureVisible(find.text('Why this meaning?'));
+    await tester.tap(find.text('Why this meaning?'));
+    await tester.pumpAndSettle();
+    expect(find.text('amo te'), findsOneWidget);
+    expect(find.text('Cosine similarity 0.910'), findsOneWidget);
+    expect(find.text('amo patriam'), findsOneWidget);
+    expect(requests, 2);
     expect(find.text(_preview), findsOneWidget);
   });
 

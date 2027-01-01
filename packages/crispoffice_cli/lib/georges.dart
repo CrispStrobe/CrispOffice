@@ -9,14 +9,41 @@ import 'package:crisp_language/classical.dart';
 typedef _Json = Map<String, Object?>;
 typedef GeorgesSense = ({String id, String definition, bool reviewed});
 
+typedef GeorgesExample = ({String text, double cosine});
+
+List<GeorgesExample> _examples(_Json result) {
+  final raw = result['model_examples'];
+  if (result['reviewed'] != true || raw is! List || raw.length != 2) {
+    return const [];
+  }
+  final examples = <GeorgesExample>[];
+  for (final item in raw) {
+    if (item is! _Json || item['id'] != result['id']) return const [];
+    final text = item['text'], score = item['cosine'];
+    if (text is! String ||
+        text.trim().isEmpty ||
+        text.length > 320 ||
+        score is! num ||
+        !score.isFinite ||
+        score.abs() > 1 ||
+        examples.any((e) => e.text == text.trim() || e.cosine < score)) {
+      return const [];
+    }
+    examples.add((text: text.trim(), cosine: score.toDouble()));
+  }
+  return examples;
+}
+
 class GeorgesHint {
   const GeorgesHint({
     required this.sense,
     required this.gap,
     required this.alternatives,
     required this.url,
+    this.examples = const [],
   });
 
+  final List<GeorgesExample> examples;
   final GeorgesSense sense;
   final double gap;
   final List<GeorgesSense> alternatives;
@@ -29,6 +56,11 @@ class GeorgesHint {
     'gap': gap,
     'reviewed': reviewed,
     'url': url,
+    if (reviewed && examples.isNotEmpty)
+      'model_examples': [
+        for (final example in examples)
+          {'id': sense.id, 'text': example.text, 'cosine': example.cosine},
+      ],
     'alternatives': [
       for (final s in alternatives)
         {'id': s.id, 'definition': s.definition, 'reviewed': s.reviewed},
@@ -133,6 +165,7 @@ class GeorgesQuery {
       }
       hints[index] = GeorgesHint(
         sense: sense,
+        examples: _examples(item),
         gap: gap.toDouble(),
         alternatives: [
           for (final alt in alternatives)

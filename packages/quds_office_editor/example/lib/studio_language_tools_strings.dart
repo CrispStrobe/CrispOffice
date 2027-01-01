@@ -73,6 +73,12 @@ const studioLanguageToolsTexts = <String, (String, String)>{
   ),
   'Reviewed': ('Geprüft', 'تمت المراجعة'),
   'Unverified OCR': ('Ungeprüfte Texterkennung', 'نص آلي غير مُراجع'),
+  'Why this meaning?': ('Warum diese Bedeutung?', 'لماذا هذا المعنى؟'),
+  'Cosine similarity {}': ('Kosinusähnlichkeit {}', 'تشابه جيب التمام {}'),
+  'The model compares your passage with normalized or expanded dictionary examples.': (
+    'Das Modell vergleicht Ihren Text mit vereinheitlichten oder ergänzten Wörterbuchbeispielen.',
+    'يقارن النموذج المقطع بأمثلة معجمية موحّدة أو موسّعة.',
+  ),
   'Cosine gap {}': (
     'Differenz der Kosinusähnlichkeiten {}',
     'فرق التشابه الجيبي {}',
