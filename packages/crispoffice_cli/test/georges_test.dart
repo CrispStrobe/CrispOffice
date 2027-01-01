@@ -49,6 +49,22 @@ void main() {
     expect(suggestions[1]!.reviewed, isFalse);
   });
 
+  test('spelling suggestions never become dictionary targets', () {
+    final analysis = analyzeLatin('presbitero creavit');
+    expect(analysis.tokens.first.issue, 'spelling');
+    expect(analysis.tokens.first.preferred?.lemma, 'presbyter');
+    final tokens = GeorgesQuery(analysis).request()['tokens'] as List;
+    expect(tokens, [
+      {
+        'start': 11,
+        'end': 18,
+        'text': 'creavit',
+        'lemma': 'creo',
+        'pos': 'VERB',
+      },
+    ]);
+  });
+
   test('fixed readings govern only their exact occurrences', () {
     final form = lookupLatin('liberos').firstWhere((r) => r.pos == 'noun');
     final selected = analyzeLatin('liberos liberos', choices: {8: form.id});
