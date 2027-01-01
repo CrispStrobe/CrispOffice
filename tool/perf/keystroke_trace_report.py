@@ -13,6 +13,16 @@ def percentile(sorted_values, fraction):
     return sorted_values[round((len(sorted_values) - 1) * fraction)]
 
 
+def covered_ms(intervals):
+    """Elapsed time covered by at least one interval, in milliseconds."""
+    end = float('-inf')
+    total = 0
+    for start, stop in sorted(intervals):
+        total += max(0, stop - max(start, end))
+        end = max(end, stop)
+    return total / 1000
+
+
 def report_layout_work(keys):
     # The fixture's burst has 25–35 ms scripted gaps. Classify by the script
     # so the same keystrokes remain grouped when the runner stretches them.
@@ -84,14 +94,18 @@ def main(path):
             gc.append(span)
     gc_in = {}
     for k, (a, b) in windows.items():
-        total = 0.0
+        overlaps = []
         names = {}
         for s, t, n in gc:
-            o = min(b, t) - max(a, s)
-            if o > 0:
-                total += o / 1000
-                names[n] = names.get(n, 0) + o / 1000
-        gc_in[k] = (total, names)
+            start, end = max(a, s), min(b, t)
+            if end > start:
+                interval = (start, end)
+                overlaps.append(interval)
+                names.setdefault(n, []).append(interval)
+        # Concurrent or nested events can cover the same wall time.
+        gc_in[k] = (covered_ms(overlaps), {
+            name: covered_ms(intervals) for name, intervals in names.items()
+        })
     handler = [k["handlerMs"] for k in keys]
     order = sorted(range(len(handler)), key=lambda i: -handler[i])
     srt = sorted(handler)
@@ -106,8 +120,8 @@ def main(path):
     if handler:
         print(f"first handler {handler[0]:.2f} ms")
     print(f"idle-time GC (NotifyIdle, between frames) {idle:.1f} ms")
-    print(f"GC events {len(gc)}, total {sum(t - s for s, t, _ in gc) / 1000:.1f} ms; "
-          f"GC inside handlers {sum(v[0] for v in gc_in.values()):.1f} ms")
+    print(f"GC events {len(gc)}, summed event time {sum(t - s for s, t, _ in gc) / 1000:.1f} ms; "
+          f"handler time overlapping GC {sum(v[0] for v in gc_in.values()):.1f} ms")
     print(f"GC overlap coverage: {len(windows)}/{len(keys)} keystrokes")
     frames = data.get("frames", [])
     if frames:

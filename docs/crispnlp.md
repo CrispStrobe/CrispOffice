@@ -259,7 +259,7 @@ To include live proofing cases, set `QUDS_HARPER_TEST_LIBRARY` and `QUDS_HUNSPEL
 ## Optional classical Arabic morphology
 
 Use an updated standalone `crisp-ar` with the
-[CrispNLP classical pass](https://github.com/CrispStrobe/CrispEmbed/blob/main/docs/classical-arabic.md).
+[CrispNLP classical pass](https://github.com/CrispStrobe/CrispEmbed/blob/b560cb93e606a50a4aa799c3fed3f889f953c725/docs/classical-arabic.md).
 Set `CRISPNLP_CLASSICAL=1`, `CRISPNLP_AR_MANIFEST` to the local CAMeL
 morphology manifest and `CRISPNLP_AR_SHA256` to its lowercase SHA-256 digest.
 Enable the helper's morphology runtime with `CRISPEMBED_AR_MORPH=1`.
