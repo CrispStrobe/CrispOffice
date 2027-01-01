@@ -99,6 +99,8 @@ matched written spans and 82.18% on matched literal component spans. The two
 comparisons use different matched subsets. Use the predicted clitic splits
 and POS as reading aids. [Hadith, jurisprudence and modern passage results](https://github.com/CrispStrobe/CrispEmbed/blob/main/docs/validation/nlp/arabic-morph-rerank/README.md#independent-classical-and-modern-passage-audit)
 
+With a helper that supports literal Arabic component POS, Studio shows the clitics and their tags below the written word. In CLI JSON, `segment_pos` pairs with `segments` in order. The written word's `start` and `end` use the editor's UTF-16 offsets. [Shared Arabic fixture and benchmark](https://github.com/CrispStrobe/CrispEmbed/blob/main/docs/validation/nlp/arabic-joint-review/README.md)
+
 ## Qurʾanic Arabic
 
 In Studio, open **Review → Language analysis → CrispNLP** and select **Qurʾanic Arabic**. Approve the separate 14 MB download. For general Arabic, choose the standard Arabic model.
