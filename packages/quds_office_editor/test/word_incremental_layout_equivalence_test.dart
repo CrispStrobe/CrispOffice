@@ -54,6 +54,21 @@ final class _StopDocument implements Exception {
   const _StopDocument();
 }
 
+final class _CountedBodyDocument extends WmlDocument {
+  _CountedBodyDocument(List<WmlBlock> blocks)
+    : super(sections: [WmlSection(blocks: blocks)]);
+
+  int paragraphVisits = 0;
+
+  @override
+  Iterable<WmlParagraph> get paragraphs sync* {
+    for (final paragraph in super.paragraphs) {
+      paragraphVisits++;
+      yield paragraph;
+    }
+  }
+}
+
 final class _FailingReplacementLayoutEngine extends WordLayoutEngine {
   _FailingReplacementLayoutEngine() : super(font: null);
 
@@ -673,6 +688,32 @@ void main() {
     // resume one block early, the edited block, one block of margin.
     expect(WordIncrementalLayoutStats.converged, greaterThanOrEqualTo(18));
   });
+
+  test(
+    'local edits near the start do not enumerate the body paragraph list',
+    () {
+      final edited = _p('Early paragraph.');
+      final document = _CountedBodyDocument([
+        _p('First paragraph.'),
+        edited,
+        for (var index = 0; index < 120; index++) _p('Later paragraph $index.'),
+      ]);
+      final c = WordEditorController(document: document);
+      addTearDown(c.dispose);
+      _at(c, 1, edited.text.length);
+
+      document.paragraphVisits = 0;
+      c.insertText('x');
+      expect(edited.text, 'Early paragraph.x');
+      c.deleteSelectionOr(backward: true);
+      expect(edited.text, 'Early paragraph.');
+      (edited.inlines.single as WmlRun).properties.italic = true;
+      c.relayout(localEdit: true);
+      expect(document.paragraphVisits, lessThan(120));
+
+      _expectEquivalent(c, 'type, backspace, and relayout', _Run());
+    },
+  );
 
   test('the first keystroke after paint fitting is incremental', () {
     final WordEditorController c = WordEditorController(document: _mixedLong());

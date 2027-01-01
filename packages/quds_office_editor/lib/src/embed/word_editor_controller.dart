@@ -1494,21 +1494,19 @@ class WordEditorController extends OfficeController {
   }
 
   /// Paragraphs a local edit may have changed: the caret selection after it.
-  List<WmlParagraph> _localEditParagraphs() {
-    final List<WmlParagraph> paras = _paragraphs;
-    if (paras.isEmpty) return const <WmlParagraph>[];
+  Iterable<WmlParagraph> _localEditParagraphs() sync* {
     final range = caret.normalizedRange;
-    final int start = range.startPara < range.endPara
-        ? range.startPara
-        : range.endPara;
-    final int end = range.startPara < range.endPara
-        ? range.endPara
-        : range.startPara;
-    if (end < 0 || start >= paras.length) return const <WmlParagraph>[];
-    return paras.sublist(
-      start.clamp(0, paras.length - 1),
-      end.clamp(0, paras.length - 1) + 1,
-    );
+    final start = math.min(range.startPara, range.endPara);
+    final end = math.max(range.startPara, range.endPara);
+    if (end < 0) return;
+    final paragraphs = isEditingComment || isEditingHeaderFooter
+        ? _paragraphs
+        : document.paragraphs;
+    for (final (index, paragraph) in paragraphs.indexed) {
+      if (index < start) continue;
+      yield paragraph;
+      if (index == end) return;
+    }
   }
 
   @override
@@ -6432,13 +6430,15 @@ class WordEditorController extends OfficeController {
       return;
     }
     _assertSelectionCanChange();
-    final String previous = _activeParagraph.text;
+    final before = _activeParagraph;
+    final String previous = before.text;
+    final replacesSelection = !caret.isCollapsed;
     final replacementProperties = properties ?? _selectionTypingProperties();
     commands.beginBatch();
-    if (!caret.isCollapsed) {
+    if (replacesSelection) {
       _deleteNormalizedSelection();
     }
-    final WmlParagraph para = _activeParagraph;
+    final WmlParagraph para = replacesSelection ? _activeParagraph : before;
     _syncParagraphDirection(para, incoming: text);
     final int start = WmlRunEdit.normalizeRange(
       para,
@@ -6470,7 +6470,7 @@ class WordEditorController extends OfficeController {
     commands.endBatch();
     caret.logicalIndex = start + text.length;
     caret.collapseSelection();
-    relayout(localEdit: true);
+    relayout(localEdit: true, dirty: replacesSelection ? null : [para]);
     _markLocalEdit(previousText: previous);
     _syncImeSelection();
     notifyListeners();
@@ -6550,7 +6550,9 @@ class WordEditorController extends OfficeController {
       return null;
     }
     final from = selected || currentParagraphOnly ? range.startPara : 0;
-    final to = selected || currentParagraphOnly ? range.endPara : paragraphs.length - 1;
+    final to = selected || currentParagraphOnly
+        ? range.endPara
+        : paragraphs.length - 1;
     for (var index = from; index <= to; index++) {
       final text = paragraphs[index].text;
       final start = selected && index == from ? range.startIdx : 0;
@@ -6759,7 +6761,8 @@ class WordEditorController extends OfficeController {
       deleteEquationContent(backward: backward);
       return;
     }
-    final String previous = _activeParagraph.text;
+    final paragraph = _activeParagraph;
+    final String previous = paragraph.text;
     if (!caret.isCollapsed) {
       _assertSelectionCanChange();
       commands.beginBatch();
@@ -6772,8 +6775,7 @@ class WordEditorController extends OfficeController {
       notifyListeners();
       return;
     }
-    final String text = _activeParagraph.text;
-    final int index = caret.logicalIndex.clamp(0, text.length);
+    final int index = caret.logicalIndex.clamp(0, previous.length);
     final int start;
     final int end;
     if (backward) {
@@ -6786,14 +6788,14 @@ class WordEditorController extends OfficeController {
         return;
       }
       start = byWord
-          ? _wordBoundary(text, index, forward: false)
+          ? _wordBoundary(previous, index, forward: false)
           // A tracked deletion keeps letters whole, so that both can be shown.
           : document.trackRevisions
-          ? GraphemeClusters.before(text, index)
-          : GraphemeClusters.backspace(text, index);
+          ? GraphemeClusters.before(previous, index)
+          : GraphemeClusters.backspace(previous, index);
       end = index;
     } else {
-      if (index >= text.length) {
+      if (index >= previous.length) {
         if (_joinAdjacentParagraph(backward: false)) {
           _markLocalEdit(previousText: previous);
           _syncImeSelection();
@@ -6803,13 +6805,12 @@ class WordEditorController extends OfficeController {
       }
       start = index;
       end = byWord
-          ? _wordBoundary(text, index, forward: true)
-          : GraphemeClusters.after(text, index);
+          ? _wordBoundary(previous, index, forward: true)
+          : GraphemeClusters.after(previous, index);
     }
     if (end <= start) {
       return;
     }
-    final WmlParagraph paragraph = _activeParagraph;
     final range = WmlRunEdit.normalizeRange(paragraph, start, end);
     if (document.trackRevisions) {
       _recordRevision(
@@ -6818,9 +6819,9 @@ class WordEditorController extends OfficeController {
         paragraphIndex: caret.paragraphIndex,
         start: range.start,
         end: range.end,
-        text: text.substring(range.start, range.end),
+        text: previous.substring(range.start, range.end),
       );
-      relayout(localEdit: true);
+      relayout(localEdit: true, dirty: [paragraph]);
       _markLocalEdit(previousText: previous);
       _syncImeSelection();
       notifyListeners();
@@ -6833,7 +6834,7 @@ class WordEditorController extends OfficeController {
     );
     caret.logicalIndex = range.start;
     caret.collapseSelection();
-    relayout(localEdit: true);
+    relayout(localEdit: true, dirty: [paragraph]);
     _markLocalEdit(previousText: previous);
     _syncImeSelection();
     notifyListeners();
