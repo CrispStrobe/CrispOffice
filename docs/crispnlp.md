@@ -270,3 +270,12 @@ and morphological category alongside the neural POS. CLI JSON includes
 `classical` with the rule identifier on supported tokens. Unset
 `CRISPNLP_CLASSICAL` to restore model-only operation. Other languages
 ignore this setting.
+
+With classical mode enabled, optionally set `CRISPNLP_AR_ICHKIL` to the
+absolute path of [Ichkil 0.3 Q8](https://huggingface.co/cstr/ichkil-GGUF/blob/e34a516ccb4105939ac611bb1b665117f8563358/ichkil-q8_0.gguf).
+The desktop and CLI host verify SHA-256
+`58512cdcb82777174786fee001cf03a6c81e527369ae2a4328e32a01070f19fd`
+before passing the file to the standalone helper. A missing or mismatched
+file stops the request. Unset the variable to disable vowel hints. They can
+change the selected morphology while the neural POS remains unchanged.
+No weights are downloaded by this option.
