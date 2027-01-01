@@ -511,14 +511,11 @@ String _blockText(WmlBlock block) {
 
 /// Checks live text and dirty paragraphs together without rebuilding the
 /// joined text of a table, frame, or other container.
-bool _matchesBlockText(
+bool _matchesContainerText(
   WmlBlock block,
   String previous,
   Set<WmlParagraph> dirtyParagraphs,
 ) {
-  if (block is WmlParagraph) {
-    return !dirtyParagraphs.contains(block) && block.text == previous;
-  }
   var offset = 0;
   var first = true;
   for (final paragraph in WordTree.paragraphs([block])) {

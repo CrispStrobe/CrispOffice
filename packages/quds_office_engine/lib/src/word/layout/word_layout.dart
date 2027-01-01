@@ -2351,9 +2351,15 @@ class WordLayoutEngine {
       final int m = record.blocks.length;
       // Only a block whose layout may be reused needs a text comparison.
       // Blocks in the reflowed range get a fresh snapshot from the recorder.
-      bool clean(int i, int j) =>
-          identical(now[i], record.blocks[j]) &&
-          _matchesBlockText(now[i], record.texts[j], dirtyParagraphs);
+      bool clean(int i, int j) {
+        final block = now[i];
+        if (!identical(block, record.blocks[j])) return false;
+        final text = record.texts[j];
+        return block is WmlParagraph
+            ? !dirtyParagraphs.contains(block) && block.text == text
+            : _matchesContainerText(block, text, dirtyParagraphs);
+      }
+
       var p = 0;
       while (p < n && p < m && clean(p, p)) {
         p++;
