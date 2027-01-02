@@ -15,8 +15,9 @@ int? latinCoordinatedObject(
   Iterable<Reading> partner,
 ) {
   if (candidates.length < 2 ||
-      !_latinCoordinators.contains(conjunction.toLowerCase()))
+      !_latinCoordinators.contains(conjunction.toLowerCase())) {
     return null;
+  }
   final lead = candidates.first;
   if (lead.pos != 'noun' ||
       lead.feature('Gender') != 'Neut' ||
