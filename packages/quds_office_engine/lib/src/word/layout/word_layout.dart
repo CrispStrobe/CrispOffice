@@ -7646,8 +7646,9 @@ class WordLayoutEngine {
         );
         continue;
       }
-      final double width = visual.width.clamp(16, section.pageSize.width);
-      final double height = visual.height.clamp(12, 120);
+      final fitted = math.min(1, section.pageSize.width / visual.width);
+      final double width = visual.width * fitted;
+      final double height = visual.height * fitted;
       final double vx = visual.offsetX != 0
           ? visual.offsetX.clamp(0, section.pageSize.width - width)
           : x;
@@ -7657,6 +7658,15 @@ class WordLayoutEngine {
                       section.margins.bodyBottomInset +
                       visual.offsetY
                 : visual.offsetY)
+          : isFooter
+          // A high one ends where the footer does, not below the page.
+          ? math.max(
+              0,
+              math.min(
+                bandTop,
+                section.pageSize.height - section.margins.footer - height,
+              ),
+            )
           : bandTop;
       frames.add(
         LaidOutBox(

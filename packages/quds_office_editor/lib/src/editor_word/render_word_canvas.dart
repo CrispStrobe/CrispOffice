@@ -6309,7 +6309,7 @@ class RenderWordCanvas extends RenderBox
     String paragraph,
     List<LaidOutGlyph> run,
   ) {
-    if (run.isEmpty) {
+    if (run.every(PaintRunText.isPicture)) {
       return;
     }
     final LaidOutGlyph first = run.first;

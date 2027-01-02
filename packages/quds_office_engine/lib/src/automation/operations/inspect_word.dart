@@ -79,6 +79,9 @@ Map<String, Object?> inspectWord(WmlDocument doc) {
     'wrap': value.visual.picture.wrap.name,
     'rotation': value.visual.picture.rotationDeg,
   };
+  List<Object?> images(List<WmlVisual> beside, List<WmlParagraph> story) => [
+    for (final v in beside.followedBy(WordStory.inTextOf(story))) image(v),
+  ];
   return <String, Object?>{
     'format': 'docx',
     'aiOrigin': OfficeAiOriginData.verifyOptional(
@@ -196,20 +199,12 @@ Map<String, Object?> inspectWord(WmlDocument doc) {
           'firstFooter': <Object?>[for (final v in s.firstFooter) p(v)],
           'evenHeader': <Object?>[for (final v in s.evenHeader) p(v)],
           'evenFooter': <Object?>[for (final v in s.evenFooter) p(v)],
-          'headerImages': <Object?>[for (final v in s.headerVisuals) image(v)],
-          'footerImages': <Object?>[for (final v in s.footerVisuals) image(v)],
-          'firstHeaderImages': <Object?>[
-            for (final v in s.firstHeaderVisuals) image(v),
-          ],
-          'firstFooterImages': <Object?>[
-            for (final v in s.firstFooterVisuals) image(v),
-          ],
-          'evenHeaderImages': <Object?>[
-            for (final v in s.evenHeaderVisuals) image(v),
-          ],
-          'evenFooterImages': <Object?>[
-            for (final v in s.evenFooterVisuals) image(v),
-          ],
+          'headerImages': images(s.headerVisuals, s.header),
+          'footerImages': images(s.footerVisuals, s.footer),
+          'firstHeaderImages': images(s.firstHeaderVisuals, s.firstHeader),
+          'firstFooterImages': images(s.firstFooterVisuals, s.firstFooter),
+          'evenHeaderImages': images(s.evenHeaderVisuals, s.evenHeader),
+          'evenFooterImages': images(s.evenFooterVisuals, s.evenFooter),
         },
     ],
     'equations': <Object?>[

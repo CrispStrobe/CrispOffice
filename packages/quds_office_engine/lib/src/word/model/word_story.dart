@@ -108,6 +108,35 @@ abstract final class WordStory {
       ? WordTree.descendants(blocks(story)).whereType<WmlVisual>()
       : const [];
 
+  /// The pictures and charts that stand in the text of [story], and those in
+  /// its tables.
+  static Iterable<WmlVisual> inTextOf(List<WmlParagraph> story) sync* {
+    for (final paragraph in story) {
+      for (final run in paragraph.inlines.whereType<WmlRun>()) {
+        if (run.inlineVisual case final visual?) yield visual;
+      }
+    }
+    yield* visualsIn(story);
+  }
+
+  /// Takes [visual] out of the text of [story], with the paragraph that held
+  /// nothing else. False when it does not stand there.
+  static bool removeFromText(List<WmlParagraph> story, WmlVisual visual) {
+    for (final paragraph in story) {
+      final at = paragraph.inlines.indexWhere(
+        (inline) => inline is WmlRun && identical(inline.inlineVisual, visual),
+      );
+      if (at < 0) continue;
+      paragraph.inlines.removeAt(at);
+      if (paragraph.inlines.isEmpty &&
+          paragraph.properties.storyPlace == null) {
+        story.remove(paragraph);
+      }
+      return true;
+    }
+    return false;
+  }
+
   static WmlParagraph _placeAt(List<WmlParagraph> story, int index) =>
       story[index].properties.storyPlace!.place;
 

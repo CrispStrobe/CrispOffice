@@ -2995,6 +2995,8 @@ class WordDeserializer {
   void _settleInlinePictures(WmlParagraph paragraph) {
     final inlines = paragraph.inlines;
     final source = paragraph.properties.sourcePropertiesXml ?? '';
+    // Headers and footers hold their pictures where the text has them.
+    if (_inHeaderOrFooter) return;
     if (inlines.isEmpty ||
         source.isNotEmpty && !WordDrawingIo.hasOwnSpacing(source) ||
         paragraph.contentControlWrappers.isNotEmpty) {

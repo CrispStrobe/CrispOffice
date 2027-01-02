@@ -17,6 +17,10 @@ All notable changes to `quds_office_engine` are documented here.
 - Pictures that are alone in their paragraph have the room that the styles of the document give them
   (`WmlVisual.paragraphProperties`), also in cells. They had 18 points more. Pictures that are put in
   here keep their room, and Word shows the same.
+- Pictures alone in a paragraph of a header or footer stay in it (`WordStory.inTextOf`) instead of
+  going to `WmlSection.headerVisuals`. They keep their size and their place between the lines, also
+  when the file is saved. They were between 12 and 120 points high, covered the lines, and ran off
+  the page in footers. The steps of macros find them as before.
 - Numbers of pages in headers and footers count where other text is around them, as in "Page 1 of 3",
   and also in shapes (`WordPageNumbers`): the page, all pages, the section and its pages. They begin
   anew and have the form that their section or their field asks for, as Roman, Hebrew and Arabic

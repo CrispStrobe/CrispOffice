@@ -154,12 +154,20 @@ abstract final class PaintRunText {
         line.justificationRatio != 0;
   }
 
-  static bool _isTab(LaidOutGlyph glyph) => glyph.glyph.codePoint == 0x09;
+  /// Whether [glyph] is as wide as the layout has made it: a tab, or the
+  /// place of a picture, which is no text to measure.
+  static bool _keepsWidth(LaidOutGlyph glyph) =>
+      glyph.glyph.codePoint == 0x09 || isPicture(glyph);
+
+  /// Whether [glyph] keeps the place of a picture in its line. The picture
+  /// is painted by itself, and nothing for the character.
+  static bool isPicture(LaidOutGlyph glyph) =>
+      glyph.glyph.codePoint == 0xfffc && glyph.displayText == null;
 
   /// samePaintRun API.
   static bool samePaintRun(LaidOutGlyph a, LaidOutGlyph b) {
-    if (_isTab(a) ||
-        _isTab(b) ||
+    if (_keepsWidth(a) ||
+        _keepsWidth(b) ||
         a.glyph.isDiscretionaryHyphen ||
         b.glyph.isDiscretionaryHyphen) {
       return false;
@@ -253,7 +261,7 @@ abstract final class PaintRunText {
       }
       final List<LaidOutGlyph> run = line.glyphs.sublist(start, end);
       final String text = runText(paragraph, run);
-      if (text.isEmpty || run.every(_isTab)) {
+      if (text.isEmpty || run.every(_keepsWidth)) {
         for (final LaidOutGlyph glyph in run) {
           glyph.x = x + glyph.paintDx;
           x += glyph.advance;

@@ -65,12 +65,15 @@ List<PackagePart> _pictures(OpcPackage package, String uri) {
 }
 
 List<List<WmlVisual>> _visuals(WmlSection section) => <List<WmlVisual>>[
-  section.headerVisuals,
-  section.footerVisuals,
-  section.firstHeaderVisuals,
-  section.firstFooterVisuals,
-  section.evenHeaderVisuals,
-  section.evenFooterVisuals,
+  for (final story in [
+    section.header,
+    section.footer,
+    section.firstHeader,
+    section.firstFooter,
+    section.evenHeader,
+    section.evenFooter,
+  ])
+    WordStory.inTextOf(story).toList(),
 ];
 
 void main() {
@@ -99,7 +102,9 @@ void main() {
                 .readBytes()
             ..width = 81
             ..height = 45;
-          document.sections.single.headerVisuals.single.visual
+          WordStory.inTextOf(
+            document.sections.single.header,
+          ).single.visual
             ..imageBytes = original.getPart('/word/media/body.png')!.readBytes()
             ..width = 72;
           document.sections.single.footer.add(
@@ -270,9 +275,9 @@ void main() {
         <double>[2, 7],
       );
       expect(
-        reopened.sections.single.firstHeaderVisuals.last.visual.points.map(
-          (ChartPoint p) => p.value,
-        ),
+        WordStory.inTextOf(
+          reopened.sections.single.firstHeader,
+        ).last.visual.points.map((ChartPoint p) => p.value),
         <double>[11, 13],
       );
     },
