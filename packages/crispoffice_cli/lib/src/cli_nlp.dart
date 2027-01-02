@@ -232,6 +232,11 @@ final class _NlpLatin extends _Command {
   _NlpLatin(super.context) {
     argParser
       ..addFlag(
+        'syntax',
+        negatable: false,
+        help: 'Show tentative Latin dependencies with zero-based heads and evidence.',
+      )
+      ..addFlag(
         'document',
         negatable: false,
         help: 'Extract plain text from an Office document or PDF first.',
@@ -239,8 +244,7 @@ final class _NlpLatin extends _Command {
       ..addFlag(
         'georges',
         negatable: false,
-        help:
-            'Send the input text to local Georges at 127.0.0.1:8766 for German suggestions.',
+        help: 'Send the input text to local Georges at 127.0.0.1:8766 for German suggestions.',
       )
       ..addFlag(
         'predict',
@@ -275,6 +279,9 @@ final class _NlpLatin extends _Command {
       throw CliException(error.message);
     }
     final analysis = analyzeLatin(text);
+    final syntax = argResults!.flag('syntax')
+        ? analysis.syntaxHints
+        : const <LatinLink?>[];
     final predict = argResults!.flag('predict');
     final apply = argResults!.flag('apply');
     final georges = argResults!.flag('georges');
@@ -290,6 +297,17 @@ final class _NlpLatin extends _Command {
     final preview = analysis.preview(predict: predict);
     if (asJson) {
       context.json({
+        if (argResults!.flag('syntax'))
+          'syntaxHints': [
+            for (final (token, link) in syntax.indexed)
+              if (link != null)
+                {
+                  'token': token,
+                  'head': link.head,
+                  'relation': link.relation,
+                  'evidence': link.evidence,
+                },
+          ],
         ...analysis.toJson(),
         if (georges)
           'georges': {
@@ -328,6 +346,8 @@ final class _NlpLatin extends _Command {
             token.syllables.join('·'),
             if (token.stress case final stress?) 'stress=${stress + 1}',
             if (token.agreesWith case final head?) 'related=$head',
+            if (i < syntax.length && syntax[i] != null)
+              '~${syntax[i]!.relation}(${syntax[i]!.head ?? "-"}, ${syntax[i]!.evidence})',
             ?token.agreement,
             if (token.issue case final issue?) 'check=$issue',
             if (suggestions.isNotEmpty) 'suggest=${suggestions.join(", ")}',
