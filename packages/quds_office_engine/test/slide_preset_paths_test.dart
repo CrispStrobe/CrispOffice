@@ -44,6 +44,36 @@ double _area(List<PmlPathPoint> path) {
 }
 
 void main() {
+  test('all forms of flowcharts and the scrolls have their outline', () {
+    for (final name
+        in const [
+          ...['PunchedTape', 'Sort', 'OnlineStorage', 'MagneticTape'],
+          ...['MagneticDrum', 'Display', 'Multidocument', 'MagneticDisk'],
+        ].map((name) => 'flowChart$name').followedBy(const [
+          'verticalScroll',
+          'horizontalScroll',
+        ])) {
+      final path = PresetPaths.of(name, 1000, 600);
+      expect(path, isNotNull, reason: name);
+      // They fill their place, and no more than that.
+      final points = path!.where((point) => !point.close);
+      expect(points.map((p) => p.x).reduce(math.min), closeTo(0, 1));
+      expect(points.map((p) => p.x).reduce(math.max), closeTo(1000, 1));
+      expect(points.map((p) => p.y).reduce(math.min), closeTo(0, 1));
+      expect(points.map((p) => p.y).reduce(math.max), closeTo(600, 1));
+      expect(_area(path).abs(), inInclusiveRange(300000, 600000));
+    }
+    // The two scrolls are the same with their sides changed.
+    final upright = PresetPaths.of('verticalScroll', 800, 800)!;
+    final level = PresetPaths.of('horizontalScroll', 800, 800)!;
+    expect(level, hasLength(upright.length));
+    for (final (index, point) in level.indexed) {
+      expect(point.y, closeTo(upright[index].x, 1));
+      expect(point.x, closeTo(upright[index].y, 1));
+      expect(point.close, upright[index].close);
+    }
+  });
+
   test('stars and other shapes have their outlines', () {
     for (final (name, share) in [
       ('star5', 0.31),

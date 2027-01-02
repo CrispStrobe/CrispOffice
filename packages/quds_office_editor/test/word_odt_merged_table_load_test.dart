@@ -221,26 +221,17 @@ void main() {
     },
   );
 
-  test(
-    'content in a horizontal covered slot refuses before replacing current work',
-    () async {
-      final controller = _controller()..insertText('Draft ');
-      final original = controller.document;
-      final revision = controller.contentRevision;
-      final caret = controller.caret.logicalIndex;
-      await expectLater(
-        controller.loadBytesAsync(_odt(hiddenContent: true)),
-        throwsA(isA<StateError>()),
-      );
-      expect(controller.document, same(original));
-      expect(controller.contentRevision, revision);
-      expect(controller.caret.logicalIndex, caret);
-      expect(controller.isDirty, isTrue);
-      expect(controller.canUndo, isTrue);
-      controller.undo();
-      expect(controller.document.paragraphs.single.text, 'Retain this draft');
-    },
-  );
+  test('content in a horizontal covered slot is named as left out', () async {
+    final controller = _controller();
+    await controller.loadBytesAsync(_odt(hiddenContent: true));
+    expect(controller.document.leftOut, {'cells'});
+    expect(controller.zoteroFields, isNotEmpty);
+    final texts = [
+      for (final paragraph in controller.document.paragraphs) paragraph.text,
+    ];
+    expect(texts, contains('After table'));
+    expect(texts, isNot(contains('Hidden work')));
+  });
 
   test(
     'an edit during merged ODT loading invalidates its pending result',

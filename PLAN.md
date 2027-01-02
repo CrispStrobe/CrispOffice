@@ -17,11 +17,18 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
 ## Next
 
 - [ ] **Word documents of old versions**
-  - Old VML text boxes, WordArt, and pictures with unsupported anchor geometry still need rendering support.
+  - WordArt, text that goes on from one box in another, fills with a picture or a pattern, and pictures with unsupported anchor geometry still need rendering support. Groups of shapes in `.doc` files are lost when they are converted.
   - Inline and explicitly positioned body previews keep their original embeddings. Square and top-and-bottom wrapping work with offsets. Floating previews in tables or other stories, alignment anchors, and contour wrap still need support.
   - Text in turned shapes is not turned with them. Stars and others in a group become free forms in ODT files.
 
-- [ ] **ODT files of LibreOffice** — A file is refused as a whole for one thing that is not known. Of 48 Word files that LibreOffice saved as ODT, none can be opened: most because of a font without a name, letters with the color of the window, tables with more properties, or drawings in headers. Read what matters, and say what was left out.
+- [ ] **Headers and footers of Word documents**
+  - Each line has one look and one font size, long ones are not wrapped, and tables are only their paragraphs. They should be laid out as the text of the pages is.
+  - Curved arrows and ribbons (`curvedLeftArrow`, `ribbon2` and others) are drawn as rectangles.
+
+- [ ] **ODT files of other programs** — They open, as Word documents do. 54 files of LibreOffice were compared page by page. What is still missing:
+  - Tables within a cell become paragraphs there, as in Word files.
+  - Readings above words (ruby), form fields other than boxes to check, and embedded objects other than charts are left out.
+  - Titles of charts that the file does not say are made from their names.
 
 - [ ] **Portable Zotero libraries** — Check linked user and group items against the original Zotero profile. The [Linux desktop and web picker checks](docs/release-qualification.md#restore-a-disposable-library-through-zotero) passed with synthetic data.
 

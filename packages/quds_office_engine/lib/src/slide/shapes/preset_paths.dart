@@ -706,6 +706,73 @@ abstract final class PresetPaths {
             ..detail(w * 7 / 8, 0)
             ..line(w * 7 / 8, h);
         }
+      case 'flowChartPunchedTape':
+        final d = h / 10;
+        p
+          ..move(0, d)
+          ..arc(w / 4, d, w / 4, d, 180, -180)
+          ..arc(w * 3 / 4, d, w / 4, d, 180, 180)
+          ..line(w, h - d)
+          ..arc(w * 3 / 4, h - d, w / 4, d, 0, -180)
+          ..arc(w / 4, h - d, w / 4, d, 0, 180)
+          ..close();
+      case 'flowChartSort':
+        p
+          ..polygon([(0, y), (x, 0), (w, y), (x, h)])
+          ..detail(0, y)
+          ..line(w, y);
+      case 'flowChartOnlineStorage':
+        p
+          ..move(w / 6, 0)
+          ..line(w, 0)
+          ..arc(w, y, w / 6, y, 270, -180)
+          ..line(w / 6, h)
+          ..arc(w / 6, y, w / 6, y, 90, 180)
+          ..close();
+      case 'flowChartMagneticTape':
+        final low = y + y * math.sqrt1_2;
+        p
+          ..move(x, h)
+          ..turn(x, y, x, y, 90, 315)
+          ..line(w, low)
+          ..line(w, h)
+          ..close();
+      case 'flowChartMagneticDrum':
+        p
+          ..move(w / 6, 0)
+          ..line(w * 5 / 6, 0)
+          ..arc(w * 5 / 6, y, w / 6, y, 270, 180)
+          ..line(w / 6, h)
+          ..arc(w / 6, y, w / 6, y, 90, 180)
+          ..close()
+          ..detail(w * 5 / 6, h)
+          ..arc(w * 5 / 6, y, w / 6, y, 90, 180);
+      case 'flowChartDisplay':
+        p
+          ..move(0, y)
+          ..line(w / 6, 0)
+          ..line(w * 5 / 6, 0)
+          ..arc(w * 5 / 6, y, w / 6, y, 270, 180)
+          ..line(w / 6, h)
+          ..close();
+      case 'flowChartMultidocument':
+        final (sx, sy) = (w / 21600, h / 21600);
+        p
+          ..move(0, 3675 * sy)
+          ..line(18595 * sx, 3675 * sy)
+          ..line(18595 * sx, 18022 * sy)
+          ..curve(9298 * sx, 18022 * sy, 9298 * sx, 23542 * sy, 0, 20782 * sy)
+          ..close()
+          ..grid(21600, 21600, const [
+            ...[(1532, 3675), (1532, 1815), (20000, 1815), (20000, 16252)],
+            ...[(18595, 16352), (18595, 3675)],
+          ])
+          ..grid(21600, 21600, const [
+            ...[(2972, 1815), (2972, 0), (21600, 0), (21600, 14392)],
+            ...[(20000, 14467), (20000, 1815)],
+          ]);
+      case 'verticalScroll' || 'horizontalScroll':
+        _scroll(p, side * part('adj', 12500, 0.25), preset == 'verticalScroll');
       case 'flowChartOr' || 'flowChartSummingJunction':
         p.oval(x, y, x, y);
         final d = preset == 'flowChartOr' ? 0.0 : 45.0;
@@ -747,6 +814,46 @@ abstract final class PresetPaths {
         return false;
     }
     return true;
+  }
+
+  /// A sheet whose ends are rolled up, with rolls of [size]. The one that is not
+  /// [upright] is the same with its sides changed.
+  static void _scroll(_Path p, double size, bool upright) {
+    final (w, h) = upright ? (p.w, p.h) : (p.h, p.w);
+    final (roll, curl) = (size / 2, size / 4);
+    void move(double x, double y) => upright ? p.move(x, y) : p.move(y, x);
+    void line(double x, double y) => upright ? p.line(x, y) : p.line(y, x);
+    void arc(double x, double y, double r, double start, double sweep) =>
+        upright
+        ? p.arc(x, y, r, r, start, sweep)
+        : p.arc(y, x, r, r, 90 - start, -sweep);
+    void detail(double x, double y) =>
+        upright ? p.detail(x, y) : p.detail(y, x);
+
+    move(size, h - size);
+    line(size, roll);
+    arc(size + roll, roll, roll, 180, 90);
+    line(w - roll, 0);
+    arc(w - roll, roll, roll, 270, 180);
+    line(w - size, size);
+    line(w - size, h - roll);
+    arc(w - size - roll, h - roll, roll, 0, 90);
+    line(roll, h);
+    arc(roll, h - roll, roll, 90, 180);
+    p.close();
+    // The edges that lie within it.
+    detail(size + roll, 0);
+    arc(size + roll, roll, roll, 270, 180);
+    arc(size + roll, size - curl, curl, 90, 180);
+    line(size * 2, roll);
+    detail(w - roll, size);
+    line(size + roll, size);
+    detail(roll, h - size);
+    arc(roll, h - size + curl, curl, 270, 180);
+    line(size, h - roll);
+    detail(roll, h);
+    arc(roll, h - roll, roll, 90, -90);
+    line(size, h - size);
   }
 
   /// The arcs of a cloud, each with its size, where it starts and how far it

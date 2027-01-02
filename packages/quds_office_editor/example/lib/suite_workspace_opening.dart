@@ -318,6 +318,10 @@ extension _DocumentOpening on _SuiteWorkspaceState {
                 ? StudioFiles.legacyDocxName(name)
                 : StudioFiles.importedOdtSaveName(name);
           }
+          final leftOut = controller.document.leftOut;
+          if (leftOut.isNotEmpty) {
+            _toast(_leftOutNotice(leftOut));
+          }
           // Large dissertations can contain thousands of paragraphs and notes.
           // Keep automatic background proofing from competing with layout and
           // initial painting; explicit Check Document remains available.
@@ -464,6 +468,48 @@ extension _DocumentOpening on _SuiteWorkspaceState {
   bool _isPdfPasswordError(PdfOpenException error) =>
       error.error == PdfOpenError.wrongPassword ||
       error.error == PdfOpenError.encrypted;
+
+  /// What an opened file had that this one has no place for.
+  String _leftOutNotice(Set<String> leftOut) {
+    final names = [
+      for (final (kind, en, de, ar) in const [
+        (
+          'cells',
+          'text in covered table cells',
+          'Text in verdeckten Tabellenzellen',
+          'نص في خلايا جدول مغطاة',
+        ),
+        ('comments', 'some comments', 'einige Kommentare', 'بعض التعليقات'),
+        ('forms', 'form fields', 'Formularfelder', 'حقول النماذج'),
+        ('notes', 'some notes', 'einige Fußnoten', 'بعض الحواشي'),
+        (
+          'objects',
+          'embedded objects',
+          'eingebettete Objekte',
+          'كائنات مضمّنة',
+        ),
+        (
+          'ruby',
+          'readings above words',
+          'Lesungen über Wörtern',
+          'القراءات فوق الكلمات',
+        ),
+        ('shapes', 'some shapes', 'einige Formen', 'بعض الأشكال'),
+        (
+          'zotero',
+          'links of some citations to Zotero',
+          'die Verbindung einiger Zitate mit Zotero',
+          'ارتباط بعض الاستشهادات بـ Zotero',
+        ),
+      ])
+        if (leftOut.contains(kind)) _t(en, de, ar),
+    ].join(_t(', ', ', ', '، '));
+    return _t(
+      'Not taken over from the file: $names. The file itself stays as it is.',
+      'Aus der Datei nicht übernommen: $names. Die Datei selbst bleibt, wie sie ist.',
+      'لم يُنقل من الملف: $names. يبقى الملف نفسه كما هو.',
+    );
+  }
 
   String _openFailureMessage(Object error) {
     final Object root = error is StateError ? error.message : error;

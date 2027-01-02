@@ -14,11 +14,13 @@ final class OfficeDrawing {
   /// From the lowest to the topmost, with their places in that space.
   final List<PmlShape> shapes;
 
-  /// The runs in the text of the [shapes] that are the number of the page.
-  final Set<PmlTextRun> pageNumbers = Set.identity();
+  /// The runs in the text of the [shapes] that are numbers of pages, with the
+  /// instructions of their fields.
+  final Map<PmlTextRun, String> fields = Map.identity();
 
-  /// The drawing with [number] as the number of the page.
-  OfficeDrawing onPage(int number) => pageNumbers.isEmpty
+  /// The drawing with the texts that [valueOf] gives for those.
+  OfficeDrawing withFields(String? Function(String instruction) valueOf) =>
+      fields.isEmpty
       ? this
       : OfficeDrawing(
           width: width,
@@ -26,21 +28,27 @@ final class OfficeDrawing {
           shapes: [
             for (final shape in shapes)
               if (shape.richText.any(
-                (paragraph) => paragraph.runs.any(pageNumbers.contains),
+                (paragraph) => paragraph.runs.any(fields.containsKey),
               ))
-                _numbered(shape, '$number')
+                _filled(shape, valueOf)
               else
                 shape,
           ],
         );
 
-  PmlShape _numbered(PmlShape shape, String number) {
+  PmlShape _filled(
+    PmlShape shape,
+    String? Function(String instruction) valueOf,
+  ) {
     final paragraphs = [
       for (final paragraph in shape.richText)
         paragraph.copy()
           ..runs = [
             for (final run in paragraph.runs)
-              pageNumbers.contains(run) ? (run.copy()..text = number) : run,
+              switch (fields[run]) {
+                final code? => run.copy()..text = valueOf(code) ?? run.text,
+                null => run,
+              },
           ],
     ];
     return shape.copy()

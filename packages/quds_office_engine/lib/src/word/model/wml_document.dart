@@ -1743,6 +1743,13 @@ class WmlDocument {
   /// The original settings part preserves the source on save.
   bool sourceSplitPageBreakAndParagraphMark;
 
+  /// The color of all pages as RRGGBB (`w:background`), or null for white ones.
+  String? pageColor;
+
+  /// What an imported file says about it, and the [pageColor] that was. It is
+  /// written again as long as the color is the same.
+  ({String xml, String? color})? sourcePageBackground;
+
   /// Diagonal / stamp watermark text painted by hosts.
   String watermark;
 
@@ -1776,6 +1783,10 @@ class WmlDocument {
 
   /// Original package size in bytes for FILESIZE fields (host-supplied).
   int? sourceByteLength;
+
+  /// What the file had that is not in here, if it was one of another program:
+  /// `cells` (text in cells that others cover), `comments`, `forms`, `notes`, `objects`, `ruby`, `shapes` or `zotero`.
+  final Set<String> leftOut = {};
 
   /// Content-control IDs that the *source* package already used more than
   /// once, with their counts (set by the importer). Saving tolerates these

@@ -13,6 +13,7 @@ abstract final class WordSettingsIo {
     WmlFieldNumberSeparators? fieldNumberSeparators,
     bool noSpaceRaiseLower,
     bool splitPageBreakAndParagraphMark,
+    bool pageColor,
     WmlRestrictMode restrictMode,
     bool protectionHasPassword,
     bool protectionFormattingRestricted,
@@ -27,6 +28,7 @@ abstract final class WordSettingsIo {
       tracking: _enabled(root, 'trackRevisions'),
       protection: _enabled(root, 'documentProtection'),
       oddEven: _enabled(root, 'evenAndOddHeaders'),
+      pageColor: _enabled(root, 'displayBackgroundShape'),
       autoHyphenation: _enabled(root, 'autoHyphenation'),
       defaultTabStop: _defaultTabStop(root),
       fieldNumberSeparators: _fieldNumberSeparators(root),
@@ -52,6 +54,7 @@ abstract final class WordSettingsIo {
     required bool tracking,
     required bool protection,
     required bool oddEven,
+    bool pageColor = false,
     bool? autoHyphenation,
     double? defaultTabStop,
     WmlFieldNumberSeparators? fieldNumberSeparators,
@@ -63,6 +66,7 @@ abstract final class WordSettingsIo {
         !tracking &&
         !protection &&
         !oddEven &&
+        !pageColor &&
         autoHyphenation != true &&
         defaultTabStop == null &&
         fieldNumberSeparators == null &&
@@ -81,6 +85,7 @@ abstract final class WordSettingsIo {
       'documentProtection': protection,
       'evenAndOddHeaders': oddEven,
       'autoHyphenation': ?autoHyphenation,
+      if (pageColor) 'displayBackgroundShape': true,
     };
     for (final entry in values.entries) {
       var element = root.firstChild(

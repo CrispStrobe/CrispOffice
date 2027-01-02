@@ -4,6 +4,13 @@ All notable changes to `quds_office_editor` are documented here.
 
 ## Unreleased
 
+- "Page 1 of 3" in headers and footers shows the right numbers on each page.
+- Shapes and text boxes of old Word documents are seen and can be changed.
+- Free forms in slides and documents have area and line only where they should. Copied free forms keep
+  their size and their separate outlines.
+- Pages have the color that the document gives them, and `WordEditorController.setPageColor` changes
+  it. Studio has the choice under Layout. Dark pages stay dark.
+- ODT files of LibreOffice and other programs can be opened. Studio says what it could not take over.
 - Groups of shapes in Word documents are seen, and so are lines and shapes in headers and footers.
 - Shapes in Word documents, as ellipses, arrows and stars, are seen on the screen. Before, they were
   missing.

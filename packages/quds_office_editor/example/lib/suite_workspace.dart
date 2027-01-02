@@ -7065,6 +7065,27 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         ],
       ),
       StudioRibbonGroup(
+        id: 'page-color',
+        title: _t('Page color', 'Seitenfarbe', 'لون الصفحة'),
+        children: <Widget>[
+          for (final (color, en, de, ar) in const [
+            (null, 'White', 'Weiß', 'أبيض'),
+            ('FFF8E7', 'Cream', 'Creme', 'كريمي'),
+            ('F4ECD8', 'Sepia', 'Sepia', 'بني فاتح'),
+            ('FFFFCC', 'Light yellow', 'Hellgelb', 'أصفر فاتح'),
+            ('EAF6EA', 'Light green', 'Hellgrün', 'أخضر فاتح'),
+            ('E8F1FB', 'Light blue', 'Hellblau', 'أزرق فاتح'),
+            ('F2F2F2', 'Light gray', 'Hellgrau', 'رمادي فاتح'),
+          ])
+            _cmd(
+              Icons.format_color_fill,
+              _t(en, de, ar),
+              _canMutate ? () => _word.setPageColor(color) : null,
+              selected: _word.document.pageColor == color,
+            ),
+        ],
+      ),
+      StudioRibbonGroup(
         id: 'size',
         title: _t('Size', StudioStrings.de('Size'), 'الحجم'),
         children: <Widget>[

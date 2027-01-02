@@ -46,6 +46,7 @@ class _PageOrigin {
     this.sectionIndex,
     this.firstInSection,
     this.bodyFrames,
+    this.chromeFrames,
   );
 
   final WmlSection section;
@@ -54,6 +55,9 @@ class _PageOrigin {
 
   /// Frames passed by the flow; chrome, notes and line numbers follow them.
   final int bodyFrames;
+
+  /// How many of those after them belong to the header and the footer.
+  final int chromeFrames;
 }
 
 typedef _AdjacentWordParagraph = ({

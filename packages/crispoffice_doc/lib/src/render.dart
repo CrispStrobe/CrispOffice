@@ -215,7 +215,7 @@ Future<Uint8List> _documentPdf(
         ..clear()
         ..addAll(readWordRtf(latin1.decode(bytes), preserveTables: true));
     case DocKind.odt:
-      document = await OdtDocumentReader.readBytes(bytes);
+      document = await OdtDocumentReader.openBytes(bytes);
     default:
       document = WordDeserializer().readBytes(bytes);
   }

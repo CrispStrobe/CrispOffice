@@ -15,6 +15,7 @@ import '../model/word_zotero_note_image.dart';
 import '../properties/wml_properties.dart';
 import 'odt_reader_images.dart';
 import 'odt_reader_styles.dart';
+import 'word_drawing_io.dart';
 import 'word_frame_io.dart';
 import 'word_serializer.dart';
 import 'word_shape_group.dart';
@@ -29,6 +30,18 @@ final class OdtReaderShapes {
     this._zip,
     this._package,
   ) : _shapes = OdsShapes(styles.drawingStyles, styles.fonts, roots);
+
+  /// For [styles] with keys such as `graphic:gr1`, and [fonts] by their names.
+  OdtReaderShapes.of(
+    Map<String, XmlElement> styles,
+    Map<String, String> fonts,
+    Iterable<XmlElement> roots,
+    this._zip,
+    this._package,
+  ) : _shapes = OdsShapes(styles, fonts, roots);
+
+  /// The part that the relationships of pictures in groups belong to.
+  var owner = _owner;
 
   static const _text = 'urn:oasis:names:tc:opendocument:xmlns:text:1.0';
   static const _svg =
@@ -51,6 +64,24 @@ final class OdtReaderShapes {
   /// Whether [node] is a shape, or a group of them.
   static bool isShape(XmlElement node) =>
       node.namespaceUri == OdsShapes.draw && _kinds.contains(node.localName);
+
+  /// What the style of [node] says about the property [name].
+  String? property(XmlElement node, String name) =>
+      _shapes.property(node, name);
+
+  /// The place of the frame [node] in points before it is turned, and how far
+  /// it is turned clockwise.
+  static ({double x, double y, double width, double height, double degrees})
+  boxOf(XmlElement node) {
+    final (:x, :y, :width, :height, :degrees) = OdsShapes.boxOf(node);
+    return (
+      x: x * _points,
+      y: y * _points,
+      width: width * _points,
+      height: height * _points,
+      degrees: degrees,
+    );
+  }
 
   /// Whether [node] is a group.
   static bool isGroup(XmlElement node) =>
@@ -238,134 +269,26 @@ final class OdtReaderShapes {
     XmlElement node,
     List<WmlParagraph> Function(XmlElement node, OdsShape shape) textOf,
   ) {
-    final parts = <_Part>[];
-    void visit(XmlElement parent, int depth) {
-      if (depth > 32) _unsupported();
-      for (final child in parent.childElements) {
-        if (child.namespaceUri != OdsShapes.draw) continue;
-        if (child.localName == 'g' || child.localName == 'a') {
-          visit(child, depth + 1);
-          continue;
-        }
-        if (parts.length >= 1000) _unsupported();
-        final image = child.localName == 'frame'
-            ? child.firstChild('image', namespaceUri: OdsShapes.draw)
-            : null;
-        if (image != null) {
-          final box = OdsShapes.boxOf(child);
-          final path = OdtReaderImages.packagePath(
-            image.getAttribute('href', namespaceUri: _xlink),
-          );
-          parts.add(
-            _Part(child, box.x, box.y, box.width, box.height)
-              ..degrees = box.degrees
-              ..link = _picture(path),
-          );
-        } else if (_shapes.shapeOf(child) case final shape?) {
-          parts.add(
-            _Part(child, shape.x, shape.y, shape.width, shape.height)
-              ..shape = shape
-              ..text = shape.connector ? const [] : textOf(child, shape),
-          );
-        } else if (child.localName != 'glue-point' &&
-            child.localName != 'frame') {
-          _unsupported();
-        }
+    final parts = _partsOf(node);
+    for (final part in parts) {
+      if (part.shape case final shape? when !shape.connector) {
+        part.text = textOf(part.node, shape);
       }
     }
-
-    visit(node, 0);
-    if (parts.isEmpty) _unsupported();
-    final left = parts.map((part) => part.x).reduce(math.min);
-    final top = parts.map((part) => part.y).reduce(math.min);
-    final width =
-        parts.map((part) => part.x + part.width).reduce(math.max) - left;
-    final height =
-        parts.map((part) => part.y + part.height).reduce(math.max) - top;
+    final (left, top, width, height) = _around(parts);
     final texts = _bodies([for (final part in parts) part.text]);
-    final xml = _written((w) {
-      void a(String name, [Map<String, String>? of, void Function()? body]) {
-        w.writeStartElement(name, prefix: 'a');
-        of?.forEach(w.writeAttribute);
-        body?.call();
-        w.writeEndElement();
-      }
-
-      w
-        ..writeStartElement('wgp', prefix: 'wpg')
-        ..writeEmptyElement('cNvGrpSpPr', prefix: 'wpg')
-        ..writeStartElement('grpSpPr', prefix: 'wpg');
-      a('xfrm', null, () {
-        for (final (off, ext) in const [('off', 'ext'), ('chOff', 'chExt')]) {
-          a(off, {'x': '0', 'y': '0'});
-          a(ext, {'cx': _emu(width), 'cy': _emu(height)});
-        }
-      });
-      w.writeEndElement();
-      for (final (index, part) in parts.indexed) {
-        final (x, y) = (part.x - left, part.y - top);
-        final name =
-            part.node.getAttribute('name', namespaceUri: OdsShapes.draw) ?? '';
-        final numbered = {'id': '${index + 2}', 'name': name};
-        final shape = part.shape;
-        if (shape == null) {
-          w
-            ..writeStartElement('pic', prefix: 'pic')
-            ..writeStartElement('nvPicPr', prefix: 'pic')
-            ..writeEmptyElement('cNvPr', prefix: 'pic', attributes: numbered)
-            ..writeEmptyElement('cNvPicPr', prefix: 'pic')
-            ..writeEndElement()
-            ..writeStartElement('blipFill', prefix: 'pic');
-          a('blip', {'r:embed': part.link!});
-          a('stretch', null, () => a('fillRect'));
-          w
-            ..writeEndElement()
-            ..writeStartElement('spPr', prefix: 'pic');
-          a(
-            'xfrm',
-            {if (part.degrees != 0) 'rot': '${(part.degrees * 60000).round()}'},
-            () {
-              a('off', {'x': _emu(x), 'y': _emu(y)});
-              a('ext', {'cx': _emu(part.width), 'cy': _emu(part.height)});
-            },
-          );
-          a('prstGeom', {'prst': 'rect'}, () => a('avLst'));
-          w
-            ..writeEndElement()
-            ..writeEndElement();
-          continue;
-        }
-        w
-          ..writeStartElement('wsp', prefix: 'wps')
-          ..writeEmptyElement(
-            'cNvPr',
-            prefix: 'wps',
-            attributes: {
-              ...numbered,
-              if (shape.description.isNotEmpty) 'descr': shape.description,
-            },
-          )
-          ..writeEmptyElement(
-            shape.connector ? 'cNvCnPr' : 'cNvSpPr',
-            prefix: 'wps',
-          );
-        _writeProperties(w, shape, x, y);
-        if (part.text.isNotEmpty) {
-          w
-            ..writeStartElement('txbx', prefix: 'wps')
-            ..writeStartElement('txbxContent', prefix: 'w');
-          for (final paragraph in texts[index]) {
-            paragraph.writeTo(w);
-          }
-          w
-            ..writeEndElement()
-            ..writeEndElement();
-        }
-        _writeBody(w, shape);
-        w.writeEndElement();
-      }
-      w.writeEndElement();
-    });
+    final xml = _written(
+      (w) => _writeGroup(w, parts, [
+        for (final text in texts)
+          text.isEmpty
+              ? null
+              : () {
+                  for (final paragraph in text) {
+                    paragraph.writeTo(w);
+                  }
+                },
+      ]),
+    );
     final adjust = place(node);
     for (final child in node.childElements) {
       if (child.namespaceUri != _svg) continue;
@@ -410,6 +333,213 @@ final class OdtReaderShapes {
           : y;
   }
 
+  /// What is in the group [node], without the text of the shapes.
+  List<_Part> _partsOf(XmlElement node) {
+    final parts = <_Part>[];
+    void visit(XmlElement parent, int depth) {
+      if (depth > 32) _unsupported();
+      for (final child in parent.childElements) {
+        if (child.namespaceUri != OdsShapes.draw) continue;
+        if (child.localName == 'g' || child.localName == 'a') {
+          visit(child, depth + 1);
+          continue;
+        }
+        if (parts.length >= 1000) _unsupported();
+        final image = child.localName == 'frame'
+            ? child.firstChild('image', namespaceUri: OdsShapes.draw)
+            : null;
+        if (image != null) {
+          final box = OdsShapes.boxOf(child);
+          final path = OdtReaderImages.packagePath(
+            image.getAttribute('href', namespaceUri: _xlink),
+          );
+          parts.add(
+            _Part(child, box.x, box.y, box.width, box.height)
+              ..degrees = box.degrees
+              ..link = _picture(path),
+          );
+        } else if (_shapes.shapeOf(child) case final shape?) {
+          parts.add(
+            _Part(child, shape.x, shape.y, shape.width, shape.height)
+              ..shape = shape,
+          );
+        } else if (child.localName != 'glue-point' &&
+            child.localName != 'frame') {
+          _unsupported();
+        }
+      }
+    }
+
+    visit(node, 0);
+    if (parts.isEmpty) _unsupported();
+    return parts;
+  }
+
+  static (double, double, double, double) _around(List<_Part> parts) {
+    final left = parts.map((part) => part.x).reduce(math.min);
+    final top = parts.map((part) => part.y).reduce(math.min);
+    final width =
+        parts.map((part) => part.x + part.width).reduce(math.max) - left;
+    final height =
+        parts.map((part) => part.y + part.height).reduce(math.max) - top;
+    return (left, top, width, height);
+  }
+
+  /// Writes `wpg:wgp` with [parts], and what [texts] write in them.
+  static void _writeGroup(
+    XmlWriter w,
+    List<_Part> parts,
+    List<void Function()?> texts,
+  ) {
+    final (left, top, width, height) = _around(parts);
+    void a(String name, [Map<String, String>? of, void Function()? body]) {
+      w.writeStartElement(name, prefix: 'a');
+      of?.forEach(w.writeAttribute);
+      body?.call();
+      w.writeEndElement();
+    }
+
+    w
+      ..writeStartElement('wgp', prefix: 'wpg')
+      ..writeEmptyElement('cNvGrpSpPr', prefix: 'wpg')
+      ..writeStartElement('grpSpPr', prefix: 'wpg');
+    a('xfrm', null, () {
+      for (final (off, ext) in const [('off', 'ext'), ('chOff', 'chExt')]) {
+        a(off, {'x': '0', 'y': '0'});
+        a(ext, {'cx': _emu(width), 'cy': _emu(height)});
+      }
+    });
+    w.writeEndElement();
+    for (final (index, part) in parts.indexed) {
+      final (x, y) = (part.x - left, part.y - top);
+      final name =
+          part.node.getAttribute('name', namespaceUri: OdsShapes.draw) ?? '';
+      final numbered = {'id': '${index + 2}', 'name': name};
+      final shape = part.shape;
+      if (shape == null) {
+        w
+          ..writeStartElement('pic', prefix: 'pic')
+          ..writeStartElement('nvPicPr', prefix: 'pic')
+          ..writeEmptyElement('cNvPr', prefix: 'pic', attributes: numbered)
+          ..writeEmptyElement('cNvPicPr', prefix: 'pic')
+          ..writeEndElement()
+          ..writeStartElement('blipFill', prefix: 'pic');
+        a('blip', {'r:embed': part.link!});
+        a('stretch', null, () => a('fillRect'));
+        w
+          ..writeEndElement()
+          ..writeStartElement('spPr', prefix: 'pic');
+        a(
+          'xfrm',
+          {if (part.degrees != 0) 'rot': '${(part.degrees * 60000).round()}'},
+          () {
+            a('off', {'x': _emu(x), 'y': _emu(y)});
+            a('ext', {'cx': _emu(part.width), 'cy': _emu(part.height)});
+          },
+        );
+        a('prstGeom', {'prst': 'rect'}, () => a('avLst'));
+        w
+          ..writeEndElement()
+          ..writeEndElement();
+        continue;
+      }
+      _writeShape(w, part, x, y, numbered, texts[index]);
+    }
+    w.writeEndElement();
+  }
+
+  /// The shape, the text box or the group in [node] as `w:drawing`, which goes
+  /// into a run of [owner]. What [textOf] writes is the text in a shape. Null
+  /// if there is nothing in [node] that can be drawn.
+  String? drawing(
+    XmlElement node, {
+    required int id,
+    required void Function(XmlWriter w)? Function(XmlElement node) textOf,
+  }) {
+    final grouped = isGroup(node);
+    final List<_Part> parts;
+    if (grouped) {
+      parts = _partsOf(node);
+    } else {
+      final shape = _shapes.shapeOf(node);
+      if (shape == null) return null;
+      parts = [
+        _Part(node, shape.x, shape.y, shape.width, shape.height)..shape = shape,
+      ];
+    }
+    final (left, top, width, height) = _around(parts);
+    final adjust = place(node);
+    final fromLine = adjust.verticalReference == PictureVerticalReference.line;
+    final visual = OfficeVisual(
+      kind: OfficeVisualKind.picture,
+      width: width * _points,
+      height: height * _points,
+      offsetX: left * _points,
+      offsetY: fromLine ? -top * _points : top * _points,
+      picture: adjust,
+    );
+    String said(String name) =>
+        node.firstChild(name, namespaceUri: _svg)?.text.trim() ?? '';
+    final w = XmlWriter();
+    final texts = [
+      for (final part in parts)
+        part.shape == null || part.shape!.connector
+            ? null
+            : switch (textOf(part.node)) {
+                null => null,
+                final write => () => write(w),
+              },
+    ];
+    w
+      ..writeStartElement('AlternateContent', prefix: 'mc')
+      ..writeStartElement('Choice', prefix: 'mc')
+      ..writeAttribute('Requires', grouped ? 'wpg' : 'wps')
+      ..writeStartElement('drawing', prefix: 'w');
+    final (cx, cy) = (_emu(width), _emu(height));
+    WordDrawingIo.writePlace(w, visual, cx: int.parse(cx), cy: int.parse(cy));
+    w
+      ..writeEmptyElement(
+        'extent',
+        prefix: 'wp',
+        attributes: {'cx': cx, 'cy': cy},
+      )
+      ..writeEmptyElement(
+        'effectExtent',
+        prefix: 'wp',
+        attributes: const {'l': '0', 't': '0', 'r': '0', 'b': '0'},
+      );
+    WordDrawingIo.writeWrap(w, adjust);
+    final name = node.getAttribute('name', namespaceUri: OdsShapes.draw) ?? '';
+    final (title, description) = (said('title'), said('desc'));
+    w
+      ..writeEmptyElement(
+        'docPr',
+        prefix: 'wp',
+        attributes: {
+          'id': '$id',
+          'name': name.isEmpty ? 'Shape $id' : name,
+          if (title.isNotEmpty) 'title': title,
+          if (description.isNotEmpty) 'descr': description,
+        },
+      )
+      ..writeEmptyElement('cNvGraphicFramePr', prefix: 'wp')
+      ..writeStartElement('graphic', prefix: 'a')
+      ..writeStartElement('graphicData', prefix: 'a')
+      ..writeAttribute(
+        'uri',
+        grouped ? OfficeNamespaces.wpg : OfficeNamespaces.wps,
+      );
+    if (grouped) {
+      _writeGroup(w, parts, texts);
+    } else {
+      _writeShape(w, parts.single, 0, 0, null, texts.single);
+    }
+    for (var open = 0; open < 6; open++) {
+      w.writeEndElement();
+    }
+    return w.toXml();
+  }
+
   /// The relationship of the picture at [path], which is taken over.
   String _picture(String path) {
     if (!_zip.contains(path)) {
@@ -430,7 +560,7 @@ final class OdtReaderShapes {
     }
     package.createPart(name(), media.mime, bytes);
     return package
-        .relationshipsFor(_owner)
+        .relationshipsFor(owner)
         .add(type: RelationshipTypes.image, target: name().substring(6))
         .id;
   }
@@ -488,6 +618,42 @@ final class OdtReaderShapes {
       XmlDocument.parse(
         _written((w) => _writeProperties(w, shape, x, y)),
       ).root!;
+
+  /// Writes `wps:wsp` at this place in pixels, with what [text] writes in it.
+  static void _writeShape(
+    XmlWriter w,
+    _Part part,
+    double x,
+    double y,
+    Map<String, String>? numbered,
+    void Function()? text,
+  ) {
+    final shape = part.shape!;
+    w.writeStartElement('wsp', prefix: 'wps');
+    if (numbered != null) {
+      w.writeEmptyElement(
+        'cNvPr',
+        prefix: 'wps',
+        attributes: {
+          ...numbered,
+          if (shape.description.isNotEmpty) 'descr': shape.description,
+        },
+      );
+    }
+    w.writeEmptyElement(shape.connector ? 'cNvCnPr' : 'cNvSpPr', prefix: 'wps');
+    _writeProperties(w, shape, x, y);
+    if (text != null) {
+      w
+        ..writeStartElement('txbx', prefix: 'wps')
+        ..writeStartElement('txbxContent', prefix: 'w');
+      text();
+      w
+        ..writeEndElement()
+        ..writeEndElement();
+    }
+    _writeBody(w, shape);
+    w.writeEndElement();
+  }
 
   /// Writes `wps:spPr` for [shape] at this place in pixels.
   static void _writeProperties(

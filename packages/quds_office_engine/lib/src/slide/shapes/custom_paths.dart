@@ -37,17 +37,17 @@ CustomPath? readCustomPath(XmlElement geometry, double width, double height) {
       if (w != null && w > 0) sx = width / w;
       if (h != null && h > 0) sy = height / h;
     }
-    final first = result.length;
+    final part = only ? result : <PmlPathPoint>[];
     var (x, y) = (0.0, 0.0);
     var (startX, startY) = (0.0, 0.0);
     void to(double toX, double toY, {bool move = false}) {
       (x, y) = (toX, toY);
       if (move) (startX, startY) = (x, y);
-      result.add(PmlPathPoint((x * sx).round(), (y * sy).round(), move: move));
+      part.add(PmlPathPoint((x * sx).round(), (y * sy).round(), move: move));
     }
 
     for (final step in path.childElements) {
-      if (result.length > 20000) return null;
+      if (result.length + part.length > 20000) return null;
       final points = [
         for (final point in step.childrenNamed(
           'pt',
@@ -60,7 +60,7 @@ CustomPath? readCustomPath(XmlElement geometry, double width, double height) {
       ];
       switch (step.localName) {
         case 'close':
-          result.add(const PmlPathPoint(0, 0, close: true));
+          part.add(const PmlPathPoint(0, 0, close: true));
           (x, y) = (startX, startY);
         case 'moveTo' || 'lnTo' when points.isNotEmpty:
           to(points[0].$1, points[0].$2, move: step.localName == 'moveTo');
@@ -114,18 +114,71 @@ CustomPath? readCustomPath(XmlElement geometry, double width, double height) {
           }
       }
     }
-    if (!only && path.getAttribute('fill') == 'none') {
-      // It is only a line. There and back again it has no area.
-      final line = result.sublist(first).where((point) => !point.close);
-      result.addAll([
-        for (final point in line.toList().reversed.skip(1))
-          PmlPathPoint(point.x, point.y),
-      ]);
+    if (!only) {
+      result.addAll(
+        _partOf(
+          part,
+          filled: path.getAttribute('fill') != 'none',
+          stroked: !const {'0', 'false'}.contains(path.getAttribute('stroke')),
+        ),
+      );
     }
   }
   return result.length < 2
       ? null
       : (points: result, width: pathWidth, height: pathHeight);
+}
+
+/// One of several outlines, so that they can be drawn as one.
+List<PmlPathPoint> _partOf(
+  List<PmlPathPoint> points, {
+  required bool filled,
+  required bool stroked,
+}) {
+  if (!filled && !stroked) return const [];
+  final lines = <({List<PmlPathPoint> points, bool closed})>[];
+  for (final point in points) {
+    if (point.close) {
+      if (lines.isEmpty || lines.last.closed) continue;
+      lines.last = (points: lines.last.points, closed: true);
+    } else if (point.move || lines.isEmpty) {
+      lines.add((points: [point], closed: false));
+    } else if (lines.last.closed) {
+      // After its end, a line goes on where it began.
+      lines.add((points: [lines.last.points.first, point], closed: false));
+    } else {
+      lines.last.points.add(point);
+    }
+  }
+  var area = 0.0;
+  for (final line in lines) {
+    for (final (index, a) in line.points.indexed) {
+      final b = line.points[(index + 1) % line.points.length];
+      area += a.x.toDouble() * b.y - b.x.toDouble() * a.y;
+    }
+  }
+  return [
+    for (final (:points, :closed) in lines)
+      for (final (index, point) in [
+        if (!filled) ...[
+          // It is only a line. There and back again it has no area.
+          ...points,
+          if (closed) points.first,
+          ...points.reversed.skip(closed ? 0 : 1),
+        ] else
+          // All go around in the same direction. Otherwise one would be a hole
+          // in those below it.
+          ...area < 0 ? points.reversed : points,
+        if (filled && closed) const PmlPathPoint(0, 0, close: true),
+      ].indexed)
+        PmlPathPoint(
+          point.x,
+          point.y,
+          move: index == 0,
+          close: point.close,
+          bare: !stroked,
+        ),
+  ];
 }
 
 const _unit = math.pi / 10800000;

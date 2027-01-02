@@ -3,6 +3,7 @@ import 'wml_run_edit.dart';
 import 'word_bookmarks.dart';
 import 'word_link.dart';
 import 'word_mail_merge.dart';
+import 'word_page_numbers.dart';
 import 'word_table_formulas.dart';
 
 /// Live Word field kinds we evaluate on layout / update.
@@ -416,6 +417,7 @@ abstract final class WordFields {
     required int pageNumber,
     required int pageCount,
     DateTime? now,
+    WordPageNumbers? numbers,
   }) {
     final WmlFieldKind kind = kindOf(paragraph.properties.fieldInstruction);
     if (kind == WmlFieldKind.unknown && !paragraph.properties.pageNumberField) {
@@ -439,14 +441,16 @@ abstract final class WordFields {
     final WmlFieldKind resolved = kind == WmlFieldKind.unknown
         ? WmlFieldKind.page
         : kind;
-    final String evaluated = evaluate(
-      resolved,
-      document: document,
-      pageNumber: pageNumber,
-      pageCount: pageCount,
-      instruction: paragraph.properties.fieldInstruction,
-      now: now,
-    );
+    final String evaluated =
+        numbers?.valueOf(paragraph.properties.fieldInstruction ?? 'PAGE') ??
+        evaluate(
+          resolved,
+          document: document,
+          pageNumber: pageNumber,
+          pageCount: pageCount,
+          instruction: paragraph.properties.fieldInstruction,
+          now: now,
+        );
     if (resolved == WmlFieldKind.page) {
       return pageResultWithSuffix(paragraph.text, evaluated);
     }

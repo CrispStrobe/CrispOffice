@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -1196,8 +1197,9 @@ abstract final class WordDrawingIo {
         shape: shape,
         x: horizontalAlignment == null ? offsetX : 0,
         y: verticalAlignment == null ? offsetY : 0,
-        width: cx > 0 ? emuToPoints(cx) : 200,
-        height: cy > 0 ? emuToPoints(cy) : 120,
+        // A level line has no height, and an upright one no width.
+        width: cx > 0 || cy > 0 ? emuToPoints(math.max(0, cx)) : 200,
+        height: cx > 0 || cy > 0 ? emuToPoints(math.max(0, cy)) : 120,
         anchor: frameAnchor,
         wrap: wrap == PictureWrap.inline ? WmlFrameWrap.topBottom : frameWrap,
         place: simplePosition

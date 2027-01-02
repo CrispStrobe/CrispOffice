@@ -5,7 +5,11 @@ import 'package:quds_office_engine/quds_office_engine.dart';
 import 'package:quds_office_engine/src/opc/office_open_decode.dart';
 import 'package:test/test.dart';
 
-Uint8List _odt({bool broken = false, bool unsupported = false}) {
+Uint8List _odt({
+  bool broken = false,
+  bool unsupported = false,
+  bool damaged = false,
+}) {
   final name = encodeXmlAttribute(
     'ZOTERO_ITEM CSL_CITATION '
     '{"citationID":"open-citation","citationItems":[{"id":7,'
@@ -33,7 +37,7 @@ Uint8List _odt({bool broken = false, bool unsupported = false}) {
             'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
             'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">'
             '<office:body><office:text>$body</office:text></office:body>'
-            '</office:document-content>',
+            '${damaged ? '' : '</office:document-content>'}',
           ),
         ))
       .close();
@@ -93,31 +97,44 @@ void main() {
     );
   });
 
+  test('a damaged native ODT does not publish a layout', () async {
+    final progress = <OfficeOpenProgress>[];
+    await expectLater(
+      decodeOfficeOpen(_odt(damaged: true), null, 'word', progress.add),
+      throwsA(isA<FormatException>()),
+    );
+    expect(progress.map((p) => p.stage), isNot(contains('layout')));
+    expect(progress.map((p) => p.stage), isNot(contains('apply')));
+  });
+
   for (final unsupported in [false, true]) {
     test(
-      'invalid native ODT does not publish a layout ($unsupported)',
+      'what the strict reader refuses opens with its text ($unsupported)',
       () async {
-        final progress = <OfficeOpenProgress>[];
+        final odt = _odt(broken: !unsupported, unsupported: unsupported);
         await expectLater(
-          decodeOfficeOpen(
-            _odt(broken: !unsupported, unsupported: unsupported),
-            null,
-            'word',
-            progress.add,
-          ),
+          OdtDocumentReader.readBytes(odt),
           throwsA(
             unsupported ? isA<UnsupportedError>() : isA<FormatException>(),
           ),
         );
-        expect(progress.map((p) => p.stage), isNot(contains('layout')));
-        expect(progress.map((p) => p.stage), isNot(contains('apply')));
+        final opened = await OfficeIsolateOpen.word(odt);
+        expect(
+          opened.document.paragraphs.single.text,
+          unsupported
+              ? 'Protected research'
+              : 'Before (Source) after العربية 😀',
+        );
+        // Half of a citation is none, and the user is told so.
+        expect(WordZotero.fields(opened.document), isEmpty);
+        expect(opened.document.leftOut, unsupported ? isEmpty : {'zotero'});
       },
     );
   }
 
   test('native ODT import failures are delivered from the worker', () async {
     await expectLater(
-      OfficeIsolateOpen.word(_odt(broken: true)),
+      OfficeIsolateOpen.word(_odt(damaged: true)),
       throwsA(isA<StateError>()),
     );
   });

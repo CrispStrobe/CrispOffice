@@ -172,6 +172,7 @@ export 'src/word/model/word_link.dart';
 export 'src/word/model/word_lists.dart';
 export 'src/word/model/word_mail_merge.dart';
 export 'src/word/model/word_notes.dart';
+export 'src/word/model/word_page_numbers.dart';
 export 'src/word/model/word_proofing_language.dart';
 export 'src/word/model/word_revision.dart';
 export 'src/word/model/word_small_caps.dart';

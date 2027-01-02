@@ -145,31 +145,36 @@ void _expectNotes(
 }
 
 void main() {
-  test('Word layout failure leaves the previously opened document in place', () async {
-    final original = WmlDocument.empty(text: 'Original body');
-    var failMeasure = false;
-    final editor = WordEditorController(
-      document: original,
-      layoutEngine: WordLayoutEngine(
-        font: null,
-        measure: (codePoint, size, properties) {
-          if (failMeasure) throw StateError('Layout measurement failed');
-          return size / 2;
-        },
-      ),
-    );
-    addTearDown(editor.dispose);
-    final previousLayout = editor.documentLaidOut;
-    failMeasure = true;
-    await expectLater(
-      editor.loadBytesAsync(WordSerializer().writeBytes(
-        WmlDocument.empty(text: 'Valid replacement'),
-      )),
-      throwsStateError,
-    );
-    expect(editor.document, same(original));
-    expect(editor.documentLaidOut, same(previousLayout));
-  });
+  test(
+    'Word layout failure leaves the previously opened document in place',
+    () async {
+      final original = WmlDocument.empty(text: 'Original body');
+      var failMeasure = false;
+      final editor = WordEditorController(
+        document: original,
+        layoutEngine: WordLayoutEngine(
+          font: null,
+          measure: (codePoint, size, properties) {
+            if (failMeasure) throw StateError('Layout measurement failed');
+            return size / 2;
+          },
+        ),
+      );
+      addTearDown(editor.dispose);
+      final previousLayout = editor.documentLaidOut;
+      failMeasure = true;
+      await expectLater(
+        editor.loadBytesAsync(
+          WordSerializer().writeBytes(
+            WmlDocument.empty(text: 'Valid replacement'),
+          ),
+        ),
+        throwsStateError,
+      );
+      expect(editor.document, same(original));
+      expect(editor.documentLaidOut, same(previousLayout));
+    },
+  );
 
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -291,26 +296,12 @@ void main() {
     );
   }
 
-  test(
-    'mismatched Roman label refuses without publishing over a dirty draft',
-    () async {
-      final word = _controller()..insertText('Unsaved ');
-      final original = word.document;
-      final revision = word.contentRevision;
-      final caret = word.caret.logicalIndex;
-      await expectLater(
-        word.loadBytesAsync(_numberedOdt(mismatchedLabel: true, start: 9)),
-        throwsA(isA<StateError>()),
-      );
-      expect(word.document, same(original));
-      expect(word.contentRevision, revision);
-      expect(word.caret.logicalIndex, caret);
-      expect(word.isDirty, isTrue);
-      expect(word.canUndo, isTrue);
-      word.undo();
-      expect(word.document.paragraphs.single.text, 'Keep this draft');
-    },
-  );
+  test('a label that does not fit its note is counted anew', () async {
+    final word = _controller();
+    await word.loadBytesAsync(_numberedOdt(mismatchedLabel: true, start: 9));
+    _expectNotes(word.document, start: 9);
+    expect(word.document.leftOut, isEmpty);
+  });
 
   test(
     'editing during Roman import invalidates its delayed publication',

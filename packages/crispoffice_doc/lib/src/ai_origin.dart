@@ -78,7 +78,7 @@ Future<DocOutcome> _inspectOrigin(
     case DocKind.docx || DocKind.docm || DocKind.dotx:
       document = WordDeserializer().readBytes(bytes);
     case DocKind.odt:
-      document = await OdtDocumentReader.readBytes(bytes);
+      document = await OdtDocumentReader.openBytes(bytes);
     default:
       return _outcome(
         detection.kind.name,

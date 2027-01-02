@@ -95,6 +95,17 @@ Uint8List _odt({String? badMedia}) {
   return zip.close();
 }
 
+/// An ODT file that nothing can be read from.
+Uint8List _unreadable() =>
+    (ZipWriter()
+          ..addFile(
+            'mimetype',
+            utf8.encode('application/vnd.oasis.opendocument.text'),
+            store: true,
+          )
+          ..addFile('content.xml', utf8.encode('<office:document-content>')))
+        .close();
+
 WordEditorController _controller() {
   final controller = WordEditorController(
     document: WmlDocument.empty(text: 'Keep this draft'),
@@ -325,12 +336,26 @@ void main() {
   );
 
   for (final badMedia in ['missing', 'invalid']) {
+    test('a later $badMedia picture is named as left out', () async {
+      final controller = _controller();
+      await controller.loadBytesAsync(_odt(badMedia: badMedia));
+      expect(controller.document.leftOut, {'objects'});
+      expect(controller.document.inlineVisuals, hasLength(1));
+      expect(
+        controller.document.paragraphs.map((paragraph) => paragraph.text),
+        [contains(_citationText), startsWith('Later picture')],
+      );
+      expect(controller.zoteroFields, hasLength(1));
+    });
+  }
+
+  for (final redone in [true, false]) {
     test(
-      'a later $badMedia picture preserves current work and history',
+      'a failed import preserves current work and history (redo: $redone)',
       () async {
         final controller = _controller()..insertText('Draft ');
         // Exercise both a pending undo and a pending redo history.
-        if (badMedia == 'missing') controller.undo();
+        if (redone) controller.undo();
         controller.caret
           ..logicalIndex = 4
           ..selectionAnchorParagraph = 0
@@ -344,7 +369,7 @@ void main() {
         final redo = controller.canRedo;
 
         await expectLater(
-          controller.loadBytesAsync(_odt(badMedia: badMedia)),
+          controller.loadBytesAsync(_unreadable()),
           throwsA(isA<StateError>()),
         );
         expect(controller.document, same(original));
@@ -356,7 +381,7 @@ void main() {
         expect(controller.canRedo, redo);
         expect(controller.document.inlineVisuals, isEmpty);
         expect(controller.zoteroFields, isEmpty);
-        if (badMedia == 'missing') {
+        if (redone) {
           controller.redo();
           expect(
             controller.document.paragraphs.single.text,

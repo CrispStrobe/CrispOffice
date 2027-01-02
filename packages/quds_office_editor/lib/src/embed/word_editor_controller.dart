@@ -12401,6 +12401,25 @@ class WordEditorController extends OfficeController {
     notifyListeners();
   }
 
+  /// Gives all pages the color [rgb], as RRGGBB, or makes them white again.
+  void setPageColor(String? rgb) {
+    final next = rgb?.toUpperCase();
+    if (!config.allowsMutation ||
+        next == document.pageColor ||
+        (next != null && !RegExp(r'^[0-9A-F]{6}$').hasMatch(next))) {
+      return;
+    }
+    final model = document;
+    final before = model.pageColor;
+    commands.commit(
+      _CallbackCommand(
+        executeFn: () => model.pageColor = next,
+        undoFn: () => model.pageColor = before,
+      ),
+    );
+    notifyListeners();
+  }
+
   /// applyList API.
   void applyList({required bool numbered, int level = 0}) {
     if (!config.allowsMutation) {

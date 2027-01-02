@@ -67,8 +67,8 @@ abstract final class WordFrameIo {
     void Function(XmlWriter w, WmlOpaqueBlock source)? writeSource,
     required int docPrId,
   }) {
-    final int cx = WordDrawingIo.sizeToEmu(frame.width);
-    final int cy = WordDrawingIo.sizeToEmu(frame.height);
+    final int cx = _sizeOf(frame.width);
+    final int cy = _sizeOf(frame.height);
     final int ox = WordDrawingIo.offsetToEmu(frame.x);
     final int oy = WordDrawingIo.offsetToEmu(frame.y);
     final String relative = frame.anchor == WmlFrameAnchor.margin
@@ -167,10 +167,10 @@ abstract final class WordFrameIo {
         } else if (reader.localName == 'extent' || reader.localName == 'ext') {
           final int? cx = int.tryParse(reader.getAttribute('cx') ?? '');
           final int? cy = int.tryParse(reader.getAttribute('cy') ?? '');
-          if (cx != null && cx > 0) {
+          if (cx != null && (cx > 0 || cx == 0 && (cy ?? 0) > 0)) {
             width = WordDrawingIo.emuToPoints(cx);
           }
-          if (cy != null && cy > 0) {
+          if (cy != null && (cy > 0 || cy == 0 && (cx ?? 0) > 0)) {
             height = WordDrawingIo.emuToPoints(cy);
           }
         } else if (reader.localName == 'wrapTopAndBottom') {
@@ -219,6 +219,10 @@ abstract final class WordFrameIo {
       blocks: blocks,
     );
   }
+
+  /// A level line has no height, and an upright one no width.
+  static int _sizeOf(double points) =>
+      points == 0 ? 0 : WordDrawingIo.sizeToEmu(points);
 
   /// A frame in the line is one that text goes above and below of, until it is
   /// moved or gets another wrapping.

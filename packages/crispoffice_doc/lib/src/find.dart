@@ -93,7 +93,7 @@ Future<WmlDocument> wordDocumentOf(
     case DocKind.docx || DocKind.docm || DocKind.dotx:
       return WordDeserializer().readBytes(bytes);
     case DocKind.odt:
-      return OdtDocumentReader.readBytes(bytes);
+      return OdtDocumentReader.openBytes(bytes);
     case DocKind.doc || DocKind.dot when !detection.lenient:
       return WordDeserializer().readBytes(
         convertLegacyWordToStructuredDocx(bytes, recover: true).bytes,

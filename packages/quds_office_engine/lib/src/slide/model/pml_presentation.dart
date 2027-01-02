@@ -1079,10 +1079,19 @@ class PmlShape {
 /// Class PmlPathPoint.
 class PmlPathPoint {
   /// PmlPathPoint API.
-  const PmlPathPoint(this.x, this.y, {this.move = false, this.close = false});
+  const PmlPathPoint(
+    this.x,
+    this.y, {
+    this.move = false,
+    this.close = false,
+    this.bare = false,
+  });
 
   final bool move;
   final bool close;
+
+  /// Whether what leads here is only the edge of an area, without a line.
+  final bool bare;
 
   /// x API.
   final int x;

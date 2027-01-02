@@ -38,23 +38,31 @@ Future<WmlDocument> _cycle(WmlDocument doc) async =>
     WordDeserializer().readBytes(await OfficeIsolateSave.word(doc));
 
 void main() {
-  test('non-text content before a field stays outside its result', () async {
-    var doc = _read(
-      '<w:p>'
-      '<w:r><w:pict xmlns:v="urn:schemas-microsoft-com:vml">'
-      '<v:rect id="outside-field" style="width:10pt;height:10pt"/>'
-      '</w:pict></w:r>${_field(' DATE ', 'Today')}</w:p>',
-    );
-    for (var cycle = 0; cycle < 3; cycle++) {
-      expect(doc.paragraphs.single.properties.fieldInstruction, isNull);
-      final xml = _xml(doc);
-      expect(
-        xml.indexOf('outside-field'),
-        lessThan(xml.indexOf('fldCharType="begin"')),
+  for (final (name, rule) in const [('a shape', ''), ('a rule', ' o:hr="t"')]) {
+    test('$name before a field stays outside its result', () async {
+      var doc = _read(
+        '<w:p>'
+        '<w:r><w:pict xmlns:v="urn:schemas-microsoft-com:vml" '
+        'xmlns:o="urn:schemas-microsoft-com:office:office">'
+        '<v:rect id="outside-field" style="width:10pt;height:10pt"$rule/>'
+        '</w:pict></w:r>${_field(' DATE ', 'Today')}</w:p>',
       );
-      doc = await _cycle(doc);
-    }
-  });
+      for (var cycle = 0; cycle < 3; cycle++) {
+        // A rule is kept as it is, within its paragraph.
+        if (rule.isNotEmpty) {
+          expect(doc.paragraphs.single.properties.fieldInstruction, isNull);
+        }
+        expect(doc.paragraphs.single.text, 'Today');
+        final xml = _xml(doc);
+        expect(xml, contains('outside-field'));
+        expect(
+          xml.lastIndexOf('outside-field'),
+          lessThan(xml.indexOf('fldCharType="begin"')),
+        );
+        doc = await _cycle(doc);
+      }
+    });
+  }
 
   test('a cross-reference inside a sentence stays inside the sentence', () async {
     var doc = _read(
