@@ -1620,6 +1620,7 @@ class WmlDocument {
     this.proofingLanguage,
     this.autoHyphenation = false,
     this.defaultTabStop,
+    this.compatibilityMode = 15,
     this.fieldNumberSeparators,
     this.sourceNoSpaceRaiseLower = false,
     this.sourceSplitPageBreakAndParagraphMark = false,
@@ -1729,6 +1730,14 @@ class WmlDocument {
 
   /// Authored default tab interval in points. Null uses Word’s half inch.
   double? defaultTabStop;
+
+  /// The version of Word whose layout the document asks for: 15 is that of
+  /// Word 2013 and later, 14 that of Word 2010. Files that say nothing have 12.
+  int compatibilityMode;
+
+  /// Tables begin and end by the margins of their cells beside the text, so
+  /// that the text in the cells is in line with it. Word did so until 2010.
+  bool get tablesReachIntoMargins => compatibilityMode < 15;
 
   /// Native `w:decimalSymbol` and `w:listSeparator` document settings.
   WmlFieldNumberSeparators? fieldNumberSeparators;

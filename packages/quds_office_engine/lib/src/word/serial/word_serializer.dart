@@ -2689,6 +2689,7 @@ class WordSerializer {
       pageColor: document.pageColor != null,
       autoHyphenation: document.autoHyphenation,
       defaultTabStop: document.defaultTabStop,
+      compatibilityMode: document.compatibilityMode,
       fieldNumberSeparators: document.fieldNumberSeparators,
       footnoteSpecialIds: _footnoteSeparator?.ids,
     );

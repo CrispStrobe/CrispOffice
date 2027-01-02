@@ -1202,7 +1202,7 @@ class _Flow {
     this.pages,
     this.makePage,
     this.sectionIndex,
-    this.noteReserve,
+    this.bodyBottom,
     this.headerBodyTop, {
     this.columnLimit,
     this.trialTableRowHeights,
@@ -1234,7 +1234,7 @@ class _Flow {
   /// makePage API.
   makePage;
 
-  final double Function(int) noteReserve;
+  final double Function(int pageIndex) bodyBottom;
   final double Function(int pageIndex, {required bool firstInSection})
   headerBodyTop;
 
@@ -1292,10 +1292,7 @@ class _Flow {
 
   /// bottom API.
   double get bottom =>
-      columnLimit ??
-      (section.pageSize.height -
-          section.margins.bodyBottomInset -
-          noteReserve(pageIndex));
+      columnLimit ?? bodyBottom(pageIndex);
 
   /// hasContent API.
   bool get hasContent => current.isNotEmpty || currentFrames.isNotEmpty;
@@ -1533,6 +1530,9 @@ class WordLayoutEngine {
   final _footnotesById = <int, WmlNote>{};
   final Map<WmlNote, _NoteStory> _noteStories = <WmlNote, _NoteStory>{};
   final _notePages = <int, _NotePageReservation>{};
+  /// The first page of a section, and where the text ends on its pages.
+  final _footers =
+      Map<WmlSection, ({int firstPage, Map<int, double> bottoms})>.identity();
   final _chromeStories = Map<List<WmlParagraph>, _KeptChrome>.identity();
   int _lastReservedNotePage = -1;
   final Set<int> _placedNotes = <int>{};
@@ -1696,9 +1696,32 @@ class WordLayoutEngine {
   }
 
   double _bodyBottom(WmlSection section, int page) =>
-      section.pageSize.height -
-      section.margins.bodyBottomInset -
-      _noteReserve(page);
+      _footerBodyBottom(section, page) - _noteReserve(page);
+
+  void _beginFooters(WmlSection section, int firstPage) =>
+      _footers[section] = (firstPage: firstPage, bottoms: {});
+
+  /// Where the text of [page] ends: above its footer, if that is higher than
+  /// the margin, unless the margin is exact.
+  double _footerBodyBottom(WmlSection section, int page) {
+    final height = section.pageSize.height;
+    final margin = height - section.margins.bodyBottomInset;
+    final footers = _footers[section];
+    if (section.margins.bottom < 0 || footers == null) return margin;
+    return footers.bottoms[page] ??= () {
+      final first = page == footers.firstPage;
+      final footer = _chromeHeight(
+        section,
+        page + 1,
+        section.footerForPage(page + 1, firstInSection: first),
+        section.footerVisualsForPage(page + 1, firstInSection: first),
+      );
+      if (footer <= 0) return margin;
+      final top = height - math.max(0, section.margins.footer) - footer;
+      // Leave room for text, whatever the footer holds.
+      return math.min(margin, math.max(top, height / 2));
+    }();
+  }
 
   static double _occupiedBodyBottom(
     double bottom,
@@ -1768,8 +1791,7 @@ class WordLayoutEngine {
             : section.margins.bodyTopInset;
         final reserved = _noteReserve(target);
         final double available =
-            section.pageSize.height -
-            section.margins.bodyBottomInset -
+            _footerBodyBottom(section, target) -
             top -
             reserved -
             (reserved == 0 ? _footnoteSeparatorHeight : 0) -
@@ -2176,6 +2198,7 @@ class WordLayoutEngine {
     _noteStories.clear();
     _notePages.clear();
     _chromeStories.clear();
+    _footers.clear();
     _lastReservedNotePage = -1;
     _placedNotes.clear();
     _placedOrder.clear();
@@ -2749,6 +2772,7 @@ class WordLayoutEngine {
     final _Flow flow;
     double headerBodyTop(int index, {required bool firstInSection}) =>
         _headerBodyTop(section, index, firstInSection: firstInSection);
+    double bodyBottom(int index) => _bodyBottom(section, index);
     _AdjacentWordParagraph? adjacentParagraph;
     if (resume == null) {
       _padSectionBreak(section, pages, sectionIndex);
@@ -2760,7 +2784,7 @@ class WordLayoutEngine {
         pages,
         _makePage,
         sectionIndex,
-        _noteReserve,
+        bodyBottom,
         headerBodyTop,
       );
       // Leave room under a floating header logo for title/body on page 1.
@@ -2779,6 +2803,7 @@ class WordLayoutEngine {
         flow.y = _contentBottom(last, fallback: _bodyTopClearingLogo(section));
         flow.columnTop = flow.y;
       }
+      _beginFooters(section, flow.pageIndex);
       _recorder?.begin(section, sectionIndex);
     } else {
       final _Checkpoint cp = resume.checkpoint;
@@ -2788,7 +2813,7 @@ class WordLayoutEngine {
               pages,
               _makePage,
               sectionIndex,
-              _noteReserve,
+              bodyBottom,
               headerBodyTop,
             )
             ..pageIndex = cp.pageIndex
@@ -2798,6 +2823,14 @@ class WordLayoutEngine {
       flow.current.addAll(resume.lines);
       flow.currentFrames.addAll(resume.frames);
       adjacentParagraph = cp.adjacentParagraph;
+      _beginFooters(
+        section,
+        pages
+                .where((page) => page.sectionIndex == sectionIndex)
+                .firstOrNull
+                ?.index ??
+            flow.pageIndex,
+      );
       _recorder?.begin(section, sectionIndex, prefix: resume.prefix);
     }
     flow.fillFrames = _fillFrames;
@@ -3260,7 +3293,7 @@ class WordLayoutEngine {
               [],
               _makePage,
               source.sectionIndex,
-              _noteReserve,
+              source.bodyBottom,
               source.headerBodyTop,
               columnLimit: limit,
               trialTableRowHeights: rowHeights,
@@ -6201,11 +6234,16 @@ class WordLayoutEngine {
     bool allowBreak = true,
     _ColumnTableContinuation? resume,
   }) {
-    final storyWidth = maxWidthOverride ?? section.contentWidth;
+    final reach =
+        _containedTableDepth == 1 &&
+        (_layoutDoc?.tablesReachIntoMargins ?? false);
+    final storyWidth =
+        (maxWidthOverride ?? section.contentWidth) +
+        (reach ? insets.horizontal : 0);
     // A row's lines and border grid can continue into a narrower column.
     // Use a single grid that fits all columns before shaping the first row.
     final availableWidth = flow != null && section.explicitColumns.isNotEmpty
-        ? section.narrowestColumnWidth
+        ? section.narrowestColumnWidth + (reach ? insets.horizontal : 0)
         : storyWidth;
     final List<double> cols = _columnWidths(table, section, availableWidth);
     // Word tables occupy their row boxes in the surrounding story flow.
@@ -6241,7 +6279,9 @@ class WordLayoutEngine {
       };
     }
 
-    var tableX = (originX ?? section.margins.left) + offsetFor(storyWidth);
+    final left = reach ? insets.left : 0.0;
+    var tableX =
+        (originX ?? section.margins.left) - left + offsetFor(storyWidth);
     final areaFrames = <Iterable<LaidOutBox>>[];
     var tableFrameStart = currentFrames.length;
     List<LaidOutBox> copyFrames(Iterable<LaidOutBox> frames) => [
@@ -6294,7 +6334,10 @@ class WordLayoutEngine {
         );
       }
       cursorY = flow.y;
-      tableX = flow.originX + offsetFor(flow.colWidth);
+      tableX =
+          flow.originX -
+          left +
+          offsetFor(flow.colWidth + (reach ? insets.horizontal : 0));
       area++;
       areaLineStart = current.length;
       areaFrameStart = currentFrames.length;
@@ -6878,9 +6921,7 @@ class WordLayoutEngine {
             idx,
             math.min(
               math.max(cursorY + rowHeight, occupied),
-              section.pageSize.height -
-                  section.margins.bodyBottomInset -
-                  minimum,
+              _footerBodyBottom(section, idx) - minimum,
             ),
           );
         }
@@ -8945,7 +8986,7 @@ class WordLayoutEngine {
       }
     }
     LaidOutPage target = pages.last;
-    var bottom = section.pageSize.height - section.margins.bodyBottomInset;
+    var bottom = _footerBodyBottom(section, target.index);
     for (final LaidOutBox frame in target.frames) {
       if (frame.kind == LaidOutBoxKind.footnote) {
         bottom = math.min(bottom, frame.y - 4);
@@ -8964,8 +9005,8 @@ class WordLayoutEngine {
         firstInSection: false,
       );
       pages.add(target);
-      y = section.margins.bodyTopInset;
-      bottom = section.pageSize.height - section.margins.bodyBottomInset;
+      y = _headerBodyTop(section, target.index, firstInSection: false);
+      bottom = _footerBodyBottom(section, target.index);
     }
 
     ensureRoom(32);

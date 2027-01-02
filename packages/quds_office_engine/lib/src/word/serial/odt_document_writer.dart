@@ -24,6 +24,7 @@ import '../model/wml_shape.dart';
 import '../model/word_bookmarks.dart';
 import '../model/word_fields.dart';
 import '../model/word_notes.dart';
+import '../model/word_story.dart';
 import '../model/word_table.dart';
 import '../model/word_table_double_border.dart';
 import '../model/word_table_formulas.dart';
@@ -188,7 +189,10 @@ abstract final class OdtDocumentWriter {
         if (paragraphs.isEmpty && visuals.isEmpty) return;
         story.writeStartElement(tag, prefix: 'style');
         stories.withStory(
-          () => _writeBlocks(story, [...paragraphs, ...visuals], stories),
+          () => _writeBlocks(story, [
+            ...WordStory.blocks(paragraphs),
+            ...visuals,
+          ], stories),
         );
         story.writeEndElement();
       }

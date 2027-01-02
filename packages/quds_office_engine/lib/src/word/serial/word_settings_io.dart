@@ -10,6 +10,7 @@ abstract final class WordSettingsIo {
     bool oddEven,
     bool autoHyphenation,
     double? defaultTabStop,
+    int compatibilityMode,
     WmlFieldNumberSeparators? fieldNumberSeparators,
     bool noSpaceRaiseLower,
     bool splitPageBreakAndParagraphMark,
@@ -31,6 +32,7 @@ abstract final class WordSettingsIo {
       pageColor: _enabled(root, 'displayBackgroundShape'),
       autoHyphenation: _enabled(root, 'autoHyphenation'),
       defaultTabStop: _defaultTabStop(root),
+      compatibilityMode: _compatibilityMode(root),
       fieldNumberSeparators: _fieldNumberSeparators(root),
       noSpaceRaiseLower:
           compatibility != null && _enabled(compatibility, 'noSpaceRaiseLower'),
@@ -57,6 +59,7 @@ abstract final class WordSettingsIo {
     bool pageColor = false,
     bool? autoHyphenation,
     double? defaultTabStop,
+    int? compatibilityMode,
     WmlFieldNumberSeparators? fieldNumberSeparators,
     WmlRestrictMode? restrictMode,
     List<int>? footnoteSpecialIds,
@@ -69,6 +72,7 @@ abstract final class WordSettingsIo {
         !pageColor &&
         autoHyphenation != true &&
         defaultTabStop == null &&
+        (compatibilityMode ?? _unnamedMode) == _unnamedMode &&
         fieldNumberSeparators == null &&
         footnoteSpecialIds == null &&
         endnoteSpecialIds == null) {
@@ -162,6 +166,11 @@ abstract final class WordSettingsIo {
         prefix: prefix,
         namespaceUri: OfficeNamespaces.w,
       );
+      changed = true;
+    }
+    if (compatibilityMode != null &&
+        compatibilityMode != _compatibilityMode(root)) {
+      _writeCompatibilityMode(root, prefix, compatibilityMode);
       changed = true;
     }
     for (final (kind, ids) in [
@@ -285,6 +294,71 @@ abstract final class WordSettingsIo {
       return null;
     }
     return (decimal: decimal, list: list);
+  }
+
+  static const _wordUri = 'http://schemas.microsoft.com/office/word';
+
+  static XmlElement? _compatibilityModeNode(XmlElement root) => root
+      .firstChild('compat', namespaceUri: OfficeNamespaces.w)
+      ?.childrenNamed('compatSetting', namespaceUri: OfficeNamespaces.w)
+      .where(
+        (node) =>
+            node.getAttribute('name', namespaceUri: OfficeNamespaces.w) ==
+                'compatibilityMode' &&
+            node.getAttribute('uri', namespaceUri: OfficeNamespaces.w) ==
+                _wordUri,
+      )
+      .firstOrNull;
+
+  /// Word takes documents that say nothing for those of Word 2007.
+  static const _unnamedMode = 12;
+
+  static int _compatibilityMode(XmlElement root) =>
+      int.tryParse(
+        _compatibilityModeNode(
+              root,
+            )?.getAttribute('val', namespaceUri: OfficeNamespaces.w) ??
+            '',
+      ) ??
+      _unnamedMode;
+
+  static void _writeCompatibilityMode(
+    XmlElement root,
+    String prefix,
+    int mode,
+  ) {
+    XmlElement create(String name) =>
+        XmlElement(
+          localName: name,
+          prefix: prefix,
+          namespaceUri: OfficeNamespaces.w,
+        )..setAttribute(
+          prefix,
+          OfficeNamespaces.w,
+          prefix: 'xmlns',
+          namespaceUri: 'http://www.w3.org/2000/xmlns/',
+        );
+    void set(XmlElement node, String name, String value) => node.setAttribute(
+      name,
+      value,
+      prefix: node.prefix,
+      namespaceUri: OfficeNamespaces.w,
+    );
+
+    if (_compatibilityModeNode(root) case final node?) {
+      set(node, 'val', '$mode');
+      return;
+    }
+    var compat = root.firstChild('compat', namespaceUri: OfficeNamespaces.w);
+    if (compat == null) {
+      compat = create('compat');
+      _insert(root, compat);
+    }
+    final node = create('compatSetting');
+    set(node, 'name', 'compatibilityMode');
+    set(node, 'uri', _wordUri);
+    set(node, 'val', '$mode');
+    compat.addChild(node);
   }
 
   static double? _defaultTabStop(XmlElement root) {
@@ -466,6 +540,7 @@ abstract final class WordSettingsIo {
     'hdrShapeDefaults',
     'footnotePr',
     'endnotePr',
+    'compat',
   ];
 
   static void _insert(XmlElement root, XmlElement element) {

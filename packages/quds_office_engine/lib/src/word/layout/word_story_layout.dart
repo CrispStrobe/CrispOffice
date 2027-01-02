@@ -351,6 +351,7 @@ extension _WordStoryLayout on WordLayoutEngine {
       proofingLanguage: document?.proofingLanguage,
       autoHyphenation: document?.autoHyphenation ?? false,
       defaultTabStop: document?.defaultTabStop,
+      compatibilityMode: document?.compatibilityMode ?? 15,
       sourceNoSpaceRaiseLower: document?.sourceNoSpaceRaiseLower ?? false,
       sections: [
         WmlSection(

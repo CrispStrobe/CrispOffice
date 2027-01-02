@@ -43,6 +43,7 @@ class WordWindowView {
       ..complexScriptLanguage = source.complexScriptLanguage
       ..autoHyphenation = source.autoHyphenation
       ..defaultTabStop = source.defaultTabStop
+      ..compatibilityMode = source.compatibilityMode
       ..fieldNumberSeparators = source.fieldNumberSeparators
       ..sourceNoSpaceRaiseLower = source.sourceNoSpaceRaiseLower
       ..sourceSplitPageBreakAndParagraphMark =

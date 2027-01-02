@@ -4,6 +4,16 @@ All notable changes to `quds_office_engine` are documented here.
 
 ## Unreleased
 
+- Headers and footers of Word documents are laid out as the pages are: each run has its look, long
+  lines are wrapped, and tab stops, pictures in the line and tables are in their place. Tables in
+  them were lost on saving; now they are kept in DOCX and ODT files (`WordStory`).
+- The text of a page ends above its footer if that is higher than the margin. It ran into it.
+- Borders of paragraphs have a line, color, width and distance for each side
+  (`WmlParagraphProps.borders`). A line below a heading became a whole box, and was saved as one.
+  Paragraphs with the same borders share a box. `borderColor` still makes a thin box.
+- Tables of files that ask for the layout of Word 2010 or before begin and end by the margins of
+  their cells beside the text (`WmlDocument.compatibilityMode`). New documents ask for that of today;
+  Word opened them in compatibility mode before.
 - Numbers of pages in headers and footers count where other text is around them, as in "Page 1 of 3",
   and also in shapes (`WordPageNumbers`): the page, all pages, the section and its pages. They begin
   anew and have the form that their section or their field asks for, as Roman, Hebrew and Arabic

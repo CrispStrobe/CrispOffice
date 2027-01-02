@@ -5959,11 +5959,13 @@ class WordDeserializer {
         ..sourcePageBackground = (xml: background.xml, color: null);
     }
     if (settings == null) {
+      document.compatibilityMode = 12;
       return;
     }
     document
       ..autoHyphenation = settings.autoHyphenation
       ..defaultTabStop = settings.defaultTabStop
+      ..compatibilityMode = settings.compatibilityMode
       ..fieldNumberSeparators = settings.fieldNumberSeparators
       ..sourceNoSpaceRaiseLower = settings.noSpaceRaiseLower
       ..sourceSplitPageBreakAndParagraphMark =
