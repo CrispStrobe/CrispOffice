@@ -1,6 +1,6 @@
 {
   "repository": "https://github.com/CrispStrobe/CrispEmbed",
-  "packageTree": "f263d139a8b5f2a6a2df09c6ba4a3d531544b889",
+  "packageTree": "3b95f7e973beff96744ace4b827615fdae363186",
   "sha256": {
     "LICENSE": "ddce111598e179ca6118a86ec7d1a62aaaab6fb007df49d7236b78d9085f3641",
     "README.md": "e88c9d2edf163e0404cc26cf55a015af069f63ebe4578ddd21b861c99050567c",
@@ -12,7 +12,7 @@
     "lib/latin_senses.dart": "56e335bb11a9b64947744c2245370b11788372fa5991dd4ad0822332f2380ccd",
     "lib/src/crispnlp.dart": "e803a5ad637b968168e655213c8dda8982de5692145353017083ef2599522f82",
     "lib/src/crispnlp_native.dart": "df6211ec450b3b6474193107726eefc7f26075471f9064a561a81ee05f2765d2",
-    "lib/src/latin_dependencies.dart": "92d20e4191994f8fdbcc64a74d8a23af958bc433cc02f6a80754d84ebb177e0a",
+    "lib/src/latin_dependencies.dart": "0b043d404362484ca0436ea79c426b04fe1d988e02d6b0b1b28ff7d5f473fcd5",
     "lib/src/latin_rules.dart": "e320e149276af7839446e2094b68bfc11257a7d2fd61235064f7a9994490494a",
     "lib/src/nlp_preference.dart": "75fe9226416eed89c5c898cec9abe34c0d564f81ebefdb047b8a913c085310c6",
     "lib/src/nlp_preference_io.dart": "678cec063ef44e3e6440b28661a4b1b46372086b57b605e5142990173683a49d",
