@@ -191,6 +191,14 @@ void main() {
     expect(word.pageSize.width, originalWidth);
     expect(word.pageSize.height, originalHeight);
 
+    await _menu(tester, 'page-color', 'Sepia');
+    expect(word.document.pageColor, 'F4ECD8');
+    await _menu(tester, 'page-color', 'White');
+    expect(word.document.pageColor, isNull);
+    await _undo(tester);
+    await _undo(tester);
+    expect(word.document.pageColor, isNull);
+
     await _menu(tester, 'columns', 'Four');
     expect(word.sectionAtCaret.columnCount, 4);
     await _undo(tester);

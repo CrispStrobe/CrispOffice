@@ -303,6 +303,16 @@ class WordSerializer {
     w.writeNamespace('wps', OfficeNamespaces.wps);
     w.writeAttribute('mc:Ignorable', 'wps');
     _frameImageIds = imageIds;
+    final background = document.sourcePageBackground;
+    if (background != null && background.color == document.pageColor) {
+      w.writeRaw(background.xml);
+    } else if (document.pageColor case final color?) {
+      w.writeEmptyElement(
+        'background',
+        prefix: 'w',
+        attributes: {'w:color': color},
+      );
+    }
     w.writeStartElement('body', prefix: 'w');
     final List<({WmlSection section, _ColumnSlice slice, bool last})> writes =
         <({WmlSection section, _ColumnSlice slice, bool last})>[];
@@ -2660,6 +2670,7 @@ class WordSerializer {
       protection: document.restrictEditing,
       restrictMode: document.restrictMode,
       oddEven: document.sections.any((s) => s.differentOddEven),
+      pageColor: document.pageColor != null,
       autoHyphenation: document.autoHyphenation,
       defaultTabStop: document.defaultTabStop,
       fieldNumberSeparators: document.fieldNumberSeparators,

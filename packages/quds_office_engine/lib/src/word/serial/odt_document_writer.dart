@@ -441,6 +441,9 @@ abstract final class OdtDocumentWriter {
           'fo:margin-right',
           '${margins.right.toStringAsFixed(2)}pt',
         );
+        if (document.pageColor case final color?) {
+          w.writeAttribute('fo:background-color', '#${color.toLowerCase()}');
+        }
         if (section.columnsFromPageStyle && section.resolvedColumnCount > 1) {
           w.writeRaw(_OdtLayout.columnsXml(section));
         }

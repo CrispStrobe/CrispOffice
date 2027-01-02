@@ -4,6 +4,8 @@ All notable changes to `quds_office_editor` are documented here.
 
 ## Unreleased
 
+- Pages have the color that the document gives them, and `WordEditorController.setPageColor` changes
+  it. Studio has the choice under Layout. Dark pages stay dark.
 - ODT files of LibreOffice and other programs can be opened. Studio says what it could not take over.
 - Groups of shapes in Word documents are seen, and so are lines and shapes in headers and footers.
 - Shapes in Word documents, as ellipses, arrows and stars, are seen on the screen. Before, they were

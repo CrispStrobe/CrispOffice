@@ -1743,6 +1743,13 @@ class WmlDocument {
   /// The original settings part preserves the source on save.
   bool sourceSplitPageBreakAndParagraphMark;
 
+  /// The color of all pages as RRGGBB (`w:background`), or null for white ones.
+  String? pageColor;
+
+  /// What an imported file says about it, and the [pageColor] that was. It is
+  /// written again as long as the color is the same.
+  ({String xml, String? color})? sourcePageBackground;
+
   /// Diagonal / stamp watermark text painted by hosts.
   String watermark;
 

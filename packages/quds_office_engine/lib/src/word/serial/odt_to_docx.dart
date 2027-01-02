@@ -138,10 +138,14 @@ final class OdtToDocx {
     final blocks = _blocks(body.childElements, story);
     _placeOnPages(body, story, blocks);
     final written = _sections.write(blocks);
+    final color = _sections.pageColor;
+    final background = color == null
+        ? ''
+        : wordElement('background', {'color': color});
     _package
         .getPart(_document)!
         .writeText(
-          '<w:document $_names><w:body>$written</w:body></w:document>',
+          '<w:document $_names>$background<w:body>$written</w:body></w:document>',
         );
     _part(
       'styles',
@@ -238,6 +242,7 @@ final class OdtToDocx {
     final defaults = _styles.resolved('paragraph', null, 'paragraph');
     final tab = OdtDocxStyles.twips(defaults['tab-stop-distance']);
     return [
+      if (_sections.pageColor != null) '<w:displayBackgroundShape/>',
       if (_tracks) '<w:trackRevisions/>',
       if (tab != null && tab > 0) wordElement('defaultTabStop', {'val': tab}),
       if (_sections.hasEvenPages) '<w:evenAndOddHeaders/>',

@@ -438,6 +438,7 @@ final class _OdtReader {
       hasFootnotes: document.footnotes.isNotEmpty,
       libreOfficeZeroSeparatorLengths: libreOfficeNoteOffsets,
     );
+    document.pageColor = styles.pageColor;
     for (final (index, region) in regions.indexed) {
       final columns = region.columns;
       if (columns != null && page.columnCount > 1) {

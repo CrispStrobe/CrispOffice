@@ -23,7 +23,7 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
 
 - [ ] **ODT files of other programs** — They open, as Word documents do. 54 files of LibreOffice were compared page by page. What is still missing:
   - Tables within a cell become paragraphs there, as in Word files.
-  - The color of the page, readings above words (ruby), form fields other than boxes to check, and embedded objects other than charts are left out.
+  - Readings above words (ruby), form fields other than boxes to check, and embedded objects other than charts are left out.
   - Titles of charts that the file does not say are made from their names.
 
 - [ ] **Portable Zotero libraries** — Check linked user and group items against the original Zotero profile. The [Linux desktop and web picker checks](docs/release-qualification.md#restore-a-disposable-library-through-zotero) passed with synthetic data.

@@ -8,6 +8,9 @@ final class _Sections {
   final _stories = <String, String>{};
   var _parts = 0;
 
+  /// The color of the pages, or null for white ones.
+  String? pageColor;
+
   /// Whether pages on the left have headers of their own.
   var hasEvenPages = false;
 
@@ -40,6 +43,8 @@ final class _Sections {
         .firstOrNull
         ?.master;
     if (master == null || !_styles.masters.containsKey(master)) master = _first;
+    // Word has one color for all of them.
+    pageColor = OdtDocxStyles.color(_pageOf(master)['background-color']);
     String? columns;
     int? firstPage;
     var kind = 'nextPage';

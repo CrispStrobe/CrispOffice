@@ -1397,6 +1397,9 @@ final class OdtReaderStyles {
     }
   }
 
+  /// The color of the pages, once their layout has been applied.
+  String? pageColor;
+
   /// Applies the single compatible layout after the body has resolved styles.
   WmlFootnoteSeparator? applyPageLayout(
     WmlSection section, {
@@ -1446,7 +1449,9 @@ final class OdtReaderStyles {
       );
       final candidate = parsed.section;
       final separator = parsed.separator;
+      pageColor = parsed.color;
       final candidateSignature = [
+        parsed.color,
         candidate.pageSize.width,
         candidate.pageSize.height,
         candidate.margins.left,
@@ -2085,7 +2090,8 @@ final class OdtReaderStyles {
     WmlUnderline.wavyDouble => 'wave',
   };
 
-  static ({WmlSection section, WmlFootnoteSeparator? separator}) _pageLayout(
+  static ({WmlSection section, WmlFootnoteSeparator? separator, String? color})
+  _pageLayout(
     XmlElement layout, {
     required bool hasFootnotes,
     required bool libreOfficeZeroSeparatorLengths,
@@ -2119,7 +2125,9 @@ final class OdtReaderStyles {
     }
     final properties = _singleChild(layout, _style, 'page-layout-properties');
     final result = WmlSection();
-    if (properties == null) return (section: result, separator: null);
+    if (properties == null) {
+      return (section: result, separator: null, color: null);
+    }
     final values = <String, String>{};
     _mergeProperties(values, properties);
     String? take(String ns, String name) => values.remove('$ns/$name');
@@ -2160,9 +2168,14 @@ final class OdtReaderStyles {
       throw UnsupportedError('ODT page writing mode.');
     }
     final background = take(_fo, 'background-color');
-    if (background != null && background != 'transparent') {
+    if (background != null &&
+        background != 'transparent' &&
+        !RegExp(r'^#[0-9A-Fa-f]{6}$').hasMatch(background)) {
       throw UnsupportedError('ODT page background.');
     }
+    final color = background == null || background == 'transparent'
+        ? null
+        : background.substring(1).toUpperCase();
     final pageNumberFormat = take(_style, 'num-format');
     if (pageNumberFormat != null && pageNumberFormat != '1') {
       throw UnsupportedError('ODT page numbering format.');
@@ -2266,7 +2279,7 @@ final class OdtReaderStyles {
         separator.reservedHeight >= result.contentHeight) {
       throw UnsupportedError('ODT footnote separator consumes the page.');
     }
-    return (section: result, separator: separator);
+    return (section: result, separator: separator, color: color);
   }
 
   static void _validateDormantFootnoteSeparator(XmlElement separator) {

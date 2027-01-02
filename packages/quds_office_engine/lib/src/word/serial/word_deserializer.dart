@@ -10,6 +10,7 @@ import '../../visual/office_visual.dart';
 import '../../xml/namespaces.dart';
 import '../../xml/xml_node.dart';
 import '../../xml/xml_reader.dart';
+import '../../xml/xml_writer.dart';
 import '../math/omml_document.dart';
 import '../math/omml_io.dart';
 import '../model/wml_clone.dart';
@@ -243,6 +244,10 @@ class WordDeserializer {
       }
       if (_readMoveBoundary(reader, docUri) || _readCommentBoundary(reader)) {
         continue;
+      } else if (reader.depth == 2 &&
+          reader.localName == 'background' &&
+          reader.namespaceUri == OfficeNamespaces.w) {
+        _readPageBackground(XmlDocument.readElement(reader), document);
       } else if (WordBookmarkIo.isMarker(reader)) {
         _blockMarker(reader);
       } else if (reader.localName == 'p' &&
@@ -5739,6 +5744,28 @@ class WordDeserializer {
     }
   }
 
+  static void _readPageBackground(XmlElement node, WmlDocument document) {
+    // Pictures of a page are not read, and parts that nothing else uses can be
+    // gone when the document is saved.
+    bool refers(XmlElement element) =>
+        element.attributes.any(
+          (one) => one.namespaceUri == OfficeNamespaces.r,
+        ) ||
+        element.childElements.any(refers);
+    if (refers(node)) node.children.clear();
+    final color = node.getAttribute('color', namespaceUri: OfficeNamespaces.w);
+    final writer = XmlWriter();
+    node.writeTo(writer);
+    document
+      ..pageColor = RegExp(r'^[0-9A-Fa-f]{6}$').hasMatch(color ?? '')
+          ? color!.toUpperCase()
+          : null
+      ..sourcePageBackground = (
+        xml: writer.toXml(),
+        color: document.pageColor,
+      );
+  }
+
   void _readSettingsFlags(
     WmlDocument document,
     OpcPackage package,
@@ -5752,10 +5779,19 @@ class WordDeserializer {
           ? '/word/settings.xml'
           : package.relationshipsFor(docUri).resolve(rel),
     );
-    if (part == null) {
+    final settings = part == null
+        ? null
+        : WordSettingsIo.read(part.readText());
+    if (document.sourcePageBackground case final background?
+        when settings?.pageColor != true) {
+      // Word does not show it then.
+      document
+        ..pageColor = null
+        ..sourcePageBackground = (xml: background.xml, color: null);
+    }
+    if (settings == null) {
       return;
     }
-    final settings = WordSettingsIo.read(part.readText());
     document
       ..autoHyphenation = settings.autoHyphenation
       ..defaultTabStop = settings.defaultTabStop

@@ -225,7 +225,13 @@ abstract final class OfficePdfExport {
         in laid.pages.skip(from - 1).take(to - from + 1)) {
       layoutToPdf[page.index] = pdfPageIndex++;
       final _PageSink sink = _PageSink(page.width, page.height, pack, images);
-      sink.canvas.fillRect(0, 0, page.width, page.height, 'FFFFFF');
+      sink.canvas.fillRect(
+        0,
+        0,
+        page.width,
+        page.height,
+        document.pageColor ?? 'FFFFFF',
+      );
       for (final LaidOutBox frame in page.frames) {
         _paintFrame(sink, frame);
       }

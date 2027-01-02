@@ -47,6 +47,7 @@ class WordWindowView {
       ..sourceNoSpaceRaiseLower = source.sourceNoSpaceRaiseLower
       ..sourceSplitPageBreakAndParagraphMark =
           source.sourceSplitPageBreakAndParagraphMark
+      ..pageColor = source.pageColor
       ..watermark = source.watermark;
     return view;
   }

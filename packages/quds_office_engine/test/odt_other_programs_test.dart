@@ -335,7 +335,8 @@ void main() {
             '<style:page-layout style:name="pm1"><style:page-layout-properties '
             'fo:page-width="11in" fo:page-height="8.5in" '
             'style:print-orientation="landscape" fo:margin="1in" '
-            'fo:padding="0.25in"/><style:header-style>'
+            'fo:background-color="#ffffcc" fo:padding="0.25in"/>'
+            '<style:header-style>'
             '<style:header-footer-properties fo:min-height="0.5in" '
             'fo:margin-bottom="0.2in"/></style:header-style>'
             '</style:page-layout>',
@@ -350,6 +351,7 @@ void main() {
     expect([section.pageSize.width, section.pageSize.height], [792, 612]);
     expect([section.margins.left, section.margins.top], [90, 126]);
     expect(section.header.map(_text).join(), startsWith('Top '));
+    expect(document.pageColor, 'FFFFCC');
   });
 
   test('has boxes to check, and says what it leaves out', () async {

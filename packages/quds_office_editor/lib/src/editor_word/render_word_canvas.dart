@@ -4142,7 +4142,7 @@ class RenderWordCanvas extends RenderBox
     canvas.drawRect(
       Offset.zero & size,
       Paint()
-        ..color = compact ? _theme.pageBackground : _theme.canvasBackground,
+        ..color = compact ? _paper : _theme.canvasBackground,
     );
     if (compact) {
       if (laidOut.pages.isNotEmpty) {
@@ -4573,8 +4573,16 @@ class RenderWordCanvas extends RenderBox
     return _proofingLines[line] = _LineProofingGeometry(line);
   }
 
+  /// The color of the pages, unless they are dark to spare the eyes.
+  Color get _paper {
+    final own = document.pageColor;
+    return own == null || _theme.pageBackground.computeLuminance() < .5
+        ? _theme.pageBackground
+        : Color(0xFF000000 | int.parse(own, radix: 16));
+  }
+
   void _paintPageBackdrop(Canvas canvas, Rect rect) {
-    final key = (rect.size, _theme.pageBackground, _theme.pageBorder);
+    final key = (rect.size, _paper, _theme.pageBorder);
     var picture = _pageBackdrops[key];
     if (picture == null) {
       final recorder = ui.PictureRecorder();
@@ -6377,7 +6385,7 @@ class RenderWordCanvas extends RenderBox
       glyph == null ? line.x + 1 : glyph.x + glyph.advance / 2,
       line.y + line.height / 2,
     );
-    Color? background = _theme.pageBackground;
+    Color? background = _paper;
     // Follow the same painter order as _paintFrames: an outer cell/frame can
     // be covered by a nested paragraph shade or another filled container.
     // Pixels beneath pictures/charts are unknown; leave their overlay ink

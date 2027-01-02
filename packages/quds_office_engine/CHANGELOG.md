@@ -4,6 +4,8 @@ All notable changes to `quds_office_engine` are documented here.
 
 ## Unreleased
 
+- The color of the pages of a document (`w:background`) is read, shown in PDF files and written to
+  DOCX and ODT files: `WmlDocument.pageColor`. Before, saving a document lost it.
 - ODT files of LibreOffice, OpenOffice and other programs can be opened for writing
   (`OdtDocumentReader.openBytes`): styles, lists, tables, headers and footers, columns, notes,
   comments, tracked changes, links, pictures, charts, shapes and citations of Zotero. Before, one

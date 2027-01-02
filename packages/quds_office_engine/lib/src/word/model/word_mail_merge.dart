@@ -170,7 +170,7 @@ abstract final class WordMailMerge {
       mailMergeRecords: <Map<String, String>>[
         for (final Map<String, String> row in records) Map<String, String>.from(row),
       ],
-    );
+    )..pageColor = template.pageColor;
     if (records.isEmpty) {
       return out;
     }
