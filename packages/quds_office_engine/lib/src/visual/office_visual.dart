@@ -3806,10 +3806,13 @@ class OfficeVisual {
   OfficeDrawing? get drawing =>
       isPicture && imageBytes == null ? object?.drawing : null;
 
-  /// This visual with [number] where its shapes have the number of the page.
-  OfficeVisual onPage(int number) {
+  /// Whether its shapes have fields for the numbers of pages.
+  bool get hasFields => object?.drawing?.fields.isNotEmpty ?? false;
+
+  /// This visual with [valueOf] the instructions of the fields in its shapes.
+  OfficeVisual withFields(String? Function(String instruction) valueOf) {
     final (object, drawing) = (this.object, this.drawing);
-    if (object == null || drawing == null || drawing.pageNumbers.isEmpty) {
+    if (object == null || drawing == null || drawing.fields.isEmpty) {
       return this;
     }
     return copy()
@@ -3819,7 +3822,7 @@ class OfficeVisual {
         width: object.width,
         height: object.height,
         picture: object.picture,
-        drawing: drawing.onPage(number),
+        drawing: drawing.withFields(valueOf),
       );
   }
 

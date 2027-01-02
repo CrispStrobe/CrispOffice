@@ -202,8 +202,9 @@ bool _outline(
   double x,
   double y,
   double w,
-  double h,
-) {
+  double h, {
+  bool stroke = false,
+}) {
   var (path, width, height) = (shape.path, shape.pathWidth, shape.pathHeight);
   if (PresetPaths.ofShape(shape, w, h) case final own?) {
     (path, width, height) = (
@@ -218,6 +219,7 @@ bool _outline(
   final sx = width != null && width > 0 ? w / width : 1 / 12700;
   final sy = height != null && height > 0 ? h / height : 1 / 12700;
   for (final (index, point) in path.indexed) {
+    if (stroke && point.bare) continue;
     if (point.close) {
       canvas.closePath();
     } else if (index == 0 || point.move) {
@@ -363,7 +365,7 @@ void _strokeLine(
     }
     return;
   }
-  if (_outline(canvas, shape, x, y, w, h)) {
+  if (_outline(canvas, shape, x, y, w, h, stroke: true)) {
     canvas.stroke();
     return;
   }

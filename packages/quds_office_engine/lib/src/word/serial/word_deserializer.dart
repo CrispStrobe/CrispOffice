@@ -48,6 +48,7 @@ import 'word_serializer.dart';
 import 'word_settings_io.dart';
 import 'word_shape_group.dart';
 import 'word_table_property_io.dart';
+import 'word_vml_io.dart';
 import 'word_watermark_io.dart';
 
 part 'word_paragraph_style.dart';
@@ -159,6 +160,9 @@ class WordDeserializer {
   final Set<WmlTable> _tablesWithOwnDirection = Set<WmlTable>.identity();
   final Map<WmlTableCell, Map<String, (bool?, WmlCellBorder?)>>
   _cellBorderValues = Map.identity();
+
+  /// Borders that rows have instead of those of their table.
+  final Map<WmlTableRow, XmlElement> _rowBorders = Map.identity();
   final Set<WmlRunProps> _notBold = Set<WmlRunProps>.identity();
   final Set<WmlRunProps> _notItalic = Set<WmlRunProps>.identity();
 
@@ -192,6 +196,7 @@ class WordDeserializer {
     _tablesWithOwnBorderWidths.clear();
     _directCellMargins.clear();
     _tablesWithOwnDirection.clear();
+    _rowBorders.clear();
     _cellBorderValues.clear();
     _notBold.clear();
     _notItalic.clear();
@@ -200,6 +205,7 @@ class WordDeserializer {
     _nextSplitControlId = 0x30000000;
     _hasImportedControls = false;
     _hasImportedBookmarks = false;
+    _oldShapes.clear();
     _openFields.clear();
     _tocBoundaries.clear();
     _fieldCharNamespaces = null;
@@ -921,6 +927,8 @@ class WordDeserializer {
     _pendingVisuals.clear();
     _pendingEquations.clear();
     final WmlBlock? block;
+    final place = _inHeaderOrFooter ? _placeOnPage : onParagraphPicture;
+    var placed = false;
     _drawingDepth++;
 
     try {
@@ -932,9 +940,12 @@ class WordDeserializer {
             _readParagraph(inner, package, docUri),
         readBlockContent: (XmlPullReader inner) =>
             _readBlockContent(inner, package, docUri),
-        onParagraphPicture: _inHeaderOrFooter
-            ? _placeOnPage
-            : onParagraphPicture,
+        onParagraphPicture: place == null
+            ? null
+            : (picture) {
+                placed = true;
+                place(picture);
+              },
         onGroup: _shapeGroups.add,
         shapesAsPictures: _inHeaderOrFooter,
         pictureInTableCell: pictureInTableCell,
@@ -966,6 +977,7 @@ class WordDeserializer {
     } else if (block is WmlFrame) {
       _pendingFrames.add(block);
     }
+    _drawingKept = placed || block != null;
     return true;
   }
 
@@ -1316,6 +1328,52 @@ class WordDeserializer {
     return WordContentControlIo.capture(source, package, partUri);
   }
 
+  /// What stands in the line for the drawing in [run], which comes from the
+  /// file or is made of an old shape. Null if it belongs to the paragraph.
+  WmlInline? _readDrawing(
+    XmlPullReader source,
+    OpcPackage package,
+    String docUri,
+    WmlRun run, {
+    required _ParagraphPictureScope? pictureScope,
+    required bool formatChanged,
+  }) {
+    final int pendingBefore = _pendingVisuals.length;
+    WmlVisual? paragraphPicture;
+    if (!_takeDrawing(
+      source,
+      package,
+      docUri,
+      onParagraphPicture:
+          pictureScope != null &&
+              _openFields.isEmpty &&
+              _openCommentIds.isEmpty &&
+              !formatChanged
+          ? (picture) => paragraphPicture = picture
+          : null,
+      pictureInTableCell: pictureScope == _ParagraphPictureScope.tableCell,
+    )) {
+      final WmlObject? obj = _readObject(source, package, docUri);
+      return obj;
+    } else if (paragraphPicture != null) {
+      return WmlRun(text: '', inlineVisual: paragraphPicture);
+    } else if (_pendingVisuals.length == pendingBefore + 1 &&
+        (_pendingVisuals.last.visual.kind == OfficeVisualKind.picture ||
+            _pendingVisuals.last.visual.isChart) &&
+        !_pendingVisuals.last.visual.isDiagram &&
+        _pendingVisuals.last.visual.picture.wrap == PictureWrap.inline) {
+      // An inline picture stays in its line of text (settled in
+      // _settleInlinePictures once the paragraph is complete).
+      return WmlRun(
+        text: _inlinePictureChar,
+        properties: run.properties.copy(),
+        commentIds: List<int>.of(_openCommentIds),
+        inlineVisual: _pendingVisuals.removeLast(),
+      );
+    }
+    return null;
+  }
+
   void _readRunInlines(
     XmlPullReader reader,
     OpcPackage package,
@@ -1533,9 +1591,22 @@ class WordDeserializer {
           );
           run.text = '';
         }
+        final source = XmlDocument.readElement(reader);
+        if (_oldShapes.drawingOf(source) case final drawing?) {
+          final drawn = _readDrawing(
+            WordMarkupCompatibilityReader(drawing)..next(),
+            package,
+            docUri,
+            run,
+            pictureScope: pictureScope,
+            formatChanged: formattingChange != null,
+          );
+          if (drawn != null) (inlines ??= <WmlInline>[]).add(drawn);
+          if (_drawingKept) continue;
+        }
         (inlines ??= <WmlInline>[]).add(
           _readEmbedded(
-            reader,
+            source,
             package,
             docUri,
             run,
@@ -1553,7 +1624,7 @@ class WordDeserializer {
           run.text = '';
         }
         final embedded = _readEmbedded(
-          reader,
+          XmlDocument.readElement(reader),
           package,
           docUri,
           run,
@@ -1571,45 +1642,15 @@ class WordDeserializer {
           );
           run.text = '';
         }
-        final int pendingBefore = _pendingVisuals.length;
-        WmlVisual? paragraphPicture;
-        if (!_takeDrawing(
+        final drawn = _readDrawing(
           reader,
           package,
           docUri,
-          onParagraphPicture:
-              pictureScope != null &&
-                  _openFields.isEmpty &&
-                  _openCommentIds.isEmpty &&
-                  formattingChange == null
-              ? (picture) => paragraphPicture = picture
-              : null,
-          pictureInTableCell: pictureScope == _ParagraphPictureScope.tableCell,
-        )) {
-          final WmlObject? obj = _readObject(reader, package, docUri);
-          if (obj != null) {
-            (inlines ??= <WmlInline>[]).add(obj);
-          }
-        } else if (paragraphPicture != null) {
-          (inlines ??= <WmlInline>[]).add(
-            WmlRun(text: '', inlineVisual: paragraphPicture),
-          );
-        } else if (_pendingVisuals.length == pendingBefore + 1 &&
-            (_pendingVisuals.last.visual.kind == OfficeVisualKind.picture ||
-                _pendingVisuals.last.visual.isChart) &&
-            !_pendingVisuals.last.visual.isDiagram &&
-            _pendingVisuals.last.visual.picture.wrap == PictureWrap.inline) {
-          // An inline picture stays in its line of text (settled in
-          // _settleInlinePictures once the paragraph is complete).
-          (inlines ??= <WmlInline>[]).add(
-            WmlRun(
-              text: _inlinePictureChar,
-              properties: run.properties.copy(),
-              commentIds: List<int>.of(_openCommentIds),
-              inlineVisual: _pendingVisuals.removeLast(),
-            ),
-          );
-        }
+          run,
+          pictureScope: pictureScope,
+          formatChanged: formattingChange != null,
+        );
+        if (drawn != null) (inlines ??= <WmlInline>[]).add(drawn);
       }
     }
     final run = activeRun;
@@ -2542,6 +2583,12 @@ class WordDeserializer {
     return root;
   }
 
+  /// Reads shapes from before 2007.
+  final _oldShapes = WordVmlIo();
+
+  /// Whether the last drawing has become something in the document.
+  var _drawingKept = false;
+
   // -- complex-field spans --------------------------------------------------
   // Open fields across paragraphs (a TOC spans many). Each entry is the begin
   // boundary plus whether its instruction marked it as a TOC.
@@ -3387,6 +3434,7 @@ class WordDeserializer {
         _unsupportedControl(docUri, 'content control wrapping table rows');
       }
     }
+    _applyRowBorders(table);
     _applyTableStyleToCells(table);
     table.properties.importedValues = WordTablePropertyIo.values(
       table.properties,
@@ -3758,6 +3806,7 @@ class WordDeserializer {
     _directCellMargins.clear();
     _tablesWithOwnDirection.clear();
     _cellBorderValues.clear();
+    _rowBorders.clear();
     return styledTables;
   }
 
@@ -3896,6 +3945,11 @@ class WordDeserializer {
         } else {
           row.tableSpacingExceptionTwips = spacing;
         }
+      } else if (inRowTableException &&
+          reader.depth == depth + 2 &&
+          reader.localName == 'tblBorders' &&
+          reader.namespaceUri == OfficeNamespaces.w) {
+        _rowBorders[row] = XmlDocument.readElement(reader);
       } else if (inRowTableException &&
           reader.depth == depth + 2 &&
           reader.localName == 'tblCellMar' &&
@@ -4144,6 +4198,86 @@ class WordDeserializer {
       }
     }
     return cell;
+  }
+
+  /// Gives cells the borders that only their row has, where they differ from
+  /// those of the table and the cells have none of their own.
+  void _applyRowBorders(WmlTable table) {
+    if (!table.rows.any(_rowBorders.containsKey)) return;
+    Map<String, XmlElement> edges(XmlElement? borders) => {
+      for (final border in borders?.childElements ?? const <XmlElement>[])
+        if (border.namespaceUri == OfficeNamespaces.w)
+          switch (border.localName) {
+            'left' => 'start',
+            'right' => 'end',
+            final name => name,
+          }: border,
+    };
+    bool same(XmlElement a, XmlElement? b) =>
+        b != null &&
+        const ['val', 'sz', 'color', 'themeColor'].every(
+          (name) =>
+              a.getAttribute(name, namespaceUri: OfficeNamespaces.w) ==
+              b.getAttribute(name, namespaceUri: OfficeNamespaces.w),
+        );
+    final source = table.properties.sourcePropertiesXml;
+    final common = edges(
+      source == null || source.isEmpty
+          ? null
+          : WordPropertyIo.parse(
+              source,
+              'tblPr',
+            ).firstChild('tblBorders', namespaceUri: OfficeNamespaces.w),
+    );
+    // The columns where a cell is merged with the one above.
+    Set<int> merged(int row) {
+      if (row >= table.rows.length) return const {};
+      var column = table.rows[row].gridBefore;
+      return {
+        for (final cell in table.rows[row].cells)
+          if ((column += cell.gridSpan, cell.vMerge).$2 == WmlVMerge.cont)
+            column - cell.gridSpan,
+      };
+    }
+
+    for (final (index, row) in table.rows.indexed) {
+      final own = edges(_rowBorders.remove(row))
+        ..removeWhere((name, border) => same(border, common[name]));
+      if (own.isEmpty) continue;
+      final (above, below) = (merged(index), merged(index + 1));
+      var column = row.gridBefore;
+      for (final (place, cell) in row.cells.indexed) {
+        final start = column;
+        column += cell.gridSpan;
+        final values = _cellBorderValues[cell] ??= {};
+        for (final (edge, old, name) in [
+          if (!above.contains(start))
+            ('top', 'top', index == 0 ? 'top' : 'insideH'),
+          if (!below.contains(start))
+            (
+              'bottom',
+              'bottom',
+              index == table.rows.length - 1 ? 'bottom' : 'insideH',
+            ),
+          ('start', 'left', place == 0 ? 'start' : 'insideV'),
+          (
+            'end',
+            'right',
+            place == row.cells.length - 1 ? 'end' : 'insideV',
+          ),
+        ]) {
+          final border = own[name];
+          if (border == null ||
+              values.containsKey(edge) ||
+              values.containsKey(old)) {
+            continue;
+          }
+          if (_readCellBorderInk(border) case final ink?) {
+            values[edge] = (ink.style != 'nil' && ink.style != 'none', ink);
+          }
+        }
+      }
+    }
   }
 
   void _readTcBorders(XmlPullReader reader, WmlTableCell cell) {
@@ -5818,13 +5952,12 @@ class WordDeserializer {
 
   /// Keeps an embedded object's preview and its original package references.
   WmlInline? _readEmbedded(
-    XmlPullReader reader,
+    XmlElement element,
     OpcPackage package,
     String docUri,
     WmlRun run, {
     required bool allowFloating,
   }) {
-    final element = XmlDocument.readElement(reader);
     final visual = WordObjectIo.read(
       element,
       package,

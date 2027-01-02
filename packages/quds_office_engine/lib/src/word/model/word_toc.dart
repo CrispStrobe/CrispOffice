@@ -420,7 +420,7 @@ abstract final class WordToc {
         if (line.paragraphIndex < 0 || pages.containsKey(line.paragraphIndex)) {
           continue;
         }
-        pages[line.paragraphIndex] = page.index + 1;
+        pages[line.paragraphIndex] = page.numbers.number;
       }
     }
     var changed = false;

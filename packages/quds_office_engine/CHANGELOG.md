@@ -4,6 +4,18 @@ All notable changes to `quds_office_engine` are documented here.
 
 ## Unreleased
 
+- Numbers of pages in headers and footers count where other text is around them, as in "Page 1 of 3",
+  and also in shapes (`WordPageNumbers`): the page, all pages, the section and its pages. They begin
+  anew and have the form that their section or their field asks for, as Roman, Hebrew and Arabic
+  numbers. Before, such a footer had the saved numbers on all pages. Tables of contents name the
+  same numbers.
+- Shapes, groups and text boxes that Word 2003 and older ones wrote (`w:pict`) are seen and can be
+  changed, also in `.doc` files. They are saved as Word writes them now. WordArt, text that goes on
+  in another box and fills with a picture stay as they are in the file.
+- Free forms with several outlines have area and line only where the file says so, and the scrolls and
+  nine more forms of flowcharts are drawn. They were rectangles.
+- Borders that only some rows of a Word table have (`w:tblPrEx`) are kept.
+- Small floating pictures and shapes in table cells keep their size. They were at least 24 points.
 - The color of the pages of a document (`w:background`) is read, shown in PDF files and written to
   DOCX and ODT files: `WmlDocument.pageColor`. Before, saving a document lost it.
 - ODT files of LibreOffice, OpenOffice and other programs can be opened for writing

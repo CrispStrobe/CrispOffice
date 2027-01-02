@@ -286,6 +286,7 @@ mixin _ShapePainting {
             w != null && w > 0 ? r.width / w : 1 / 12700,
             h != null && h > 0 ? r.height / h : 1 / 12700,
             closed: w == null,
+            stroke: paint.style == PaintingStyle.stroke,
           ),
         );
       default:
@@ -299,9 +300,11 @@ mixin _ShapePainting {
     double sx,
     double sy, {
     required bool closed,
+    bool stroke = false,
   }) {
     final path = Path();
     for (final (index, point) in points.indexed) {
+      if (stroke && point.bare) continue;
       if (point.close) {
         path.close();
       } else if (index == 0 || point.move) {

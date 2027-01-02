@@ -42,7 +42,7 @@ abstract final class WordObjectIo {
     if (others || images.length != 1) return null;
     final (shape, image) = images.single;
     if (shape.parent != element && shape.parent?.parent != element) return null;
-    final style = _style(shape);
+    final style = styleOf(shape);
     if (style['visibility'] == 'hidden') return null;
     if (style['position'] == 'relative') return null;
     if (style['position'] == 'absolute' && !allowFloating) return null;
@@ -57,8 +57,8 @@ abstract final class WordObjectIo {
         .getPart(relationships.resolve(relationship))
         ?.bytesView;
     if (bytes == null || bytes.isEmpty) return null;
-    final width = _points(style['width']) ?? _twips(element, 'dxaOrig');
-    final height = _points(style['height']) ?? _twips(element, 'dyaOrig');
+    final width = points(style['width']) ?? _twips(element, 'dxaOrig');
+    final height = points(style['height']) ?? _twips(element, 'dyaOrig');
     if (width == null || height == null || width <= 0 || height <= 0) {
       return null;
     }
@@ -71,10 +71,10 @@ abstract final class WordObjectIo {
     final rotation = double.tryParse(style['rotation'] ?? '');
     final border = _readBorder(shape);
     final picture = PictureAdjust(
-      cropLeft: _part(image.getAttribute('cropleft')),
-      cropTop: _part(image.getAttribute('croptop')),
-      cropRight: _part(image.getAttribute('cropright')),
-      cropBottom: _part(image.getAttribute('cropbottom')),
+      cropLeft: partOf(image.getAttribute('cropleft')),
+      cropTop: partOf(image.getAttribute('croptop')),
+      cropRight: partOf(image.getAttribute('cropright')),
+      cropBottom: partOf(image.getAttribute('cropbottom')),
       rotationDeg: rotation != null && rotation.isFinite ? rotation % 360 : 0,
       borderColor: border.color,
       borderWidth: border.width,
@@ -156,7 +156,7 @@ abstract final class WordObjectIo {
         return;
       }
       if (sized || rotated || placement != null) {
-        final style = _style(shape);
+        final style = styleOf(shape);
         if (sized) {
           style['width'] = '${_number(visual.width)}pt';
           style['height'] = '${_number(visual.height)}pt';
@@ -226,8 +226,8 @@ abstract final class WordObjectIo {
         style.containsKey('mso-top-percent')) {
       return null;
     }
-    final x = _points(style['margin-left'] ?? style['left']);
-    final y = _points(style['margin-top'] ?? style['top']);
+    final x = points(style['margin-left'] ?? style['left']);
+    final y = points(style['margin-top'] ?? style['top']);
     if (x == null || y == null || !x.isFinite || !y.isFinite) return null;
     final wrap = shape.firstChild('wrap', namespaceUri: _w10);
     final layer = int.tryParse(style['z-index'] ?? '');
@@ -256,7 +256,7 @@ abstract final class WordObjectIo {
     }
     double? distance(String edge) {
       final raw = style['mso-wrap-distance-$edge'];
-      final value = raw == null ? 0.0 : _points(raw);
+      final value = raw == null ? 0.0 : points(raw);
       return value != null && value.isFinite && value >= 0 ? value : null;
     }
 
@@ -419,7 +419,7 @@ abstract final class WordObjectIo {
       return (color: '', width: 0);
     }
     final rgb = _borderColor(color ?? '000000');
-    final width = weight == null ? 1.0 : _points(weight);
+    final width = weight == null ? 1.0 : points(weight);
     if (rgb == null || width == null || !width.isFinite || width <= 0) {
       return (color: '', width: 0);
     }
@@ -473,7 +473,8 @@ abstract final class WordObjectIo {
     return true;
   }
 
-  static Map<String, String> _style(XmlElement shape) => {
+  /// What the `style` of [shape] says.
+  static Map<String, String> styleOf(XmlElement shape) => {
     for (final part in (shape.getAttribute('style') ?? '').split(';'))
       if (part.indexOf(':') case final colon when colon > 0)
         part.substring(0, colon).trim(): part.substring(colon + 1).trim(),
@@ -486,7 +487,8 @@ abstract final class WordObjectIo {
     return value == null ? null : value / 20;
   }
 
-  static double? _points(String? text) {
+  /// A length with its unit, in points.
+  static double? points(String? text) {
     final match = RegExp(r'^(-?[\d.]+)\s*([a-z]*)$').firstMatch(text ?? '');
     final value = double.tryParse(match?[1] ?? '');
     final unit = switch (match?[2]) {
@@ -502,7 +504,8 @@ abstract final class WordObjectIo {
   }
 
   /// A part of a side, which is written as `16384f`, `.25` or `25%`.
-  static double _part(String? text) {
+  /// It is less than 1, unless it may be the [whole].
+  static double partOf(String? text, {bool whole = false}) {
     if (text == null) return 0;
     final (number, unit) = text.endsWith('f')
         ? (text.substring(0, text.length - 1), 65536)
@@ -510,7 +513,7 @@ abstract final class WordObjectIo {
         ? (text.substring(0, text.length - 1), 100)
         : (text, 1);
     final value = (double.tryParse(number) ?? 0) / unit;
-    return value.abs() < 1 ? value : 0;
+    return whole || value.abs() < 1 ? value : 0;
   }
 
   static String _number(double value) =>

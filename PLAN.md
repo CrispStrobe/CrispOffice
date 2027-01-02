@@ -17,9 +17,13 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
 ## Next
 
 - [ ] **Word documents of old versions**
-  - Old VML text boxes, WordArt, and pictures with unsupported anchor geometry still need rendering support.
+  - WordArt, text that goes on from one box in another, fills with a picture or a pattern, and pictures with unsupported anchor geometry still need rendering support. Groups of shapes in `.doc` files are lost when they are converted.
   - Inline and explicitly positioned body previews keep their original embeddings. Square and top-and-bottom wrapping work with offsets. Floating previews in tables or other stories, alignment anchors, and contour wrap still need support.
   - Text in turned shapes is not turned with them. Stars and others in a group become free forms in ODT files.
+
+- [ ] **Headers and footers of Word documents**
+  - Each line has one look and one font size, long ones are not wrapped, and tables are only their paragraphs. They should be laid out as the text of the pages is.
+  - Curved arrows and ribbons (`curvedLeftArrow`, `ribbon2` and others) are drawn as rectangles.
 
 - [ ] **ODT files of other programs** — They open, as Word documents do. 54 files of LibreOffice were compared page by page. What is still missing:
   - Tables within a cell become paragraphs there, as in Word files.

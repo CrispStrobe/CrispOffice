@@ -22,6 +22,7 @@ import '../model/wml_run_edit.dart';
 import '../model/word_fields.dart';
 import '../model/word_link.dart';
 import '../model/word_notes.dart';
+import '../model/word_page_numbers.dart';
 import '../model/word_small_caps.dart';
 import '../model/word_table.dart';
 import '../model/word_table_double_border.dart';
@@ -34,6 +35,7 @@ part 'word_contained_layout.dart';
 part 'word_chrome_frames.dart';
 part 'word_incremental_layout.dart';
 part 'word_note_layout.dart';
+part 'word_page_number_layout.dart';
 part 'word_run_measure.dart';
 part 'word_table_row_layout.dart';
 part 'word_table_border_layout.dart';
@@ -873,6 +875,14 @@ class LaidOutPage {
 
   /// How the engine made this page, so incremental layout can remake it.
   _PageOrigin? _origin;
+
+  /// The numbers that its header and footer show.
+  WordPageNumbers get numbers => _numbers;
+  late WordPageNumbers _numbers = WordPageNumbers(
+    number: index + 1,
+    pages: index + 1,
+    section: sectionIndex + 1,
+  );
 }
 
 /// A line's position in the document's ordered pages and body lines.
@@ -2307,6 +2317,7 @@ class WordLayoutEngine {
     if (updateFields) {
       WordFields.update(document, pageCount: pages.length);
     }
+    _numberPages(pages);
     if (state != null) {
       state.flowPages = flowPages;
       if (hasNotes) {
@@ -2674,7 +2685,9 @@ class WordLayoutEngine {
         notes: page.notes.sublist(0, notes.endnoteLines),
         headerBand: page.headerBand,
         footerBand: page.footerBand,
-      ).._origin = page._origin;
+      )
+        .._origin = page._origin
+        .._numbers = page._numbers;
 
   void _verifyIncremental(WmlDocument document, LaidOutDocument incremental) {
     final bool saved = incrementalLayout;
@@ -7505,7 +7518,8 @@ class WordLayoutEngine {
 
   List<LaidOutBox> _chromeVisualFrames(
     WmlSection section,
-    int pageNumber, {
+    int pageNumber,
+    WordPageNumbers numbers, {
     required bool firstInSection,
     required bool isFooter,
   }) {
@@ -7592,7 +7606,7 @@ class WordLayoutEngine {
         );
         frames.add(
           _visualBox(
-            visual.onPage(pageNumber),
+            visual.withFields(numbers.valueOf),
             _pictureX(visual, left, across, visual.width, pageNumber - 1),
             _pictureY(visual, top, down, visual.height),
             visual.width,
@@ -7955,8 +7969,9 @@ class WordLayoutEngine {
   LaidOutBox _hostedFrameBox(WmlFrame frame, LaidOutBox space) => LaidOutBox(
     x: space.x,
     y: space.y,
-    width: space.width,
-    height: space.height,
+    // Lines that are level or upright have only one of them.
+    width: frame.width == 0 ? 0 : space.width,
+    height: frame.height == 0 ? 0 : space.height,
     fillColor: frame.fillColor,
     strokeColor: frame.strokeColor ?? '00000000',
     kind: LaidOutBoxKind.frame,
@@ -8138,11 +8153,13 @@ class WordLayoutEngine {
     final bool absolute =
         visual.picture.wrap == PictureWrap.behind ||
         visual.picture.wrap == PictureWrap.inFront;
+    // Small pictures keep their size.
+    double smallest(double size) => visual.isPicture && size > 0 ? 0 : 24;
     double fittedWidth(double referenceWidth) {
       final limit = visual.picture.horizontalReference?.isSideMargin == true
           ? section.pageSize.width
           : referenceWidth;
-      return visual.width.clamp(math.min(24, limit), limit);
+      return visual.width.clamp(math.min(smallest(visual.width), limit), limit);
     }
 
     (double, double) bounds(double x, double width, int index) =>
@@ -8162,10 +8179,11 @@ class WordLayoutEngine {
           ? section.pageSize.height
           : maxHeightOverride ?? section.contentHeight,
     );
-    final double height = _heightAt(
-      visual,
-      width,
-    ).clamp(math.min(24, heightLimit), heightLimit);
+    final ownHeight = _heightAt(visual, width);
+    final double height = ownHeight.clamp(
+      math.min(smallest(ownHeight), heightLimit),
+      heightLimit,
+    );
     if (absolute || visual.picture.hasFixedVerticalReference) {
       final x = _insidePage(
         _pictureX(visual, referenceX, referenceWidth, width, pageIndex),
@@ -8666,15 +8684,23 @@ class WordLayoutEngine {
     required int sectionIndex,
     required bool firstInSection,
   }) {
+    // Until all pages are there.
+    final numbers = WordPageNumbers(
+      number: index + 1,
+      pages: index + 1,
+      section: sectionIndex + 1,
+    );
     final List<LaidOutLine> headerLines = _chromeLines(
       section,
       index + 1,
+      numbers,
       section.headerForPage(index + 1, firstInSection: firstInSection),
       isFooter: false,
     );
     final List<LaidOutLine> footerLines = _chromeLines(
       section,
       index + 1,
+      numbers,
       section.footerForPage(index + 1, firstInSection: firstInSection),
       isFooter: true,
     );
@@ -8704,12 +8730,14 @@ class WordLayoutEngine {
         ..._chromeVisualFrames(
           section,
           index + 1,
+          numbers,
           firstInSection: firstInSection,
           isFooter: false,
         ),
         ..._chromeVisualFrames(
           section,
           index + 1,
+          numbers,
           firstInSection: firstInSection,
           isFooter: true,
         ),
@@ -8734,6 +8762,7 @@ class WordLayoutEngine {
       sectionIndex,
       firstInSection,
       frames.length,
+      page.frames.length - frames.length,
     );
     _attachNotes(page, section);
     _attachLineNumbers(page, section);
@@ -8990,6 +9019,7 @@ class WordLayoutEngine {
   List<LaidOutLine> _chromeLines(
     WmlSection section,
     int pageNumber,
+    WordPageNumbers numbers,
     List<WmlParagraph> story, {
     required bool isFooter,
   }) {
@@ -9019,7 +9049,11 @@ class WordLayoutEngine {
           (left: section.margins.left, width: section.contentWidth);
       final WmlDocument? doc = _layoutDoc;
       final String source = paragraph.text.replaceAll('\uFFFC', ' ');
-      final String raw = source.trim();
+      final numbered = WordPageNumbers.isIn(paragraph)
+          ? numbers.textOf(paragraph)
+          : null;
+      final shown = numbered?.text.replaceAll('\uFFFC', ' ') ?? source;
+      final String raw = shown.trim();
       if (isFooter || frame != null) {
         for (final boundary
             in paragraph.inlines.whereType<WmlFieldBoundary>()) {
@@ -9043,7 +9077,7 @@ class WordLayoutEngine {
       final WmlRunProps run =
           (frame != null && raw.isEmpty ? props.importedParagraphMark : null) ??
           WmlRunEdit.propsAt(paragraph, 0);
-      final int rawStart = source.length - source.trimLeft().length;
+      final int rawStart = shown.length - shown.trimLeft().length;
       final String text;
       var generated = false;
       if (doc != null &&
@@ -9053,12 +9087,13 @@ class WordLayoutEngine {
           paragraph,
           document: doc,
           pageNumber: pageNumber,
-          pageCount: math.max(pageNumber, 1),
+          pageCount: numbers.pages,
+          numbers: numbers,
         );
         text = resolved.isEmpty ? raw : resolved;
         generated = true;
       } else if (_isStandaloneChromePageField(paragraph)) {
-        text = '$pageNumber';
+        text = raw;
         generated = true;
       } else {
         text = raw;
@@ -9069,7 +9104,11 @@ class WordLayoutEngine {
       // no authored offsets, even when their cache happens to match the text.
       final offsets = List<int?>.generate(
         text.length + 1,
-        (index) => generated ? null : rawStart + index,
+        (index) => generated
+            ? null
+            : numbered == null
+            ? rawStart + index
+            : numbered.offsets[rawStart + index],
       );
       final size = run.fontSizePoints > 0 ? run.fontSizePoints : 11.0;
       final point = text.isEmpty ? 0x20 : text.runes.first;

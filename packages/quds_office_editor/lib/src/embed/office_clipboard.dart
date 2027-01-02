@@ -635,10 +635,9 @@ PmlShape cloneClipboardShape(
     fontSizePt: source.fontSizePt,
     strokeColor: source.strokeColor,
     strokeWidth: source.strokeWidth,
-    path: <PmlPathPoint>[
-      for (final PmlPathPoint point in source.path)
-        PmlPathPoint(point.x, point.y),
-    ],
+    path: [...source.path],
+    pathWidth: source.pathWidth,
+    pathHeight: source.pathHeight,
     visual: source.visual?.copy(),
     table: source.table?.copy(),
     rightToLeft: source.rightToLeft,

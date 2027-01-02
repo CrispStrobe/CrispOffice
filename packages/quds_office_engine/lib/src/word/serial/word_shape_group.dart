@@ -10,7 +10,7 @@ import '../../xml/xml_reader.dart';
 import '../../xml/xml_writer.dart';
 import '../model/wml_document.dart';
 import '../model/wml_shape.dart';
-import '../model/word_fields.dart';
+import '../model/word_page_numbers.dart';
 import '../properties/wml_properties.dart';
 import 'word_opaque_io.dart';
 import 'word_shape_io.dart';
@@ -27,8 +27,8 @@ final class WordShapeGroup {
   final List<({PmlShape shape, List<WmlParagraph> paragraphs, String? color})>
   _texts;
 
-  /// The runs that are the number of the page.
-  final Set<WmlRun> _pageNumbers;
+  /// The runs that are numbers of pages, with the instructions of their fields.
+  final Map<WmlRun, String> _pageNumbers;
 
   /// The paragraphs in the shapes, whose styles are still to be applied, and
   /// the color of the shape for them.
@@ -92,7 +92,7 @@ final class WordShapeGroup {
     final texts =
         <({PmlShape shape, List<WmlParagraph> paragraphs, String? color})>[];
     final seen = <PmlShape>[];
-    final pageNumbers = Set<WmlRun>.identity();
+    final pageNumbers = Map<WmlRun, String>.identity();
     for (final shape in shapes) {
       final place = shape.transform;
       if (left != 0 || top != 0) {
@@ -218,8 +218,8 @@ final class WordShapeGroup {
         },
         fontFamily: look.asciiFont,
       );
-      if (_pageNumbers.contains(run)) {
-        visual.object?.drawing?.pageNumbers.add(result);
+      if (_pageNumbers[run] case final code?) {
+        visual.object?.drawing?.fields[result] = code;
       }
       return result;
     }
@@ -372,10 +372,13 @@ final class WordShapeGroup {
     }
   }
 
+  /// Any numbers, to see which fields have them.
+  static const _numbers = WordPageNumbers(number: 1, pages: 1);
+
   /// The paragraphs in [story], with the sources of their looks.
   static Iterable<WmlParagraph> _paragraphs(
     XmlElement story,
-    Set<WmlRun> pageNumbers,
+    Map<WmlRun, String> pageNumbers,
   ) sync* {
     for (final child in story.childElements) {
       if (child.localName == 'p') {
@@ -388,7 +391,10 @@ final class WordShapeGroup {
     }
   }
 
-  static WmlParagraph _paragraph(XmlElement element, Set<WmlRun> pageNumbers) {
+  static WmlParagraph _paragraph(
+    XmlElement element,
+    Map<WmlRun, String> pageNumbers,
+  ) {
     final paragraph = WmlParagraph();
     final properties = element.firstChild('pPr');
     paragraph.properties
@@ -436,13 +442,13 @@ final class WordShapeGroup {
                 .where(
                   (field) =>
                       field.state[0] &&
-                      WordFields.isPlainPageInstruction('${field.code}'),
+                      _numbers.valueOf('${field.code}') != null,
                 )
                 .firstOrNull;
             if (number != null) {
               if (number.state[1]) continue;
               number.state[1] = true;
-              pageNumbers.add(run);
+              pageNumbers[run] = '${number.code}';
             }
             paragraph.inlines.add(run);
           case 'fldSimple':
