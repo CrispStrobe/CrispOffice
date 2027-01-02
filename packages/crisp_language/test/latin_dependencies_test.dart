@@ -21,6 +21,40 @@ void main() {
     features: 'Case=Acc|Number=Sing',
   );
   const p = Reading(lemma: 'ad', form: 'ad', pos: 'prep', features: '');
+  test(
+    'coordinated accusatives share the object role without changing the paradigm',
+    () {
+      const nom = Reading(
+        lemma: 'donum',
+        form: 'donum',
+        pos: 'noun',
+        features: 'Gender=Neut|Case=Nom|Number=Sing',
+      );
+      const acc = Reading(
+        lemma: 'donum',
+        form: 'donum',
+        pos: 'noun',
+        features: 'Gender=Neut|Case=Acc|Number=Sing',
+      );
+      const et = Reading(lemma: 'et', form: 'et', pos: 'conj', features: '');
+      expect(latinCoordinatedObject([nom, acc], 'et', [o]), 1);
+      expect(latinCoordinatedObject([nom, acc], 'et', [nom, acc]), isNull);
+      expect(latinCoordinatedObject([nom, acc], 'in', [o]), isNull);
+      expect(latinCoordinatedObject([nom, o], 'ac', [o]), isNull);
+      final hints = latinDependencies(
+        [n, v, acc, et, o],
+        [' ', ' ', ' ', ' ', '.'],
+      );
+      expect(hints.map((h) => h?.relation), [
+        'nsubj',
+        'root',
+        'obj',
+        'cc',
+        'conj',
+      ]);
+      expect(hints.map((h) => h?.head), [1, null, 1, 4, 2]);
+    },
+  );
   test('case governance excludes direct object and preserves word order', () {
     final hints = latinDependencies([p, o, v, n], [' ', ' ', ' ', '.']);
     expect(hints.map((h) => h?.relation), ['case', 'obl', 'root', 'nsubj']);

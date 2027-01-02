@@ -297,6 +297,26 @@ LanguageAnalysis _latin(
             evidence.add('noun.agreement');
           }
         }
+        if (predictions == null &&
+            expected == null &&
+            lead.source == 'words' &&
+            lead.pos == 'noun' &&
+            adjacent(i, i + 1) &&
+            adjacent(i + 1, i + 2)) {
+          final partner = tokens[i + 2];
+          if (!choices.containsKey(partner.start) &&
+              !supplied.containsKey(partner.start)) {
+            final match = latinCoordinatedObject(
+              ordered,
+              tokens[i + 1].text,
+              partner.readings,
+            );
+            if (match != null) {
+              top = match;
+              evidence.add('coordinated.case');
+            }
+          }
+        }
         if (p != null && ordered[top].pos == pos) evidence.add('model.pos');
         if (expected != null && ordered[top].feature('Case') == expected) {
           evidence.add(previous != null ? 'preposition' : 'model.role');

@@ -1,6 +1,6 @@
 {
   "repository": "https://github.com/CrispStrobe/CrispEmbed",
-  "packageTree": "7c220450088e951390fa798f2ff6e494992be800",
+  "packageTree": "3463a4521f6c4db9e2bba31480319b14868b50fe",
   "sha256": {
     "LICENSE": "ddce111598e179ca6118a86ec7d1a62aaaab6fb007df49d7236b78d9085f3641",
     "README.md": "e88c9d2edf163e0404cc26cf55a015af069f63ebe4578ddd21b861c99050567c",
@@ -12,8 +12,8 @@
     "lib/latin_senses.dart": "56e335bb11a9b64947744c2245370b11788372fa5991dd4ad0822332f2380ccd",
     "lib/src/crispnlp.dart": "3a14b74a8addf02de5129511496032b4dc291ced5faa092a44c3e873334c610c",
     "lib/src/crispnlp_native.dart": "df6211ec450b3b6474193107726eefc7f26075471f9064a561a81ee05f2765d2",
-    "lib/src/latin_dependencies.dart": "0b043d404362484ca0436ea79c426b04fe1d988e02d6b0b1b28ff7d5f473fcd5",
-    "lib/src/latin_rules.dart": "e320e149276af7839446e2094b68bfc11257a7d2fd61235064f7a9994490494a",
+    "lib/src/latin_dependencies.dart": "c34946154add96ee777cddc04ec5f8e774944339349b3733275e809266c34141",
+    "lib/src/latin_rules.dart": "d26425ac9f5e2cf1ce51506335c7f11f64f3b6e5af2d786b05d5ba0d8022e6aa",
     "lib/src/nlp_preference.dart": "75fe9226416eed89c5c898cec9abe34c0d564f81ebefdb047b8a913c085310c6",
     "lib/src/nlp_preference_io.dart": "678cec063ef44e3e6440b28661a4b1b46372086b57b605e5142990173683a49d",
     "lib/src/words.dart": "20847ea7abf105b721b8feacb52c06834ec72181f80d050fe76a780f8159fae1",
@@ -25,7 +25,7 @@
     "test/classical_test.dart": "34c1817924a284e2efc669a9fbdb45e4e866545f042cbebb274da871cef396bb",
     "test/gender_options_test.dart": "28d575de1567ffb8fcd3cde7cff5284330b944908ef7ff5514b97b3199b5350a",
     "test/latin_context_test.dart": "e4d65c6f79d06aea3aef7e34c702f01868059fb4259a8cbdc16401c9fdd60e49",
-    "test/latin_dependencies_test.dart": "13dffad4d94ce3e646ba83781fab04ff2e31ebeafe8e0cc4197e4831ad863991",
+    "test/latin_dependencies_test.dart": "863585889357376cf554ea75463960fc4809a681429ae12514e125c4b054706e",
     "test/latin_domains_test.dart": "fcd5bb2675c17334e09f3aa07b39365af1b88bdb841350b746cda2f971514c17",
     "test/latin_senses_test.dart": "23e5752dba9da148c76bd27f53559d1b626b852d5cf8c9acd1b885058c7fd442",
     "test/latin_spelling_test.dart": "42526a9909854d18df370cae50dcda3ef21c2efd2be56f18bf76ecdb7e8ba1d3",

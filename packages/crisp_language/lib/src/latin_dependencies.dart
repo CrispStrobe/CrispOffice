@@ -4,6 +4,44 @@ part of '../classical.dart';
 /// lack a head. These hints never replace an annotated or predicted parse.
 typedef LatinLink = ({int? head, String relation, String evidence});
 
+const _latinCoordinators = {'et', 'atque', 'ac', 'aut', 'vel', 'uel'};
+
+/// A neuter nominative and accusative can share a form. Only break the
+/// tie when the adjacent coordinated noun has unambiguous accusative case.
+/// The caller checks punctuation, governance and explicit choices first.
+int? latinCoordinatedObject(
+  List<Reading> candidates,
+  String conjunction,
+  Iterable<Reading> partner,
+) {
+  if (candidates.length < 2 ||
+      !_latinCoordinators.contains(conjunction.toLowerCase()))
+    return null;
+  final lead = candidates.first;
+  if (lead.pos != 'noun' ||
+      lead.feature('Gender') != 'Neut' ||
+      lead.feature('Case') != 'Nom' ||
+      lead.source == 'spelling' ||
+      partner.isEmpty ||
+      !partner.every(
+        (r) =>
+            r.pos == 'noun' &&
+            r.feature('Case') == 'Acc' &&
+            r.source != 'spelling',
+      )) {
+    return null;
+  }
+  final target = lead.features.replaceFirst('Case=Nom', 'Case=Acc');
+  final index = candidates.indexWhere(
+    (r) =>
+        r.lemma == lead.lemma &&
+        r.pos == lead.pos &&
+        r.source == lead.source &&
+        r.features == target,
+  );
+  return index < 0 ? null : index;
+}
+
 /// Estimate a small set of dependencies from ranked readings. Callers split
 /// at passage boundaries and pass intervening punctuation in [after].
 List<LatinLink?> latinDependencies(List<Reading?> forms, List<String> after) {
@@ -39,6 +77,20 @@ List<LatinLink?> latinDependencies(List<Reading?> forms, List<String> after) {
           links[i - 1] = (head: i, relation: 'case', evidence: 'preposition');
           governed.add(i);
         }
+        continue;
+      }
+      if (c == 'Acc' &&
+          i >= start + 2 &&
+          forms[i - 1]?.pos == 'conj' &&
+          _latinCoordinators.contains(forms[i - 1]!.lemma.toLowerCase()) &&
+          (objects.contains(i - 2) || governed.contains(i - 2)) &&
+          forms[i - 2]?.feature('Case') == 'Acc') {
+        links[i - 1] = (head: i, relation: 'cc', evidence: 'coordination');
+        links[i] = (
+          head: i - 2,
+          relation: 'conj',
+          evidence: 'coordinated-case',
+        );
         continue;
       }
       if (c == 'Nom') subjects.add(i);
