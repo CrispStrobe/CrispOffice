@@ -2090,6 +2090,10 @@ class WordDeserializer {
         justification,
         rightToLeft: props.rightToLeft == true,
       );
+    } else if (props.rightToLeft == true &&
+        props.justification == WmlJustification.left) {
+      // Without w:jc, text begins where its direction does.
+      props.justification = WmlJustification.right;
     }
   }
 
@@ -5874,7 +5878,7 @@ class WordDeserializer {
       'end' => rightToLeft ? WmlJustification.left : WmlJustification.right,
       'both' || 'justify' => WmlJustification.justify,
       'distribute' => WmlJustification.distributed,
-      _ => WmlJustification.left,
+      _ => rightToLeft ? WmlJustification.right : WmlJustification.left,
     };
   }
 

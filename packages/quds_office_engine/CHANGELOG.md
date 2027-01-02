@@ -4,6 +4,15 @@ All notable changes to `quds_office_engine` are documented here.
 
 ## Unreleased
 
+- ODT files of LibreOffice, OpenOffice and other programs can be opened for writing
+  (`OdtDocumentReader.openBytes`): styles, lists, tables, headers and footers, columns, notes,
+  comments, tracked changes, links, pictures, charts, shapes and citations of Zotero. Before, one
+  thing that was not known was enough to refuse the file. `WmlDocument.leftOut` names what a file had
+  that has no place here. `OdtDocumentReader.readBytes` stays as strict as it was.
+- Paragraphs from right to left that say nothing about their alignment begin on the right, as in
+  Word. Most Hebrew and Arabic documents are like that, and were seen on the left.
+- Level and upright lines in Word documents stay so. They were 120 points high or 200 wide, and
+  therefore slanted.
 - Shapes and groups of shapes are written into ODT files as such, with their form, turn, place and
   text. Shapes were empty rectangles there, and groups left their name in the text. ODT files with
   drawn shapes can be opened, also those of LibreOffice; before, such a file was refused as a whole.

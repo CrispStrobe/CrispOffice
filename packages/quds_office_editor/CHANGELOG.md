@@ -4,6 +4,7 @@ All notable changes to `quds_office_editor` are documented here.
 
 ## Unreleased
 
+- ODT files of LibreOffice and other programs can be opened. Studio says what it could not take over.
 - Groups of shapes in Word documents are seen, and so are lines and shapes in headers and footers.
 - Shapes in Word documents, as ellipses, arrows and stars, are seen on the screen. Before, they were
   missing.

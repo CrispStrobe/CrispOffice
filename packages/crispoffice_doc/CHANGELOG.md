@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Read, search, convert, render and check ODT files of LibreOffice and other
+  programs, which were refused before.
 - Split model-facing context from local edit guards with `toInferenceJson`.
   Add optional typed origin records to reviewed proposals and the shared native
   `docx.recordAiOrigin` operation; restore metadata with text on rollback and

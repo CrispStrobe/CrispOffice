@@ -31,6 +31,7 @@ import 'odt_reader_shapes.dart';
 import 'odt_reader_styles.dart';
 import 'odt_reader_text_style.dart';
 import 'odt_table_borders.dart';
+import 'odt_to_docx.dart';
 import 'word_ai_origin_io.dart';
 
 const _svg = 'urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0';
@@ -166,6 +167,29 @@ abstract final class OdtDocumentReader {
     );
     document.sourceByteLength = source.length;
     return document;
+  }
+
+  /// Opens an OpenDocument text for reading and writing.
+  ///
+  /// What [readBytes] refuses is read as far as Word has the same. What it has
+  /// not is named in [WmlDocument.leftOut].
+  static Future<WmlDocument> openBytes(Uint8List bytes) async {
+    try {
+      return await readBytes(bytes);
+    } on Object catch (error, trace) {
+      if (error is! UnsupportedError &&
+          error is! FormatException &&
+          error is! OdfZoteroLimitException) {
+        rethrow;
+      }
+      try {
+        return await OdtToDocx.readBytes(bytes);
+      } on FormatException {
+        Error.throwWithStackTrace(error, trace);
+      } on UnsupportedError {
+        Error.throwWithStackTrace(error, trace);
+      }
+    }
   }
 
   /// Byte-based dispatch for the Word loader, independent of a file extension.

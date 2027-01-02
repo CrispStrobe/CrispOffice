@@ -1777,6 +1777,10 @@ class WmlDocument {
   /// Original package size in bytes for FILESIZE fields (host-supplied).
   int? sourceByteLength;
 
+  /// What the file had that is not in here, if it was one of another program:
+  /// `comments`, `forms`, `notes`, `objects`, `ruby`, `shapes` or `zotero`.
+  final Set<String> leftOut = {};
+
   /// Content-control IDs that the *source* package already used more than
   /// once, with their counts (set by the importer). Saving tolerates these
   /// pre-existing duplicates — Word does — while edits may not add more.

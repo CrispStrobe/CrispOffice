@@ -98,7 +98,7 @@ Future<void> _readText(
     case DocKind.odt:
       try {
         content.word = renderWord(
-          await OdtDocumentReader.readBytes(bytes),
+          await OdtDocumentReader.openBytes(bytes),
           includes,
         );
       } on Object {

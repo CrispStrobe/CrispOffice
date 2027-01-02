@@ -196,7 +196,7 @@ Future<WmlDocument> _word(
         ..addAll(readWordRtf(latin1.decode(bytes), preserveTables: true));
       return document;
     case DocKind.odt:
-      return OdtDocumentReader.readBytes(bytes);
+      return OdtDocumentReader.openBytes(bytes);
     default:
       return WordDeserializer().readBytes(bytes);
   }

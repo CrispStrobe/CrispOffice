@@ -45,7 +45,7 @@ Future<Object> decodeOfficeOpen(
   final documentOnly = kind == 'word-document';
   if ((kind == 'word' || documentOnly) && OdtDocumentReader.isOdt(bytes)) {
     emit(const OfficeOpenProgress(value: 0.42, stage: 'document'));
-    final WmlDocument document = await OdtDocumentReader.readBytes(bytes);
+    final WmlDocument document = await OdtDocumentReader.openBytes(bytes);
     if (documentOnly) {
       emit(const OfficeOpenProgress(value: 0.92, stage: 'apply'));
       return document;

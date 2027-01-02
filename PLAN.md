@@ -21,7 +21,10 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
   - Inline and explicitly positioned body previews keep their original embeddings. Square and top-and-bottom wrapping work with offsets. Floating previews in tables or other stories, alignment anchors, and contour wrap still need support.
   - Text in turned shapes is not turned with them. Stars and others in a group become free forms in ODT files.
 
-- [ ] **ODT files of LibreOffice** — A file is refused as a whole for one thing that is not known. Of 48 Word files that LibreOffice saved as ODT, none can be opened: most because of a font without a name, letters with the color of the window, tables with more properties, or drawings in headers. Read what matters, and say what was left out.
+- [ ] **ODT files of other programs** — They open, as Word documents do. 54 files of LibreOffice were compared page by page. What is still missing:
+  - Tables within a cell become paragraphs there, as in Word files.
+  - The color of the page, readings above words (ruby), form fields other than boxes to check, and embedded objects other than charts are left out.
+  - Titles of charts that the file does not say are made from their names.
 
 - [ ] **Portable Zotero libraries** — Check linked user and group items against the original Zotero profile. The [Linux desktop and web picker checks](docs/release-qualification.md#restore-a-disposable-library-through-zotero) passed with synthetic data.
 
