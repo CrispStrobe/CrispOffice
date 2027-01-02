@@ -234,7 +234,8 @@ final class _NlpLatin extends _Command {
       ..addFlag(
         'syntax',
         negatable: false,
-        help: 'Show tentative Latin dependencies with zero-based heads and evidence.',
+        help:
+            'Show tentative Latin dependencies with zero-based heads and evidence.',
       )
       ..addFlag(
         'document',
@@ -244,7 +245,8 @@ final class _NlpLatin extends _Command {
       ..addFlag(
         'georges',
         negatable: false,
-        help: 'Send the input text to local Georges at 127.0.0.1:8766 for German suggestions.',
+        help:
+            'Send the input text to local Georges at 127.0.0.1:8766 for German suggestions.',
       )
       ..addFlag(
         'predict',

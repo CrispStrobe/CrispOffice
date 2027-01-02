@@ -91,25 +91,28 @@ void main() {
     expect(model.filename, isNot(CrispNlpModel.hebrew.filename));
     expect(model.filename, isNot(CrispNlpModel.biblicalHebrew.filename));
   });
-  test('dictionary-assisted Biblical Hebrew resolves a separate pinned GGUF', () {
-    const model = CrispNlpModel.namesBiblicalHebrew;
-    expect(model.code, 'he-biblical-library-names');
-    expect(model.language, 'he');
-    expect(model.bytes, 11009664);
-    expect(model.filename, 'he_v3_biblical-library-names-q8_0.gguf');
-    expect(
-      model.sha256,
-      '234ccea5b9310ad0e1586ceaf9eb9a051f216ef88385178b80c37ffab8e56baa',
-    );
-    expect(
-      model.uri.toString(),
-      'https://huggingface.co/cstr/CrispNLP-GGUF/resolve/'
-      '411f3f9bb15480503872024e84037224106a1ba0/hebrew-biblical-library-names/'
-      'he_v3_biblical-library-names-q8_0.gguf',
-    );
-    expect(model.filename, isNot(CrispNlpModel.hebrew.filename));
-    expect(model.filename, isNot(CrispNlpModel.biblicalHebrew.filename));
-  });
+  test(
+    'dictionary-assisted Biblical Hebrew resolves a separate pinned GGUF',
+    () {
+      const model = CrispNlpModel.namesBiblicalHebrew;
+      expect(model.code, 'he-biblical-library-names');
+      expect(model.language, 'he');
+      expect(model.bytes, 11009664);
+      expect(model.filename, 'he_v3_biblical-library-names-q8_0.gguf');
+      expect(
+        model.sha256,
+        '234ccea5b9310ad0e1586ceaf9eb9a051f216ef88385178b80c37ffab8e56baa',
+      );
+      expect(
+        model.uri.toString(),
+        'https://huggingface.co/cstr/CrispNLP-GGUF/resolve/'
+        '411f3f9bb15480503872024e84037224106a1ba0/hebrew-biblical-library-names/'
+        'he_v3_biblical-library-names-q8_0.gguf',
+      );
+      expect(model.filename, isNot(CrispNlpModel.hebrew.filename));
+      expect(model.filename, isNot(CrispNlpModel.biblicalHebrew.filename));
+    },
+  );
   test('expanded Biblical Hebrew resolves a separate pinned GGUF', () {
     const model = CrispNlpModel.expandedBiblicalHebrew;
     expect(model.code, 'he-biblical-expanded');
