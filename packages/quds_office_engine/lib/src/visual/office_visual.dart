@@ -8,6 +8,7 @@ import '../builders/office_markup.dart';
 import '../sheet/serial/sheet_drawing_io.dart' show SmlChartCells;
 import '../sheet/styles/sml_styles.dart' show applyNumberFormat;
 import '../word/model/wml_document.dart' show WmlOpaqueBlock;
+import 'office_drawing.dart';
 
 /// In-document visual: picture, chart, or SmartArt-style diagram.
 enum OfficeVisualKind {
@@ -242,6 +243,24 @@ class PictureOuterShadow {
   final bool rotatesWithShape;
 }
 
+/// A size of a drawing that is given as parts of the page or its text area.
+/// It holds as long as the drawing has the [width] and [height] that it gave.
+final class PictureRelativeSize {
+  const PictureRelativeSize({
+    this.widthOf,
+    this.widthPart = 0,
+    this.heightOf,
+    this.heightPart = 0,
+    this.width = 0,
+    this.height = 0,
+  });
+
+  /// What the width and the height are parts of, by their names in the file.
+  final String? widthOf, heightOf;
+  final double widthPart, heightPart;
+  final double width, height;
+}
+
 /// Crop, tone, rotation, stroke, wrap, and effects applied to a picture.
 class PictureAdjust {
   /// PictureAdjust API.
@@ -280,7 +299,18 @@ class PictureAdjust {
     this.altDescription = '',
     this.shadow = false,
     this.outerShadow,
+    this.relativeSize,
   });
+
+  /// Whether the picture stands beside the text, at a place measured from what
+  /// [horizontalReference] and [verticalReference] name.
+  bool get isPlaced =>
+      wrap != PictureWrap.inline &&
+      horizontalReference != null &&
+      verticalReference != null;
+
+  /// The parts of the page that the file has as the size of the drawing.
+  PictureRelativeSize? relativeSize;
 
   /// cropLeft API.
   double cropLeft;
@@ -482,6 +512,7 @@ class PictureAdjust {
           altDescription: altDescription,
           shadow: shadow,
           outerShadow: outerShadow,
+          relativeSize: relativeSize,
         )
         .._sourceWrapDistances = _sourceWrapDistances
         .._editedWrapDistances.addAll(_editedWrapDistances);
@@ -3706,12 +3737,18 @@ class OfficeVisualObject {
     required this.width,
     required this.height,
     required this.picture,
+    this.drawing,
     this.offsetX = 0,
     this.offsetY = 0,
   });
 
   final WmlOpaqueBlock content;
-  final Uint8List preview;
+
+  /// The picture that is seen of it, or null if it is a [drawing].
+  final Uint8List? preview;
+
+  /// The shapes that it consists of.
+  final OfficeDrawing? drawing;
 
   /// The size, position, and appearance that it has in [content].
   final double width, height;
@@ -3764,6 +3801,27 @@ class OfficeVisual {
 
   /// The object that this picture is the preview of.
   OfficeVisualObject? object;
+
+  /// The shapes to be drawn for this picture, if it is a group of them.
+  OfficeDrawing? get drawing =>
+      isPicture && imageBytes == null ? object?.drawing : null;
+
+  /// This visual with [number] where its shapes have the number of the page.
+  OfficeVisual onPage(int number) {
+    final (object, drawing) = (this.object, this.drawing);
+    if (object == null || drawing == null || drawing.pageNumbers.isEmpty) {
+      return this;
+    }
+    return copy()
+      ..object = OfficeVisualObject(
+        object.content,
+        null,
+        width: object.width,
+        height: object.height,
+        picture: object.picture,
+        drawing: drawing.onPage(number),
+      );
+  }
 
   /// Offset of a title line from the top of the chart frame.
   double chartTitleLineTop(int index, double size) {

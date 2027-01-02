@@ -34,7 +34,7 @@ class _TallCellContent {
   );
   final List<LaidOutLine> lines;
   final List<LaidOutBox> frames;
-  final List<MapEntry<WmlFrame, ({double y, int paragraphIndex})>> frameAnchors;
+  final List<MapEntry<WmlFrame, _ContainedFrame>> frameAnchors;
   final List<MapEntry<WmlVisual, double>> visualAnchors;
   final double bottom;
 
@@ -123,7 +123,7 @@ _ShapedSplitRow _shapeSplitTableRow(
       ),
     ],
   );
-  final deferredFrames = <WmlFrame, ({double y, int paragraphIndex})>{};
+  final deferredFrames = <WmlFrame, _ContainedFrame>{};
   final deferredVisuals = <WmlVisual, double>{};
   final cells = <_TallCellContent>[];
   final rowEngine =
@@ -289,7 +289,7 @@ _layoutSplitTableRow(
             line.y + line.height <= slice.end + 0.01,
       );
 
-  Iterable<MapEntry<WmlFrame, ({double y, int paragraphIndex})>> framesThrough(
+  Iterable<MapEntry<WmlFrame, _ContainedFrame>> framesThrough(
     _TallCellSlice slice,
   ) => slice.content.frameAnchors.where(
     (entry) =>
@@ -524,6 +524,20 @@ _layoutSplitTableRow(
       // Anchored frames retain their page or margin placement and paint
       // only on the page carrying their original anchor.
       for (final entry in framesThrough(slice)) {
+        final host = entry.value.host;
+        final box = owner._containedFrameBox(
+          entry.key,
+          host == null
+              ? null
+              : (
+                  x: host.x + tableX,
+                  y: host.y + cursor - slice.start,
+                  width: host.width,
+                ),
+          section,
+          page,
+        );
+        if (box != null) currentFrames.add(box);
         owner._layoutFrameContents(
           entry.key,
           section,
@@ -532,6 +546,7 @@ _layoutSplitTableRow(
           currentFrames,
           page,
           paragraphIndex + entry.value.paragraphIndex,
+          placed: box,
         );
         emittedFrames.add(entry.key);
       }

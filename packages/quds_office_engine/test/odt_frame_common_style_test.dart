@@ -118,9 +118,9 @@ void main() {
 
   for (final (label, before, after) in [
     (
-      'text-relative anchor',
+      'unknown reference',
       'style:horizontal-rel="page"',
-      'style:horizontal-rel="paragraph"',
+      'style:horizontal-rel="frame-content"',
     ),
     (
       'linked box',

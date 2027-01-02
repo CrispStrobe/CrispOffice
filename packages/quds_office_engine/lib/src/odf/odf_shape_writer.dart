@@ -48,7 +48,10 @@ class OdfShapeWriter {
 
   static String _points(double points) => inches(points * 96 / 72);
 
-  /// The [shape] at a place in pixels. Its element has the [attributes].
+  /// The [shape] at a place in pixels. Its element has the [attributes], and
+  /// its style says [more]. Its text can come from [writeContent], and leaves
+  /// [space] at the edges of the form, in points. In a text, the shape also
+  /// keeps the name of its [form] in newer files, with the adjustments in it.
   String write(
     PmlShape shape, {
     required double left,
@@ -56,8 +59,15 @@ class OdfShapeWriter {
     required double width,
     required double height,
     Map<String, String> attributes = const {},
+    Map<String, String> more = const {},
+    void Function(XmlWriter w)? writeContent,
+    ({double left, double top, double right, double bottom})? space,
+    ({String name, Map<String, int> guides})? form,
     bool prints = true,
   }) {
+    final writeText = writeContent == null
+        ? (XmlWriter w, PmlShape shape) => this.writeText(w, shape)
+        : (XmlWriter w, PmlShape _) => writeContent(w);
     final (x, y) = (left, top);
     final PmlTransform(:flipH, :flipV) = shape.transform;
     final angle = -shape.transform.rotationDegrees * math.pi / 180;
@@ -69,7 +79,10 @@ class OdfShapeWriter {
       w.writeStartElement(name, prefix: 'draw');
       attributes.forEach(w.writeAttribute);
       if (shape.name.isNotEmpty) w.writeAttribute('draw:name', shape.name);
-      w.writeAttribute('draw:style-name', styleOf(shape, prints: prints));
+      w.writeAttribute(
+        'draw:style-name',
+        styleOf(shape, prints: prints, more: more),
+      );
       if (!size) return;
       w.writeAttribute('svg:width', inches(width));
       w.writeAttribute('svg:height', inches(height));
@@ -149,6 +162,22 @@ class OdfShapeWriter {
       w.writeEndElement();
       return w.toXml();
     }
+    final modifiers = form == null || !free ? null : _modifiers(form);
+    if (modifiers != null) {
+      // LibreOffice takes the place of the text in such a form for twentieths
+      // of a point, whatever the box around it says.
+      final (w, h) = ((width * 15).round(), (height * 15).round());
+      points = [
+        for (final point in points)
+          PmlPathPoint(
+            (point.x * w / across).round(),
+            (point.y * h / down).round(),
+            move: point.move,
+            close: point.close,
+          ),
+      ];
+      (across, down) = (math.max(1, w), math.max(1, h));
+    }
     start('custom-shape');
     writeText(w, shape);
     w.writeEmptyElement(
@@ -159,7 +188,18 @@ class OdfShapeWriter {
         if (flipV) 'draw:mirror-vertical': 'true',
         if (free) ...{
           'svg:viewBox': '0 0 $across $down',
-          'draw:type': 'non-primitive',
+          if (space != null && width > 0 && height > 0) ...{
+            'draw:text-areas':
+                '${(across * space.left * 96 / 72 / width).round()} '
+                '${(down * space.top * 96 / 72 / height).round()} '
+                '${(across * (1 - space.right * 96 / 72 / width)).round()} '
+                '${(down * (1 - space.bottom * 96 / 72 / height)).round()}',
+          },
+          'draw:type': modifiers == null
+              ? 'non-primitive'
+              : 'ooxml-${form!.name}',
+          if (modifiers != null && modifiers.isNotEmpty)
+            'draw:modifiers': modifiers.join(' '),
           'draw:enhanced-path': _path(points),
         } else ...{
           'svg:viewBox': '0 0 21600 21600',
@@ -235,80 +275,108 @@ class OdfShapeWriter {
       ? '#${color.toLowerCase()}'
       : null;
 
+  /// The adjustments of [form] in their order, or null if it has no outline of
+  /// its own or others than are known.
+  static List<int>? _modifiers(({String name, Map<String, int> guides}) form) {
+    if (PresetPaths.of(form.name, 1, 1) == null) return null;
+    final guides = form.guides;
+    final names = switch (form.name) {
+      'star5' || 'star7' => const ['adj', 'hf', 'vf'],
+      'star6' || 'star10' => const ['adj', 'hf'],
+      'pentagon' => const ['hf', 'vf'],
+      'hexagon' => const ['adj', 'vf'],
+      _ when guides.containsKey('adj') => const ['adj'],
+      _ => [for (var i = 1; i <= guides.length; i++) 'adj$i'],
+    };
+    // One without others is taken for the only one that there is.
+    if (guides.keys.any((name) => !names.contains(name)) ||
+        guides.length == 1 && !guides.containsKey('adj')) {
+      return null;
+    }
+    final known = names.takeWhile(guides.containsKey);
+    return known.length == guides.length
+        ? [for (final name in known) guides[name]!]
+        : null;
+  }
+
   /// The name of the style of a shape: its fill, its lines and the place of its
   /// text.
-  String styleOf(PmlShape shape, {bool prints = true}) =>
-      _style('gr', 'graphic', (w) {
-        final fill = _color(shape.fillColor);
-        final gradient = switch (shape.gradient) {
-          final gradient? when gradient.stops.isNotEmpty => _gradient(gradient),
-          _ => null,
-        };
-        final stroke = _color(shape.strokeColor);
-        final insets = shape.textInsets;
-        final align = shape.richText.firstOrNull?.align ?? shape.textAlign;
-        w.writeEmptyElement(
-          'graphic-properties',
-          prefix: 'style',
-          attributes: {
-            if (shape.visual != null)
-              'draw:fill': 'none'
-            else if (gradient != null) ...{
-              'draw:fill': 'gradient',
-              'draw:fill-gradient-name': gradient,
-            } else if (fill != null) ...{
-              'draw:fill': 'solid',
-              'draw:fill-color': fill,
-              if (shape.fillOpacity < 1)
-                'draw:opacity':
-                    '${(shape.fillOpacity * 100).clamp(0, 100).round()}%',
-            } else
-              'draw:fill': 'none',
-            if (stroke == null)
-              'draw:stroke': 'none'
-            else ...{
-              if (_dash(shape) case final dash?) ...{
-                'draw:stroke': 'dash',
-                'draw:stroke-dash': dash,
-              } else
-                'draw:stroke': 'solid',
-              'svg:stroke-width': _points(shape.strokeWidth),
-              'svg:stroke-color': stroke,
-              for (final (end, side) in [
-                (shape.lineStart, 'start'),
-                (shape.lineEnd, 'end'),
-              ])
-                if (end != PmlLineEnd.none) ...{
-                  'draw:marker-$side': _marker(end),
-                  'draw:marker-$side-width': _points(
-                    math.max(3 * shape.strokeWidth, 5),
-                  ),
-                  if (end == PmlLineEnd.oval || end == PmlLineEnd.diamond)
-                    'draw:marker-$side-center': 'true',
-                },
+  String styleOf(
+    PmlShape shape, {
+    bool prints = true,
+    Map<String, String> more = const {},
+  }) => _style('gr', 'graphic', (w) {
+    final fill = _color(shape.fillColor);
+    final gradient = switch (shape.gradient) {
+      final gradient? when gradient.stops.isNotEmpty => _gradient(gradient),
+      _ => null,
+    };
+    final stroke = _color(shape.strokeColor);
+    final insets = shape.textInsets;
+    final align = shape.richText.firstOrNull?.align ?? shape.textAlign;
+    w.writeEmptyElement(
+      'graphic-properties',
+      prefix: 'style',
+      attributes: {
+        if (shape.visual != null)
+          'draw:fill': 'none'
+        else if (gradient != null) ...{
+          'draw:fill': 'gradient',
+          'draw:fill-gradient-name': gradient,
+        } else if (fill != null) ...{
+          'draw:fill': 'solid',
+          'draw:fill-color': fill,
+          if (shape.fillOpacity < 1)
+            'draw:opacity':
+                '${(shape.fillOpacity * 100).clamp(0, 100).round()}%',
+        } else
+          'draw:fill': 'none',
+        if (stroke == null)
+          'draw:stroke': 'none'
+        else ...{
+          if (_dash(shape) case final dash?) ...{
+            'draw:stroke': 'dash',
+            'draw:stroke-dash': dash,
+          } else
+            'draw:stroke': 'solid',
+          'svg:stroke-width': _points(shape.strokeWidth),
+          'svg:stroke-color': stroke,
+          for (final (end, side) in [
+            (shape.lineStart, 'start'),
+            (shape.lineEnd, 'end'),
+          ])
+            if (end != PmlLineEnd.none) ...{
+              'draw:marker-$side': _marker(end),
+              'draw:marker-$side-width': _points(
+                math.max(3 * shape.strokeWidth, 5),
+              ),
+              if (end == PmlLineEnd.oval || end == PmlLineEnd.diamond)
+                'draw:marker-$side-center': 'true',
             },
-            'draw:textarea-vertical-align': switch (shape.displayTextAnchor) {
-              PmlTextAnchor.top => 'top',
-              PmlTextAnchor.center => 'middle',
-              PmlTextAnchor.bottom => 'bottom',
-            },
-            'draw:textarea-horizontal-align': shape.wrapsText
-                ? 'justify'
-                : switch (align) {
-                    PmlTextAlign.center => 'center',
-                    PmlTextAlign.right => 'right',
-                    _ => 'left',
-                  },
-            'draw:auto-grow-height': 'false',
-            'fo:wrap-option': shape.wrapsText ? 'wrap' : 'no-wrap',
-            'fo:padding-top': _points(insets.top),
-            'fo:padding-bottom': _points(insets.bottom),
-            'fo:padding-left': _points(insets.left),
-            'fo:padding-right': _points(insets.right),
-            if (!prints) 'style:print-content': 'false',
-          },
-        );
-      });
+        },
+        'draw:textarea-vertical-align': switch (shape.displayTextAnchor) {
+          PmlTextAnchor.top => 'top',
+          PmlTextAnchor.center => 'middle',
+          PmlTextAnchor.bottom => 'bottom',
+        },
+        'draw:textarea-horizontal-align': shape.wrapsText
+            ? 'justify'
+            : switch (align) {
+                PmlTextAlign.center => 'center',
+                PmlTextAlign.right => 'right',
+                _ => 'left',
+              },
+        'draw:auto-grow-height': 'false',
+        'fo:wrap-option': shape.wrapsText ? 'wrap' : 'no-wrap',
+        'fo:padding-top': _points(insets.top),
+        'fo:padding-bottom': _points(insets.bottom),
+        'fo:padding-left': _points(insets.left),
+        'fo:padding-right': _points(insets.right),
+        if (!prints) 'style:print-content': 'false',
+        ...more,
+      },
+    );
+  });
 
   /// The style for the dashes of a line.
   String? _dash(PmlShape shape) {

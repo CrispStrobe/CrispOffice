@@ -199,6 +199,8 @@ abstract final class WmlClone {
       sourceLinePropertiesXml: source.sourceLinePropertiesXml,
       importedStrokeColor: source.importedStrokeColor,
       anchorParagraphProperties: source.anchorParagraphProperties?.copy(),
+      place: source.place?.copy(),
+      shape: source.shape,
       hasTextBox: source.hasTextBox,
       blocks: <WmlBlock>[
         for (final WmlBlock block in source.blocks) WmlClone.block(block),

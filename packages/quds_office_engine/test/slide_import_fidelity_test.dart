@@ -1674,7 +1674,7 @@ void main() {
       ]);
       final List<PmlShape> shapes = deck.slides.single.shapes;
       expect(shapes[0].fillColor, '4472C4');
-      expect(shapes[0].strokeColor, '223962');
+      expect(shapes[0].strokeColor, '2F528F');
       expect(shapes[0].textColor, 'FFFFFF');
       expect(shapes[1].fillColor, 'D9D9D9');
     });

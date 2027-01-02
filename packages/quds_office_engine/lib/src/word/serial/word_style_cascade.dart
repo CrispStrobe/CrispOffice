@@ -1587,17 +1587,27 @@ class _StyleCascade {
     );
   }
 
+  static XmlElement _inkOf(String color) => XmlDocument.parse(
+    '<w:style xmlns:w="${OfficeNamespaces.w}"><w:rPr>'
+    '<w:color w:val="$color"/></w:rPr></w:style>',
+  ).root!;
+
   void walk(
     Iterable<WmlBlock> blocks, [
     List<XmlElement> tableLayers = const [],
+    bool keepSpacing = true,
   ]) {
     for (final block in blocks) {
       if (block is WmlParagraph) {
-        paragraph(block, tableLayers);
+        paragraph(block, tableLayers, preserveTableSpacing: keepSpacing);
       } else if (block is WmlContentControlBlock) {
-        walk(block.blocks, tableLayers);
+        walk(block.blocks, tableLayers, keepSpacing);
       } else if (block is WmlFrame) {
-        walk(block.blocks, tableLayers);
+        final color = block.shape?.textColor;
+        walk(block.blocks, [
+          ...tableLayers,
+          if (color != null) _inkOf(color),
+        ], keepSpacing && tableLayers.isNotEmpty);
       } else if (block is WmlTable) {
         final layersForRow = _tableLayers(block);
         for (int row = 0; row < block.rows.length; row++) {

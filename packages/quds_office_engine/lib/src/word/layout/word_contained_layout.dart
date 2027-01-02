@@ -1,5 +1,12 @@
 part of 'word_layout.dart';
 
+typedef _ContainedHost = ({double x, double y, double width});
+typedef _ContainedFrame = ({
+  double y,
+  int paragraphIndex,
+  _ContainedHost? host,
+});
+
 /// Side-wrap exclusions and occupied height for one cell slice.
 class _CellPictureFlow {
   List<LaidOutBox> pictures = const [];
@@ -50,7 +57,10 @@ class _CellPictureFlow {
       'Word contained-block nesting exceeds the safe limit',
     );
   }
-  if (block is! WmlParagraph && block is! WmlContentControlBlock) {
+  if (block is! WmlFrame) owner._containedHost = null;
+  if (block is! WmlParagraph &&
+      block is! WmlContentControlBlock &&
+      !(block is WmlFrame && block.place != null)) {
     y = math.max(y, cellPictures?.bottom ?? y);
   }
   var cursor = y;
@@ -70,6 +80,23 @@ class _CellPictureFlow {
           wrapText && !fitText ? cellPictures : null,
         );
       }
+      final host = (
+        x: originX,
+        y: cursor + block.properties.spacingBefore,
+        width: maxWidth,
+      );
+      if (wrapText && !fitText && cellPictures != null) {
+        for (final frame in owner._cellFrames[block] ?? const <WmlFrame>[]) {
+          final vertical = frame.place!.verticalReference;
+          if (frame.wrap == WmlFrameWrap.none ||
+              (vertical != PictureVerticalReference.paragraph &&
+                  vertical != PictureVerticalReference.line)) {
+            continue;
+          }
+          final box = owner._containedFrameBox(frame, host, section, pageIndex);
+          if (box != null) cellPictures.add(box, frame.place!.wrapDistB);
+        }
+      }
       cursor = owner
           ._layoutParagraph(
             block,
@@ -88,6 +115,7 @@ class _CellPictureFlow {
             cellWrapBoxes: wrapText && !fitText ? cellPictures?.pictures : null,
           )
           .y;
+      owner._containedHost = host;
       nextParagraph++;
     case WmlVisual():
       final absolute =
@@ -166,10 +194,17 @@ class _CellPictureFlow {
       final deferred = owner._deferredContainedFrames;
       if (deferred != null) {
         if (owner._containedMeasureDepth == 0) {
-          deferred[block] = (y: y, paragraphIndex: paragraphIndex);
+          deferred[block] = (
+            y: y,
+            paragraphIndex: paragraphIndex,
+            host: owner._containedHost,
+          );
         }
         nextParagraph += WordTree.paragraphs(block.blocks).length;
       } else {
+        final host = owner._containedHost;
+        final box = owner._containedFrameBox(block, host, section, pageIndex);
+        if (box != null) frames.add(box);
         nextParagraph = owner._layoutFrameContents(
           block,
           section,
@@ -178,7 +213,9 @@ class _CellPictureFlow {
           frames,
           pageIndex,
           paragraphIndex,
+          placed: box,
         );
+        owner._containedHost = host;
       }
     case WmlEquation():
       final omml = OmmlLayout.layout(block.math, fontSize: 14);
@@ -197,6 +234,7 @@ class _CellPictureFlow {
       );
       cursor += omml.height + 4;
     case WmlContentControlBlock():
+      owner._collectCellFrames(block.blocks);
       for (final child in WordTree.visibleBlocks(block.blocks)) {
         final result = _layoutContainedBlock(
           owner,

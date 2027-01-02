@@ -285,7 +285,7 @@ final class OdtReaderImages {
       final value = image.getAttribute(entry.key, namespaceUri: _xlink);
       if (value != null && value != entry.value) _unsupported();
     }
-    final path = _packagePath(image.getAttribute('href', namespaceUri: _xlink));
+    final path = packagePath(image.getAttribute('href', namespaceUri: _xlink));
     if (!zip.contains(path)) {
       throw const FormatException('Missing embedded ODT picture.');
     }
@@ -907,7 +907,8 @@ final class OdtReaderImages {
     return points;
   }
 
-  static String _packagePath(String? href) {
+  /// The place in the file that [href] names, if it is that of a picture.
+  static String packagePath(String? href) {
     if (href == null || href.isEmpty || href.length > 2048) _unsupported();
     final uri = Uri.tryParse(href);
     if (uri == null ||

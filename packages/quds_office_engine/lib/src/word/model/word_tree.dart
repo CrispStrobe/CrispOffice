@@ -46,6 +46,41 @@ abstract final class WordTree {
     }
   }
 
+  /// The frames among [blocks] that belong to the paragraph before them.
+  static Map<WmlParagraph, List<WmlFrame>> hostedFrames(
+    Iterable<WmlBlock> blocks,
+  ) {
+    final result = Map<WmlParagraph, List<WmlFrame>>.identity();
+    WmlParagraph? host;
+    for (final block in blocks) {
+      if (block is WmlParagraph) {
+        host = block;
+      } else if (block is! WmlFrame) {
+        host = null;
+      } else if (block.place != null && host != null) {
+        (result[host] ??= []).add(block);
+      }
+    }
+    return result;
+  }
+
+  /// Where a block goes that is put after the one at [index]: the text boxes
+  /// that belong to a paragraph stay with it.
+  static int indexAfter(List<WmlBlock> blocks, int index) {
+    var result = index + 1;
+    if (index < 0 ||
+        index >= blocks.length ||
+        (blocks[index] is! WmlParagraph && blocks[index] is! WmlFrame)) {
+      return result;
+    }
+    for (var next = result; next < blocks.length; next++) {
+      final block = blocks[next];
+      if (block is! WmlFrame) break;
+      if (block.place != null) result = next + 1;
+    }
+    return result;
+  }
+
   /// Live logical paragraphs, including the title and results of a TOC.
   static Iterable<WmlParagraph> paragraphs(Iterable<WmlBlock> blocks) sync* {
     for (final block in blocks) {

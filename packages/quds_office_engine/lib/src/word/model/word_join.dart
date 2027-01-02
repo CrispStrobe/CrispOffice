@@ -963,6 +963,12 @@ final class _PartPorter {
       } else if (block is WmlParagraph) {
         _paragraph(block);
       } else {
+        if (block is WmlFrame) {
+          final shape = block.shape;
+          if (shape != null && shape.properties.relationships.isNotEmpty) {
+            block.shape = shape.withProperties(_block(shape.properties));
+          }
+        }
         for (final children in WordTree.childLists(block)) {
           _blocks(children);
         }
@@ -994,6 +1000,7 @@ final class _PartPorter {
       width: object.width,
       height: object.height,
       picture: object.picture,
+      drawing: object.drawing,
       offsetX: object.offsetX,
       offsetY: object.offsetY,
     );

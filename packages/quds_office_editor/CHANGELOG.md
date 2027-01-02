@@ -4,6 +4,11 @@ All notable changes to `quds_office_editor` are documented here.
 
 ## Unreleased
 
+- Groups of shapes in Word documents are seen, and so are lines and shapes in headers and footers.
+- Shapes in Word documents, as ellipses, arrows and stars, are seen on the screen. Before, they were
+  missing.
+- Text boxes of Word documents stand beside their paragraph and move with it while you write. Enter,
+  Backspace and Delete keep them with their paragraph, and boxes can be moved from their place.
 - Keep Word keyboard actions and focus controls mounted during typing. Update
   the document canvas directly and skip unchanged status labels.
 

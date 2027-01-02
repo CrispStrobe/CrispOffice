@@ -1,9 +1,8 @@
-import 'dart:math' as math;
-
 import '../../opc/content_types.dart';
 import '../../opc/package_part.dart';
 import '../../opc/relationships.dart';
 import '../../slide/model/pml_presentation.dart';
+import '../../slide/shapes/drawingml.dart' show shadeOf;
 import '../../slide/shapes/slide_rich_text.dart';
 import '../../visual/office_visual.dart';
 import '../../xml/namespaces.dart';
@@ -732,21 +731,7 @@ class SheetPrintShape {
         amount > 100000) {
       return null;
     }
-    // Excel applies shade in linear light and then encodes the result in sRGB.
-    final rgb = int.parse(color, radix: 16);
-    final result = StringBuffer();
-    for (final shift in [16, 8, 0]) {
-      final encoded = ((rgb >> shift) & 255) / 255;
-      final linear = encoded <= 0.04045
-          ? encoded / 12.92
-          : math.pow((encoded + 0.055) / 1.055, 2.4);
-      final adjusted = linear * amount / 100000;
-      final channel = adjusted <= 0.0031308
-          ? adjusted * 12.92
-          : 1.055 * math.pow(adjusted, 1 / 2.4) - 0.055;
-      result.write((channel * 255).round().toRadixString(16).padLeft(2, '0'));
-    }
-    return result.toString().toUpperCase();
+    return shadeOf(color, amount / 100000);
   }
 
   static final _rgb = RegExp(r'^[0-9a-fA-F]{6}$');

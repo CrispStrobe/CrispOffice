@@ -4,10 +4,12 @@ import '../../office/office_document_properties.dart';
 import '../../opc/ole/embedded_part.dart';
 import '../../opc/opc_archive.dart';
 import '../../opc/relationships.dart';
+import '../../slide/model/pml_presentation.dart' show PmlShape;
 import '../../visual/drawing_line_style.dart';
 import '../../visual/office_visual.dart';
 import '../math/omml_document.dart';
 import '../properties/wml_properties.dart';
+import 'wml_shape.dart';
 import 'word_notes.dart';
 import 'word_revision.dart';
 import 'word_styles.dart';
@@ -847,6 +849,8 @@ class WmlFrame extends WmlBlock {
     this.sourceLinePropertiesXml,
     this.importedStrokeColor,
     this.anchorParagraphProperties,
+    this.place,
+    this.shape,
     this.hasTextBox = true,
     List<WmlBlock>? blocks,
   }) : blocks = blocks ?? <WmlBlock>[];
@@ -870,6 +874,45 @@ class WmlFrame extends WmlBlock {
 
   /// anchor API.
   WmlFrameAnchor anchor;
+
+  /// What [x] and [y] are measured from, or the alignment that stands for
+  /// them, if [anchor] can't say it: most text boxes keep a place beside the
+  /// text. Such a frame belongs to the paragraph before it, moves with it, and
+  /// is saved inside of it. Its horizontal and vertical references are set.
+  PictureAdjust? place;
+
+  /// Puts the frame at a place of the page, without a [place] in the text.
+  void toPage(double x, double y) {
+    place = null;
+    anchor = WmlFrameAnchor.page;
+    this.x = x;
+    this.y = y;
+  }
+
+  /// A picture that takes the space of the frame, with [place].
+  OfficeVisual? get placeholder {
+    final place = this.place;
+    if (place == null) return null;
+    return OfficeVisual(
+      kind: OfficeVisualKind.picture,
+      width: width,
+      height: height,
+      offsetX: x,
+      offsetY: y,
+      picture: place.copy()
+        ..wrap = switch (wrap) {
+          WmlFrameWrap.none =>
+            place.wrap == PictureWrap.behind
+                ? PictureWrap.behind
+                : PictureWrap.inFront,
+          WmlFrameWrap.square =>
+            place.wrap == PictureWrap.tight || place.wrap == PictureWrap.through
+                ? place.wrap
+                : PictureWrap.square,
+          WmlFrameWrap.topBottom => PictureWrap.topAndBottom,
+        },
+    );
+  }
 
   /// wrap API.
   WmlFrameWrap wrap;
@@ -906,10 +949,72 @@ class WmlFrame extends WmlBlock {
       _cachedLineXml = sourceLinePropertiesXml;
       _cachedLineStyle = DrawingLineStyle.fromXml(
         sourceLinePropertiesXml,
-        fallbackWidth: sourceLinePropertiesXml == null ? 1 : 0.8,
+        fallbackWidth: sourceLinePropertiesXml == null
+            ? 1
+            : shape?.look.strokeWidth ?? 0.8,
       );
     }
     return _cachedLineStyle!;
+  }
+
+  /// What an imported frame looks like, if it is not one of this editor.
+  WmlShape? shape;
+
+  (WmlShape, String?, String?)? _drawnFor;
+  PmlShape? _drawn;
+
+  /// What is to be drawn in place of a box with [fillColor] and [strokeColor],
+  /// or null if the frame is no more than that. It has no text and no place.
+  PmlShape? get drawn {
+    final shape = this.shape;
+    if (shape == null || shape.isPlain) return null;
+    final state = (shape, fillColor, strokeColor);
+    if (_drawn == null || _drawnFor != state) {
+      _drawnFor = state;
+      final look = _drawn = shape.look.copy();
+      if (fillColor != shape.fill) {
+        look
+          ..fillColor = fillColor ?? ''
+          ..fillOpacity = 1
+          ..gradient = null;
+      }
+      if (strokeColor != shape.stroke) look.strokeColor = strokeColor ?? '';
+    }
+    return _drawn;
+  }
+
+  /// Where the text stands if it does not fill the height of the frame.
+  WmlCellVerticalAlignment get textAlignment {
+    final source = sourceBodyPropertiesXml;
+    if (source == null) return WmlCellVerticalAlignment.top;
+    if (!identical(source, _alignmentSource)) {
+      _alignmentSource = source;
+      _alignment = switch (_anchorOf.firstMatch(source)?[1]) {
+        'ctr' => WmlCellVerticalAlignment.center,
+        'b' => WmlCellVerticalAlignment.bottom,
+        _ => WmlCellVerticalAlignment.top,
+      };
+    }
+    return _alignment;
+  }
+
+  static final _anchorOf = RegExp(r'^[^>]*\sanchor="(\w+)"');
+  String? _alignmentSource;
+  WmlCellVerticalAlignment _alignment = WmlCellVerticalAlignment.top;
+
+  /// The space between the edges of the frame and its text, on which a form
+  /// with corners outside of its outline takes some more.
+  ({double left, double top, double right, double bottom}) textSpace(
+    double width,
+    double height,
+  ) {
+    final form = shape?.textSpace(width, height);
+    return (
+      left: insetLeft + (form?.left ?? 0),
+      top: insetTop + (form?.top ?? 0),
+      right: insetRight + (form?.right ?? 0),
+      bottom: insetBottom + (form?.bottom ?? 0),
+    );
   }
 
   /// Original anchor host paragraph properties, including an omitted pPr.
@@ -920,11 +1025,23 @@ class WmlFrame extends WmlBlock {
 
   /// pageX API.
   double pageX(WmlSection section) =>
-      anchor == WmlFrameAnchor.margin ? section.margins.left + x : x;
+      switch (place?.horizontalReference) {
+        PictureHorizontalReference.page => false,
+        null => anchor == WmlFrameAnchor.margin,
+        _ => true,
+      }
+      ? section.margins.left + x
+      : x;
 
   /// pageY API.
   double pageY(WmlSection section) =>
-      anchor == WmlFrameAnchor.margin ? section.margins.bodyTopInset + y : y;
+      switch (place?.verticalReference) {
+        PictureVerticalReference.page => false,
+        null => anchor == WmlFrameAnchor.margin,
+        _ => true,
+      }
+      ? section.margins.bodyTopInset + y
+      : y;
 }
 
 /// Class WmlEquation.
@@ -1351,15 +1468,25 @@ class WmlSection {
   /// Pictures / drawings from the even-page footer part.
   List<WmlVisual> evenFooterVisuals;
 
+  // Text and pictures of a page come from the same header and footer.
+  bool get _hasFirstHeader =>
+      firstHeader.isNotEmpty || firstHeaderVisuals.isNotEmpty;
+  bool get _hasEvenHeader =>
+      evenHeader.isNotEmpty || evenHeaderVisuals.isNotEmpty;
+  bool get _hasFirstFooter =>
+      firstFooter.isNotEmpty || firstFooterVisuals.isNotEmpty;
+  bool get _hasEvenFooter =>
+      evenFooter.isNotEmpty || evenFooterVisuals.isNotEmpty;
+
   /// headerForPage API.
   List<WmlParagraph> headerForPage(
     int pageNumber, {
     required bool firstInSection,
   }) {
-    if (differentFirstPage && firstInSection && firstHeader.isNotEmpty) {
+    if (differentFirstPage && firstInSection && _hasFirstHeader) {
       return firstHeader;
     }
-    if (differentOddEven && pageNumber.isEven && evenHeader.isNotEmpty) {
+    if (differentOddEven && pageNumber.isEven && _hasEvenHeader) {
       return evenHeader;
     }
     return header;
@@ -1370,10 +1497,10 @@ class WmlSection {
     int pageNumber, {
     required bool firstInSection,
   }) {
-    if (differentFirstPage && firstInSection && firstHeaderVisuals.isNotEmpty) {
+    if (differentFirstPage && firstInSection && _hasFirstHeader) {
       return firstHeaderVisuals;
     }
-    if (differentOddEven && pageNumber.isEven && evenHeaderVisuals.isNotEmpty) {
+    if (differentOddEven && pageNumber.isEven && _hasEvenHeader) {
       return evenHeaderVisuals;
     }
     return headerVisuals;
@@ -1384,10 +1511,10 @@ class WmlSection {
     int pageNumber, {
     required bool firstInSection,
   }) {
-    if (differentFirstPage && firstInSection && firstFooter.isNotEmpty) {
+    if (differentFirstPage && firstInSection && _hasFirstFooter) {
       return firstFooter;
     }
-    if (differentOddEven && pageNumber.isEven && evenFooter.isNotEmpty) {
+    if (differentOddEven && pageNumber.isEven && _hasEvenFooter) {
       return evenFooter;
     }
     return footer;
@@ -1398,10 +1525,10 @@ class WmlSection {
     int pageNumber, {
     required bool firstInSection,
   }) {
-    if (differentFirstPage && firstInSection && firstFooterVisuals.isNotEmpty) {
+    if (differentFirstPage && firstInSection && _hasFirstFooter) {
       return firstFooterVisuals;
     }
-    if (differentOddEven && pageNumber.isEven && evenFooterVisuals.isNotEmpty) {
+    if (differentOddEven && pageNumber.isEven && _hasEvenFooter) {
       return evenFooterVisuals;
     }
     return footerVisuals;

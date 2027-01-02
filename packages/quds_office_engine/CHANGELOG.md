@@ -4,6 +4,29 @@ All notable changes to `quds_office_engine` are documented here.
 
 ## Unreleased
 
+- Shapes and groups of shapes are written into ODT files as such, with their form, turn, place and
+  text. Shapes were empty rectangles there, and groups left their name in the text. ODT files with
+  drawn shapes can be opened, also those of LibreOffice; before, such a file was refused as a whole.
+- Shades and tints of theme colors are calculated in linear light, as Office does: slides and text
+  documents had outlines and fills that were too dark.
+- Groups of shapes and drawing canvases of Word documents are seen as one picture
+  (`OfficeVisual.drawing`), with their text and pictures, and are saved as the groups that they are.
+  They can be resized and turned. Before, they were missing, and saved for old programs only.
+- Shapes, text boxes and pictures in headers and footers stand where Word puts them, in their own
+  size, and do not push the text down. Page numbers in shapes are those of their pages. Before,
+  shapes there were lost, and pictures were at most 120 points high.
+- Drawings have the size that a Word file gives as a part of the page (`PictureRelativeSize`).
+- The first and the even pages show the pictures of their own headers and footers only.
+- Shapes of Word documents (`WmlFrame.shape`) are seen with their form, their lines and the colors of
+  the theme, and keep them: ellipses, triangles, stars, lines with arrows and others were saved as
+  rectangles without a color. Text stands within the form, at its top, middle or bottom, in the color
+  of the shape. Their names and descriptions are kept.
+- Text boxes beside a paragraph (`WmlFrame.place`) stand where Word puts them: from a column, a
+  margin, a line or the paragraph, aligned, in front of or behind the text, and in table cells. They
+  move with their paragraph and are saved inside of it, in Word and OpenDocument files. Before, they
+  were put at a place of the page, and their paragraph got lost if it had no text.
+- Text behind a filled text box is hidden by it (`WordCoveredText`), and text in table cells flows
+  around the boxes there.
 - Recalculate linked spreadsheet ranges and absolute range names from values
   stored in the workbook. Preserve saved results when cells are missing, without
   opening linked files.

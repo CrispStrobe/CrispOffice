@@ -255,6 +255,16 @@ void _paintFrame(_PageSink sink, LaidOutBox frame) {
       ..restore();
     return;
   }
+  if (frame.kind == LaidOutBoxKind.frame && frame.frame?.drawn != null) {
+    _paintDrawnShape(
+      sink,
+      frame.frame!.drawn!,
+      (left: frame.x, top: frame.y, width: frame.width, height: frame.height),
+      1,
+      reflect: false,
+    );
+    return;
+  }
   if (frame.fillColor != null && frame.fillColor!.isNotEmpty) {
     sink.canvas.fillRect(
       frame.x,
@@ -306,6 +316,18 @@ void _paintFrame(_PageSink sink, LaidOutBox frame) {
         picture.flipV ? -1 : 1,
       );
     }
+  }
+  if (visual.drawing case final drawing?) {
+    for (final (:shape, :box) in drawing.at(
+      frame.x,
+      frame.y,
+      frame.width,
+      frame.height,
+    )) {
+      _paintDrawnShape(sink, shape, box, 1, reflect: false);
+    }
+    if (rotate || flip) sink.canvas.restore();
+    return;
   }
   OfficePdfVisuals.paint(
     sink.canvas,
@@ -423,6 +445,7 @@ void _paintWordBodyLines(_PageSink sink, LaidOutPage page) {
           for (final paragraph in WordTree.paragraphs(frame.blocks))
             paragraph: frame,
   };
+  final covered = WordCoveredText(page);
   for (final line in page.lines) {
     final owner = frameOwners[line.sourceParagraph];
     final clips = fixedCells.where((cell) {
@@ -433,9 +456,21 @@ void _paintWordBodyLines(_PageSink sink, LaidOutPage page) {
           (owner == null ||
               WordTree.descendants(owner.blocks).contains(cell.table));
     });
-    final clipped = clips.isNotEmpty;
+    final covers = covered.of(line);
+    final clipped = clips.isNotEmpty || covers.isNotEmpty;
     if (clipped) {
       sink.canvas.save();
+      for (final box in covers) {
+        sink.canvas.rect(0, 0, page.width, page.height);
+        for (final part in WordCoveredText.outlineOf(box)) {
+          sink.canvas.moveTo(part.first.$1, part.first.$2);
+          for (final (x, y) in part.skip(1)) {
+            sink.canvas.lineTo(x, y);
+          }
+          sink.canvas.closePath();
+        }
+        sink.canvas.clip(evenOdd: true);
+      }
       for (final cell in clips) {
         sink.canvas.clipRect(cell.x, cell.y, cell.width, cell.height);
       }

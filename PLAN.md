@@ -19,6 +19,9 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
 - [ ] **Word documents of old versions**
   - Old VML text boxes, WordArt, and pictures with unsupported anchor geometry still need rendering support.
   - Inline and explicitly positioned body previews keep their original embeddings. Square and top-and-bottom wrapping work with offsets. Floating previews in tables or other stories, alignment anchors, and contour wrap still need support.
+  - Text in turned shapes is not turned with them. Stars and others in a group become free forms in ODT files.
+
+- [ ] **ODT files of LibreOffice** — A file is refused as a whole for one thing that is not known. Of 48 Word files that LibreOffice saved as ODT, none can be opened: most because of a font without a name, letters with the color of the window, tables with more properties, or drawings in headers. Read what matters, and say what was left out.
 
 - [ ] **Portable Zotero libraries** — Check linked user and group items against the original Zotero profile. The [Linux desktop and web picker checks](docs/release-qualification.md#restore-a-disposable-library-through-zotero) passed with synthetic data.
 

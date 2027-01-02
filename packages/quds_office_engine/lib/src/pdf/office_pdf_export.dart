@@ -37,6 +37,7 @@ import '../visual/drawingml_visual_io.dart';
 import '../visual/office_emf_bitmap.dart';
 import '../visual/office_visual.dart';
 import '../visual/sheet_chart_data.dart';
+import '../word/layout/word_covered_text.dart';
 import '../word/layout/word_layout.dart';
 import '../word/math/omml_layout.dart';
 import '../word/model/wml_document.dart';

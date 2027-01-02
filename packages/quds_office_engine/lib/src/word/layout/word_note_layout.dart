@@ -553,6 +553,7 @@ LaidOutBox _noteBox(
             height: math.max(0, rowBottom - rowTop),
           ),
     frame: b.frame,
+    framePlace: b.framePlace,
     strokeTop: b.strokeTop && b.y >= start,
     strokeBottom: b.strokeBottom && b.y + b.height <= end,
     strokeLeft: b.strokeLeft,

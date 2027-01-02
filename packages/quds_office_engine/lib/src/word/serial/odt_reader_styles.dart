@@ -1,4 +1,5 @@
 import '../../odf/odf_text.dart';
+import '../../visual/office_visual.dart';
 import '../../xml/xml_node.dart';
 import '../model/wml_document.dart';
 import '../model/word_notes.dart';
@@ -127,6 +128,20 @@ final class OdtReaderStyles {
   final _usedMasters = <String>{};
   bool _implicitMasterUsed = false;
   int _definitionCount = 0;
+
+  /// All styles by their kind and name, such as `graphic:gr1`, and the default
+  /// ones without a name, for drawings.
+  Map<String, XmlElement> get drawingStyles => {
+    for (final MapEntry(:key, :value) in _styles.entries)
+      key.replaceFirst('/', ':'): value,
+    for (final MapEntry(:key, :value) in _defaults.entries) '$key:': value,
+  };
+
+  /// The families of the fonts by their names.
+  Map<String, String> get fonts => {
+    for (final MapEntry(:key, :value) in _fonts.entries)
+      key: value.replaceAll(RegExp(r"""^["']|["']$"""), ''),
+  };
 
   bool hasParagraphStyle(String name) => _styles.containsKey('paragraph/$name');
 
@@ -285,6 +300,8 @@ final class OdtReaderStyles {
     WmlFrameWrap wrap,
     ({double left, double top, double right, double bottom}) padding,
     String? fill,
+    String? border,
+    PictureAdjust? place,
   })
   textFrameProperties(String? name) {
     final values = <String, String>{};
@@ -317,11 +334,14 @@ final class OdtReaderStyles {
             'run-through',
             'number-wrapped-paragraphs',
             'flow-with-text',
+            'wrap-contour',
           },
           _fo: {
             'padding',
             'border',
             for (final side in sides) 'padding-$side',
+            'margin',
+            for (final side in sides) 'margin-$side',
             if (isDefault) 'wrap-option',
           },
           _draw: {
@@ -349,26 +369,111 @@ final class OdtReaderStyles {
     }
     String? style(String name) => values['$_style/$name'];
     String? draw(String name) => values['$_draw/$name'];
-    if (style('horizontal-pos') != 'from-left' ||
-        style('vertical-pos') != 'from-top' ||
-        !{null, 'false', '0'}.contains(style('flow-with-text')) ||
+    final border = values['$_fo/border'];
+    final borderColor = border == null
+        ? null
+        : RegExp(
+            r'^[0-9.]+(?:pt|cm|mm|in|px) solid #([0-9a-fA-F]{6})$',
+          ).firstMatch(border)?.group(1)?.toUpperCase();
+    if (!{null, 'false', '0'}.contains(style('flow-with-text')) ||
+        !{null, 'false', '0'}.contains(style('wrap-contour')) ||
         !{null, 'no-limit'}.contains(style('number-wrapped-paragraphs')) ||
-        !{null, 'foreground'}.contains(style('run-through')) ||
+        !{null, 'foreground', 'background'}.contains(style('run-through')) ||
         !{null, 'none'}.contains(draw('stroke')) ||
-        !{null, 'none'}.contains(values['$_fo/border'])) {
+        (borderColor == null && border != null && border != 'none')) {
       unsupported();
     }
-    final anchor = switch ((style('horizontal-rel'), style('vertical-rel'))) {
-      ('page', 'page') => WmlFrameAnchor.page,
-      ('page-content', 'page-content') => WmlFrameAnchor.margin,
-      _ => unsupported(),
-    };
     final wrap = switch (style('wrap')) {
       'run-through' => WmlFrameWrap.none,
-      'parallel' => WmlFrameWrap.square,
+      'parallel' || 'left' || 'right' || 'biggest' => WmlFrameWrap.square,
       'none' => WmlFrameWrap.topBottom,
       _ => unsupported(),
     };
+    final margin = values['$_fo/margin'];
+    double distance(String side) {
+      final value = values['$_fo/margin-$side'] ?? margin;
+      return value == null || wrap == WmlFrameWrap.none
+          ? 0
+          : lengthPoints(value);
+    }
+
+    final place = PictureAdjust(
+      wrap: switch (wrap) {
+        WmlFrameWrap.none =>
+          style('run-through') == 'background'
+              ? PictureWrap.behind
+              : PictureWrap.inFront,
+        WmlFrameWrap.square => PictureWrap.square,
+        WmlFrameWrap.topBottom => PictureWrap.topAndBottom,
+      },
+      wrapSide: switch (style('wrap')) {
+        'left' => PictureWrapSide.left,
+        'right' => PictureWrapSide.right,
+        'biggest' => PictureWrapSide.largest,
+        _ => PictureWrapSide.bothSides,
+      },
+      horizontalReference: switch (style('horizontal-rel')) {
+        'page' => PictureHorizontalReference.page,
+        'page-content' => PictureHorizontalReference.margin,
+        'page-start-margin' => PictureHorizontalReference.leftMargin,
+        'page-end-margin' => PictureHorizontalReference.rightMargin,
+        'paragraph-start-margin' =>
+          PictureHorizontalReference.paragraphStartMargin,
+        'paragraph-end-margin' => PictureHorizontalReference.paragraphEndMargin,
+        'paragraph' || 'paragraph-content' => PictureHorizontalReference.column,
+        'char' => PictureHorizontalReference.character,
+        _ => unsupported(),
+      },
+      verticalReference: switch (style('vertical-rel')) {
+        'page' => PictureVerticalReference.page,
+        'page-content' => PictureVerticalReference.margin,
+        'paragraph' => PictureVerticalReference.paragraph,
+        'line' => PictureVerticalReference.line,
+        _ => unsupported(),
+      },
+      horizontalAlignment: switch (style('horizontal-pos')) {
+        'from-left' => null,
+        'left' => PictureHorizontalAlignment.left,
+        'center' => PictureHorizontalAlignment.center,
+        'right' => PictureHorizontalAlignment.right,
+        _ => unsupported(),
+      },
+      verticalAlignment: switch ((
+        style('vertical-pos'),
+        style('vertical-rel') == 'line',
+      )) {
+        ('from-top', _) => null,
+        ('top', false) || ('bottom', true) => PictureVerticalAlignment.top,
+        ('middle', _) => PictureVerticalAlignment.center,
+        ('bottom', false) || ('top', true) => PictureVerticalAlignment.bottom,
+        _ => unsupported(),
+      },
+      horizontalAlignmentUsesParagraphIndent:
+          style('horizontal-rel') == 'paragraph-content',
+      wrapDistL: distance('left'),
+      wrapDistT: distance('top'),
+      wrapDistR: distance('right'),
+      wrapDistB: distance('bottom'),
+    );
+    final anchor = place.horizontalReference == PictureHorizontalReference.page
+        ? WmlFrameAnchor.page
+        : WmlFrameAnchor.margin;
+    // The page and its margins need no place in the text.
+    final onPage =
+        place.horizontalAlignment == null &&
+        place.verticalAlignment == null &&
+        place.wrapSide == PictureWrapSide.bothSides &&
+        place.wrapDistL == 0 &&
+        place.wrapDistT == 0 &&
+        place.wrapDistR == 0 &&
+        place.wrapDistB == 0 &&
+        place.wrap != PictureWrap.behind &&
+        switch (place.verticalReference) {
+          PictureVerticalReference.page => anchor == WmlFrameAnchor.page,
+          PictureVerticalReference.margin =>
+            place.horizontalReference == PictureHorizontalReference.margin,
+          _ => false,
+        };
     final fill = switch (draw('fill')) {
       null || 'none' => null,
       'solid' => _color(draw('fill-color') ?? unsupported()),
@@ -384,6 +489,8 @@ final class OdtReaderStyles {
         bottom: padding['bottom'] ?? 0,
       ),
       fill: fill,
+      border: borderColor,
+      place: onPage ? null : place,
     );
   }
 
@@ -697,9 +804,22 @@ final class OdtReaderStyles {
     }
   }
 
-  OdtReaderTextStyle paragraphRunProperties(String? styleName) {
+  /// The look of the letters in a paragraph with the style [styleName]. The
+  /// style of a shape, [around] it, counts before that.
+  OdtReaderTextStyle paragraphRunProperties(
+    String? styleName, {
+    List<XmlElement> around = const [],
+  }) {
     final result = OdtReaderTextStyle.from(WmlRunProps(kerningHalfPoints: 0));
+    for (final definition in around) {
+      final properties = _singleChild(definition, _style, 'text-properties');
+      if (properties != null) _applyRun(result, properties);
+    }
     for (final definition in styleChain('paragraph', styleName)) {
+      // What goes without saying is no more than the style of the shape.
+      if (around.isNotEmpty && definition.localName == 'default-style') {
+        continue;
+      }
       _checkDefinition(definition, 'paragraph');
       final properties = _singleChild(definition, _style, 'text-properties');
       if (properties != null) _applyRun(result, properties);

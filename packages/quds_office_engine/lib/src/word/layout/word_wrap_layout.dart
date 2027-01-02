@@ -14,7 +14,7 @@ typedef _PictureWrapGeometry = ({
 });
 
 _PictureWrapGeometry? _pictureWrapGeometry(LaidOutBox box) {
-  final picture = box.frame == null ? box.visual?.picture : null;
+  final picture = box._floating?.picture;
   if (picture == null) return null;
   final contourMode =
       picture.wrap == PictureWrap.tight || picture.wrap == PictureWrap.through;
@@ -140,16 +140,16 @@ bool _wrapsPicture(OfficeVisual? visual) =>
 
 bool _excludesWordText(LaidOutBox box) =>
     (box.frame != null && box.frame!.wrap != WmlFrameWrap.none) ||
-    _wrapsPicture(box.visual) ||
+    _wrapsPicture(box._floating) ||
     _floatingPictureTopBottom(box);
 
 bool _floatingPictureTopBottom(LaidOutBox box) =>
-    box.visual?.picture.wrap == PictureWrap.topAndBottom &&
+    box._floating?.picture.wrap == PictureWrap.topAndBottom &&
     (box.isParagraphAnchoredPicture ||
-        box.visual?.picture.hasFixedVerticalReference == true);
+        box._floating?.picture.hasFixedVerticalReference == true);
 
 double _wrapExclusionTop(LaidOutBox box) {
-  final picture = box.frame == null ? box.visual?.picture : null;
+  final picture = box._floating?.picture;
   return box.y + (box._wrapGeometry?.top ?? 0) - (picture?.wrapDistT ?? 0);
 }
 
@@ -181,7 +181,7 @@ _WrapBand _frameWrapBand(
       if (!_excludesWordText(box) || box.width <= 0 || box.height <= 0) {
         continue;
       }
-      final picture = box.frame == null ? box.visual?.picture : null;
+      final picture = box._floating?.picture;
       final distanceLeft = picture?.wrapDistL ?? 0;
       final distanceRight = picture?.wrapDistR ?? 0;
       final distanceTop = picture?.wrapDistT ?? 0;

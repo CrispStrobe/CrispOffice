@@ -7,7 +7,13 @@ import '../../odf/odf_zotero.dart';
 import '../../opc/office_package_parts.dart';
 import '../../opc/opc_archive.dart';
 import '../../opc/zip/zip_reader.dart';
-import '../../visual/office_visual.dart' show PictureWrap;
+import '../../sheet/legacy/ods_shapes.dart';
+import '../../visual/office_visual.dart'
+    show
+        OfficeVisual,
+        PictureHorizontalReference,
+        PictureVerticalReference,
+        PictureWrap;
 import '../../xml/namespaces.dart';
 import '../../xml/xml_node.dart';
 import '../model/wml_document.dart';
@@ -21,6 +27,7 @@ import '../model/word_zotero_data.dart';
 import '../properties/wml_properties.dart';
 import 'odt_note_start_convention.dart';
 import 'odt_reader_images.dart';
+import 'odt_reader_shapes.dart';
 import 'odt_reader_styles.dart';
 import 'odt_reader_text_style.dart';
 import 'odt_table_borders.dart';
@@ -269,6 +276,12 @@ final class _OdtReader {
   }) : styles = OdtReaderStyles(content, styles: styleRoot),
        textBudget = OdfTextBudget(limits.maxTextBytes) {
     images = OdtReaderImages(zip, styles);
+    shapes = OdtReaderShapes(
+      styles,
+      [?styleRoot, content],
+      zip,
+      () => document.package ??= OpcPackage.create(OpcPackageKind.word),
+    );
     _index(content, '/0');
   }
 
@@ -279,6 +292,7 @@ final class _OdtReader {
   final bool crispOfficeNoteOffsets;
   final OdtReaderStyles styles;
   late final OdtReaderImages images;
+  late final OdtReaderShapes shapes;
   final OdfTextBudget textBudget;
   final runBudget = OdtReaderRunBudget();
   final document = WmlDocument(sections: []);
@@ -526,9 +540,15 @@ final class _OdtReader {
             ? children.single
             : null;
         if (frame?.firstChild('text-box', namespaceUri: odfDrawingNamespace) !=
-            null) {
+                null &&
+            styles
+                    .textFrameProperties(
+                      _attr(frame!, 'style-name', odfDrawingNamespace),
+                    )
+                    .place ==
+                null) {
           _validateDedicatedDrawingHost(node);
-          result.add(_textFrame(frame!));
+          result.add(_textFrame(frame));
         } else if (frame != null &&
             _attr(frame, 'anchor-type', odfTextNamespace) == 'paragraph' &&
             frame.firstChild('image', namespaceUri: odfDrawingNamespace) !=
@@ -541,6 +561,9 @@ final class _OdtReader {
           _recordFrameOrder(frame);
           _recordImagePaths(frame);
           result.add(WmlVisual(visual: picture));
+        } else if (_loneShape(node, children, inNote: inNote)
+            case final shape?) {
+          result.add(shape);
         } else {
           result.add(
             _paragraph(
@@ -551,7 +574,23 @@ final class _OdtReader {
               containingListStyle: inheritedListStyle,
             ),
           );
+          result.addAll(_hostedFrames);
+          _hostedFrames.clear();
         }
+      } else if (OdtReaderShapes.isShape(node) &&
+          !inNote &&
+          tableDepth == 0 &&
+          listDepth == 0 &&
+          OdtReaderShapes.anchorOf(node) == 'page' &&
+          {
+            null,
+            '1',
+          }.contains(_attr(node, 'anchor-page-number', odfTextNamespace))) {
+        result.add(
+          OdtReaderShapes.isGroup(node)
+              ? WmlVisual(visual: _shapeGroup(node))
+              : _shape(node),
+        );
       } else if (_is(node, odfTableNamespace, 'table')) {
         result.add(_table(node, inNote: inNote, depth: tableDepth + 1));
       } else if (_is(node, odfTextNamespace, 'list')) {
@@ -643,6 +682,145 @@ final class _OdtReader {
     return result;
   }
 
+  /// The only thing in the paragraph [host] with the look that we give to those
+  /// that a drawing stands in, or null for anything else.
+  WmlBlock? _loneShape(
+    XmlElement host,
+    List<XmlElement> children, {
+    required bool inNote,
+  }) {
+    if (inNote || _inCoveredCell || children.length != 1) return null;
+    final node = children.single;
+    if (!OdtReaderShapes.isShape(node) || !_isDedicatedDrawingHost(host)) {
+      return null;
+    }
+    if (OdtReaderShapes.isGroup(node)) {
+      return OdtReaderShapes.anchorOf(node) == 'paragraph'
+          ? WmlVisual(visual: _shapeGroup(node))
+          : null;
+    }
+    final place = shapes.place(node);
+    final onPage =
+        place.verticalAlignment == null &&
+        place.horizontalAlignment == null &&
+        switch (place.horizontalReference) {
+          PictureHorizontalReference.page =>
+            place.verticalReference == PictureVerticalReference.page,
+          PictureHorizontalReference.margin =>
+            place.verticalReference == PictureVerticalReference.margin,
+          _ => false,
+        };
+    return onPage ? _shape(node) : null;
+  }
+
+  /// Whether shapes can stand in the paragraph that is being read.
+  bool _canHostShapes = false;
+
+  /// The styles of the shape whose text is being read.
+  List<XmlElement> _aroundText = const [];
+
+  void _recordShapePaths(XmlElement node) {
+    void visit(XmlElement element) {
+      _drawingPaths.add(paths[element]!);
+      element.childElements.forEach(visit);
+    }
+
+    visit(node);
+    if (!_inCoveredCell) drawingOrders.add(sourceOrder[paths[node]!]!);
+  }
+
+  WmlFrame _shape(XmlElement node) {
+    _recordShapePaths(node);
+    return shapes.frame(node, _shapeText);
+  }
+
+  OfficeVisual _shapeGroup(XmlElement node) {
+    _recordShapePaths(node);
+    return shapes.group(node, _shapeText);
+  }
+
+  static const _shapeWords = {
+    ...{'p', 'h', 'span', 's', 'tab', 'line-break', 'a', 'soft-page-break'},
+    ...{'list', 'list-item', 'list-header', 'bookmark', 'bookmark-start'},
+    'bookmark-end',
+  };
+
+  /// The paragraphs in the shape [node]. Those with looks that text can't have
+  /// here keep what [shape] has of them.
+  List<WmlParagraph> _shapeText(XmlElement node, OdsShape shape) {
+    final box = node.localName == 'frame'
+        ? node.firstChild('text-box', namespaceUri: odfDrawingNamespace) ?? node
+        : node;
+    final words = [
+      for (final child in box.childElements)
+        if (child.namespaceUri == odfTextNamespace) child,
+    ];
+    var listed = false;
+    void check(XmlElement element) {
+      if (element.namespaceUri != odfTextNamespace ||
+          !_shapeWords.contains(element.localName)) {
+        _unsupported(element);
+      }
+      if (element.localName == 'list') listed = true;
+      element.childElements.forEach(check);
+    }
+
+    words.forEach(check);
+    if (shape.text.isEmpty) return const [];
+    final known = paragraphs.keys.toSet();
+    final (hosted, hosts, around) = (
+      _hostedFrames.toList(),
+      _canHostShapes,
+      _aroundText,
+    );
+    _hostedFrames.clear();
+    _canHostShapes = false;
+    _aroundText = [
+      ...styles.styleChain(
+        'graphic',
+        _attr(node, 'style-name', odfDrawingNamespace),
+      ),
+      if (_attr(node, 'text-style-name', odfDrawingNamespace) case final name?
+          when name.isNotEmpty)
+        ...styles.styleChain('paragraph', name),
+    ];
+    try {
+      final blocks = _blocks(XmlElement(localName: 'text', children: words));
+      final result = blocks.whereType<WmlParagraph>().toList();
+      if (result.length != blocks.length) _unsupported(node);
+      for (final (index, paragraph) in result.indexed) {
+        if (_isBeyondText(paragraph)) _unsupported(node);
+        // A shape can have its text in the middle of it.
+        if (result.length == shape.text.length &&
+            shape.text[index].align == 'ctr') {
+          paragraph.properties.justification = WmlJustification.center;
+        }
+      }
+      return result;
+    } on UnsupportedError {
+      if (listed) rethrow;
+      paragraphs.removeWhere((path, _) => !known.contains(path));
+      return OdtReaderShapes.plainText(shape);
+    } finally {
+      _hostedFrames
+        ..clear()
+        ..addAll(hosted);
+      _canHostShapes = hosts;
+      _aroundText = around;
+    }
+  }
+
+  /// Whether [paragraph] has more than text, which boxes can't have.
+  static bool _isBeyondText(WmlParagraph paragraph) =>
+      paragraph.properties.pageBreakBefore ||
+      paragraph.properties.columnBreakBefore ||
+      paragraph.inlines.any(
+        (inline) =>
+            (inline is WmlRun &&
+                (inline.noteRefId != null || inline.inlineVisual != null)) ||
+            (inline is WmlBreak && inline.type != WmlBreakType.textWrapping),
+      );
+
   void _validateDedicatedDrawingHost(XmlElement host) {
     _attributes(host, {
       odfTextNamespace: {'style-name'},
@@ -675,6 +853,9 @@ final class _OdtReader {
         styles.paragraphRunProperties(hostStyle).fontSizeHalfPoints == 2;
   }
 
+  /// The text boxes with a place in the paragraph that is being read.
+  final _hostedFrames = <WmlFrame>[];
+
   WmlFrame _textFrame(XmlElement frame) {
     _attributes(frame, {
       odfTextNamespace: {'anchor-type'},
@@ -683,7 +864,10 @@ final class _OdtReader {
     });
     _structuralText(frame);
     final children = frame.childElements.take(2).toList();
-    if (_attr(frame, 'anchor-type', odfTextNamespace) != 'paragraph' ||
+    if (!{
+          'paragraph',
+          'char',
+        }.contains(_attr(frame, 'anchor-type', odfTextNamespace)) ||
         children.length != 1 ||
         !_is(children.single, odfDrawingNamespace, 'text-box')) {
       _unsupported(frame);
@@ -701,6 +885,11 @@ final class _OdtReader {
     final graphic = styles.textFrameProperties(
       _attr(frame, 'style-name', odfDrawingNamespace),
     );
+    final place = graphic.place;
+    if (_attr(frame, 'anchor-type', odfTextNamespace) == 'char' &&
+        place?.followsAnchorLine != true) {
+      _unsupported(frame);
+    }
     final box = children.single;
     _attributes(box, {});
     _structuralText(box);
@@ -708,18 +897,7 @@ final class _OdtReader {
     for (final child in box.childElements) {
       if (!isOdfParagraph(child)) _unsupported(child);
       final paragraph = _paragraph(child, inNote: false, inTable: false);
-      if (paragraph.properties.pageBreakBefore ||
-          paragraph.properties.columnBreakBefore ||
-          paragraph.inlines.any(
-            (inline) =>
-                (inline is WmlRun &&
-                    (inline.noteRefId != null ||
-                        inline.inlineVisual != null)) ||
-                (inline is WmlBreak &&
-                    inline.type != WmlBreakType.textWrapping),
-          )) {
-        _unsupported(child);
-      }
+      if (_isBeyondText(paragraph)) _unsupported(child);
       blocks.add(paragraph);
     }
     final fill = _attr(frame, 'fill-color', odfDrawingNamespace);
@@ -730,9 +908,16 @@ final class _OdtReader {
     _drawingPaths.add(path);
     _drawingPaths.add(paths[box]!);
     drawingOrders.add(sourceOrder[path]!);
+    final y = place?.verticalAlignment != null
+        ? 0.0
+        : dimension('y', offset: true);
     return WmlFrame(
-      x: dimension('x', offset: true),
-      y: dimension('y', offset: true),
+      x: place?.horizontalAlignment != null ? 0 : dimension('x', offset: true),
+      y: place?.verticalReference == PictureVerticalReference.line && y != 0
+          ? -y
+          : y,
+      place: place,
+      strokeColor: graphic.border,
       width: dimension('width'),
       height: dimension('height'),
       anchor: graphic.anchor,
@@ -805,10 +990,15 @@ final class _OdtReader {
       if (level == null || level < 1 || level > 9) _unsupported(element);
       properties.headingLevel = level;
     }
-    final runProperties = styles.paragraphRunProperties(styleName);
+    final runProperties = styles.paragraphRunProperties(
+      styleName,
+      around: _aroundText,
+    );
     final paragraph = WmlParagraph(properties: properties);
     paragraphs[paths[element]!] = paragraph;
     final buffer = _RichText(paragraph, textBudget, runBudget);
+    final outer = _canHostShapes;
+    _canHostShapes = allowParagraphPictures;
     _inlines(
       element,
       buffer,
@@ -818,6 +1008,7 @@ final class _OdtReader {
       inTable: inTable,
       allowParagraphPictures: allowParagraphPictures,
     );
+    _canHostShapes = outer;
     buffer.finish();
     styles.validateParagraphContent(styleName, paragraph);
     if (styles.paragraphPageBreakAfter(styleName)) {
@@ -826,6 +1017,19 @@ final class _OdtReader {
     }
     return paragraph;
   }
+
+  static WmlRun _inlinePicture(
+    OfficeVisual visual,
+    WmlRunProps properties,
+    WmlHyperlink? hyperlink,
+  ) => WmlRun(
+    text: '\uFFFC',
+    properties: properties is OdtReaderTextStyle
+        ? properties.nativeProperties()
+        : properties.copy(),
+    hyperlink: hyperlink,
+    inlineVisual: WmlVisual(visual: visual),
+  );
 
   void _inlines(
     XmlElement parent,
@@ -846,6 +1050,30 @@ final class _OdtReader {
         continue;
       }
       if (node is! XmlElement) continue;
+      if (_canHostShapes && OdtReaderShapes.isShape(node)) {
+        if (!OdtReaderShapes.isGroup(node)) {
+          _hostedFrames.add(_shape(node));
+          continue;
+        }
+        final visual = _shapeGroup(node);
+        if (visual.picture.wrap == PictureWrap.inline) {
+          buffer.picture(_inlinePicture(visual, properties, hyperlink));
+        } else {
+          if (inTable && !visual.canAnchorInTableCell) _unsupported(node);
+          buffer.anchoredPicture(WmlVisual(visual: visual));
+        }
+        continue;
+      }
+      if (_is(node, odfDrawingNamespace, 'frame') &&
+          allowParagraphPictures &&
+          buffer.length == 0 &&
+          node.firstChild('text-box', namespaceUri: odfDrawingNamespace) !=
+              null) {
+        final frame = _textFrame(node);
+        if (frame.place == null) _unsupported(node);
+        _hostedFrames.add(frame);
+        continue;
+      }
       if (_is(node, odfDrawingNamespace, 'frame')) {
         final anchor = _attr(node, 'anchor-type', odfTextNamespace);
         final chart = images.readChart(node);
@@ -871,16 +1099,7 @@ final class _OdtReader {
           buffer.anchoredPicture(WmlVisual(visual: visual));
           continue;
         }
-        buffer.picture(
-          WmlRun(
-            text: '\uFFFC',
-            properties: properties is OdtReaderTextStyle
-                ? properties.nativeProperties()
-                : properties.copy(),
-            hyperlink: hyperlink,
-            inlineVisual: WmlVisual(visual: visual),
-          ),
-        );
+        buffer.picture(_inlinePicture(visual, properties, hyperlink));
         continue;
       }
       if (node.namespaceUri != odfTextNamespace) _unsupported(node);
