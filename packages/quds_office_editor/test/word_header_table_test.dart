@@ -213,6 +213,7 @@ void main() {
               laidOut: laid,
               caret: CaretEngine(),
               editingHeader: editing,
+              storyParagraphs: editing ? document.sections.single.header : null,
               config: const OfficeSurfaceConfig(
                 mode: OfficeInteractionMode.viewing,
                 theme: OfficeTheme.light,
