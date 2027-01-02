@@ -1,6 +1,7 @@
 /// German and Arabic for keyboard shortcuts, text analysis, dictionaries, font
 /// packs and live access, by their English. `{}` stands for a number or name.
 const studioLanguageToolsTexts = <String, (String, String)>{
+  'Model tag: {}': ('Modell-Tag: {}', 'وسم النموذج: {}'),
   // Shared
   'Close': ('Schließen', 'إغلاق'),
   'Remove': ('Entfernen', 'إزالة'),
