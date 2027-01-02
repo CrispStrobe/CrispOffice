@@ -144,6 +144,33 @@ The first command checks the scanner connection. Its short input can be unrecogn
 
 ## Desktop setup
 
+The [Studio binary workflow](../.github/workflows/crispoffice-binaries.yml)
+packages the standalone helper beside the executable for Windows x64, macOS
+(Apple Silicon and Intel), and Linux x64. No model weights are bundled. Select
+**Review → Language analysis → CrispNLP** and install a model. An existing
+`CRISPOFFICE_CRISP_AR` override still takes priority. Unset it to use the
+bundled copy.
+
+For a separate CLI installation, run the following command on the target
+desktop host from the repository root, replacing the last argument with the
+directory containing the compiled CLI. Use Python 3.10+, Git, CMake and a C++17
+toolchain (Visual Studio with Desktop development with C++ on Windows, Xcode
+on macOS). Windows builds target x64.
+
+```sh
+python3 tools/proofing/crispnlp_native.py /path/to/cli-directory
+```
+
+The [packager](../tools/proofing/crispnlp_native.py) fetches pinned CrispEmbed
+and ggml sources, builds a CPU helper, runs an Arabic mood check, and installs
+the binary and licence notices. Use `--universal` for both macOS architectures.
+For Studio on macOS, the release workflow installs before signing, uses the
+child sandbox inheritance entitlements and verifies the ad hoc app signature.
+Do not modify a signed app in place. These jobs do not notarize the app or
+update existing release downloads.
+
+### Prebuilt Linux helper
+
 On Linux x86-64 with glibc 2.38 and GLIBCXX_3.4.32 or newer, run the
 following commands from the repository root to stage the
 [standalone release](https://github.com/CrispStrobe/CrispEmbed/releases/tag/crispnlp-v3-classical-frames).
