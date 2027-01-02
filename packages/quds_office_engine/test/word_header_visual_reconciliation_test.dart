@@ -219,7 +219,10 @@ void main() {
     final page = _page(header: [paragraph]);
     expect(_pictures(page).single.visual, same(visual));
     expect(paragraph.text, 'Before \uFFFC after');
-    expect(page.header.single.text, 'Before   after');
+    expect(page.header.single.text, paragraph.text);
+    final glyphs = page.header.single.glyphs;
+    expect(glyphs[7].x, _pictures(page).single.x);
+    expect(glyphs[8].x, closeTo(glyphs[7].x + visual.width, .01));
   });
 
   test('continuous sections paint a shared header once', () {

@@ -18,12 +18,14 @@ import '../model/word_content_controls.dart';
 import '../model/word_field_spans.dart';
 import '../model/word_notes.dart';
 import '../model/word_revision.dart';
+import '../model/word_story.dart';
 import '../model/word_styles.dart';
 import '../model/word_table_style_preset.dart';
 import '../model/word_toc.dart';
 import '../model/word_tree.dart';
 import '../model/word_zotero.dart';
 import '../model/word_zotero_data.dart';
+import '../properties/wml_paragraph_borders.dart';
 import '../properties/wml_properties.dart';
 import 'word_ai_origin_io.dart';
 import 'word_bibliography_io.dart';
@@ -377,6 +379,7 @@ class WordSerializer {
     Map<OfficeVisual, String> imageIds, {
     WmlSection? trailingSectionBreak,
     bool keepTableWithNext = false,
+    bool inText = true,
   }) {
     switch (block) {
       case WmlContentControlBlock():
@@ -428,12 +431,17 @@ class WordSerializer {
           w.writeEndElement();
           w.writeEndElement();
         } else if (rId != null) {
+          final spaced =
+              inText &&
+              block.paragraphProperties == null &&
+              block.visual.picture.wrap == PictureWrap.inline;
           if (block.visual.isChart) {
             WordDrawingIo.writeChart(
               w,
               relationshipId: rId,
               visual: block.visual,
               docPrId: _docPrId++,
+              spaced: spaced,
             );
           } else {
             WordDrawingIo.writeInline(
@@ -441,6 +449,7 @@ class WordSerializer {
               relationshipId: rId,
               visual: block.visual,
               docPrId: _docPrId++,
+              spaced: spaced,
               docxHorizontalOffset: _docxPictureHorizontalOffsets[block.visual],
               graphic: _graphicOf(block.visual),
             );
@@ -746,7 +755,7 @@ class WordSerializer {
         _writeParagraph(w, paragraph);
       }
       for (final WmlVisual visual in comment.visuals) {
-        _writeBlock(w, visual, imageIds);
+        _writeBlock(w, visual, imageIds, inText: false);
       }
       w.writeEndElement();
     }
@@ -1564,16 +1573,17 @@ class WordSerializer {
       );
       w.writeEndElement();
     }
-    if (p.borderColor != null && p.borderColor!.isNotEmpty) {
+    if (p.borders case final borders?) {
       w.writeStartElement('pBdr', prefix: 'w');
-      for (final String edge in <String>['top', 'left', 'bottom', 'right']) {
+      for (final (side, line) in WordParagraphBorders.named(borders)) {
         w.writeEmptyElement(
-          edge,
+          side,
           prefix: 'w',
           attributes: <String, String>{
-            'w:val': 'single',
-            'w:sz': '4',
-            'w:color': p.borderColor!,
+            'w:val': line.style,
+            'w:sz': '${(line.width * 8).round()}',
+            'w:space': '${line.space.round()}',
+            'w:color': line.color,
           },
         );
       }
@@ -2567,8 +2577,10 @@ class WordSerializer {
   ) sync* {
     for (final WmlParagraph paragraph in story) {
       for (final WmlInline inline in paragraph.inlines) {
-        if (inline is WmlRun && inline.inlineVisual != null) {
-          yield inline.inlineVisual!.visual;
+        if (inline is! WmlRun) continue;
+        if (inline.inlineVisual case final picture?) yield picture.visual;
+        if (inline.paragraphAnchoredPicture case final picture?) {
+          yield picture.visual;
         }
       }
     }
@@ -2611,6 +2623,7 @@ class WordSerializer {
     final Map<OfficeVisual, String> imageIds = WordDrawingIo.syncVisuals(
       <OfficeVisual>[
         ...visuals.map((WmlVisual visual) => visual.visual),
+        for (final item in WordStory.visualsIn(story)) item.visual,
         ..._inlineVisualsOf(story),
       ],
       package,
@@ -2640,11 +2653,23 @@ class WordSerializer {
               WordObjectIo.contentOf(item.visual, package) == null)
             item.visual,
     ];
-    for (final (index, paragraph) in story.indexed) {
-      _writeParagraph(w, paragraph, pictures: index == 0 ? placed : const []);
+    final blocks = WordStory.blocks(story);
+    var beside = placed;
+    for (final block in blocks) {
+      if (block is WmlParagraph) {
+        _writeParagraph(w, block, pictures: beside);
+        beside = const [];
+      } else {
+        _writeBlock(w, block, imageIds);
+      }
+    }
+    if (beside.isNotEmpty) {
+      _writeParagraph(w, WmlParagraph(), pictures: beside);
     }
     for (final WmlVisual visual in visuals) {
-      if (!placed.contains(visual.visual)) _writeBlock(w, visual, imageIds);
+      if (!placed.contains(visual.visual)) {
+        _writeBlock(w, visual, imageIds, inText: false);
+      }
     }
     w.writeEndElement();
     _activePartUri = previousPart;
@@ -2673,6 +2698,7 @@ class WordSerializer {
       pageColor: document.pageColor != null,
       autoHyphenation: document.autoHyphenation,
       defaultTabStop: document.defaultTabStop,
+      compatibilityMode: document.compatibilityMode,
       fieldNumberSeparators: document.fieldNumberSeparators,
       footnoteSpecialIds: _footnoteSeparator?.ids,
     );

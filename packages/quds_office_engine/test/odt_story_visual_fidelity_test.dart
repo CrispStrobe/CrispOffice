@@ -158,15 +158,17 @@ void main() {
       File('test/fixtures/fidelity/story-media.docx').readAsBytesSync(),
     );
     final section = document.sections.single;
-    expect(section.headerVisuals, hasLength(1));
-    expect(section.footerVisuals, hasLength(1));
+    final header = WordStory.inTextOf(section.header);
+    final footer = WordStory.inTextOf(section.footer);
+    expect(header, hasLength(1));
+    expect(footer, hasLength(1));
     final package = OpcPackage.openBytes(
       OdtDocumentWriter.writeBytes(document),
     );
     final styles = _xml(package, 'styles');
     for (final story in [
-      ('header', section.headerVisuals.single),
-      ('footer', section.footerVisuals.single),
+      ('header', header.single),
+      ('footer', footer.single),
     ]) {
       expect(_elements(styles, story.$1, _styleNs), hasLength(1));
       final element = _elements(styles, story.$1, _styleNs).single;

@@ -64,8 +64,11 @@ class StudioCmd extends StatelessWidget {
     this.selected = false,
     this.tooltip,
     this.isMenu = false,
+    this.swatch,
   });
 
+  /// A color that a menu shows in place of [icon].
+  final Color? swatch;
   final IconData icon;
   final String label;
   final Color accent;
@@ -190,7 +193,20 @@ class StudioCommandMenu extends StatelessWidget {
                 // Move keyboard focus into the submenu so its Escape and arrow-key
                 // shortcuts take precedence over document/workspace shortcuts.
                 autofocus: menuHeader == null && index == firstEnabled,
-                leadingIcon: Icon(commands[index].icon, size: 19),
+                leadingIcon: switch (commands[index].swatch) {
+                  final color? => Container(
+                    width: 19,
+                    height: 19,
+                    decoration: BoxDecoration(
+                      color: color,
+                      border: Border.all(
+                        color: Theme.of(context).colorScheme.outline,
+                      ),
+                      borderRadius: BorderRadius.circular(3),
+                    ),
+                  ),
+                  null => Icon(commands[index].icon, size: 19),
+                },
                 trailingIcon: commands[index].selected
                     ? const Icon(Icons.check, size: 18)
                     : null,

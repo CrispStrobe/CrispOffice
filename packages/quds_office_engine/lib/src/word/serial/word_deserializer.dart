@@ -24,12 +24,14 @@ import '../model/word_link.dart';
 import '../model/word_notes.dart';
 import '../model/word_proofing_language.dart';
 import '../model/word_revision.dart';
+import '../model/word_story.dart';
 import '../model/word_styles.dart';
 import '../model/word_table.dart';
 import '../model/word_table_style_preset.dart';
 import '../model/word_toc.dart';
 import '../model/word_tree.dart';
 import '../model/word_zotero.dart';
+import '../properties/wml_paragraph_borders.dart';
 import '../properties/wml_properties.dart';
 import 'word_ai_origin_io.dart';
 import 'word_bibliography_io.dart';
@@ -72,6 +74,10 @@ typedef _RunPropertyTemplate = ({
 class WordDeserializer {
   final List<WmlEquation> _pendingEquations = <WmlEquation>[];
   final List<WmlVisual> _pendingVisuals = <WmlVisual>[];
+
+  /// The paragraphs that held only the picture. They take its place while the
+  /// styles are resolved, which tell its spacing.
+  final _pictureHosts = Map<WmlVisual, WmlParagraph>.identity();
   final List<WmlFrame> _pendingFrames = <WmlFrame>[];
   final List<int> _openCommentIds = <int>[];
   final Map<WmlParagraphProps, XmlElement> _paragraphFormatChanges = {};
@@ -308,6 +314,7 @@ class WordDeserializer {
     final styles =
         _readStyles(document, package, docUri) ??
         (_StyleCascade(this, document).._load());
+    _hostPictures(document, hosted: true);
     final styledTables = _applyTableStyles(
       document,
       package,
@@ -329,6 +336,7 @@ class WordDeserializer {
     for (final table in styledTables) {
       _normalizeStyledTableParagraphSpacing(table);
     }
+    _hostPictures(document, hosted: false);
     _applyNumbering(document, package, docUri);
     for (final group in _shapeGroups) {
       group.settle();
@@ -2986,8 +2994,11 @@ class WordDeserializer {
   /// the separate block-picture writer deliberately emits neither.
   void _settleInlinePictures(WmlParagraph paragraph) {
     final inlines = paragraph.inlines;
+    final source = paragraph.properties.sourcePropertiesXml ?? '';
+    // Headers and footers hold their pictures where the text has them.
+    if (_inHeaderOrFooter) return;
     if (inlines.isEmpty ||
-        (paragraph.properties.sourcePropertiesXml?.isNotEmpty ?? false) ||
+        source.isNotEmpty && !WordDrawingIo.hasOwnSpacing(source) ||
         paragraph.contentControlWrappers.isNotEmpty) {
       return;
     }
@@ -3008,6 +3019,13 @@ class WordDeserializer {
         ) ??
         false) {
       return;
+    }
+    if (inlines.length == 1 && source.isEmpty) {
+      _pictureHosts[(inlines.single as WmlRun).inlineVisual!] = paragraph;
+      // Where no style says anything, Word leaves no room.
+      paragraph.properties
+        ..spacingAfter = 0
+        ..lineSpacing = 1;
     }
     for (final inline in inlines) {
       _pendingVisuals.add((inline as WmlRun).inlineVisual!);
@@ -3794,6 +3812,17 @@ class WordDeserializer {
 
     for (final WmlSection section in document.sections) {
       _walkTables(section.blocks, applyTo);
+      _walkTables(
+        WordStory.tablesOf([
+          ...section.header,
+          ...section.footer,
+          ...section.firstHeader,
+          ...section.firstFooter,
+          ...section.evenHeader,
+          ...section.evenFooter,
+        ]).toList(),
+        applyTo,
+      );
     }
     for (final WmlNote note in <WmlNote>[
       ...document.footnotes,
@@ -3841,6 +3870,47 @@ class WordDeserializer {
         }
       }
     }
+  }
+
+  /// Puts the paragraphs of pictures in their place, and the pictures back.
+  void _hostPictures(WmlDocument document, {required bool hosted}) {
+    if (_pictureHosts.isEmpty) return;
+    final pictures = Map<WmlBlock, WmlBlock>.identity();
+    for (final MapEntry(key: picture, value: host) in _pictureHosts.entries) {
+      if (hosted) {
+        pictures[picture] = host;
+      } else {
+        pictures[host] = picture;
+        picture.paragraphProperties = host.properties;
+      }
+    }
+    void walk(List<WmlBlock> blocks) {
+      for (var index = 0; index < blocks.length; index++) {
+        final block = blocks[index];
+        if (pictures[block] case final other?) {
+          blocks[index] = other;
+          continue;
+        }
+        switch (block) {
+          case WmlTable():
+            for (final row in block.rows) {
+              for (final cell in row.cells) {
+                walk(cell.blocks);
+              }
+            }
+          case WmlFrame():
+            walk(block.blocks);
+          case WmlContentControlBlock():
+            walk(block.blocks);
+          default:
+        }
+      }
+    }
+
+    for (final section in document.sections) {
+      walk(section.blocks);
+    }
+    if (!hosted) _pictureHosts.clear();
   }
 
   static void _walkTables(
@@ -4174,7 +4244,7 @@ class WordDeserializer {
             package,
             docUri,
             pictureScope:
-                docUri == _docUri &&
+                (docUri == _docUri || _inHeaderOrFooter) &&
                     _drawingDepth == 0 &&
                     cell.vMerge != WmlVMerge.cont
                 ? _ParagraphPictureScope.tableCell
@@ -4594,8 +4664,12 @@ class WordDeserializer {
     final fields = List<(WmlFieldBoundary, bool)>.of(_openFields);
     final toc = Map<WmlFieldBoundary, bool>.identity()..addAll(_tocBoundaries);
     final comments = List<int>.of(_openCommentIds);
+    final markers = List<WmlBookmarkBoundary>.of(_blockMarkers);
+    final lastParagraph = _lastBlockParagraph;
     final outer = _inHeaderOrFooter;
     _inHeaderOrFooter = true;
+    _blockMarkers.clear();
+    _lastBlockParagraph = null;
     _openCommentIds.clear();
     _openFields.clear();
     _tocBoundaries.clear();
@@ -4609,6 +4683,10 @@ class WordDeserializer {
       )..removeWhere(WordWatermarkIo.isGenerated);
     } finally {
       _inHeaderOrFooter = outer;
+      _blockMarkers
+        ..clear()
+        ..addAll(markers);
+      _lastBlockParagraph = lastParagraph;
       _openCommentIds
         ..clear()
         ..addAll(comments);
@@ -4786,6 +4864,12 @@ class WordDeserializer {
           _pendingVisuals.clear();
         }
         _pendingEquations.clear();
+      } else if (reader.eventType == XmlEventType.startElement &&
+          reader.localName == 'tbl' &&
+          reader.namespaceUri == OfficeNamespaces.w) {
+        paragraphs.addAll(
+          WordStory.paragraphsOf(_readTable(reader, package, storyUri)),
+        );
       } else if (reader.eventType == XmlEventType.startElement &&
           reader.localName == 'sdt' &&
           reader.namespaceUri == OfficeNamespaces.w) {
@@ -5040,28 +5124,36 @@ class WordDeserializer {
     if (reader.isEmptyElement) {
       return;
     }
+    final lines = <String, WmlParagraphBorder>{};
     final int depth = reader.depth;
     while (reader.next() && reader.depth >= depth) {
       if (reader.eventType != XmlEventType.startElement) {
         continue;
       }
-      final String? val = reader.getAttribute(
-        'val',
-        namespaceUri: OfficeNamespaces.w,
-      );
-      if (val == null || val == 'none' || val == 'nil') {
+      String? of(String name) =>
+          reader.getAttribute(name, namespaceUri: OfficeNamespaces.w);
+      final style = of('val');
+      if (style == null || style == 'none' || style == 'nil') {
         continue;
       }
-      final String? color = reader.getAttribute(
-        'color',
-        namespaceUri: OfficeNamespaces.w,
+      final color = of('color');
+      lines[reader.localName] = (
+        style: style,
+        color: color == null || color.isEmpty || color.toLowerCase() == 'auto'
+            ? '000000'
+            : color,
+        width: ((int.tryParse(of('sz') ?? '') ?? 4) / 8).clamp(.25, 12),
+        space: (double.tryParse(of('space') ?? '') ?? 0).clamp(0, 31),
       );
-      if (color != null && color.isNotEmpty && color.toLowerCase() != 'auto') {
-        props.borderColor = color;
-      } else {
-        props.borderColor ??= '000000';
-      }
     }
+    if (lines.isEmpty) return;
+    props.borders = (
+      top: lines['top'],
+      left: lines['left'] ?? lines['start'],
+      bottom: lines['bottom'],
+      right: lines['right'] ?? lines['end'],
+      between: lines['between'],
+    );
   }
 
   void _readWatermark(WmlDocument document, OpcPackage package) {
@@ -5924,11 +6016,13 @@ class WordDeserializer {
         ..sourcePageBackground = (xml: background.xml, color: null);
     }
     if (settings == null) {
+      document.compatibilityMode = 12;
       return;
     }
     document
       ..autoHyphenation = settings.autoHyphenation
       ..defaultTabStop = settings.defaultTabStop
+      ..compatibilityMode = settings.compatibilityMode
       ..fieldNumberSeparators = settings.fieldNumberSeparators
       ..sourceNoSpaceRaiseLower = settings.noSpaceRaiseLower
       ..sourceSplitPageBreakAndParagraphMark =

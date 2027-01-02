@@ -165,28 +165,55 @@ final class WordPageNumbers {
   /// character, and the end, where it is in the text of the paragraph. What a
   /// field shows is nowhere there.
   ({String text, List<int?> offsets}) textOf(WmlParagraph paragraph) {
-    final text = StringBuffer();
+    final shown = shownIn(paragraph);
+    return (text: shown.paragraph.text, offsets: shown.offsets);
+  }
+
+  /// As [textOf], with the looks: [paragraph] as it is on the page.
+  ({WmlParagraph paragraph, List<int?> offsets}) shownIn(
+    WmlParagraph paragraph,
+  ) {
+    final inlines = <WmlInline>[];
     final offsets = <int?>[];
     var at = 0;
-    void add(String part, {bool generated = false}) {
-      for (var i = 0; i < part.length; i++) {
-        offsets.add(generated ? null : at + i);
-      }
-      text.write(part);
+    // A field without a result looks as the text before it.
+    WmlRun? last;
+    void add(WmlRun like, String text) {
+      offsets.addAll(List.filled(text.length, null));
+      inlines.add(
+        WmlRun(
+          text: text,
+          properties: like.properties,
+          hyperlink: like.hyperlink,
+          commentIds: like.commentIds,
+        ),
+      );
     }
 
     final fields = <_Field>[];
     for (final inline in paragraph.inlines) {
       switch (inline) {
         case WmlRun():
-          final hidden = fields.any((field) => field.shown);
+          final field = fields
+              .where((field) => field.shown != null)
+              .firstOrNull;
           final own = inline.fieldLocked || inline.fieldInstruction == null
               ? null
               : valueOf(inline.fieldInstruction);
-          if (!hidden) {
-            add(own ?? inline.text, generated: own != null);
+          if (field != null) {
+            if (!field.written) add(inline, field.shown!);
+            field.written = true;
+          } else if (own != null) {
+            add(inline, own);
+          } else {
+            inlines.add(inline);
+            for (var i = 0; i < inline.text.length; i++) {
+              offsets.add(at + i);
+            }
           }
           at += inline.text.length;
+          last = inline;
+          continue;
         case WmlFieldBoundary(kind: WmlFieldBoundaryKind.begin):
           fields.add(_Field(locked: _isLocked(inline.sourceXml)));
         case WmlFieldBoundary(kind: WmlFieldBoundaryKind.instruction):
@@ -196,21 +223,36 @@ final class WordPageNumbers {
           final field = fields.last..begun = true;
           final within = fields.take(fields.length - 1);
           if (field.locked ||
-              within.any((outer) => outer.shown || !outer.begun)) {
+              within.any((outer) => outer.shown != null || !outer.begun)) {
             break;
           }
-          if (valueOf('${field.code}') case final value?) {
-            field.shown = true;
-            add(value, generated: true);
-          }
+          field.shown = valueOf('${field.code}');
         case WmlFieldBoundary(kind: WmlFieldBoundaryKind.end):
-          if (fields.isNotEmpty) fields.removeLast();
+          if (fields.isEmpty) break;
+          final field = fields.removeLast();
+          if (field.shown != null && !field.written) {
+            add(
+              last ??
+                  WmlRun(
+                    properties: paragraph.properties.importedParagraphMark,
+                  ),
+              field.shown!,
+            );
+          }
         default:
           break;
       }
+      inlines.add(inline);
     }
     offsets.add(at);
-    return (text: '$text', offsets: offsets);
+    return (
+      paragraph: WmlParagraph(
+        properties: paragraph.properties,
+        inlines: inlines,
+        contentControlWrappers: paragraph.contentControlWrappers,
+      ),
+      offsets: offsets,
+    );
   }
 
   static bool _isLocked(String? source) =>
@@ -224,8 +266,11 @@ final class _Field {
   final bool locked;
   final code = StringBuffer();
 
-  /// Whether its result has begun, and whether it is another one than in the
-  /// file.
+  /// Whether its result has begun.
   bool begun = false;
-  bool shown = false;
+
+  /// What it shows instead of the result in the file, and whether that is
+  /// there already.
+  String? shown;
+  bool written = false;
 }

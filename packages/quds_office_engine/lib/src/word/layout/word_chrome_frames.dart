@@ -1,53 +1,5 @@
 part of 'word_layout.dart';
 
-bool _isStandaloneChromePageField(WmlParagraph paragraph) {
-  var started = false;
-  var separated = false;
-  var ended = false;
-  final instruction = StringBuffer();
-  for (final inline in paragraph.inlines) {
-    if (inline is WmlBookmarkBoundary) continue;
-    if (inline is WmlRun) {
-      if (inline.text.trim().isNotEmpty && (!separated || ended)) return false;
-      if (inline.inlineVisual != null || inline.noteRefId != null) return false;
-      continue;
-    }
-    if (inline is! WmlFieldBoundary || ended) return false;
-    switch (inline.kind) {
-      case WmlFieldBoundaryKind.begin:
-        if (started) return false;
-        started = true;
-        final source = inline.sourceXml;
-        if (source != null && source.contains('fldLock')) {
-          final lock = XmlDocument.parse(
-            source,
-          ).root?.getAttribute('fldLock', namespaceUri: OfficeNamespaces.w);
-          if (const {'1', 'true', 'on'}.contains(lock)) return false;
-        }
-      case WmlFieldBoundaryKind.instruction:
-        if (!started || separated) return false;
-        instruction.write(inline.text);
-      case WmlFieldBoundaryKind.separate:
-        if (!started || separated) return false;
-        separated = true;
-      case WmlFieldBoundaryKind.end:
-        if (!started) return false;
-        ended = true;
-    }
-  }
-  return ended && WordFields.isPlainPageInstruction(instruction.toString());
-}
-
-class _WordChromeFlow {
-  _WordChromeFlow({this.frame});
-
-  final _WordChromeFrame? frame;
-  final lines = <LaidOutLine>[];
-  double height = 0;
-  WmlParagraphProps? previousParagraph;
-  double? textAnchor;
-}
-
 /// Supported native paragraph frame geometry for running headers and footers.
 /// The authored attributes remain in the paragraph's source XML for save.
 class _WordChromeFrame {

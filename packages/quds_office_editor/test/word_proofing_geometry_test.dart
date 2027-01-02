@@ -349,32 +349,36 @@ void main() {
     },
   );
 
-  test('repeated header text maps only to its matching source occurrence', () {
-    final header = _paragraph('  Fehler\t  Fehler\t1');
+  test('header text keeps its places beside a page number', () {
+    final header = WmlParagraph(
+      inlines: [
+        WmlRun(text: 'Fehler '),
+        WmlFieldBoundary(kind: WmlFieldBoundaryKind.begin),
+        WmlFieldBoundary(
+          kind: WmlFieldBoundaryKind.instruction,
+          text: ' PAGE ',
+        ),
+        WmlFieldBoundary(kind: WmlFieldBoundaryKind.separate),
+        WmlRun(text: '72'),
+        WmlFieldBoundary(kind: WmlFieldBoundaryKind.end),
+        WmlRun(text: '\tFehler'),
+      ],
+    );
     final doc = _document([_paragraph('Body')]);
     doc.sections.single.header.add(header);
-    final lines = _layout(doc).pages.single.header;
+    final line = _layout(doc).pages.single.header.single;
+    expect(line.text, 'Fehler 1\tFehler');
     final start = header.text.lastIndexOf('Fehler');
-    expect(
-      WordProofingGeometry.displayRanges(lines.first, start, start + 6),
-      isEmpty,
-    );
-    expect(WordProofingGeometry.displayRanges(lines[1], start, start + 6), [
+    expect(start, 10);
+    expect(WordProofingGeometry.displayRanges(line, start, start + 6), [
+      const TextRange(start: 9, end: 15),
+    ]);
+    expect(WordProofingGeometry.displayRanges(line, 7, 9), isEmpty);
+    expect(WordProofingGeometry.displayRanges(line, 0, 6), [
       const TextRange(start: 0, end: 6),
     ]);
-    // A literal number in the right tab remains authored text.
-    expect(
-      WordProofingGeometry.displayRanges(lines.last, 0, header.text.length),
-      [const TextRange(start: 0, end: 1)],
-    );
-    expect(
-      WordProofingGeometry.displayRanges(
-        lines.last,
-        header.text.length,
-        header.text.length,
-      ),
-      [const TextRange(start: 1, end: 1)],
-    );
+    expect(WordProofingGeometry.displayOffset(line, start), 9);
+    expect(WordProofingGeometry.sourceOffset(line, 9), start);
   });
 
   test('note presentation labels cannot acquire authored source ranges', () {
@@ -629,30 +633,25 @@ void main() {
     final hits = <OfficeContextHit>[];
     final canvas = await _mount(tester, doc, layout, onContextMenu: hits.add);
     final line = layout.pages.single.header.single;
-    final painter = PaintRunText.plain(
-      text: line.overlayText!,
-      fontSize: line.overlaySize,
-      color: Colors.black,
-      themeFamily: OfficeTheme.light.fontFamily,
-    )..layout();
-    addTearDown(painter.dispose);
-    final origin = line.x + line.width - painter.width;
     for (final index in [2, 4, 8]) {
-      final boxes = painter.getBoxesForSelection(
-        TextSelection(baseOffset: index, extentOffset: index + 1),
-      );
-      final box = boxes.single;
+      final box = CaretEngine.rangeRectsOnLine(
+        line,
+        line.y,
+        line.height,
+        index,
+        index + 1,
+      ).single;
       await _rightClick(
         tester,
         canvas,
         0,
         Offset(
-          origin + box.left + (box.right - box.left) * .2,
+          box.left + (box.right - box.left) * .2,
           line.y + line.height / 2,
         ),
       );
       expect(hits.last.paragraph, same(header));
-      expect(hits.last.proofingOffset, index + 2);
+      expect(hits.last.proofingOffset, index);
     }
   });
 
@@ -734,20 +733,15 @@ void main() {
         final line =
             (footer ? layout.pages.first.footer : layout.pages.first.header)
                 .single;
-        final painter = PaintRunText.plain(
-          text: line.overlayText!,
-          fontSize: line.overlaySize,
-          color: Colors.black,
-          themeFamily: OfficeTheme.light.fontFamily,
-        )..layout();
-        addTearDown(painter.dispose);
-        final box = painter
-            .getBoxesForSelection(
-              const TextSelection(baseOffset: 1, extentOffset: 2),
-            )
-            .single;
+        final box = CaretEngine.rangeRectsOnLine(
+          line,
+          line.y,
+          line.height,
+          1,
+          2,
+        ).single;
         final local = Offset(
-          line.x + box.left + (box.right - box.left) * .2,
+          box.left + (box.right - box.left) * .2,
           line.y + line.height / 2,
         );
         final gesture = await tester.startGesture(

@@ -57,13 +57,14 @@ class _PageOrigin {
   final int bodyFrames;
 
   /// How many of those after them belong to the header and the footer.
-  final int chromeFrames;
+  int chromeFrames;
 }
 
 typedef _AdjacentWordParagraph = ({
   double after,
   String styleId,
   bool contextualSpacing,
+  _BorderGroup? borders,
 });
 
 /// Flow state immediately before a visible top-level block.

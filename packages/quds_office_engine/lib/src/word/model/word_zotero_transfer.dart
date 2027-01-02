@@ -691,6 +691,7 @@ final class WordZoteroTransferPlan {
             proofingLanguage: _source.proofingLanguage,
             autoHyphenation: _source.autoHyphenation,
             defaultTabStop: _source.defaultTabStop,
+            compatibilityMode: _source.compatibilityMode,
             fieldNumberSeparators: _source.fieldNumberSeparators,
             watermark: _source.watermark,
             sourceFileName: _source.sourceFileName,
@@ -1156,7 +1157,7 @@ List<Object?> _paragraphProperties(WmlParagraphProps p) => [
   p.suppressAutoHyphens,
   p.dropCapLines,
   p.shadingFill,
-  p.borderColor,
+  p.borders,
   p.noteId,
   p.endnoteRef,
 ];

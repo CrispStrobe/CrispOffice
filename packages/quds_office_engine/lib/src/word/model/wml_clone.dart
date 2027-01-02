@@ -175,7 +175,10 @@ abstract final class WmlClone {
 
   /// visual API.
   static WmlVisual visual(WmlVisual source) =>
-      WmlVisual(visual: source.visual.copy());
+      WmlVisual(
+        visual: source.visual.copy(),
+        paragraphProperties: source.paragraphProperties?.copy(),
+      );
 
   /// frame API.
   static WmlFrame frame(WmlFrame source) {

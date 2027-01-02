@@ -2477,6 +2477,21 @@ class WordEditorController extends OfficeController {
       );
       return;
     }
+    if (line && isEditingHeaderFooter) {
+      final current = _storyLineOfCaret()?.current;
+      if (current != null && current.glyphs.isNotEmpty) {
+        final place = WordProofingGeometry.sourceOffset(
+          current,
+          end
+              ? CaretEngine.lineEnd(current)
+              : CaretEngine.logicalSpan(current).min,
+        );
+        if (place != null) {
+          _moveTextCaret(paras, index, place, extend);
+          return;
+        }
+      }
+    }
     if (line && !isEditingHeaderFooter && !isEditingComment) {
       final current = _contentLineOfCaret(laidOut);
       if (current != null) {
@@ -2540,6 +2555,10 @@ class WordEditorController extends OfficeController {
     _stickyCaretX = null;
     if (selectedVisual != null && !extend) {
       _leaveSelectedVisual(forward: toRight);
+      return;
+    }
+    if (isEditingHeaderFooter) {
+      _moveStoryCaretVisual(toRight: toRight, extend: extend);
       return;
     }
     final layout = laidOut;
@@ -2610,6 +2629,12 @@ class WordEditorController extends OfficeController {
       _leaveSelectedVisual(forward: delta > 0);
       return;
     }
+    if (isEditingHeaderFooter) {
+      if (!_moveStoryLine(delta, extend: extend)) {
+        moveParagraph(delta, extend: extend);
+      }
+      return;
+    }
     final layout = laidOut;
     final current = _contentLineOfCaret(layout);
     if (current == null) {
@@ -2639,6 +2664,91 @@ class WordEditorController extends OfficeController {
     _keepBodyCaretInView();
     _syncImeSelection(paragraph: _bodyParagraphOf(next));
     notifyListeners();
+  }
+
+  void _moveStoryCaretVisual({required bool toRight, required bool extend}) {
+    final line = _storyLineOfCaret()?.current;
+    final paragraph = _activeParagraph;
+    if (line != null && line.glyphs.isNotEmpty) {
+      int? at = WordProofingGeometry.displayOffset(line, caret.logicalIndex);
+      while (true) {
+        at = CaretEngine.visualNeighbor(line, at!, toRight: toRight);
+        if (at == null) break;
+        // The digits of a page number are no places in the text.
+        final source = line.proofingOffsets == null
+            ? at
+            : line.proofingOffsetAt(at);
+        if (source == null || source == caret.logicalIndex) continue;
+        _moveTextCaret(_paragraphs, caret.paragraphIndex, source, extend);
+        return;
+      }
+    }
+    final rtl = paragraph.properties.bidiBaseLevel == 1;
+    moveCaret(toRight == rtl ? -1 : 1, extend: extend);
+  }
+
+  /// The lines of the edited header or footer on a page that shows it, and the
+  /// one with the caret.
+  ({List<LaidOutLine> lines, LaidOutLine current})? _storyLineOfCaret() {
+    final paragraph = _activeParagraph;
+    for (final page in documentLaidOut.pages) {
+      final lines = isEditingFooter ? page.footer : page.header;
+      final own = [
+        for (final line in lines)
+          if (identical(line.sourceParagraph, paragraph)) line,
+      ];
+      for (final line in own) {
+        if (caret.isOnLine(
+          line,
+          lastOfParagraph: identical(line, own.last),
+          at: WordProofingGeometry.displayOffset(line, caret.logicalIndex),
+        )) {
+          return (lines: lines, current: line);
+        }
+      }
+    }
+    return null;
+  }
+
+  /// Moves the caret to the line above or below in a header or footer, in
+  /// tables to that of the same column.
+  bool _moveStoryLine(int delta, {required bool extend}) {
+    final story = _storyLineOfCaret();
+    if (story == null) return false;
+    final current = story.current;
+    final x =
+        _stickyCaretX ??
+        PaintRunText.caretXOnLine(
+          current,
+          WordProofingGeometry.displayOffset(current, caret.logicalIndex),
+          paragraph: current.sourceText ?? _activeParagraph.text,
+          themeFamily: config.theme.fontFamily,
+        );
+    double middle(LaidOutLine line) => line.y + line.height / 2;
+    final beyond = [
+      for (final line in story.lines)
+        if (delta > 0
+            ? middle(line) > current.y + current.height
+            : middle(line) < current.y)
+          line,
+    ];
+    if (beyond.isEmpty) return false;
+    final nearest = beyond.reduce(
+      (a, b) => (middle(a) < middle(b)) == (delta > 0) ? a : b,
+    );
+    double away(LaidOutLine line) =>
+        math.max(0, math.max(line.x - x, x - line.x - line.width));
+    final next = beyond
+        .where((line) => (middle(line) - middle(nearest)).abs() < line.height / 2)
+        .reduce((a, b) => away(b) < away(a) ? b : a);
+    final at = CaretEngine.hitLogicalIndex(next, x);
+    final source = WordProofingGeometry.sourceOffset(
+      next,
+      next.glyphs.isEmpty ? at : math.min(at, CaretEngine.lineEnd(next)),
+    );
+    _moveTextCaret(_paragraphs, next.paragraphIndex, source ?? 0, extend);
+    _stickyCaretX = x;
+    return true;
   }
 
   /// Moves the caret up or down by one screen, as Page Up and Page Down do.
@@ -6886,6 +6996,31 @@ class WordEditorController extends OfficeController {
     if (range.startPara < 0 || range.endPara >= parent.length) {
       return;
     }
+    final cell = WordStory.cellOf(parent[range.startPara]);
+    if (parent
+        .getRange(range.startPara, range.endPara + 1)
+        .any((it) => !identical(WordStory.cellOf(it), cell))) {
+      // The cells of a table in a header or footer stay, without their text.
+      for (var at = range.startPara; at <= range.endPara; at++) {
+        final paragraph = parent[at];
+        final cut = WmlRunEdit.normalizeRange(
+          paragraph,
+          at == range.startPara ? range.startIdx : 0,
+          at == range.endPara ? range.endIdx : paragraph.text.length,
+        );
+        if (cut.start >= cut.end) continue;
+        _commitParagraphInlines(
+          paragraph,
+          () => WmlRunEdit.replaceRange(paragraph, cut.start, cut.end, ''),
+          textEdit: (start: cut.start, end: cut.end, insertedLength: 0),
+        );
+      }
+      caret
+        ..paragraphIndex = range.startPara
+        ..logicalIndex = range.startIdx
+        ..collapseSelection();
+      return;
+    }
     final List<WmlParagraph> before = List<WmlParagraph>.of(parent);
     final WmlParagraph first = parent[range.startPara];
     final WmlParagraph last = parent[range.endPara];
@@ -7867,6 +8002,10 @@ class WordEditorController extends OfficeController {
         'Joining paragraphs containing a structural content control is not '
         'supported. Preserve each existing wrapper and paragraph.',
       );
+    }
+    // Two cells of a table in a header or footer.
+    if (!identical(WordStory.cellOf(keep), WordStory.cellOf(drop))) {
+      return false;
     }
     if (isEditingComment || isEditingHeaderFooter) {
       final List<WmlParagraph> parent = isEditingComment
@@ -11117,6 +11256,38 @@ class WordEditorController extends OfficeController {
   /// setParagraphBorder API.
   void setParagraphBorder(String? color) {
     applyParagraphFormat((props) => props.borderColor = color);
+  }
+
+  /// The look that a new line beside a paragraph gets: that of the lines
+  /// there, or a thin black one.
+  WmlParagraphBorder get paragraphBorderLook {
+    final borders = activeParagraphProperties.borders;
+    return borders == null
+        ? (style: 'single', color: '000000', width: .5, space: 1)
+        : WordParagraphBorders.named(borders).first.$2;
+  }
+
+  /// Shows the line on [side] of the selected paragraphs, or takes it away.
+  void toggleParagraphBorder(WmlParagraphSide side) {
+    final shown =
+        WordParagraphBorders.lineOf(activeParagraphProperties.borders, side) !=
+        null;
+    setParagraphBorderSides([side], shown: !shown);
+  }
+
+  /// Shows or removes the lines on [sides] of the selected paragraphs.
+  void setParagraphBorderSides(
+    Iterable<WmlParagraphSide> sides, {
+    required bool shown,
+  }) {
+    final look = shown ? paragraphBorderLook : null;
+    applyParagraphFormat(
+      (props) => props.borders = WordParagraphBorders.withSides(
+        props.borders,
+        sides,
+        look,
+      ),
+    );
   }
 
   void _setSectionFlag(

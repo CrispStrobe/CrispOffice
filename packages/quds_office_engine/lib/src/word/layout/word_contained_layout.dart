@@ -154,6 +154,7 @@ class _CellPictureFlow {
             maxWidthOverride: maxWidth,
             maxHeightOverride: absolute ? null : heightLimit,
             allowBreak: false,
+            room: owner._roomOf(block),
           )
           .y;
     case WmlTable():

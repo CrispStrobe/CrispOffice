@@ -186,7 +186,7 @@ void _expectModel(
   expect(document.paragraphs.single.text, edited ? 'Body edited' : 'Body');
   final laid = WordLayoutEngine(font: null).layout(document);
   expect(
-    laid.pages.first.footer.any((line) => line.overlayText == '1'),
+    laid.pages.first.footer.any((line) => line.text == '1'),
     isTrue,
   );
 }

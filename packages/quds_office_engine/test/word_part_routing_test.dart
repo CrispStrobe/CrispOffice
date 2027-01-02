@@ -151,7 +151,10 @@ void main() {
         document = WordDeserializer().readBytes(bytes);
         expect(document.paragraphs.first.text, startsWith('Edited manuscript'));
         expect(document.footnotes.single.text, 'Edited relocated note');
-        expect(document.sections.single.headerVisuals, hasLength(1));
+        expect(
+          WordStory.inTextOf(document.sections.single.header),
+          hasLength(1),
+        );
       }
     },
   );

@@ -232,8 +232,12 @@ abstract final class OfficePdfExport {
         page.height,
         document.pageColor ?? 'FFFFFF',
       );
-      for (final LaidOutBox frame in page.frames) {
-        _paintFrame(sink, frame);
+      for (final (index, frame) in page.frames.indexed) {
+        if (frame.kind == LaidOutBoxKind.paragraphShade) {
+          _paintParagraphBox(sink, page.frames.paragraphBoxAt(index));
+        } else {
+          _paintFrame(sink, frame);
+        }
       }
       _paintWordBodyLines(sink, page);
       for (final LaidOutLine line in page.header) {

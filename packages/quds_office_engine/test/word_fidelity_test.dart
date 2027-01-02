@@ -152,14 +152,13 @@ void main() {
     expect(footer.map((line) => line.text), [
       '273840',
       'Tall',
-      'Section',
-      '481602',
+      'Section\t481602',
     ]);
-    expect(footer.map((line) => line.y), [696, 714, 738, 738]);
-    expect(footer[1].overlaySize, 20);
-    expect(footer[1].overlayBaseline, closeTo(19.2, 1e-8));
+    expect(footer.map((line) => line.y), [696, 714, 738]);
+    expect(footer[1].glyphs.first.fontSize, 20);
+    expect(footer[1].glyphs.first.y - footer[1].y, closeTo(19.2, 1e-8));
     expect(footer.first.proofingOffsetAt(0), 0);
-    expect(footer.last.proofingOffsetAt(0), 8);
+    expect(footer.last.proofingOffsetAt(8), 8);
 
     final story = document.sections.single.footer;
     story[0].properties
@@ -172,7 +171,7 @@ void main() {
       ..spacingBefore = 2
       ..spacingAfter = 8;
     final spaced = WordLayoutEngine(font: null).layout(document).pages.single;
-    expect(spaced.footer.map((line) => line.y), [675, 702, 730, 730]);
+    expect(spaced.footer.map((line) => line.y), [675, 702, 730]);
   });
 
   test('positioned footer paragraphs share a frame and leave ordinary flow', () {
@@ -321,7 +320,7 @@ void main() {
     final LaidOutDocument laid = WordLayoutEngine(font: null).layout(doc);
     expect(laid.pages.length, 3);
     expect(
-      laid.pages.map((LaidOutPage p) => p.footer.single.overlayText).toList(),
+      laid.pages.map((LaidOutPage p) => p.footer.single.text).toList(),
       <String>['1', '2', '3'],
     );
   });
@@ -352,7 +351,7 @@ void main() {
     expect(footer.contains('Al Tahreer Neighborhood Profile'), isTrue);
     final LaidOutDocument laid = WordLayoutEngine(font: null).layout(doc);
     expect(
-      laid.pages.first.footer.single.overlayText,
+      laid.pages.first.footer.single.text,
       '1  |  Al Tahreer Neighborhood Profile',
     );
   });
@@ -394,7 +393,7 @@ void main() {
     final LaidOutDocument laid = WordLayoutEngine(font: null).layout(doc);
     expect(laid.pages, isNotEmpty);
     expect(laid.pages.first.footer, isNotEmpty);
-    expect(laid.pages.first.footer.first.overlayText, '1');
+    expect(laid.pages.first.footer.first.text, '1');
     expect(laid.pages.first.lines, isNotEmpty);
     expect(laid.pages.first.lines.first.listLabel, '• ');
     expect(laid.pages.first.lines.first.glyphs.first.highlight, 'FFFF00');
@@ -449,7 +448,7 @@ void main() {
     expect(laid.pages.first.footer, isNotEmpty);
     expect(
       laid.pages.first.footer.any(
-        (LaidOutLine line) => line.overlayText == '1',
+        (LaidOutLine line) => line.text == '1',
       ),
       isTrue,
     );
@@ -522,7 +521,7 @@ void main() {
     final LaidOutDocument laid = WordLayoutEngine(font: null).layout(doc);
     expect(laid.pages.first.lines.first.glyphs.first.highlight, 'FFFF00');
     expect(laid.pages.first.frames.first.fillColor, '1F4E79');
-    expect(laid.pages.first.footer.first.overlayText, '1');
+    expect(laid.pages.first.footer.first.text, '1');
   });
 
   test('run edit extracts and inserts formatted spans', () {

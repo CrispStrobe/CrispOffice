@@ -1374,7 +1374,11 @@ Iterable<WmlVisual> _visuals(WmlDocument doc, StepInput s) {
   if (story == 'footnote' || story == 'endnote') {
     return _note(doc, s, story).visuals;
   }
-  return _headerVisuals(s.item('section', doc.sections, fallback: 0), story);
+  final section = s.item('section', doc.sections, fallback: 0);
+  return _headerVisuals(
+    section,
+    story,
+  ).followedBy(WordStory.inTextOf(_headerParagraphs(section, story)));
 }
 
 Iterable<WmlTable> _tables(WmlDocument doc) sync* {
@@ -1395,7 +1399,10 @@ bool _removeVisual(WmlDocument doc, WmlVisual target) {
   }
   for (final section in doc.sections) {
     for (final story in _headerStories) {
-      if (_headerVisuals(section, story).remove(target)) return true;
+      if (_headerVisuals(section, story).remove(target) ||
+          WordStory.removeFromText(_headerParagraphs(section, story), target)) {
+        return true;
+      }
     }
   }
   return _container(doc, target).remove(target);

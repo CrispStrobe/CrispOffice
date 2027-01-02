@@ -4,6 +4,14 @@ All notable changes to `quds_office_editor` are documented here.
 
 ## Unreleased
 
+- Headers and footers look as they will be printed while they are written in, with tables, pictures
+  and several looks in a line. The arrow keys, Home and End go by their lines and cells.
+- Paragraphs have a line only on the sides where the document says so. Studio has a menu for the lines
+  on each side and one for the shading, and a dialog for style, width and color with a preview
+  (`showWordBordersDialog`, `WordEditorController.toggleParagraphBorder`). There was one blue box and
+  one yellow ground.
+- Words after a picture in the same line stand beside it on the screen. They were painted over it, and
+  a sign for the picture with them.
 - "Page 1 of 3" in headers and footers shows the right numbers on each page.
 - Shapes and text boxes of old Word documents are seen and can be changed.
 - Free forms in slides and documents have area and line only where they should. Copied free forms keep

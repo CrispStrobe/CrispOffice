@@ -405,24 +405,18 @@ void main() {
         find.byType(WordCanvas),
       );
       final line = controller.documentLaidOut.pages[1].header.last;
-      final painter = PaintRunText.plain(
-        text: line.overlayText!,
-        fontSize: line.overlaySize,
-        color: Colors.black,
-        themeFamily: controller.config.theme.fontFamily,
-      )..layout();
-      final box = painter
-          .getBoxesForSelection(
-            const TextSelection(baseOffset: 1, extentOffset: 2),
-          )
-          .single;
+      // The first two characters are spaces.
+      final box = CaretEngine.rangeRectsOnLine(
+        line,
+        line.y,
+        line.height,
+        3,
+        4,
+      ).single;
       final point = canvas.localToGlobal(
         canvas.windowForPagePoint(
           1,
-          Offset(
-            line.x + box.left + (box.right - box.left) * .2,
-            line.y + painter.height / 2,
-          ),
+          Offset(box.left + box.width * .2, box.center.dy),
         ),
       );
       final gesture = await tester.startGesture(
@@ -447,7 +441,6 @@ void main() {
       expect(hit!.paragraph, same(document.sections.single.evenHeader[1]));
       expect(hit.proofingOffset, 3);
       expect(tester.takeException(), isNull);
-      painter.dispose();
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
@@ -622,22 +615,19 @@ void main() {
 
     ({int highlight, int ink}) countInk(int pageIndex) {
       final line = controller.documentLaidOut.pages[pageIndex].header.last;
-      final painter = PaintRunText.plain(
-        text: line.overlayText!,
-        fontSize: line.overlaySize,
-        color: Colors.black,
-        themeFamily: controller.config.theme.fontFamily,
-      )..layout();
-      final box = painter
-          .getBoxesForSelection(
-            const TextSelection(baseOffset: 0, extentOffset: 5),
-          )
-          .single;
+      final start = line.sourceText!.length - line.sourceText!.trimLeft().length;
+      final box = CaretEngine.rangeRectsOnLine(
+        line,
+        line.y,
+        line.height,
+        start,
+        start + 5,
+      ).single;
       final origin = boundary.globalToLocal(
         canvas.localToGlobal(
           canvas.windowForPagePoint(
             pageIndex,
-            Offset(line.x + box.left, line.y + box.top),
+            box.topLeft,
           ),
         ),
       );
@@ -645,11 +635,10 @@ void main() {
         canvas.localToGlobal(
           canvas.windowForPagePoint(
             pageIndex,
-            Offset(line.x + box.right, line.y + box.bottom),
+            box.bottomRight,
           ),
         ),
       );
-      painter.dispose();
       var highlight = 0;
       var ink = 0;
       for (var y = origin.dy.ceil(); y < end.dy.floor(); y++) {

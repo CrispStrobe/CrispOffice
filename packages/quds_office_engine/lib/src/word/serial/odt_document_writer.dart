@@ -24,11 +24,13 @@ import '../model/wml_shape.dart';
 import '../model/word_bookmarks.dart';
 import '../model/word_fields.dart';
 import '../model/word_notes.dart';
+import '../model/word_story.dart';
 import '../model/word_table.dart';
 import '../model/word_table_double_border.dart';
 import '../model/word_table_formulas.dart';
 import '../model/word_table_style_borders.dart';
 import '../model/word_tree.dart';
+import '../properties/wml_paragraph_borders.dart';
 import '../properties/wml_properties.dart';
 import 'odt_note_start_convention.dart';
 import 'odt_table_borders.dart';
@@ -187,7 +189,10 @@ abstract final class OdtDocumentWriter {
         if (paragraphs.isEmpty && visuals.isEmpty) return;
         story.writeStartElement(tag, prefix: 'style');
         stories.withStory(
-          () => _writeBlocks(story, [...paragraphs, ...visuals], stories),
+          () => _writeBlocks(story, [
+            ...WordStory.blocks(paragraphs),
+            ...visuals,
+          ], stories),
         );
         story.writeEndElement();
       }
@@ -4153,6 +4158,54 @@ class _OdtLayout {
     });
   }
 
+  /// The attributes for [borders].
+  static String _paragraphBorders(WmlParagraphBorders? borders) {
+    if (borders == null) return '';
+    String points(double value) => value
+        .toStringAsFixed(4)
+        .replaceFirst(RegExp(r'\.?0+$'), '');
+    String line(WmlParagraphBorder? line) {
+      final color = _rgbColor(line?.color);
+      if (line == null || color == null) return 'none';
+      final style = switch (line.style) {
+        'double' || 'triple' => 'double',
+        'dotted' => 'dotted',
+        'dashed' => 'dashed',
+        'dashSmallGap' => 'fine-dashed',
+        'dotDash' || 'dashDotStroked' => 'dash-dot',
+        'dotDotDash' => 'dash-dot-dot',
+        _ => 'solid',
+      };
+      final width = style == 'double' ? line.width * 3 : line.width;
+      return '${points(width)}pt $style #$color';
+    }
+
+    final sides = {
+      'top': borders.top,
+      'left': borders.left,
+      'bottom': borders.bottom,
+      'right': borders.right,
+    };
+    final lines = {for (final side in sides.values) line(side)};
+    final result = StringBuffer();
+    if (lines.length == 1) {
+      if (lines.single == 'none') return '';
+      result.write(' fo:border="${lines.single}"');
+    }
+    for (final MapEntry(key: side, :value) in sides.entries) {
+      if (lines.length > 1) {
+        result.write(' fo:border-$side="${line(value)}"');
+      }
+      if (value == null) continue;
+      result.write(' fo:padding-$side="${points(value.space)}pt"');
+      if (line(value).contains('double')) {
+        final one = '${points(value.width)}pt';
+        result.write(' style:border-line-width-$side="$one $one $one"');
+      }
+    }
+    return result.toString();
+  }
+
   String paragraphStyle(
     WmlParagraphProps props, {
     int? heading,
@@ -4161,7 +4214,7 @@ class _OdtLayout {
     bool pageBreakAfter = false,
   }) {
     final shading = _rgbColor(props.shadingFill);
-    final border = _rgbColor(props.borderColor);
+    final border = _paragraphBorders(props.borders);
     final tabs = <({WmlTabStop stop, String position})>[
       for (final stop in props.tabs)
         if (_paragraphDecimal(stop.position) case final position?)
@@ -4256,12 +4309,12 @@ class _OdtLayout {
         }
         // Model indents are physical. ODF paragraph margins follow the writing
         // direction: margin-left is the right margin for an RTL paragraph.
-        final marginLeft = props.rightToLeft == true
-            ? props.indent.right
-            : props.indent.left;
-        final marginRight = props.rightToLeft == true
-            ? props.indent.left
-            : props.indent.right;
+        // The lines stand within the margins there, and beside the text in Word.
+        final outside = WordParagraphBorders.roomBeside(props.borders);
+        final left = props.indent.left - outside.left;
+        final right = props.indent.right - outside.right;
+        final marginLeft = props.rightToLeft == true ? right : left;
+        final marginRight = props.rightToLeft == true ? left : right;
         if (marginLeft != 0) {
           if (_paragraphDecimal(marginLeft) case final left?) {
             buffer.write(' fo:margin-left="${left}pt"');
@@ -4283,9 +4336,7 @@ class _OdtLayout {
         if (shading != null) {
           buffer.write(' fo:background-color="#$shading"');
         }
-        if (border != null) {
-          buffer.write(' fo:border="0.5pt solid #$border"');
-        }
+        buffer.write(border);
         if (tabs.isEmpty) {
           buffer.write('/>');
         } else {

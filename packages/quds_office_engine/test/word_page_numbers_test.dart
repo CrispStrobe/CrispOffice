@@ -49,7 +49,7 @@ WmlDocument _document(String footer, {List<String> sections = const ['']}) {
 
 List<String> _footers(LaidOutDocument document) => [
   for (final page in document.pages)
-    page.footer.map((line) => line.overlayText).join(' '),
+    page.footer.map((line) => line.text).join(' '),
 ];
 
 List<String> _shown(String footer, {List<String> sections = const ['']}) =>
