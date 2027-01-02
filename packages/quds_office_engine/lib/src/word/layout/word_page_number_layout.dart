@@ -40,33 +40,63 @@ extension _WordPageNumberLayout on WordLayoutEngine {
       firstInSection: origin.firstInSection,
     );
     final place = page.index + 1;
-    for (final footer in const [false, true]) {
-      final story = footer
-          ? section.footerForPage(place, firstInSection: firstInSection)
-          : section.headerForPage(place, firstInSection: firstInSection);
-      if (!story.any(
-        (paragraph) =>
-            WordPageNumbers.isIn(paragraph) &&
-            (paragraph.properties.fieldInstruction != null ||
-                paragraph.properties.pageNumberField ||
-                old.textOf(paragraph).text != now.textOf(paragraph).text),
-      )) {
-        continue;
-      }
-      (footer ? page.footer : page.header)
-        ..clear()
-        ..addAll(_chromeLines(section, place, now, story, isFooter: footer));
-    }
+    bool changes(List<WmlParagraph> story) => story.any(
+      (paragraph) =>
+          paragraph.inlines.any(
+            (run) =>
+                run is WmlRun && (run.inlineVisual?.visual.hasFields ?? false),
+          ) ||
+          WordPageNumbers.isIn(paragraph) &&
+              (paragraph.properties.fieldInstruction != null ||
+                  paragraph.properties.pageNumberField ||
+                  old.textOf(paragraph).text != now.textOf(paragraph).text),
+    );
+    final (header, footer) = (
+      section.headerForPage(place, firstInSection: firstInSection),
+      section.footerForPage(place, firstInSection: firstInSection),
+    );
     final (from, to) = (
       origin.bodyFrames,
       origin.bodyFrames + origin.chromeFrames,
     );
-    if (!page.frames
-        .getRange(from, to)
-        .any((box) => box.visual?.hasFields ?? false)) {
+    if (!changes(header) &&
+        !changes(footer) &&
+        !page.frames
+            .getRange(from, to)
+            .any((box) => box.visual?.hasFields ?? false)) {
       return;
     }
-    page.frames.replaceRange(from, to, [
+    final top = _chromeLines(
+      section,
+      place,
+      now,
+      header,
+      isFooter: false,
+      listed: section.headerVisualsForPage(
+        place,
+        firstInSection: firstInSection,
+      ),
+    );
+    final bottom = _chromeLines(
+      section,
+      place,
+      now,
+      footer,
+      isFooter: true,
+      listed: section.footerVisualsForPage(
+        place,
+        firstInSection: firstInSection,
+      ),
+    );
+    page.header
+      ..clear()
+      ..addAll(top.lines);
+    page.footer
+      ..clear()
+      ..addAll(bottom.lines);
+    final frames = [
+      ...top.frames,
+      ...bottom.frames,
       for (final footer in const [false, true])
         ..._chromeVisualFrames(
           section,
@@ -75,6 +105,8 @@ extension _WordPageNumberLayout on WordLayoutEngine {
           firstInSection: firstInSection,
           isFooter: footer,
         ),
-    ]);
+    ];
+    page.frames.replaceRange(from, to, frames);
+    origin.chromeFrames = frames.length;
   }
 }

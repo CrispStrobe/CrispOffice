@@ -445,7 +445,7 @@ extension _ParagraphStyleAssignment on _StyleCascade {
         section.evenHeader,
         section.evenFooter,
       ]) {
-        visit(story);
+        visit(WordStory.blocks(story));
       }
     }
     for (final note in [...document.footnotes, ...document.endnotes]) {

@@ -1156,7 +1156,7 @@ List<Object?> _paragraphProperties(WmlParagraphProps p) => [
   p.suppressAutoHyphens,
   p.dropCapLines,
   p.shadingFill,
-  p.borderColor,
+  p.borders,
   p.noteId,
   p.endnoteRef,
 ];

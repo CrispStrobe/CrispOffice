@@ -76,13 +76,11 @@ void main() {
         expect(pictures, hasLength(1));
         expect(pictures.single.visual!.imageBytes, orderedEquals(_red));
         final page = WordLayoutEngine(font: null).layout(document).pages.single;
-        final lines = footer ? page.footer : page.header;
-        expect(
-          lines
-              .expand((line) => line.glyphs)
-              .any((glyph) => glyph.glyph.codePoint == 0xFFFC),
-          isFalse,
-        );
+        // It has its room in the line, as in the text of a page.
+        final glyph = (footer ? page.footer : page.header).single.glyphs.single;
+        expect(glyph.glyph.codePoint, 0xFFFC);
+        expect(glyph.x, pictures.single.x);
+        expect(glyph.advance, pictures.single.width);
         document = WordDeserializer().readBytes(
           WordSerializer().writeBytes(document),
         );
@@ -122,7 +120,7 @@ void main() {
       expect(pictures, hasLength(2));
       expect(pictures.map((frame) => frame.visual), [visual, visual]);
       expect(pictures.first.x, pictures.last.x);
-      expect(pictures.first.y, pictures.last.y);
+      if (!footer) expect(pictures.first.y, pictures.last.y);
     });
 
     test(

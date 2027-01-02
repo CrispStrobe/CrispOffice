@@ -190,7 +190,7 @@ class _StyleCascade {
         section.evenHeader,
         section.evenFooter,
       ]) {
-        walk(story);
+        walk(WordStory.blocks(story));
       }
       for (final part in section.preservedStories.values) {
         if (part.headerAnchor case final anchor?) {
@@ -452,7 +452,7 @@ class _StyleCascade {
         section.evenHeader,
         section.evenFooter,
       ]) {
-        locate(story);
+        locate(WordStory.blocks(story));
       }
     }
     for (final note in [...document.footnotes, ...document.endnotes]) {
@@ -577,7 +577,7 @@ class _StyleCascade {
         section.evenHeader,
         section.evenFooter,
       ]) {
-        locate(story);
+        locate(WordStory.blocks(story));
       }
     }
     for (final note in [...document.footnotes, ...document.endnotes]) {
@@ -1228,7 +1228,15 @@ class _StyleCascade {
             namespaceUri: a.namespaceUri,
           );
         }
-        if (child.children.isNotEmpty) {
+        if (name == 'pPr' && child.localName == 'pBdr') {
+          // Each side is a property of its own.
+          for (final side in child.childElements.toList()) {
+            old.children.removeWhere(
+              (node) => node is XmlElement && node.localName == side.localName,
+            );
+            old.addChild(side);
+          }
+        } else if (child.children.isNotEmpty) {
           old.children.clear();
           for (final node in child.children) {
             old.addChild(node);
@@ -1386,6 +1394,7 @@ class _StyleCascade {
       ..sourceBookmarkName = old.sourceBookmarkName
       ..noteId = old.noteId
       ..endnoteRef = old.endnoteRef
+      ..storyPlace = old.storyPlace
       ..listLabel = old.listLabel
       ..listLabelUsesSpace = old.listLabelUsesSpace
       ..listRestart = old.listRestart

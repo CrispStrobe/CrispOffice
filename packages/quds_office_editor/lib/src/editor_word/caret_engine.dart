@@ -816,7 +816,11 @@ class CaretEngine {
   /// True when this caret should be painted on [line].
   ///
   /// Uses source offsets so RTL order and trimmed trailing whitespace match.
-  bool isOnLine(LaidOutLine line, {required bool lastOfParagraph}) {
+  ///
+  /// [at] stands for [logicalIndex] where the painted text differs from that
+  /// of the paragraph.
+  bool isOnLine(LaidOutLine line, {required bool lastOfParagraph, int? at}) {
+    final logicalIndex = at ?? this.logicalIndex;
     if (line.paragraphIndex != paragraphIndex) {
       return false;
     }
@@ -861,7 +865,9 @@ class CaretEngine {
     LaidOutLine line, {
     bool? paragraphRtl,
     String nearbyText = '',
+    int? at,
   }) {
+    final logicalIndex = at ?? this.logicalIndex;
     if (line.glyphs.isNotEmpty) {
       for (final LaidOutGlyph g in line.glyphs) {
         if (g.glyph.logicalIndex == logicalIndex) {

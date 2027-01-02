@@ -1,5 +1,6 @@
 import '../../visual/office_visual.dart';
 import '../model/wml_document.dart';
+import '../model/word_story.dart';
 import '../model/word_tree.dart';
 
 /// Gives drawings the size that a file has as a part of the page. The size in
@@ -44,9 +45,9 @@ abstract final class WordRelativeSizes {
 
     for (final blocks in <Iterable<WmlBlock>>[
       section.blocks,
-      ...[section.header, section.footer],
-      ...[section.firstHeader, section.firstFooter],
-      ...[section.evenHeader, section.evenFooter],
+      ...[WordStory.blocks(section.header), WordStory.blocks(section.footer)],
+      ...[WordStory.blocks(section.firstHeader), WordStory.blocks(section.firstFooter)],
+      ...[WordStory.blocks(section.evenHeader), WordStory.blocks(section.evenFooter)],
       ...[section.headerVisuals, section.footerVisuals],
       ...[section.firstHeaderVisuals, section.firstFooterVisuals],
       ...[section.evenHeaderVisuals, section.evenFooterVisuals],

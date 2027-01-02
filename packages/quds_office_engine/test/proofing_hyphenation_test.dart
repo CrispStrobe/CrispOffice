@@ -185,30 +185,31 @@ void main() {
     );
   });
   group('Word language and hyphenation settings', () {
-    test('header tab overlays map repeated text to exact authored offsets', () {
-      const text = '  Wieder\t  Wieder\tEnde\tText  ';
+    test('parts of a header map repeated text to exact authored offsets', () {
+      const text = '  Wieder\t  Wieder\tEnde Text  ';
       final header = WmlParagraph(inlines: [WmlRun(text: text)]);
       final doc = WmlDocument.empty(text: 'Body');
       doc.sections.single.header.add(header);
-      final overlays = WordLayoutEngine(
-        font: null,
-      ).layout(doc).pages.single.header;
-      expect(overlays.map((line) => line.overlayText), [
-        'Wieder',
-        'Wieder',
-        'Ende Text',
-      ]);
+      final page = WordLayoutEngine(font: null).layout(doc).pages.single;
+      final line = page.header.single;
+      expect(line.sourceParagraph, same(header));
+      expect(line.sourceText, text);
+      expect(line.proofingOffsets, isNull);
+      LaidOutGlyph at(int offset) =>
+          line.glyphs.firstWhere((g) => g.glyph.logicalIndex == offset);
+      final margins = doc.sections.single.margins;
+      // To the left, in the middle and to the right, without tab stops.
+      expect(at(0).x, margins.left);
+      final middle = at(text.lastIndexOf('Wieder') - 2).x;
+      final end = at(text.lastIndexOf('\t')).x;
+      expect((middle + end) / 2, closeTo(page.width / 2, .01));
+      final last = at(text.indexOf('Text') + 3);
       expect(
-        overlays.every((line) => identical(line.sourceParagraph, header)),
-        isTrue,
+        last.x +
+            last.advance +
+            line.trailingGlyphs.fold(0, (sum, g) => sum + g.advance),
+        closeTo(page.width - margins.right, .01),
       );
-      expect(overlays.every((line) => line.sourceText == text), isTrue);
-      expect(overlays[0].proofingOffsetAt(0), text.indexOf('Wieder'));
-      expect(overlays[1].proofingOffsetAt(0), text.lastIndexOf('Wieder'));
-      expect(overlays[2].proofingOffsetAt(0), text.indexOf('Ende'));
-      expect(overlays[2].proofingOffsetAt(4), isNull);
-      expect(overlays[2].proofingOffsetAt(5), text.indexOf('Text'));
-      expect(overlays[2].proofingOffsetAt(9), text.indexOf('Text') + 4);
     });
 
     test(
@@ -227,12 +228,11 @@ void main() {
           ..header.addAll([header, headerPage])
           ..footer.add(footer);
         final page = WordLayoutEngine(font: null).layout(doc).pages.single;
+        expect(page.header.first.text, 'Title\t1');
         expect(page.header.first.proofingOffsetAt(0), 0);
-        expect(page.header[1].overlayText, '1');
-        expect(page.header[1].proofingOffsetAt(0), 6);
-        expect(page.header[1].proofingOffsetAt(1), 7);
+        expect(page.header.first.proofingOffsetAt(7), 7);
         for (final line in [page.header.last, page.footer.single]) {
-          expect(line.overlayText, '1');
+          expect(line.text, '1');
           expect(line.proofingOffsetAt(0), isNull);
           expect(line.proofingOffsetAt(1), isNull);
         }

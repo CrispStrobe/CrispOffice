@@ -863,11 +863,21 @@ class RenderWordCanvas extends RenderBox
         _isActiveHeaderFooterLine,
       );
 
+  /// The caret in the painted text of a header or footer, which has the
+  /// numbers of its page.
+  int? _displayedCaret(LaidOutLine line) => line.proofingOffsets == null
+      ? null
+      : WordProofingGeometry.displayOffset(line, caret.logicalIndex);
+
   bool _caretIsOnLine(LaidOutLine line, {required bool lastOfParagraph}) {
     if (line.paragraphIndex != caret.paragraphIndex) return false;
     final offsets = line.proofingOffsets;
     if (line.glyphs.isNotEmpty || offsets == null) {
-      return caret.isOnLine(line, lastOfParagraph: lastOfParagraph);
+      return caret.isOnLine(
+        line,
+        lastOfParagraph: lastOfParagraph,
+        at: _displayedCaret(line),
+      );
     }
     final sourceOffsets = offsets.whereType<int>().toList(growable: false);
     if (sourceOffsets.isEmpty) return false;
@@ -2858,8 +2868,10 @@ class RenderWordCanvas extends RenderBox
       line = story.last;
     }
     if (line != null) {
-      final displayedOffset = _hitOffsetOnLine(line, local);
-      final sourceOffset = line.proofingOffsetAt(displayedOffset);
+      final sourceOffset = WordProofingGeometry.sourceOffset(
+        line,
+        _hitOffsetOnLine(line, local),
+      );
       if (sourceOffset == null) return;
       caret.paragraphIndex = line.paragraphIndex;
       caret.logicalIndex = sourceOffset;
@@ -4258,12 +4270,7 @@ class RenderWordCanvas extends RenderBox
         _paintHeaderFooterChrome(canvas, page);
       }
       for (final LaidOutLine line in page.header) {
-        _drawOverlay(
-          canvas,
-          line,
-          pageWidth: page.width,
-          marginRight: _marginRightOf(page),
-        );
+        _drawChromeLine(canvas, page, line);
       }
       if (_editingHeaderFooter) {
         canvas.drawRect(
@@ -4366,12 +4373,7 @@ class RenderWordCanvas extends RenderBox
         }
       }
       for (final LaidOutLine line in page.footer) {
-        _drawOverlay(
-          canvas,
-          line,
-          pageWidth: page.width,
-          marginRight: _marginRightOf(page),
-        );
+        _drawChromeLine(canvas, page, line);
       }
       _paintPageNotes(canvas, page, pictures, zoteroRanges);
       if (_pageUsesHeaderFooterStory(page)) {
@@ -5450,20 +5452,25 @@ class RenderWordCanvas extends RenderBox
         continue;
       }
       if (box.kind == LaidOutBoxKind.paragraphShade) {
-        final Rect shade = Rect.fromLTWH(box.x, box.y, box.width, box.height);
-        if (box.fillColor != null && box.fillColor!.isNotEmpty) {
+        final paragraph = boxes.paragraphBoxAt(index);
+        if (paragraph.fill case final fill? when fill.isNotEmpty) {
           canvas.drawRect(
-            shade,
-            Paint()..color = _colorFromHex(box.fillColor!),
+            Rect.fromLTWH(
+              paragraph.x,
+              paragraph.y,
+              paragraph.width,
+              paragraph.height,
+            ),
+            Paint()..color = _colorFromHex(fill),
           );
         }
-        if (box.strokeColor.isNotEmpty) {
-          canvas.drawRect(
-            shade,
+        for (final line in paragraph.lines) {
+          canvas.drawLine(
+            Offset(line.x1, line.y1),
+            Offset(line.x2, line.y2),
             Paint()
-              ..color = _colorFromHex(box.strokeColor)
-              ..style = PaintingStyle.stroke
-              ..strokeWidth = 0.8,
+              ..color = _colorFromHex(line.color)
+              ..strokeWidth = line.weight,
           );
         }
         continue;
@@ -5730,10 +5737,15 @@ class RenderWordCanvas extends RenderBox
   void _paintHeaderFooterCaret(Canvas canvas, LaidOutPage page) {
     if (!config.showsCaret || !hasFocus || !caret.visible) return;
     final story = editingFooter ? page.footer : page.header;
-    for (final line in story) {
+    for (final (index, line) in story.indexed) {
       if (_isActiveHeaderFooterLine(line) &&
-          _caretIsOnLine(line, lastOfParagraph: identical(line, story.last))) {
-        _paintCaret(canvas, line);
+          _caretIsOnLine(
+            line,
+            lastOfParagraph:
+                story.elementAtOrNull(index + 1)?.paragraphIndex !=
+                line.paragraphIndex,
+          )) {
+        _paintCaret(canvas, line, bodyParagraph: line.sourceParagraph);
       }
     }
   }
@@ -5849,6 +5861,40 @@ class RenderWordCanvas extends RenderBox
       x = line.x + (line.width - painter.width) / 2;
     }
     return x;
+  }
+
+  /// Paints a line of a header or footer, with its selection.
+  void _drawChromeLine(Canvas canvas, LaidOutPage page, LaidOutLine line) {
+    if (line.glyphs.isNotEmpty &&
+        _isActiveHeaderFooterLine(line) &&
+        config.allowsSelection &&
+        !caret.isCollapsed &&
+        caret.coversParagraph(line.paragraphIndex)) {
+      final selection = caret.normalizedRange;
+      for (final range in WordProofingGeometry.displayRanges(
+        line,
+        line.paragraphIndex == selection.startPara ? selection.startIdx : 0,
+        line.paragraphIndex == selection.endPara
+            ? selection.endIdx
+            : (line.sourceParagraph?.text.length ?? 0),
+      )) {
+        for (final rect in CaretEngine.rangeRectsOnLine(
+          line,
+          line.y,
+          line.height,
+          range.start,
+          range.end,
+        )) {
+          canvas.drawRect(rect, Paint()..color = _textSelectionFill);
+        }
+      }
+    }
+    _drawLine(
+      canvas,
+      line,
+      pageWidth: page.width,
+      marginRight: _marginRightOf(page),
+    );
   }
 
   void _drawOverlay(
@@ -6589,6 +6635,7 @@ class RenderWordCanvas extends RenderBox
         line,
         paragraphRtl: paragraphRtl,
         nearbyText: paragraph,
+        at: _displayedCaret(line),
       ),
     );
   }
@@ -6623,21 +6670,7 @@ class RenderWordCanvas extends RenderBox
   Rect _caretPaintRect(LaidOutLine line, {required bool paragraphRtl}) {
     if (line.glyphs.isEmpty && line.overlayText != null) {
       final painter = _overlayPainter(line);
-      final offsets = line.proofingOffsets;
-      var displayOffset = caret.logicalIndex;
-      if (offsets != null) {
-        var nearestDistance = 1 << 30;
-        displayOffset = 0;
-        for (var index = 0; index < offsets.length; index++) {
-          final source = offsets[index];
-          if (source == null) continue;
-          final distance = (source - caret.logicalIndex).abs();
-          if (distance < nearestDistance) {
-            nearestDistance = distance;
-            displayOffset = index;
-          }
-        }
-      }
+      final displayOffset = _displayedCaret(line) ?? caret.logicalIndex;
       final page = line.pageIndex >= 0 && line.pageIndex < laidOut.pages.length
           ? laidOut.pages[line.pageIndex]
           : null;
@@ -6663,9 +6696,10 @@ class RenderWordCanvas extends RenderBox
         line.sourceText ??
         line.sourceParagraph?.text ??
         _paragraphTextAt(line.paragraphIndex, line: line);
+    final at = _displayedCaret(line) ?? caret.logicalIndex;
     final double x = PaintRunText.caretXOnLine(
       line,
-      caret.logicalIndex,
+      at,
       paragraph: paragraph,
       themeFamily: _theme.fontFamily,
       paragraphRtl: paragraphRtl,
@@ -6678,9 +6712,7 @@ class RenderWordCanvas extends RenderBox
       var best = 1 << 30;
       for (final LaidOutGlyph g in line.glyphs) {
         final int index = g.glyph.logicalIndex;
-        final int distance = index < caret.logicalIndex
-            ? caret.logicalIndex - 1 - index
-            : index - caret.logicalIndex + 1;
+        final int distance = index < at ? at - 1 - index : index - at + 1;
         if (distance < best) {
           best = distance;
           marker = g;

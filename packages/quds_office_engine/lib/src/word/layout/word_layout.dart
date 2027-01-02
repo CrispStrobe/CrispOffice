@@ -20,15 +20,16 @@ import '../model/wml_clone.dart';
 import '../model/wml_document.dart';
 import '../model/wml_run_edit.dart';
 import '../model/word_fields.dart';
-import '../model/word_link.dart';
 import '../model/word_notes.dart';
 import '../model/word_page_numbers.dart';
 import '../model/word_small_caps.dart';
+import '../model/word_story.dart';
 import '../model/word_table.dart';
 import '../model/word_table_double_border.dart';
 import '../model/word_table_style_borders.dart';
 import '../model/word_toc.dart';
 import '../model/word_tree.dart';
+import '../properties/wml_paragraph_borders.dart';
 import '../properties/wml_properties.dart';
 
 part 'word_contained_layout.dart';
@@ -36,7 +37,9 @@ part 'word_chrome_frames.dart';
 part 'word_incremental_layout.dart';
 part 'word_note_layout.dart';
 part 'word_page_number_layout.dart';
+part 'word_paragraph_borders.dart';
 part 'word_run_measure.dart';
+part 'word_story_layout.dart';
 part 'word_table_row_layout.dart';
 part 'word_table_border_layout.dart';
 part 'word_wrap_layout.dart';
@@ -589,6 +592,22 @@ class LaidOutBox {
 
   /// table API.
   WmlTable? table;
+  bool _separateCellBorders = false;
+
+  // For a paragraph: its borders, the room that they take above and below the
+  // text, and its place among the others of a header or footer.
+  WmlParagraphBorders? _paragraphBorders;
+  double _borderTop = 0, _borderBottom = 0;
+  int? _borderPlace;
+
+  /// Makes this only what it looks like. The cells of a header or footer are
+  /// none of the text of the page.
+  void _withoutTable() {
+    _separateCellBorders = table?.properties.separateCellBorders ?? false;
+    table = tableRow = tableCol = tableGridCol = tableRowGeometry = null;
+    _borderPlace = paragraphIndex;
+    paragraphIndex = paragraphEnd = null;
+  }
 
   /// tableRow API.
   int? tableRow;
@@ -644,7 +663,8 @@ class LaidOutBox {
   >
   tableBorderSegments() sync* {
     if (strokeColor == '00000000') return;
-    final separating = table?.properties.separateCellBorders == true;
+    final separating =
+        table?.properties.separateCellBorders ?? _separateCellBorders;
     final edges = <(WmlCellEdge, double, double, double, bool, _VisibleInk?)>[
       if (strokeTop) (WmlCellEdge.top, x, y, width, true, null),
       if (strokeBottom) (WmlCellEdge.bottom, x, y + height, width, true, null),
@@ -1513,6 +1533,7 @@ class WordLayoutEngine {
   final _footnotesById = <int, WmlNote>{};
   final Map<WmlNote, _NoteStory> _noteStories = <WmlNote, _NoteStory>{};
   final _notePages = <int, _NotePageReservation>{};
+  final _chromeStories = Map<List<WmlParagraph>, _KeptChrome>.identity();
   int _lastReservedNotePage = -1;
   final Set<int> _placedNotes = <int>{};
 
@@ -1834,17 +1855,6 @@ class WordLayoutEngine {
     consider(section.headerVisuals);
     consider(section.firstHeaderVisuals);
     consider(section.evenHeaderVisuals);
-    for (final story in [
-      section.header,
-      section.firstHeader,
-      section.evenHeader,
-    ]) {
-      consider([
-        for (final paragraph in story)
-          for (final run in paragraph.inlines.whereType<WmlRun>())
-            if (run.inlineVisual != null) run.inlineVisual!,
-      ]);
-    }
     return maxH;
   }
 
@@ -1890,41 +1900,17 @@ class WordLayoutEngine {
     final paragraphs = story.isEmpty && anchor != null ? [anchor] : story;
     if (paragraphs.isEmpty) return section.margins.bodyTopInset;
 
-    var bottom = section.margins.header;
-    _AdjacentWordParagraph? previous;
-    for (final paragraph in paragraphs) {
-      final props = paragraph.properties;
-      final source = props.sourcePropertiesXml;
-      if (props.dropCapLines == 0 &&
-          source != null &&
-          source.contains('framePr') &&
-          XmlDocument.parse(
-                source,
-              ).root?.firstChild('framePr', namespaceUri: OfficeNamespaces.w) !=
-              null) {
-        continue;
-      }
-      final text = paragraph.text;
-      final point = text.runes.firstOrNull ?? 0x20;
-      final run = text.isEmpty
-          ? props.importedParagraphMark ?? WmlRunEdit.propsAt(paragraph, 0)
-          : WmlRunEdit.propsAt(paragraph, 0);
-      final size = run.fontSizePoints;
-      final face = _faceFor(point, run);
-      final metrics =
-          measureFont?.call(point, size, run) ??
-          (face == null ? null : FontMetrics(font: face, fontSizePoints: size));
-      var height = _lineHeight(props, metrics, size);
-      for (final inline in paragraph.inlines.whereType<WmlRun>()) {
-        final picture = inline.inlineVisual?.visual;
-        if (picture != null && picture.picture.wrap == PictureWrap.inline) {
-          height = math.max(height, picture.height.clamp(12.0, 120.0));
-        }
-      }
-      bottom += props.spacingBefore + height + props.spacingAfter;
-      if (previous != null) bottom -= _paragraphGapOverlap(previous, props);
-      previous = _afterParagraph(props);
-    }
+    final bottom =
+        math.max(8, section.margins.header) +
+        _chromeHeight(
+          section,
+          pageIndex + 1,
+          paragraphs,
+          section.headerVisualsForPage(
+            pageIndex + 1,
+            firstInSection: firstInSection,
+          ),
+        );
     return math.max(section.margins.bodyTopInset, bottom);
   }
 
@@ -2189,6 +2175,7 @@ class WordLayoutEngine {
     _noteNumbering = _inheritedNoteNumbering ?? WordNoteNumbering(document);
     _noteStories.clear();
     _notePages.clear();
+    _chromeStories.clear();
     _lastReservedNotePage = -1;
     _placedNotes.clear();
     _placedOrder.clear();
@@ -4544,36 +4531,56 @@ class WordLayoutEngine {
               ) ??
               prepareFragment(fragmentStart, fragmentEnd)
         : null;
+    List<BrokenLine> breakInto(double maxWidth, double firstLineWidth) =>
+        LineBreaker.breakLines(
+          text: text,
+          preserveFinalEmptyLine: true,
+          balanceLines: false,
+          hyphenationOffsets: hyphenationFor(text),
+          maxWidth: wrapText ? maxWidth : 1e12,
+          firstLineWidth: !wrapText || firstLineWidth == maxWidth
+              ? null
+              : firstLineWidth,
+          widthOf: (cp) => widthAt(cp, 0),
+          widthAt: widthAt,
+          glyphIdAt: glyphIdAt,
+          markAttachOf: markAttach,
+          glyphFormOf: glyphForm,
+          baseLevel: paragraph.properties.bidiBaseLevel,
+          justify: wrapText && justify,
+          measureLine: measureRun == null && !hasMeasuredTabs
+              ? null
+              : measuredLine,
+          breakLongWords: fitsNarrowPages || onIntrinsicWidth == null,
+          ligate:
+              displayLabels == null &&
+                  measureRun == null &&
+                  !hasMeasuredTabs
+              ? null
+              : measuredRuns,
+        );
+    // Text at a tab stop beyond the right edge reaches into the margin, as in
+    // the headers of Word when the margins are wider than those of its style.
+    List<BrokenLine>? breakOverMargin() {
+      final beyond = tabStops.lastOrNull?.position ?? 0;
+      if (!hasMeasuredTabs ||
+          !wrapText ||
+          fitsNarrowPages ||
+          _containedTableDepth > 0 ||
+          onIntrinsicWidth != null ||
+          beyond <= textLeft + maxWidth) {
+        return null;
+      }
+      final width = beyond - textLeft;
+      final lines = breakInto(width, width - firstLineShift);
+      return lines.length == 1 ? lines : null;
+    }
+
     final List<BrokenLine> broken = wrapBreaker != null
         ? const []
         : reusedBreaks ??
-              LineBreaker.breakLines(
-                text: text,
-                preserveFinalEmptyLine: true,
-                balanceLines: false,
-                hyphenationOffsets: hyphenationFor(text),
-                maxWidth: wrapText ? maxWidth : 1e12,
-                firstLineWidth: !wrapText || firstLineWidth == maxWidth
-                    ? null
-                    : firstLineWidth,
-                widthOf: (cp) => widthAt(cp, 0),
-                widthAt: widthAt,
-                glyphIdAt: glyphIdAt,
-                markAttachOf: markAttach,
-                glyphFormOf: glyphForm,
-                baseLevel: paragraph.properties.bidiBaseLevel,
-                justify: wrapText && justify,
-                measureLine: measureRun == null && !hasMeasuredTabs
-                    ? null
-                    : measuredLine,
-                breakLongWords: fitsNarrowPages || onIntrinsicWidth == null,
-                ligate:
-                    displayLabels == null &&
-                        measureRun == null &&
-                        !hasMeasuredTabs
-                    ? null
-                    : measuredRuns,
-              );
+              breakOverMargin() ??
+              breakInto(maxWidth, firstLineWidth);
     if (onIntrinsicWidth != null) {
       var width = 0.0;
       final right = math.max(0.0, indent.right);
@@ -4601,7 +4608,10 @@ class WordLayoutEngine {
     }
     var cursorY =
         y +
-        (columnContinuation == null ? paragraph.properties.spacingBefore : 0);
+        (columnContinuation == null
+            ? paragraph.properties.spacingBefore +
+                  _borderRoom(paragraph.properties.borders?.top)
+            : 0);
     var idx = pageIndex;
     var lineOrigin = originX ?? section.margins.left;
     final int dropLines = paragraph.properties.dropCapLines;
@@ -4858,9 +4868,9 @@ class WordLayoutEngine {
         followsColumnWidth ||
         flow != null && _hasColumnBalancing(section);
     final shade = paragraph.properties.shadingFill;
-    final border = paragraph.properties.borderColor;
+    final borders = paragraph.properties.borders;
 
-    void finishFragment() {
+    void finishFragment({bool last = false}) {
       if (dropWidth > 0 && current.length > lineStart && isFirstFragment) {
         final LaidOutLine first = current[lineStart];
         first.x += dropWidth;
@@ -4884,19 +4894,24 @@ class WordLayoutEngine {
           ),
         );
       }
-      if ((shade != null && shade.isNotEmpty) ||
-          (border != null && border.isNotEmpty)) {
+      if ((shade != null && shade.isNotEmpty) || borders != null) {
+        final above = isFirstFragment ? _borderRoom(borders?.top) : 0.0;
+        final below = last ? _borderRoom(borders?.bottom) : 0.0;
+        final left = _borderLeft(indent);
         currentFrames.add(
           LaidOutBox(
-            x: lineOrigin,
-            y: paraTop,
-            width: maxWidth,
-            height: math.max(lineHeight, cursorY - paraTop),
+            x: lineOrigin + left,
+            y: paraTop - above,
+            width: math.max(0, contentBox - left - indent.right),
+            height: math.max(lineHeight, cursorY - paraTop) + above + below,
             fillColor: shade,
-            strokeColor: border ?? '',
+            strokeColor: paragraph.properties.borderColor ?? '',
             kind: LaidOutBoxKind.paragraphShade,
             paragraphIndex: paragraphIndex,
-          ),
+          )
+            .._paragraphBorders = borders
+            .._borderTop = above
+            .._borderBottom = below,
         );
       }
     }
@@ -6004,11 +6019,17 @@ class WordLayoutEngine {
       lineNumber++;
       wrappedOffset = nextOffset;
     }
-    finishFragment();
+    finishFragment(last: true);
     if (trailingPageBreak) {
       return _layoutAfterTrailingPageBreak(paragraph, flow!, paragraphIndex);
     }
-    return (y: cursorY + paragraph.properties.spacingAfter, pageIndex: idx);
+    return (
+      y:
+          cursorY +
+          _borderRoom(borders?.bottom) +
+          paragraph.properties.spacingAfter,
+      pageIndex: idx,
+    );
   }
 
   ({double y, int pageIndex}) _layoutToc(
@@ -7323,23 +7344,28 @@ class WordLayoutEngine {
         after: properties.spacingAfter,
         styleId: properties.layoutStyleId,
         contextualSpacing: properties.contextualSpacing,
+        borders: _borderGroup(properties),
       );
 
   static double _paragraphGapOverlap(
     _AdjacentWordParagraph previous,
     WmlParagraphProps next,
   ) {
+    final borders = previous.borders;
+    final shared = borders != null && borders == _borderGroup(next)
+        ? _sharedBorderRoom(borders)
+        : 0.0;
     final after = math.max(0.0, previous.after);
     final before = math.max(0.0, next.spacingBefore);
     if (previous.styleId != next.layoutStyleId ||
         (!previous.contextualSpacing && !next.contextualSpacing)) {
-      return math.min(after, before);
+      return math.min(after, before) + shared;
     }
     // Word ignores an opted-in before-space when combining the gaps, then
     // subtracts an opted-in after-space from the result.
     final combined = math.max(after, next.contextualSpacing ? 0.0 : before);
     final gap = combined - (previous.contextualSpacing ? after : 0.0);
-    return after + before - gap;
+    return after + before - gap + shared;
   }
 
   static double _cellParagraphOverlap(WmlBlock previous, WmlBlock next) =>
@@ -7532,17 +7558,7 @@ class WordLayoutEngine {
             pageNumber,
             firstInSection: firstInSection,
           );
-    final List<WmlParagraph> story = isFooter
-        ? section.footerForPage(pageNumber, firstInSection: firstInSection)
-        : section.headerForPage(pageNumber, firstInSection: firstInSection);
-    final List<WmlVisual> inlineVisuals = <WmlVisual>[
-      for (final WmlParagraph paragraph in story)
-        for (final WmlRun run in paragraph.inlines.whereType<WmlRun>())
-          if (run.inlineVisual != null) run.inlineVisual!,
-    ];
-    if (visuals.isEmpty && inlineVisuals.isEmpty) {
-      return const <LaidOutBox>[];
-    }
+    if (visuals.isEmpty) return const <LaidOutBox>[];
     final double bandTop = isFooter
         ? section.pageSize.height -
               math.max(
@@ -7551,40 +7567,8 @@ class WordLayoutEngine {
               )
         : section.margins.header;
     final List<LaidOutBox> frames = <LaidOutBox>[];
-    final listed = Set<WmlVisual>.identity()..addAll(visuals);
     final placed = Set<WmlVisual>.identity();
     var x = section.margins.left;
-    // Header/footer tables are flattened to their paragraphs by the source
-    // model. Keep their inline pictures (typically the organisation logo)
-    // instead of painting U+FFFC as a row of missing-glyph boxes.
-    var inlineX = section.margins.left;
-    for (final WmlVisual item in inlineVisuals) {
-      final OfficeVisual visual = item.visual;
-      if (listed.contains(item) || !placed.add(item)) {
-        // One node may be exposed through both representations; its list
-        // placement owns that occurrence. Distinct nodes can share an asset.
-        continue;
-      }
-      final double width = visual.width.clamp(16, section.contentWidth);
-      final double height = visual.height.clamp(12, 120);
-      frames.add(
-        LaidOutBox(
-          x: inlineX,
-          y: bandTop,
-          width: width,
-          height: height,
-          fillColor: null,
-          strokeColor: '00000000',
-          kind: LaidOutBoxKind.picture,
-          visual: visual,
-          strokeTop: false,
-          strokeRight: false,
-          strokeBottom: false,
-          strokeLeft: false,
-        ),
-      );
-      inlineX += width + 8;
-    }
     for (final WmlVisual item in visuals) {
       // Repeated references to one node are one occurrence. Equal content or
       // coordinates do not identify distinct authored nodes, even with alpha.
@@ -8690,28 +8674,36 @@ class WordLayoutEngine {
       pages: index + 1,
       section: sectionIndex + 1,
     );
-    final List<LaidOutLine> headerLines = _chromeLines(
+    final header = _chromeLines(
       section,
       index + 1,
       numbers,
       section.headerForPage(index + 1, firstInSection: firstInSection),
       isFooter: false,
+      listed: section.headerVisualsForPage(
+        index + 1,
+        firstInSection: firstInSection,
+      ),
     );
-    final List<LaidOutLine> footerLines = _chromeLines(
+    final footer = _chromeLines(
       section,
       index + 1,
       numbers,
       section.footerForPage(index + 1, firstInSection: firstInSection),
       isFooter: true,
+      listed: section.footerVisualsForPage(
+        index + 1,
+        firstInSection: firstInSection,
+      ),
     );
     final double headerH = _chromeBandHeight(
-      lines: headerLines,
+      lines: header.lines,
       fallback: math.max(section.margins.header, section.margins.bodyTopInset),
       pageHeight: section.pageSize.height,
       footer: false,
     );
     final double footerH = _chromeBandHeight(
-      lines: footerLines,
+      lines: footer.lines,
       fallback: math.max(
         section.margins.footer,
         section.margins.bodyBottomInset,
@@ -8727,6 +8719,8 @@ class WordLayoutEngine {
       lines: List<LaidOutLine>.from(lines),
       frames: <LaidOutBox>[
         ...frames,
+        ...header.frames,
+        ...footer.frames,
         ..._chromeVisualFrames(
           section,
           index + 1,
@@ -8742,8 +8736,8 @@ class WordLayoutEngine {
           isFooter: true,
         ),
       ],
-      header: headerLines,
-      footer: footerLines,
+      header: header.lines,
+      footer: footer.lines,
       headerBand: LaidOutBand(
         left: 0,
         top: 0,
@@ -9014,249 +9008,6 @@ class WordLayoutEngine {
         start = end;
       }
     }
-  }
-
-  List<LaidOutLine> _chromeLines(
-    WmlSection section,
-    int pageNumber,
-    WordPageNumbers numbers,
-    List<WmlParagraph> story, {
-    required bool isFooter,
-  }) {
-    if (story.isEmpty) {
-      return <LaidOutLine>[];
-    }
-    final double y = isFooter ? 0 : math.max(8, section.margins.header);
-    final List<LaidOutLine> lines = <LaidOutLine>[];
-    final ordinary = _WordChromeFlow();
-    final frames = <_WordChromeFlow>[];
-    final fieldResults = <bool>[];
-    _WordChromeFlow? activeFrame;
-    var unanchored = 0;
-    for (int i = 0; i < story.length; i++) {
-      final WmlParagraph paragraph = story[i];
-      final props = paragraph.properties;
-      final frame = _WordChromeFrame.read(props.sourcePropertiesXml);
-      if (frame == null) {
-        activeFrame = null;
-      } else if (activeFrame?.frame?.key != frame.key) {
-        activeFrame = _WordChromeFlow(frame: frame);
-        frames.add(activeFrame);
-      }
-      final flow = activeFrame ?? ordinary;
-      final box =
-          frame?.horizontalBox(section, pageNumber) ??
-          (left: section.margins.left, width: section.contentWidth);
-      final WmlDocument? doc = _layoutDoc;
-      final String source = paragraph.text.replaceAll('\uFFFC', ' ');
-      final numbered = WordPageNumbers.isIn(paragraph)
-          ? numbers.textOf(paragraph)
-          : null;
-      final shown = numbered?.text.replaceAll('\uFFFC', ' ') ?? source;
-      final String raw = shown.trim();
-      if (isFooter || frame != null) {
-        for (final boundary
-            in paragraph.inlines.whereType<WmlFieldBoundary>()) {
-          switch (boundary.kind) {
-            case WmlFieldBoundaryKind.begin:
-              fieldResults.add(false);
-            case WmlFieldBoundaryKind.separate:
-              if (fieldResults.isNotEmpty) fieldResults.last = true;
-            case WmlFieldBoundaryKind.end:
-              if (fieldResults.isNotEmpty) fieldResults.removeLast();
-            case WmlFieldBoundaryKind.instruction:
-              break;
-          }
-        }
-        // A field instruction can span native paragraphs. Its code-only
-        // prefix does not create an empty line in the positioned result.
-        if (frame != null && raw.isEmpty && fieldResults.contains(false)) {
-          continue;
-        }
-      }
-      final WmlRunProps run =
-          (frame != null && raw.isEmpty ? props.importedParagraphMark : null) ??
-          WmlRunEdit.propsAt(paragraph, 0);
-      final int rawStart = shown.length - shown.trimLeft().length;
-      final String text;
-      var generated = false;
-      if (doc != null &&
-          (paragraph.properties.pageNumberField ||
-              paragraph.properties.fieldInstruction != null)) {
-        final String resolved = WordFields.chromeText(
-          paragraph,
-          document: doc,
-          pageNumber: pageNumber,
-          pageCount: numbers.pages,
-          numbers: numbers,
-        );
-        text = resolved.isEmpty ? raw : resolved;
-        generated = true;
-      } else if (_isStandaloneChromePageField(paragraph)) {
-        text = raw;
-        generated = true;
-      } else {
-        text = raw;
-      }
-      // These overlay lines have no glyphs. Their character positions must
-      // map to the untrimmed source, not to a body paragraph or a repeated
-      // label elsewhere in the same header/footer. Generated labels expose
-      // no authored offsets, even when their cache happens to match the text.
-      final offsets = List<int?>.generate(
-        text.length + 1,
-        (index) => generated
-            ? null
-            : numbered == null
-            ? rawStart + index
-            : numbered.offsets[rawStart + index],
-      );
-      final size = run.fontSizePoints > 0 ? run.fontSizePoints : 11.0;
-      final point = text.isEmpty ? 0x20 : text.runes.first;
-      final font = _faceFor(point, run);
-      final metrics =
-          measureFont?.call(point, size, run) ??
-          (font == null ? null : FontMetrics(font: font, fontSizePoints: size));
-      final height = _lineHeight(props, metrics, size);
-      final ascent = metrics?.typographicAscender ?? size * 0.8;
-      final naturalHeight = metrics?.typographicLineHeight ?? size * 1.32;
-      final baseline = switch (props.lineSpacingRule) {
-        WmlLineSpacingRule.exact => height * 0.8,
-        WmlLineSpacingRule.atLeast => ascent + height - naturalHeight,
-        WmlLineSpacingRule.auto => ascent,
-      };
-      flow.height += props.spacingBefore;
-      if (flow.previousParagraph case final previous?) {
-        flow.height -= _paragraphGapOverlap(_afterParagraph(previous), props);
-      }
-      flow.previousParagraph = props;
-      if (frame == null) {
-        while (unanchored < frames.length) {
-          frames[unanchored++].textAnchor = flow.height;
-        }
-      }
-      final String overlayColor = run.color.isEmpty ? '222222' : run.color;
-      void addLine(String label, List<int?> mapping, WmlJustification align) {
-        final double width = label.isEmpty
-            ? box.width
-            : label.runes.fold(
-                0.0,
-                (sum, rune) => sum + _advanceOf(rune, size, 0.52, run),
-              );
-        final double x = switch (align) {
-          WmlJustification.center =>
-            frame == null
-                ? (section.pageSize.width - width) / 2
-                : box.left + (box.width - width) / 2,
-          WmlJustification.right => box.left + box.width - width,
-          _ => box.left,
-        };
-        final line = LaidOutLine(
-          glyphs: <LaidOutGlyph>[],
-          x: x,
-          y: (frame == null ? y : 0) + flow.height,
-          width: width,
-          height: height,
-          pageIndex: pageNumber - 1,
-          paragraphIndex: i,
-          sourceParagraph: paragraph,
-          sourceText: source,
-          proofingOffsets: mapping,
-          justification: align,
-          isFooter: isFooter,
-          overlayText: label,
-          overlayColor: overlayColor,
-          overlaySize: size,
-          overlayBold: run.bold,
-          overlayBaseline: baseline,
-          hyperlink: WordLink.firstIn(paragraph),
-          boxX: box.left,
-          boxWidth: box.width,
-        );
-        flow.lines.add(line);
-        lines.add(line);
-      }
-
-      final List<String> tabParts = text.split('\t');
-      if (tabParts.length >= 2) {
-        final parts = <({String text, List<int?> offsets})>[];
-        var partStart = 0;
-        for (final part in tabParts) {
-          final trimmed = part.trim();
-          final leading = part.length - part.trimLeft().length;
-          parts.add((
-            text: trimmed,
-            offsets: offsets.sublist(
-              partStart + leading,
-              partStart + leading + trimmed.length + 1,
-            ),
-          ));
-          partStart += part.length + 1;
-        }
-        final left = parts.first;
-        final mid = parts.length >= 3
-            ? parts[1]
-            : (text: '', offsets: <int?>[null]);
-        final ({String text, List<int?> offsets}) right;
-        if (parts.length >= 3) {
-          final rightParts = parts.sublist(2);
-          final rightOffsets = <int?>[];
-          for (var j = 0; j < rightParts.length; j++) {
-            if (j > 0) rightOffsets.add(null); // Presentation-only join space.
-            rightOffsets.addAll(
-              rightParts[j].offsets.take(rightParts[j].text.length),
-            );
-          }
-          rightOffsets.add(rightParts.last.offsets.last);
-          right = (
-            text: rightParts.map((part) => part.text).join(' '),
-            offsets: rightOffsets,
-          );
-        } else {
-          right = parts.last;
-        }
-        void addPart(
-          ({String text, List<int?> offsets}) part,
-          WmlJustification align,
-        ) {
-          if (part.text.isNotEmpty) {
-            addLine(part.text, part.offsets, align);
-          }
-        }
-
-        addPart(left, WmlJustification.left);
-        addPart(mid, WmlJustification.center);
-        addPart(right, WmlJustification.right);
-      } else {
-        addLine(
-          text,
-          offsets,
-          frame?.width == null
-              ? frame?.alignmentForPage(pageNumber) ?? props.justification
-              : props.justification,
-        );
-      }
-      flow.height += height + props.spacingAfter;
-    }
-    final top = isFooter
-        ? section.pageSize.height - section.margins.footer - ordinary.height
-        : y;
-    if (isFooter) {
-      for (final line in ordinary.lines) {
-        line._y += top;
-      }
-    }
-    for (final flow in frames) {
-      final frame = flow.frame!;
-      final origin = switch (frame.vertical) {
-        'page' => 0.0,
-        'margin' => section.margins.bodyTopInset,
-        _ => top + (flow.textAnchor ?? (isFooter ? -flow.height : 0)),
-      };
-      for (final line in flow.lines) {
-        line._y += origin + frame.y;
-      }
-    }
-    return lines;
   }
 
   static double _chromeBandHeight({

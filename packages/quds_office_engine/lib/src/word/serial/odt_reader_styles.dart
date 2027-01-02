@@ -5,6 +5,7 @@ import '../model/wml_document.dart';
 import '../model/word_notes.dart';
 import '../model/word_proofing_language.dart';
 import '../model/word_table_formulas.dart';
+import '../properties/wml_paragraph_borders.dart';
 import '../properties/wml_properties.dart';
 import 'odt_note_start_convention.dart';
 import 'odt_reader_text_style.dart';
@@ -1051,17 +1052,58 @@ final class OdtReaderStyles {
     if (background != null && background != 'transparent') {
       result.shadingFill = _color(background);
     }
-    final border = take(_fo, 'border');
-    if (border != null && border != 'none') {
-      final parts = border.trim().split(RegExp(r'\s+'));
-      if (parts.length != 3 ||
-          parts[1] != 'solid' ||
-          (lengthPoints(parts[0]) - 0.5).abs() > 0.00001) {
-        throw UnsupportedError(
-          'ODT paragraph borders require a solid half-point border.',
+    final border = take(_fo, 'border'), padding = take(_fo, 'padding');
+    take(_style, 'border-line-width');
+    WmlParagraphBorder? borderAt(String side) {
+      final own = take(_fo, 'border-$side') ?? border;
+      final space = take(_fo, 'padding-$side') ?? padding;
+      take(_style, 'border-line-width-$side');
+      if (own == null || own == 'none' || own == 'hidden') return null;
+      final parts = own.trim().split(RegExp(r'\s+'));
+      final style = parts.length != 3
+          ? null
+          : const {
+              'solid': 'single',
+              'double': 'double',
+              'dotted': 'dotted',
+              'dashed': 'dashed',
+              'fine-dashed': 'dashSmallGap',
+              'dash-dot': 'dotDash',
+              'dash-dot-dot': 'dotDotDash',
+            }[parts[1]];
+      if (style == null) {
+        throw UnsupportedError('Unsupported ODT paragraph border: $own.');
+      }
+      final width = lengthPoints(parts[0]);
+      return (
+        style: style,
+        color: _color(parts[2]),
+        width: style == 'double' ? _rounded(width / 3) : width,
+        space: space == null ? 0 : lengthPoints(space),
+      );
+    }
+
+    final borders = (
+      top: borderAt('top'),
+      left: borderAt('left'),
+      bottom: borderAt('bottom'),
+      right: borderAt('right'),
+      between: null,
+    );
+    if (WordParagraphBorders.named(borders).isNotEmpty) {
+      result.borders = borders;
+      // The lines stand within the margins here, and beside the text in Word.
+      final beside = WordParagraphBorders.roomBeside(result.borders);
+      final indent = result.indent;
+      if (beside.left != 0 || beside.right != 0) {
+        result.explicitIndent = true;
+        result.indent = WmlIndent(
+          left: _rounded(indent.left + beside.left),
+          right: _rounded(indent.right + beside.right),
+          firstLine: indent.firstLine,
+          hanging: indent.hanging,
         );
       }
-      result.borderColor = _color(parts[2]);
     }
     final pageNumber = take(_style, 'page-number');
     if (pageNumber != null && pageNumber != 'auto') {
@@ -2591,3 +2633,5 @@ final class _OdtParagraphContext {
   final double? defaultTabDistance;
   final bool pageBreakAfter;
 }
+
+double _rounded(double points) => (points * 1000000).roundToDouble() / 1000000;

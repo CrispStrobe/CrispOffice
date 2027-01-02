@@ -160,9 +160,9 @@ void main() {
           ? layout.pages.single.footer
           : layout.pages.single.header;
       expect(lines, isNotEmpty);
-      expect(lines.map((line) => line.overlayText).join(), contains('Logo'));
+      expect(lines.map((line) => line.text).join(), contains('Logo'));
       expect(
-        lines.map((line) => line.overlayText).join(),
+        lines.map((line) => line.text).join(),
         isNot(contains('\uFFFC')),
       );
     });
@@ -313,8 +313,14 @@ void main() {
           ..evenHeader = [pictureLine(65)];
     final pages = _layout([section]).pages;
     expect(pages, hasLength(3));
-    expect(pages[1].lines.first.y, _margins.header + 65);
-    expect(pages[2].lines.first.y, _margins.header + 100);
+    for (final (page, height) in [(pages[1], 65), (pages[2], 100)]) {
+      // The picture stands on the base line, as in the text of the page.
+      final line = page.header.single;
+      final picture = page.frames.singleWhere((box) => box.visual != null);
+      expect(picture.height, height);
+      expect(line.height, greaterThan(height));
+      expect(page.lines.first.y, _margins.header + line.height);
+    }
   });
 
   for (final text in ['', 'Header text']) {

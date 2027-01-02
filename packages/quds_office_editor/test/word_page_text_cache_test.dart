@@ -118,18 +118,35 @@ void main() {
   testWidgets(
     'overlay painters are reused until their effective style changes',
     (tester) async {
-      final header = _paragraph('Header text');
+      final source = _paragraph('Generated text');
       final document = WmlDocument(
         sections: [
           WmlSection(
             pageSize: const WmlPageSize(width: 300, height: 300),
-            header: [header],
-            footer: [_paragraph('Footer text')],
             blocks: [_paragraph('Body text')],
           ),
         ],
       );
       final layout = WordLayoutEngine(font: null).layout(document);
+      for (final (index, text) in ['One', 'Two'].indexed) {
+        layout.pages.single.header.add(
+          LaidOutLine(
+            glyphs: [],
+            x: 20,
+            y: 20.0 + 20 * index,
+            width: 100,
+            height: 20,
+            pageIndex: 0,
+            paragraphIndex: index,
+            justification: WmlJustification.left,
+            overlayText: text,
+            overlaySize: 11,
+            overlayBaseline: index == 0 ? 12 : null,
+            sourceParagraph: source,
+            sourceText: source.text,
+          ),
+        );
+      }
       await tester.pumpWidget(
         Directionality(
           textDirection: TextDirection.ltr,
@@ -152,8 +169,8 @@ void main() {
       }
       expect(canvas.debugOverlayPainterBuildCount, initial);
 
-      // Header edit previews can change the run style before a new layout.
-      header.inlines.whereType<WmlRun>().single.properties.italic = true;
+      // Previews can change the run style before a new layout.
+      source.inlines.whereType<WmlRun>().single.properties.italic = true;
       canvas.markNeedsPaint();
       await tester.pump();
       expect(canvas.debugOverlayPainterBuildCount, initial + 1);

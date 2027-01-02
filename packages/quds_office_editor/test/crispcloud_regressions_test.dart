@@ -40,7 +40,7 @@ void main() {
 
     final LaidOutPage page = controller.documentLaidOut.pages.first;
     final String header = page.header
-        .map((LaidOutLine line) => line.overlayText ?? '')
+        .map((LaidOutLine line) => line.text)
         .join();
     final String body = page.lines
         .expand((LaidOutLine line) => line.glyphs)

@@ -86,7 +86,7 @@ abstract final class WordPropertyIo {
     'suppressAutoHyphens': '${p.suppressAutoHyphens}',
     'framePr': '${p.dropCapLines}',
     'shd': '${p.shadingFill}',
-    'pBdr': '${p.borderColor}',
+    'pBdr': '${p.borders}',
     'tabs': p.tabs
         .map((t) => '${t.position}|${t.alignment}|${t.leader}')
         .join(','),

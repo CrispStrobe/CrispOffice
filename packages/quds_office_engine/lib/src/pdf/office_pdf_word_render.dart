@@ -235,6 +235,20 @@ void _collectWordCodepoints(LaidOutDocument laid, Set<int> cps) {
   }
 }
 
+void _paintParagraphBox(_PageSink sink, WordParagraphBox box) {
+  if (box.fill case final fill? when fill.isNotEmpty) {
+    sink.canvas.fillRect(box.x, box.y, box.width, box.height, fill);
+  }
+  for (final line in box.lines) {
+    sink.canvas
+      ..setStrokeColor(line.color)
+      ..setLineWidth(line.weight)
+      ..moveTo(line.x1, line.y1)
+      ..lineTo(line.x2, line.y2)
+      ..stroke();
+  }
+}
+
 void _paintFrame(_PageSink sink, LaidOutBox frame) {
   if (frame.kind == LaidOutBoxKind.tocEntry) {
     return;

@@ -3,6 +3,9 @@
 
 import 'dart:collection';
 
+import '../model/word_story.dart';
+import 'wml_paragraph_borders.dart';
+
 typedef WmlTableRegionBorders =
     Map<String, Map<String, ({String style, String? color, double? width})>>;
 
@@ -418,7 +421,7 @@ class WmlParagraphProps {
     this.suppressAutoHyphens,
     this.dropCapLines = 0,
     this.shadingFill,
-    this.borderColor,
+    this._borderColor,
     this.noteId,
     this.endnoteRef = false,
   }) : tabs = tabs ?? <WmlTabStop>[];
@@ -549,14 +552,44 @@ class WmlParagraphProps {
   /// Paragraph shading RRGGBB.
   String? shadingFill;
 
-  /// Paragraph border RRGGBB.
-  String? borderColor;
+  /// Color of the border as RRGGBB. A new one makes a box of thin lines.
+  String? get borderColor => _borderColor;
+  set borderColor(String? color) {
+    _borderColor = color;
+    _borders = null;
+  }
+
+  String? _borderColor;
+
+  /// The lines around the paragraph.
+  WmlParagraphBorders? get borders =>
+      _borders ??
+      switch (_borderColor) {
+        null || '' => null,
+        final color => WordParagraphBorders.box(color),
+      };
+  set borders(WmlParagraphBorders? borders) {
+    _borderColor = borders == null
+        ? null
+        : WordParagraphBorders.colorOf(borders);
+    _borders =
+        _borderColor == null ||
+            borders == WordParagraphBorders.box(_borderColor!)
+        ? null
+        : borders;
+  }
+
+  WmlParagraphBorders? _borders;
 
   /// Footnote / endnote id referenced by this paragraph mark.
   int? noteId;
 
   /// endnoteRef API.
   bool endnoteRef;
+
+  /// The cell of a table that a paragraph of a header or footer stands in.
+  /// It goes with every copy, and means nothing elsewhere.
+  WmlStoryPlace? storyPlace;
 
   /// Embedding level for [LineBreaker]: 1 RTL, 0 LTR, `null` auto.
   int? get bidiBaseLevel {
@@ -620,8 +653,10 @@ class WmlParagraphProps {
           noteId: noteId,
           endnoteRef: endnoteRef,
         )
+        .._borders = _borders
         ..sourcePropertiesXml = sourcePropertiesXml
         ..odtListItem = odtListItem
+        ..storyPlace = storyPlace
         ..importedParagraphMark = importedParagraphMark?.copy()
         ..hasExplicitParagraphMark = hasExplicitParagraphMark
         ..importedValues = switch (importedValues) {

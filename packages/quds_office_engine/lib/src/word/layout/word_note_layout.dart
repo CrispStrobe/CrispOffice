@@ -436,6 +436,7 @@ LaidOutLine _noteLine(
   List<int?>? proofingOffsets,
   bool reuseGlyphs = false,
   bool isRepeatedTableHeader = false,
+  bool isFooter = false,
 }) => LaidOutLine(
   glyphs: reuseGlyphs && dx == 0 && dy == 0
       ? line.glyphs
@@ -478,7 +479,7 @@ LaidOutLine _noteLine(
   listLabel: line.listLabel,
   listMarkerX: line.listMarkerX + dx,
   isParagraphStart: line.isParagraphStart,
-  isFooter: line.isFooter,
+  isFooter: isFooter || line.isFooter,
   overlayText: line.overlayText,
   overlayColor: line.overlayColor,
   overlaySize: line.overlaySize,
@@ -490,6 +491,7 @@ LaidOutLine _noteLine(
   sourceText: source,
   sourceParagraph: sourceParagraph ?? line.sourceParagraph,
   emptyCaretOffset: line.emptyCaretOffset,
+  sourceCaretEnd: line.sourceCaretEnd,
   proofingOffsets: proofingOffsets ?? line.proofingOffsets,
   boxX: line.boxX + dx,
   boxWidth: line.boxWidth,
@@ -567,6 +569,11 @@ LaidOutBox _noteBox(
     pictureColumnOffset: b.pictureColumnOffset,
     pictureDocxHorizontalOffset: b.pictureDocxHorizontalOffset,
   );
+  copy
+    .._paragraphBorders = b._paragraphBorders
+    .._borderPlace = b._borderPlace
+    .._borderTop = math.max(0, b.y + b._borderTop - math.max(top, b.y))
+    .._borderBottom = math.max(0, b._borderBottom - (b.y + b.height - bottom));
   if (b.y >= start) copy._topBorderPartition = b._topBorderPartition;
   if (b.y + b.height <= end) {
     copy._bottomBorderPartition = b._bottomBorderPartition;
