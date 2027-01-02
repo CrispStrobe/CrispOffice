@@ -144,7 +144,25 @@ The first command checks the scanner connection. Its short input can be unrecogn
 
 ## Desktop setup
 
-Use a trusted build of [CrispEmbed with v3 support](https://github.com/CrispStrobe/CrispEmbed/tree/7b2febb5ba716a91116e9480ad480642bbfd7784). Build the standalone tool in that checkout.
+On Linux x86-64 with glibc 2.38 and GLIBCXX_3.4.32 or newer, run the
+following commands from the repository root to stage the
+[standalone release](https://github.com/CrispStrobe/CrispEmbed/releases/tag/crispnlp-v3-classical-frames).
+The installer verifies the archive before replacing the helper and licence.
+For offline use, add `--archive /path/to/crisp-ar-linux-x64.tar.gz`.
+
+```sh
+python3 packages/crisp_language/tool/install_crispnlp_linux.py "$HOME/.local/lib/crispnlp"
+export CRISPOFFICE_CRISP_AR="$HOME/.local/lib/crispnlp/crisp-ar"
+```
+
+With classical Arabic enabled, Studio identifies the lexical class selected by
+the passive, possessive and paired participle rules. A disagreeing neural tag
+is displayed separately. CLI JSON retains `pos` and reports the supported
+class as `stem_pos`. Existing tabular exports keep the original model tag.
+
+### Building from source
+
+Use a trusted build of [CrispEmbed with v3 support](https://github.com/CrispStrobe/CrispEmbed/tree/7a5d5590206cda1b51da57cf711474a831291434). Build the standalone tool in that checkout.
 
 ```sh
 git submodule update --init ggml
