@@ -473,6 +473,12 @@ extension _DocumentOpening on _SuiteWorkspaceState {
   String _leftOutNotice(Set<String> leftOut) {
     final names = [
       for (final (kind, en, de, ar) in const [
+        (
+          'cells',
+          'text in covered table cells',
+          'Text in verdeckten Tabellenzellen',
+          'نص في خلايا جدول مغطاة',
+        ),
         ('comments', 'some comments', 'einige Kommentare', 'بعض التعليقات'),
         ('forms', 'form fields', 'Formularfelder', 'حقول النماذج'),
         ('notes', 'some notes', 'einige Fußnoten', 'بعض الحواشي'),

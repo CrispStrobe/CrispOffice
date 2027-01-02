@@ -271,6 +271,9 @@ final class _Sections {
   String _notes(String kind, String usual) {
     final notes = _styles.find('notes/$kind');
     final format = _of(notes, 'num-format') ?? usual;
+    // LibreOffice counts from 0 here.
+    final said = int.tryParse(_of(notes, 'start-value', odtText) ?? '');
+    final start = said == null ? null : said + (_styles.physical ? 1 : 0);
     return wordElement(
       '${kind}Pr',
       {},
@@ -284,6 +287,12 @@ final class _Sections {
             _ => 'decimal',
           },
         }),
+        if (start != null && start > 1) wordElement('numStart', {'val': start}),
+        switch (_of(notes, 'start-numbering-at', odtText)) {
+          'page' when kind == 'footnote' => '<w:numRestart w:val="eachPage"/>',
+          'chapter' => '<w:numRestart w:val="eachSect"/>',
+          _ => '',
+        },
       ].join(),
     );
   }

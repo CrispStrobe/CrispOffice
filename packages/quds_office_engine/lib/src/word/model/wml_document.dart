@@ -1778,7 +1778,7 @@ class WmlDocument {
   int? sourceByteLength;
 
   /// What the file had that is not in here, if it was one of another program:
-  /// `comments`, `forms`, `notes`, `objects`, `ruby`, `shapes` or `zotero`.
+  /// `cells` (text in cells that others cover), `comments`, `forms`, `notes`, `objects`, `ruby`, `shapes` or `zotero`.
   final Set<String> leftOut = {};
 
   /// Content-control IDs that the *source* package already used more than

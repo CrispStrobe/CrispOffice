@@ -154,37 +154,40 @@ extension _Tables on OdtToDocx {
       return sum;
     }
 
-    /// Writes the cells that go on from rows above.
-    void goOn() {
-      while (true) {
-        final above = covered[column];
-        if (above == null) return;
-        final columns = above.columns;
-        cells.write(
-          wordElement(
-            'tc',
-            {},
-            [
-              wordElement(
-                'tcPr',
-                {},
-                [
-                  wordElement('tcW', {
-                    'w': widthOf(column, columns),
-                    'type': 'dxa',
-                  }),
-                  if (columns > 1) wordElement('gridSpan', {'val': columns}),
-                  '<w:vMerge/>',
-                  above.look,
-                ].join(),
+    /// Writes the cell here if it goes on from rows above, and [cell] is what
+    /// stands in it, unseen.
+    bool goOn([XmlElement? cell]) {
+      final above = covered[column];
+      if (above == null) return false;
+      final columns = above.columns;
+      final width = widthOf(column, columns);
+      cells.write(
+        wordElement(
+          'tc',
+          {},
+          [
+            wordElement(
+              'tcPr',
+              {},
+              [
+                wordElement('tcW', {'w': width, 'type': 'dxa'}),
+                if (columns > 1) wordElement('gridSpan', {'val': columns}),
+                '<w:vMerge/>',
+                above.look,
+              ].join(),
+            ),
+            OdtToDocx._written(
+              _blocks(
+                cell?.childElements ?? const [],
+                story.inTable(width / 20),
               ),
-              '<w:p/>',
-            ].join(),
-          ),
-        );
-        if (--above.rows <= 0) covered.remove(column);
-        column += columns;
-      }
+            ),
+          ].join(),
+        ),
+      );
+      if (--above.rows <= 0) covered.remove(column);
+      column += columns;
+      return true;
     }
 
     // A cell across several columns is followed by those that it covers; those
@@ -195,17 +198,18 @@ extension _Tables on OdtToDocx {
       final repeated = math.min(_count(cell, 'number-columns-repeated'), 1024);
       if (cell.localName == 'covered-table-cell') {
         for (var n = 0; n < repeated; n++) {
-          if (skip > 0) {
-            skip--;
-          } else {
-            final before = column;
-            goOn();
-            skip = math.max(0, column - before - 1);
+          final before = column;
+          if (skip == 0 && goOn(cell)) {
+            skip = column - before - 1;
+            continue;
           }
+          if (skip > 0) skip--;
+          if (cell.text.trim().isNotEmpty) leftOut.add('cells');
         }
         continue;
       }
       if (cell.localName != 'table-cell') continue;
+      while (goOn()) {}
       final columns = _count(cell, 'number-columns-spanned');
       final rows = _count(cell, 'number-rows-spanned');
       for (var n = 0; n < repeated && _cells < _maxCells; n++) {
@@ -244,6 +248,7 @@ extension _Tables on OdtToDocx {
         skip = columns - 1;
       }
     }
+    while (goOn()) {}
     if (cells.isEmpty) cells.write('<w:tc><w:p/></w:tc>');
     final keeps = values['keep-together'] == 'always';
     return wordElement(

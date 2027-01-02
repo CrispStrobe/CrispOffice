@@ -5,6 +5,17 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
 
+/// An ODT file that nothing can be read from.
+Uint8List _unreadable() =>
+    (ZipWriter()
+          ..addFile(
+            'mimetype',
+            utf8.encode('application/vnd.oasis.opendocument.text'),
+            store: true,
+          )
+          ..addFile('content.xml', utf8.encode('<office:document-content>')))
+        .close();
+
 Uint8List _odt({bool broken = false}) {
   final name = encodeXmlAttribute(
     'ZOTERO_ITEM CSL_CITATION {"citationID":"loaded",'
@@ -274,6 +285,14 @@ void main() {
     expect(WordTableFormulas.field(savedCells.last)?.text, '120,00%');
   });
 
+  test('half of a citation opens as its text', () async {
+    final controller = _controller();
+    await controller.loadBytesAsync(_odt(broken: true));
+    expect(controller.document.paragraphs.single.text, 'Imported (Citation)');
+    expect(controller.zoteroFields, isEmpty);
+    expect(controller.document.leftOut, {'zotero'});
+  });
+
   test(
     'failed ODT import retains document, selection, undo and dirty state',
     () async {
@@ -282,7 +301,7 @@ void main() {
       final revision = controller.contentRevision;
       final caret = controller.caret.logicalIndex;
       await expectLater(
-        controller.loadBytesAsync(_odt(broken: true)),
+        controller.loadBytesAsync(_unreadable()),
         throwsA(isA<StateError>()),
       );
       expect(identical(controller.document, original), isTrue);
