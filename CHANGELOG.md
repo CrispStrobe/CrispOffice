@@ -5,6 +5,14 @@ This repository is a Dart workspace. Each published package keeps its own change
 - [`packages/quds_office_engine/CHANGELOG.md`](packages/quds_office_engine/CHANGELOG.md)
 - [`packages/quds_office_editor/CHANGELOG.md`](packages/quds_office_editor/CHANGELOG.md)
 
+## Unreleased — Document recovery and release checks
+
+- Stage native document saves beside the destination and flush before replacement.
+- Recover unsaved work across four editors and search commands by name or shortcut.
+- Share the local language runtime between Studio and the CLI. Add explicit repair for damaged models.
+- Preserve older Exchange headers when background sync refreshes the first page.
+- Check every Studio test on relevant changes. Check rendered pages, editing latency, memory, offline storage, provider fixtures and Zotero imports before release.
+
 ## Unreleased — Signed and encrypted mail
 
 - Fix messages that left Studio **unencrypted or unsigned although the option

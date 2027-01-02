@@ -170,7 +170,7 @@ jobs:
     name: Studio
     if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 120
     defaults:
       run:
         working-directory: packages/quds_office_editor/example
@@ -190,6 +190,18 @@ jobs:
           flutter analyze
           lib/studio_assistant_*.dart
           lib/studio_document_session.dart
+          lib/studio_document_recovery.dart
+          lib/studio_recovery_*.dart
+          lib/studio_replace_*.dart
+          lib/studio_atomic_save.dart
+          lib/studio_command_search.dart
+          lib/studio_mail_*_sync.dart
+          lib/suite_workspace_documents.dart
+          lib/suite_workspace_opening.dart
+          lib/suite_workspace_saving.dart
+          lib/suite_workspace_recovery.dart
+          lib/suite_workspace_shortcuts.dart
+          tool/recovery_browser_test.dart
           lib/studio_mail_cloud.dart
           lib/studio_mail_credentials.dart
           lib/studio_mail_ews.dart
@@ -209,43 +221,23 @@ jobs:
           test/studio_mail_ews_test.dart
           test/studio_mail_presets_test.dart
           test/studio_settings_test.dart
-      - name: Test document assistant
-        if: ${{ !cancelled() && steps.prepare.outputs.run == 'true' }}
-        run: flutter test --no-pub test/studio_assistant_*_test.dart
       - name: Test offline cache credential isolation
         if: ${{ !cancelled() && steps.prepare.outputs.run == 'true' }}
         run: node --test tool/custom_service_worker_test.mjs
-      - name: Test mail, settings and tasks
+      - name: Install gallery renderer
         if: ${{ !cancelled() && steps.prepare.outputs.run == 'true' }}
-        run: >-
-          flutter test --no-pub
-          test/studio_mail*_test.dart
-          test/studio_saved_mail_test.dart
-          test/studio_settings_test.dart
-          test/studio_ribbon_preferences_test.dart
-          test/studio_document_session_test.dart
-          test/studio_tasks_test.dart
-      - name: Test scripts and downloads
-        if: ${{ !cancelled() && steps.prepare.outputs.run == 'true' }}
-        run: >-
-          flutter test --no-pub
-          test/studio_script*_test.dart
-          test/studio_marker_models_test.dart
-          test/studio_downloads*_test.dart
-      - name: Test calendar in a daylight-saving timezone
+        run: sudo apt-get update -qq && sudo apt-get install -y poppler-utils
+      - name: Discover and run every Studio test
         if: ${{ !cancelled() && steps.prepare.outputs.run == 'true' }}
         env:
           TZ: Europe/Berlin
-        run: >-
-          flutter test --no-pub test/studio_calendar_test.dart
-          test/studio_calendar_grid_test.dart test/studio_calendar_combined_test.dart
-          test/studio_live_productivity_test.dart
+        run: flutter test --no-pub test
 
   packages:
     name: Dart packages
     if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with:
@@ -258,7 +250,7 @@ jobs:
           check: Dart packages
       - name: Test the CI scripts
         if: ${{ !cancelled() }}
-        run: python3 tool/ci/test_plan.py
+        run: python3 -m unittest discover -s tool/ci -p 'test_*.py'
       - name: Check the affected packages
         if: ${{ !cancelled() && steps.prepare.outputs.packages != '' }}
         env:
@@ -309,23 +301,3 @@ jobs:
     timeout-minutes: 2
     steps:
       - run: echo '::error::See the job quds_office_engine' && exit 1
-
-  studio_example:
-    name: Studio example (full suite)
-    if: github.event_name == 'workflow_dispatch' || inputs.full
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
-    defaults:
-      run:
-        working-directory: packages/quds_office_editor/example
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 2
-      - uses: ./.github/actions/prepare
-        with:
-          parts: studio
-          full: true
-      - name: Install pdftoppm (gallery rendering test)
-        run: sudo apt-get update -qq && sudo apt-get install -y poppler-utils
-      - run: flutter test --no-pub

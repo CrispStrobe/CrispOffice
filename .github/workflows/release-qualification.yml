@@ -1,0 +1,57 @@
+name: Release qualification
+on:
+  workflow_call:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      TZ: Europe/Berlin
+    steps:
+      - uses: actions/checkout@v4
+      - id: sdk
+        run: python3 -c 'import json; print("flutter=" + json.load(open(".fvmrc"))["flutter"])' >> "$GITHUB_OUTPUT"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ steps.sdk.outputs.flutter }}
+          channel: stable
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      - run: sudo apt-get update -qq && sudo apt-get install -y poppler-utils
+      - name: Edit, save, reopen and compare every rendered page
+        working-directory: packages/quds_office_engine
+        run: |
+          dart run tool/fidelity/release_roundtrip.dart
+          dart test test/portable_zotero_test.dart test/sheet_formula_cache_fidelity_test.dart test/literary_arabic_sample_test.dart
+      - name: Verify provider contracts without account credentials
+        working-directory: packages/quds_mail_transport
+        run: dart test test/{graph_parity,google_parity,jmap,ews_provider,ews_calendar_time_zone,imap_idle_folders_xoauth2}_test.dart
+      - name: Verify history, Arabic review and portable citations
+        working-directory: packages/quds_office_editor
+        run: |
+          flutter test --no-pub test/{pending_edit_save,pdf_save_state,word_input_focus,word_arabic_readings,word_zotero_transfer_controller}_test.dart
+          flutter test --no-pub test/word_zotero_dialog_test.dart --plain-name 'ZIP imports'
+      - name: Exercise document safety, offline mail and calendar
+        working-directory: packages/quds_office_editor/example
+        run: |
+          node --test tool/custom_service_worker_test.mjs
+          dart test -p chrome tool/recovery_browser_test.dart
+          flutter test --no-pub --platform chrome test/widget_test.dart --plain-name 'starts in the Word workspace'
+          flutter test --no-pub test/studio_{atomic_save,checkpoints,command_search,phone_window,document_session,document_tabs,mail_offline_inbox,mail_mailbox_sync_session,live_productivity,calendar_combined,zotero_odt_export}_test.dart
+      - name: Measure typing and enforce budgets
+        working-directory: packages/quds_office_editor/example
+        shell: bash
+        run: |
+          QUDS_TYPING_BENCHMARK=1 flutter test --no-pub -r expanded test/studio_typing_proofing_benchmark_test.dart --plain-name 'typing benchmark (' | tee typing.log
+          python3 ../../../tool/perf/release_budgets.py ../../quds_office_engine/build/release-roundtrip/report.json typing.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release-qualification
+          path: |
+            packages/quds_office_engine/build/release-roundtrip/
+            packages/quds_office_editor/example/typing.log
+          retention-days: 7

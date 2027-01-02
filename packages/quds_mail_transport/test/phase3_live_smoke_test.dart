@@ -219,15 +219,11 @@ void main() {
       addTearDown(session.dispose);
 
       final res = await client.listScripts(lease: session.begin());
-      // Succeeds when ManageSieve is enabled on the account, or cleanly fails
-      // with a typed problem if disabled by provider tier.
-      expect(
-        res,
-        anyOf(
-          isA<MailSuccess<List<MailSieveScript>>>(),
-          isA<MailFailure<List<MailSieveScript>>>(),
-        ),
-      );
+      if (res is MailFailure<List<MailSieveScript>>) {
+        markTestSkipped('ManageSieve unavailable: ${res.problem.code.name}');
+        return;
+      }
+      expect(res, isA<MailSuccess<List<MailSieveScript>>>());
     },
     skip: (liveEnabled && mboxLogin.isNotEmpty && mboxPw.isNotEmpty)
         ? false
@@ -384,22 +380,19 @@ void main() {
       final pfRes = await (provider as EwsPublicFolderProvider).listPublicFolders(
         lease: session.begin(),
       );
-      // Both must return typed MailResult without throwing (may be unavailable
-      // if corporate firewall blocks /EWS/Exchange.asmx outside VPN).
-      expect(
-        rulesRes,
-        anyOf(
-          isA<MailSuccess<List<MailServerRule>>>(),
-          isA<MailFailure<List<MailServerRule>>>(),
-        ),
-      );
-      expect(
-        pfRes,
-        anyOf(
-          isA<MailSuccess<List<MailMailbox>>>(),
-          isA<MailFailure<List<MailMailbox>>>(),
-        ),
-      );
+      // Never count a typed transport failure as a successful live read.
+      final unavailable = [
+        if (rulesRes is MailFailure<List<MailServerRule>>)
+          'rules: ${rulesRes.problem.code.name}',
+        if (pfRes is MailFailure<List<MailMailbox>>)
+          'public folders: ${pfRes.problem.code.name}',
+      ];
+      if (unavailable.isNotEmpty) {
+        markTestSkipped('EWS unavailable: ${unavailable.join(", ")}');
+        return;
+      }
+      expect(rulesRes, isA<MailSuccess<List<MailServerRule>>>());
+      expect(pfRes, isA<MailSuccess<List<MailMailbox>>>());
     },
     skip: (liveEnabled &&
             ewsServer.isNotEmpty &&
@@ -587,13 +580,11 @@ void main() {
         credentialStore: creds,
       );
       final pop3Res = await pop3Provider.listMailboxes(session.begin());
-      expect(
-        pop3Res,
-        anyOf(
-          isA<MailSuccess<List<MailMailbox>>>(),
-          isA<MailFailure<List<MailMailbox>>>(),
-        ),
-      );
+      if (pop3Res is MailFailure<List<MailMailbox>>) {
+        markTestSkipped('Gmail IMAP and SMTP OK, POP3 unavailable: ${pop3Res.problem.code.name}');
+        return;
+      }
+      expect(pop3Res, isA<MailSuccess<List<MailMailbox>>>());
     },
     skip: (liveEnabled && googleLogin3.isNotEmpty && googleAppPw3.isNotEmpty)
         ? false
@@ -696,26 +687,18 @@ void main() {
         credentialStore: creds,
       );
       final calsRes = await calReader.calendars(session.begin());
-      expect(
-        calsRes,
-        anyOf(
-          isA<TaskSuccess<List<EwsCalendar>>>(),
-          isA<TaskFailure<List<EwsCalendar>>>(),
-        ),
-      );
-
       final contacts = createJmapContactProvider(
         configuration: config,
         credentialStore: creds,
       );
       final contactsRes = await contacts.contacts(session.begin());
-      expect(
-        contactsRes,
-        anyOf(
-          isA<MailSuccess<List<EwsContact>>>(),
-          isA<MailFailure<List<EwsContact>>>(),
-        ),
-      );
+      if (calsRes is TaskFailure<List<EwsCalendar>> ||
+          contactsRes is MailFailure<List<EwsContact>>) {
+        markTestSkipped('JMAP mail OK, calendar or contacts unavailable');
+        return;
+      }
+      expect(calsRes, isA<TaskSuccess<List<EwsCalendar>>>());
+      expect(contactsRes, isA<MailSuccess<List<EwsContact>>>());
     },
     skip: (liveEnabled &&
             jmapUrl.isNotEmpty &&

@@ -2356,8 +2356,7 @@ class WordLayoutEngine {
       return null;
     }
     final int sectionCount = document.sections.length;
-    final List<List<WmlBlock>> blocks = <List<WmlBlock>>[];
-    final List<List<String>> texts = <List<String>>[];
+    final visibleBlocksBySection = <List<WmlBlock>>[];
     var firstSection = -1;
     var firstBlock = 0;
     var lastSection = -1;
@@ -2368,20 +2367,25 @@ class WordLayoutEngine {
       final WmlSection section = document.sections[s];
       final _SectionRecord? record = old.sections[s];
       if (record == null || !identical(record.section, section)) return null;
-      final List<WmlBlock> now = WordTree.visibleBlocks(
-        section.blocks,
-      ).toList();
-      final List<String> nowTexts = <String>[
-        for (final b in now) _blockText(b),
-      ];
-      blocks.add(now);
-      texts.add(nowTexts);
+      // The recorded order already is the visible order when it matches the
+      // live top-level blocks. Keep that snapshot for text-only edits.
+      final List<WmlBlock> now = _sameObjects(section.blocks, record.blocks)
+          ? record.blocks
+          : WordTree.visibleBlocks(section.blocks).toList();
+      visibleBlocksBySection.add(now);
       final int n = now.length;
       final int m = record.blocks.length;
-      bool clean(int i, int j) =>
-          identical(now[i], record.blocks[j]) &&
-          nowTexts[i] == record.texts[j] &&
-          !_blockContainsAny(now[i], dirtyParagraphs);
+      // Only a block whose layout may be reused needs a text comparison.
+      // Blocks in the reflowed range get a fresh snapshot from the recorder.
+      bool clean(int i, int j) {
+        final block = now[i];
+        if (!identical(block, record.blocks[j])) return false;
+        final text = record.texts[j];
+        return block is WmlParagraph
+            ? !dirtyParagraphs.contains(block) && block.text == text
+            : _matchesContainerText(block, text, dirtyParagraphs);
+      }
+
       var p = 0;
       while (p < n && p < m && clean(p, p)) {
         p++;
@@ -2526,6 +2530,7 @@ class WordLayoutEngine {
         pages,
         sectionIndex: firstSection,
         paragraphIndex: cp.paragraphIndex,
+        visibleBlocks: visibleBlocksBySection[firstSection],
         resume: (
           block: firstBlock,
           checkpoint: cp,
@@ -2544,6 +2549,7 @@ class WordLayoutEngine {
           pages,
           sectionIndex: s,
           paragraphIndex: paragraphIndex,
+          visibleBlocks: visibleBlocksBySection[s],
         );
       }
       final _Splice? splice = recorder.splice;
@@ -2707,6 +2713,7 @@ class WordLayoutEngine {
     List<LaidOutPage> pages, {
     required int sectionIndex,
     required int paragraphIndex,
+    List<WmlBlock>? visibleBlocks,
     ({
       int block,
       _Checkpoint checkpoint,
@@ -2720,6 +2727,7 @@ class WordLayoutEngine {
     pages,
     sectionIndex: sectionIndex,
     paragraphIndex: paragraphIndex,
+    visibleBlocks: visibleBlocks,
     resume: resume,
   ).last.paragraphIndex!;
 
@@ -2728,6 +2736,7 @@ class WordLayoutEngine {
     List<LaidOutPage> pages, {
     required int sectionIndex,
     required int paragraphIndex,
+    List<WmlBlock>? visibleBlocks,
     ({
       int block,
       _Checkpoint checkpoint,
@@ -2792,9 +2801,8 @@ class WordLayoutEngine {
       _recorder?.begin(section, sectionIndex, prefix: resume.prefix);
     }
     flow.fillFrames = _fillFrames;
-    final List<WmlBlock> blocks = WordTree.visibleBlocks(
-      section.blocks,
-    ).toList();
+    final blocks =
+        visibleBlocks ?? WordTree.visibleBlocks(section.blocks).toList();
     if (!fitsNarrowPages) _hostedFrames.addAll(WordTree.hostedFrames(blocks));
     final canBalance =
         _hasColumnBalancing(section) &&
@@ -4329,7 +4337,10 @@ class WordLayoutEngine {
       return result;
     }
 
-    List<ShapedGlyph> measureHostRuns(List<ShapedGlyph> presented) {
+    List<ShapedGlyph> measureHostRuns(
+      List<ShapedGlyph> presented, {
+      double Function(ShapedGlyph glyph)? fallbackAdvance,
+    }) {
       final host = measureRun;
       if (host == null) return measureTabs(presented);
       return measureTabs(
@@ -4340,34 +4351,32 @@ class WordLayoutEngine {
           labels: displayLabels ?? const {},
           pictures: pictureOffsets,
           measure: host,
+          fallbackAdvance: fallbackAdvance,
         ),
       );
     }
 
-    ShapedGlyph scalarGlyph(ShapedGlyph glyph) {
+    double scalarAdvance(ShapedGlyph glyph) {
       final index = fallbackGlyphs;
       final offset = glyph.logicalIndex;
       if (index != null) {
         final original = offset < index.length ? index[offset] : null;
-        if (original == null ||
-            original.codePoint != glyph.codePoint ||
-            original.glyphId != glyph.glyphId ||
-            original.advance == glyph.advance) {
-          return glyph;
-        }
-        // Retain display and source ownership on a selected hyphen.
-        return _withMeasuredAdvance(glyph, original.advance);
+        return original != null &&
+                original.codePoint == glyph.codePoint &&
+                original.glyphId == glyph.glyphId
+            ? original.advance
+            : glyph.advance;
       }
-      final advance = labelAdvances?[(offset, glyph.codePoint, glyph.glyphId)];
-      return advance == null || advance == glyph.advance
-          ? glyph
-          : _withMeasuredAdvance(glyph, advance);
+      return labelAdvances?[(offset, glyph.codePoint, glyph.glyphId)] ??
+          glyph.advance;
     }
 
+    // A successful fragment measurement replaces all of that run's advances.
+    // Only restore scalar widths for fragments the host declined or skipped.
     List<ShapedGlyph> measuredLine(List<ShapedGlyph> presented) =>
         measureRun == null
         ? measureTabs(presented)
-        : measureHostRuns([for (final glyph in presented) scalarGlyph(glyph)]);
+        : measureHostRuns(presented, fallbackAdvance: scalarAdvance);
 
     List<ShapedGlyph> measuredRuns(List<ShapedGlyph> source) {
       final presented = displayLabels == null

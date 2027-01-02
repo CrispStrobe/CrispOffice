@@ -11,6 +11,7 @@ executables:
   crispoffice:
 
 dependencies:
+  crisp_language: ^0.2.0
   args: ^2.7.0
   crispoffice_credentials: ^0.1.0
   crispoffice_doc: ^0.1.0
@@ -26,8 +27,15 @@ dependencies:
   quds_tasks_caldav: ^0.1.0
   quds_tasks_graph: ^0.1.0
   quds_tasks_core: ^0.1.0
+  crisp_diacritics: ^0.2.0
+  crisp_marker: ^0.1.0
+  quds_arabic_morph: ^0.3.0
+  quds_language_id: ^0.1.0
+  quds_office_engine: ^1.5.0
+  quds_proofing_harper: ^0.1.0
+  quds_proofing_hunspell: ^0.1.0
+  quds_proofing_spacy: ^0.1.0
 
 dev_dependencies:
-  quds_office_engine: ^1.5.0
   lints: ^6.0.0
   test: ^1.26.0

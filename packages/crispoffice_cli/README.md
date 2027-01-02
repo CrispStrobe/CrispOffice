@@ -8,6 +8,201 @@ desktop app.
 dart compile exe bin/crispoffice.dart -o crispoffice.exe
 ```
 
+## Local linguistic analysis
+
+The desktop Word editor and `crispoffice nlp` share the same five verified
+compact GGUF files and local `crisp-ar` helper. No activation flag is required.
+Use `crispoffice nlp install -l ar` once for the new Arabic checkpoint.
+See [setup](../../docs/crispnlp.md)
+for helper installation and the experimental accuracy limits.
+
+```sh
+export CRISPOFFICE_CRISP_AR=/absolute/path/to/crisp-ar
+crispoffice nlp models
+crispoffice nlp install --language la
+printf 'Mārcus legit.' | crispoffice --json nlp analyze --language la -
+crispoffice nlp analyze -l la passage.txt
+crispoffice --json nlp analyze -l la --document chapter.docx
+```
+
+Choose `ar`, `grc`, `he`, `fa` or `la`. Only `install` downloads a model.
+It verifies existing files instead of replacing them. Specify `--model-dir`
+on `models`, `install` or `analyze` to override `CRISPOFFICE_CRISPNLP_MODELS`, and
+`--executable` on `analyze` to override the helper. Analysis accepts a UTF-8
+file or standard input, or uses the same text extraction as `doc extract --as
+text` with `--document`. Inputs over 64 KiB are rejected. JSON includes
+the analyzed text, zero-based half-open UTF-16 token ranges, POS, grammatical
+segments, dependencies, zero-based token heads and entity descriptions.
+Offsets refer to extracted text for Office documents and PDFs. Roots point
+to themselves.
+
+### Latin readings and macrons
+
+Word’s CrispNLP dialog offers **Latin → Inspect Latin offline** for the
+selection or current paragraph. Expand a word to inspect readings and
+inflections. Review possible agreement problems and check the preview
+before choosing **Apply macrons**. One Undo restores the passage. Editing
+requires writable text with tracking off. **Analyze text** also uses a
+locally installed model to rank readings.
+
+The following commands work without a model or helper.
+
+```sh
+printf 'Marcus in horto librum legit.' | crispoffice --json nlp latin -
+crispoffice nlp inflect puella
+crispoffice nlp latin --document chapter.docx
+crispoffice nlp latin --apply passage.txt > marked.txt
+```
+
+By default, the preview adds macrons shared by the candidate forms.
+`--predict` includes tentative marks from the first reading. Check them
+against the source. `--apply` writes the preview as plain text on stdout
+(or in the JSON `output` field) and leaves the input unchanged. The command
+accepts the same 64 KiB limit as `nlp analyze`. JSON includes UTF-16 ranges,
+UTF-8 byte ranges, alternative readings, evidence, and suggested changes.
+Token references and stress indices in JSON count from zero.
+`--json nlp analyze -l la` keeps the original model tokens and adds the
+aligned Latin readings in `analysis`.
+
+With the [optional Georges helper](../../docs/crispnlp.md#german-suggestions-from-georges-1843)
+running, `--json nlp latin --georges FILE` sends the input text and target
+word metadata to 127.0.0.1 on port 8766. The read-only German suggestions
+include alternatives, transcription status, scan links and cosine score gaps.
+Keep `--json` when combining this option with `--apply`.
+
+### Other local language tools
+
+`crispoffice linguistics` uses the editor’s analysis libraries. The same
+64 KiB input limit, `--document` extraction and `-` for standard input apply.
+The commands leave the file unchanged and never download data. Native
+libraries must be trusted local builds for your operating system.
+
+```sh
+crispoffice linguistics analyze -l en --document chapter.docx
+crispoffice linguistics analyze -l de --ner passage.txt
+crispoffice linguistics morphology --rank passage-ar.txt
+crispoffice linguistics detect --model packages/quds_language_id/assets/cld3-f16.gguf text.txt
+printf 'בְּרֵאשִׁית' | crispoffice linguistics convert --mode hebrew --strip -
+printf 'mh=nin' | crispoffice --json linguistics convert --mode beta -
+```
+
+- **Analyze** returns spaCy JSON for German (`de`), English (`en`) and French
+  (`fr`), with sentences, tokens, lemmas, morphology, dependencies and available
+  entities. Install a supported downloadable desktop package through Analysis
+  setup. English and French include NER. German `--ner` requires the optional
+  installed NER model. For model-only app installations supply a separate
+  [verified developer runtime](../quds_proofing_spacy/README.md) with
+  `QUDS_SPACY_BUNDLE`, `QUDS_SPACY_LIBRARY` and `QUDS_SPACY_LIBRARY_SHA256`.
+  Use a library inside its SHA-256 directory. Enable `CRISPEMBED_SPACY=1`
+  and, when needed, `CRISPEMBED_SPACY_NER=1` for older libraries.
+- **Morphology** uses the installed Camel Morph MSA proofing database and
+  `QUDS_ARABIC_MORPH_LIBRARY`. JSON lists each occurrence and its possible
+  readings. Use `--rank` with the optional context model to add ranks and scores.
+  For both analysis commands, `--root` selects the app's data directory
+  containing `spacy/` or `arabic_morph/`, useful with sandboxed installations.
+- **Detect** runs the editor’s CLD3 proofing policy through
+  `QUDS_LANGUAGE_ID_LIBRARY`. It returns UTF-16 ranges, scripts and languages.
+  A null language indicates an undecided run. Supply the verified model
+  explicitly with `--model` for compiled executables.
+- **Convert** outputs transformed UTF-8 text or JSON with `--json`.
+  Choose `arabic`, `hebrew` or `greek` to add marks, `--reduced` for fewer
+  marks, or `--strip` to remove them. Choose `beta` or `to-beta` for Greek
+  Beta Code and `arabizi` for Arabic written in Latin letters. When adding
+  marks or converting Arabizi with a compiled executable, pass
+  `--assets packages/crisp_diacritics/lib/assets`. See the [rules and
+  options](../crisp_diacritics/README.md).
+
+### Local marking models
+
+`linguistics mark` uses the same pinned models as **Insert → Scripts → Add
+marks** in Studio. Ichkil (`marks-ichkil`) is the default for Arabic.
+`marks-tashkeel` explicitly selects the experimental
+[CrispTashkeel model](https://huggingface.co/cstr/CrispTashkeel-GGUF)
+by CrispStrobe, trained on al-Mawardi (ClArTTS) and al-Kulayni (Thaqalayn),
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Its scores are
+uncalibrated. Review every word. The CLI writes a warning to stderr or
+returns it in JSON. Existing marks stay in place.
+
+```sh
+crispoffice linguistics mark passage-ar.txt
+crispoffice --json linguistics mark --marker marks-tashkeel --document draft.docx
+crispoffice linguistics mark --marker marks-tashkeel --model arabic-q8_0.gguf - < passage-ar.txt
+```
+
+Choose the command in Studio to download the relevant file once, or use
+`--model` to supply a local copy. With no file supplied the CLI reads
+`marks/<marker-id>` in Studio's private data directory. Each run verifies
+size and SHA-256. A missing file error gives the pinned download URL.
+There is no automatic download or fallback. Run `linguistics mark --help`
+for the complete list, including Hebrew and Ancient Greek. The existing
+`linguistics convert` rule-based commands remain available.
+
+### Arabic metre
+
+The optional C++ `crisp-arud` helper scans Arabic verse locally. It needs no
+model or network connection. In a trusted checkout of
+[crisp-diacritics](https://github.com/CrispStrobe/crisp-diacritics) containing
+`arud/scan.cpp`, use Python 3 and a C++17 compiler to build the helper.
+
+```sh
+bash arud/build.sh
+export CRISP_ARUD_EXECUTABLE="$PWD/build/arud/crisp-arud"
+```
+
+Launch Studio from this environment or install `crisp-arud` on PATH. The CLI
+also accepts `--executable PATH` to override either setting. On desktop choose
+**Review → Language analysis → Arabic metre → Scan verse**. With the cursor
+in a body or table paragraph, Studio scans the paragraph. Select a smaller
+passage within one paragraph to limit the scan. Editing the passage invalidates
+the results. Web and mobile omit this command.
+
+Write one vowelled verse per line. Separate the two halves with a single
+`#` or three spaces. The following example repeats a metrical foot three
+times per half. For documents, prefer `#` since extraction can change spacing.
+
+```sh
+half='مُسْتَفْعِلُنْ مُسْتَفْعِلُنْ مُسْتَفْعِلُنْ'
+printf '%s # %s\n' "$half" "$half" | crispoffice --json linguistics arud -
+crispoffice linguistics arud --document poem.docx
+crispoffice linguistics arud poem.txt
+```
+
+JSON contains a `verses` array with one-based line numbers, original text
+and the helper's report. Only `exact` reports a shared metrical form.
+`first`, `second`, `both` and `incompatible` identify halves to review.
+`needs_vowels` and `separator` indicate missing input. The first and second
+bit strings encode moving (1) and still (0) positions. Matching patterns
+group these by foot. The ending shows up to three final letters. A review
+position is one-based within the half's bit string, independent of character
+offsets. These suggestions never change a draft. Incomplete vocalization
+can change the result. A successful scan returns exit code 0 even for lines
+needing review. Input is limited to 64 KiB and scans time out after 30 seconds.
+
+## Local proofing and thesaurus
+
+Use the editor's native [Harper](../quds_proofing_harper/README.md) library
+for English or [Hunspell](../quds_proofing_hunspell/README.md) for Arabic.
+Point `--library` at a trusted build or set `QUDS_HARPER_LIBRARY` or
+`QUDS_HUNSPELL_LIBRARY`. Only `proof install` contacts the dictionary host.
+It verifies the pinned files and license notices in the Studio data directory.
+Use the same `--data-root DIR` on all Hunspell commands for a separate installation.
+
+```sh
+crispoffice proof check --engine harper -l en-US --document draft.docx
+crispoffice proof dictionaries
+crispoffice proof install --id ayaspell-ar
+crispoffice --json proof check --engine hunspell --id ayaspell-ar -l ar - < draft.txt
+crispoffice proof thesaurus --assets ../quds_office_editor/assets/thesaurus -l de Haus
+```
+
+Checks accept UTF-8 files, stdin or extracted document text up to 64 KiB
+and 32,768 Unicode code points per request.
+Findings use UTF-16 offsets in that text. Exit status 0 includes checks with
+findings. Provider failures return 1. The thesaurus example runs from
+`packages/crispoffice_cli` with the editor's English and German packs.
+Keep each pack's notices with it. Both applications verify the same manifests.
+Use `--json` for senses, source attribution and license information.
+
 ## Accounts
 
 ```bash

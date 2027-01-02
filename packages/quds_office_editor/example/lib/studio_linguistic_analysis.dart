@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:crisp_language/analysis.dart';
 import 'package:flutter/material.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
 import 'package:quds_proofing_spacy/quds_proofing_spacy.dart';
@@ -35,8 +36,8 @@ final class StudioAnalysisSnapshot {
   final String languageSignature;
   final bool selectedText;
 
-  /// The analysis language of [request] (German de-DE, English or French).
-  SpacyLanguage get language => SpacyLanguage.forLocale(request.locale)!;
+  /// Null when the explicit analysis is handled by CrispNLP.
+  SpacyLanguage? get language => SpacyLanguage.forLocale(request.locale);
 
   /// Captures the current body paragraph or selection. The language comes
   /// from the text's proofing language unless [analyzeAs] explicitly names
@@ -47,7 +48,9 @@ final class StudioAnalysisSnapshot {
     required int generation,
     required String configurationId,
     SpacyLanguage? analyzeAs,
+    CrispNlpModel? crispNlp,
   }) {
+    assert(analyzeAs == null || crispNlp == null);
     if (controller.isDisposed || !_bodyTextActive(controller)) {
       throw const FormatException(
         'Choose text in the document body or a body table. Headers, footers, comments and selected objects are outside this analysis view.',
@@ -90,10 +93,11 @@ final class StudioAnalysisSnapshot {
     }
     final marked = _selectedLocale(document, paragraph, start, end);
     final locale =
-        analyzeAs == null || SpacyLanguage.forLocale(marked) == analyzeAs
-        ? marked
-        : analyzeAs.defaultLocale;
-    if (SpacyLanguage.forLocale(locale) == null) {
+        crispNlp?.code ??
+        (analyzeAs == null || SpacyLanguage.forLocale(marked) == analyzeAs
+            ? marked
+            : analyzeAs.defaultLocale);
+    if (crispNlp == null && SpacyLanguage.forLocale(locale) == null) {
       throw const FormatException(
         'This analysis supports German (Germany), English and French. Choose text marked de-DE, en or fr, or pick a language under “Analyze as”.',
       );
@@ -140,6 +144,20 @@ final class StudioAnalysisSnapshot {
     WordEditorController controller,
     String configurationId,
     LinguisticToken token,
+  ) => revealRange(
+    controller,
+    configurationId,
+    token.start,
+    token.end,
+    token.text,
+  );
+
+  bool revealRange(
+    WordEditorController controller,
+    String configurationId,
+    int tokenStart,
+    int tokenEnd,
+    String text,
   ) {
     if (!controller.config.allowsSelection ||
         !isCurrent(controller, configurationId)) {
@@ -147,13 +165,13 @@ final class StudioAnalysisSnapshot {
     }
     controller.commitPendingEdits();
     if (!isCurrent(controller, configurationId)) return false;
-    final start = request.startOffset + token.start;
-    final end = request.startOffset + token.end;
-    if (token.start < 0 ||
-        token.end < token.start ||
-        token.end > request.text.length ||
+    final start = request.startOffset + tokenStart;
+    final end = request.startOffset + tokenEnd;
+    if (tokenStart < 0 ||
+        tokenEnd < tokenStart ||
+        tokenEnd > request.text.length ||
         end > paragraphText.length ||
-        paragraphText.substring(start, end) != token.text ||
+        paragraphText.substring(start, end) != text ||
         !_graphemeBoundary(paragraphText, start) ||
         !_graphemeBoundary(paragraphText, end)) {
       return false;
@@ -164,7 +182,7 @@ final class StudioAnalysisSnapshot {
         paragraphIndex: paragraphIndex,
         start: start,
         end: end,
-        preview: token.text,
+        preview: text,
       ),
     );
     return true;
@@ -442,7 +460,7 @@ class _StudioLinguisticAnalysisDialogState
       _message = 'Analyzing locally…';
     });
     try {
-      final transport = await _getTransport(snapshot.language);
+      final transport = await _getTransport(snapshot.language!);
       if (!mounted || generation != _generation) return;
       if (!snapshot.isCurrent(widget.controller, _configurationId)) {
         _onDocumentChanged();

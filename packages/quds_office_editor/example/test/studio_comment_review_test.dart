@@ -401,7 +401,7 @@ void main() {
     final canvas = tester.widget<WordCanvas>(
       find.byKey(const ValueKey('studio-comment-canvas-1')),
     );
-    expect(canvas.proofingFindings[paragraph], hasLength(1));
+    expect(canvas.proofingLookup?.call(paragraph), hasLength(1));
     controller.beginCommentEdit(1);
     await _pump(tester);
     final render = tester.renderObject<RenderWordCanvas>(
@@ -446,7 +446,7 @@ void main() {
       isTrue,
     );
     expect(line.sourceParagraph, same(paragraph));
-    expect(render.proofingFindings[paragraph], hasLength(1));
+    expect(render.proofingLookup?.call(paragraph), hasLength(1));
     final forward = render.onReviewTap!;
     var pointed = false;
     render.onReviewTap = (hit) {

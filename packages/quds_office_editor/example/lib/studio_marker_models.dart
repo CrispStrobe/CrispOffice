@@ -50,7 +50,11 @@ class StudioMarkerModels extends ChangeNotifier {
   /// Looks which models are there.
   Future<void> refresh() => _refreshing ??= () async {
     for (final model in models) {
-      if (await _read(model) != null) _installed.add(model.id);
+      if (await _read(model) != null) {
+        _installed.add(model.id);
+      } else {
+        _installed.remove(model.id);
+      }
     }
     notifyListeners();
   }().whenComplete(() => _refreshing = null);
@@ -99,7 +103,12 @@ class StudioMarkerModels extends ChangeNotifier {
       if (received != bytes.length || !await _asPublished(model, bytes)) {
         throw StateError('The file is not the published one');
       }
-      if (!await _store.write(model.id, bytes)) _loose[model.id] = bytes;
+      if (_cancelled) throw const StudioMarkerCancelled();
+      if (await _store.write(model.id, bytes)) {
+        _loose.remove(model.id);
+      } else {
+        _loose[model.id] = bytes;
+      }
       _installed.add(model.id);
     } on Object {
       // Closing the client ends the transfer with an error of its own.
@@ -128,6 +137,7 @@ class StudioMarkerModels extends ChangeNotifier {
   /// The changes that add marks to each of [texts], within its range.
   /// [progress] gets the share that is done, and [onDoubt] the words that the
   /// model is not sure about, in the order in which they are found.
+  /// Experimental models report every complete word for review.
   Future<List<List<OfficeTextChange>>> changes(
     MarkerModel model,
     List<String> texts,
@@ -156,7 +166,9 @@ class StudioMarkerModels extends ChangeNotifier {
           texts.sublist(first, last),
           ranges: ranges.sublist(first, last),
           onWord: (i, word) {
-            if (word.isDoubtful) onDoubt?.call(first + i, word);
+            if (model.experimental || word.isDoubtful) {
+              onDoubt?.call(first + i, word);
+            }
           },
         );
         for (final marked in steps) {
@@ -183,6 +195,7 @@ class StudioMarkerModels extends ChangeNotifier {
         final part = texts.sublist(first, last);
         final (marked, doubts) = await compute(_mark, (
           model: file,
+          reviewAll: model.experimental,
           texts: part,
           ranges: ranges.sublist(first, last),
         ));
@@ -203,7 +216,12 @@ class StudioMarkerModels extends ChangeNotifier {
   }
 
   static (List<List<OfficeTextChange>>, List<(int, MarkedWord)>) _mark(
-    ({Uint8List model, List<String> texts, List<({int start, int end})> ranges})
+    ({
+      Uint8List model,
+      bool reviewAll,
+      List<String> texts,
+      List<({int start, int end})> ranges,
+    })
     job,
   ) {
     final doubts = <(int, MarkedWord)>[];
@@ -211,7 +229,9 @@ class StudioMarkerModels extends ChangeNotifier {
       job.texts,
       ranges: job.ranges,
       onWord: (i, word) {
-        if (word.isDoubtful) doubts.add((i, word));
+        if (job.reviewAll || word.isDoubtful) {
+          doubts.add((i, word));
+        }
       },
     );
     return (_asOffice(steps.last!), doubts);

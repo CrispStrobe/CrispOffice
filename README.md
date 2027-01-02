@@ -100,6 +100,22 @@ Biblical Hebrew, Ancient Greek, Syriac and Coptic, takes Arabic typed in Latin
 letters (`mar7aba`), and adds or removes Hebrew points, Greek accents and Arabic
 vowel signs on the device. See the [guide](docs/scripts.md).
 
+On desktop, **Review → Language analysis → CrispNLP** analyzes a selected
+passage or paragraph in Arabic, Ancient Greek, Hebrew, Persian or Latin.
+The editor and `crispoffice nlp` select continued Arabic, expanded Greek and distilled Hebrew, Persian and Latin by default.
+The [Biblical Hebrew models](docs/crispnlp.md#biblical-hebrew) offer separate downloads for biblical passages in the desktop app and CLI. Standard Hebrew remains the default.
+
+See [local setup and model downloads](docs/crispnlp.md).
+
+**Review → Language analysis → Arabic metre** scans a vowelled verse in the
+desktop editor. The optional [crisp-arud helper and CLI](packages/crispoffice_cli/README.md#arabic-metre)
+show matching metres and flag halves to review without changing the text.
+
+For other languages and tasks, the [linguistics and proof commands](packages/crispoffice_cli/README.md#other-local-language-tools)
+cover German, English and French spaCy analysis, Arabic morphology, language detection,
+script conversion, English and Arabic proofing and German and English thesauri.
+Each provider uses its own resources. Installing a CrispNLP model enables only its language analysis.
+
 ## CLI, MCP, and macros
 
 The [CrispOffice CLI](packages/crispoffice_cli/README.md) runs without the desktop
@@ -135,10 +151,28 @@ Captured from CrispOffice using sample documents.
   </tr>
 </table>
 
+## Save and recover work
+
+Studio checks unsaved documents, spreadsheets, presentations and PDFs every two
+minutes on native platforms. In a browser, choose **File → Enable automatic
+recovery for this session**. Use **File → Recovery Copies** to reopen a copy as
+an unsaved document or to delete it. **Create Recovery Copy** keeps a separate
+manual copy even after saving the original.
+
+These copies contain document data in local application storage or the
+browser's site data. They are unencrypted. Clearing site data removes web
+copies. The timer waits for text composition, note, cell and slide text edits
+to finish. Encrypted PDFs and PDFs with pending redactions are excluded.
+Keep saving the original, especially before closing a tab or clearing storage.
+
 ## Desktop shortcuts
+
+Choose **Find a command** in **File** or the compact **More** menu to search
+by name or shortcut. Press Enter to run the first match.
 
 | Action | macOS | Windows and Linux |
 | --- | --- | --- |
+| Find a command | Cmd+/ | Ctrl+/ |
 | Paste with source formatting | Cmd+V | Ctrl+V |
 | Paste as plain text | Cmd+Shift+V | Ctrl+Shift+V |
 | Insert a line break inside a cell | Option+Enter | Alt+Enter |

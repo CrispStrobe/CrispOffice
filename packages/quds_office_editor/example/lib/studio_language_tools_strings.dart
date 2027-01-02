@@ -1,6 +1,7 @@
 /// German and Arabic for keyboard shortcuts, text analysis, dictionaries, font
 /// packs and live access, by their English. `{}` stands for a number or name.
 const studioLanguageToolsTexts = <String, (String, String)>{
+  'Model tag: {}': ('Modell-Tag: {}', 'وسم النموذج: {}'),
   // Shared
   'Close': ('Schließen', 'إغلاق'),
   'Remove': ('Entfernen', 'إزالة'),
@@ -15,6 +16,177 @@ const studioLanguageToolsTexts = <String, (String, String)>{
   'German (Germany)': ('Deutsch (Deutschland)', 'الألمانية (ألمانيا)'),
   'English': ('Englisch', 'الإنجليزية'),
   'French': ('Französisch', 'الفرنسية'),
+
+  // Arabic verse
+  'Arabic metre': ('Arabisches Versmaß', 'العَروض'),
+  'Scan verse': ('Vers prüfen', 'قطّع البيت'),
+  'Scan the selection or current paragraph. Put one vowelled verse per line and separate its halves with # or three spaces.': (
+    'Auswahl oder aktuellen Absatz prüfen. Je Zeile einen vokalisierten Vers eingeben und die Halbverse mit # oder drei Leerzeichen trennen.',
+    'افحص التحديد أو الفقرة الحالية. ضع بيتًا مشكولًا في كل سطر وافصل الشطرين بعلامة # أو ثلاث مسافات.',
+  ),
+  'Install crisp-arud on PATH or set CRISP_ARUD_EXECUTABLE and restart Studio.': (
+    'crisp-arud in PATH installieren oder CRISP_ARUD_EXECUTABLE setzen und Studio neu starten.',
+    'ثبّت crisp-arud في PATH أو اضبط CRISP_ARUD_EXECUTABLE ثم أعد تشغيل Studio.',
+  ),
+  'Exact metre match': ('Versmaß stimmt überein', 'الوزن مطابق'),
+  'Check the first half.': ('Ersten Halbvers prüfen.', 'راجع الصدر.'),
+  'Check the second half.': ('Zweiten Halbvers prüfen.', 'راجع العجز.'),
+  'Check both halves.': ('Beide Halbverse prüfen.', 'راجع الشطرين.'),
+  'The halves fit different metres.': (
+    'Die Halbverse haben verschiedene Versmaße.',
+    'الشطران على بحرين مختلفين.',
+  ),
+  'Add vowel marks to both halves.': (
+    'Beide Halbverse vokalisieren.',
+    'شكّل الشطرين.',
+  ),
+  'Separate the halves with # or three spaces.': (
+    'Halbverse mit # oder drei Leerzeichen trennen.',
+    'افصل الشطرين بعلامة # أو ثلاث مسافات.',
+  ),
+  'Invalid UTF-8 input.': ('Ungültige UTF-8-Eingabe.', 'إدخال UTF-8 غير صالح.'),
+  'Ending {}': ('Versende {}', 'النهاية {}'),
+  'Review {} ({}) at half {}, position {}.': (
+    '{} ({}) in Halbvers {} an Position {} prüfen.',
+    'راجع {} ({}) في الشطر {} عند الموضع {}.',
+  ),
+
+  // Desktop CrispNLP
+  'Inspect Latin offline': (
+    'Latein offline untersuchen',
+    'تحليل اللاتينية دون اتصال',
+  ),
+  'Select a shorter passage for Georges 1843.': (
+    'Wählen Sie für Georges 1843 einen kürzeren Abschnitt.',
+    'اختر مقطعًا أقصر لمعجم Georges 1843.',
+  ),
+  'Send this passage to local Georges 1843 (127.0.0.1)': (
+    'Diesen Abschnitt an den lokalen Georges 1843 senden (127.0.0.1)',
+    'إرسال هذا المقطع إلى معجم Georges 1843 المحلي (127.0.0.1)',
+  ),
+  'No contextual Georges suggestions.': (
+    'Keine passenden Vorschläge aus Georges.',
+    'لا توجد اقتراحات سياقية من معجم Georges.',
+  ),
+  'Check the local Georges helper on 127.0.0.1:8766.': (
+    'Prüfen Sie den lokalen Georges-Dienst unter 127.0.0.1:8766.',
+    'تحقق من خدمة Georges المحلية على 127.0.0.1:8766.',
+  ),
+  'Reviewed': ('Geprüft', 'تمت المراجعة'),
+  'Unverified OCR': ('Ungeprüfte Texterkennung', 'نص آلي غير مُراجع'),
+  'Why this meaning?': ('Warum diese Bedeutung?', 'لماذا هذا المعنى؟'),
+  'Cosine similarity {}': ('Kosinusähnlichkeit {}', 'تشابه جيب التمام {}'),
+  'The model compares your passage with normalized or expanded dictionary examples.': (
+    'Das Modell vergleicht Ihren Text mit vereinheitlichten oder ergänzten Wörterbuchbeispielen.',
+    'يقارن النموذج المقطع بأمثلة معجمية موحّدة أو موسّعة.',
+  ),
+  'Cosine gap {}': (
+    'Differenz der Kosinusähnlichkeiten {}',
+    'فرق التشابه الجيبي {}',
+  ),
+  'Alternative': ('Alternative', 'بديل'),
+  'Open the scan at ETH Zürich': (
+    'Digitalisat der ETH Zürich öffnen',
+    'فتح صورة الصفحة لدى ETH Zürich',
+  ),
+  'Macron preview': ('Vorschau der Längenzeichen', 'معاينة علامات المدّ'),
+  'Include tentative macrons': (
+    'Unsichere Längenzeichen einbeziehen',
+    'تضمين علامات المدّ المحتملة',
+  ),
+  'Apply macrons': ('Längenzeichen übernehmen', 'تطبيق علامات المدّ'),
+  'No new macrons in this preview.': (
+    'Keine neuen Längenzeichen in dieser Vorschau.',
+    'لا توجد علامات مدّ جديدة في هذه المعاينة.',
+  ),
+  'Editing requires writable text with Track changes off.': (
+    'Zum Bearbeiten muss der Text beschreibbar und die Änderungsverfolgung ausgeschaltet sein.',
+    'يتطلب التحرير نصًا قابلًا للتعديل وإيقاف تعقّب التغييرات.',
+  ),
+  'Macrons applied. Use Undo to restore the original text.': (
+    'Längenzeichen eingefügt. Mit Rückgängig stellen Sie den ursprünglichen Text wieder her.',
+    'أُضيفت علامات المدّ. استخدم التراجع لاستعادة النص الأصلي.',
+  ),
+  'The text could not be changed.': (
+    'Der Text konnte nicht geändert werden.',
+    'تعذّر تغيير النص.',
+  ),
+  'Some macrons were skipped in protected text. Use Undo to revert.': (
+    'Im geschützten Text wurden einige Längenzeichen ausgelassen. Mit Rückgängig setzen Sie die Änderungen zurück.',
+    'تم تخطّي بعض علامات المدّ في النص المحمي. استخدم التراجع لاستعادة النص.',
+  ),
+  'No known reading.': ('Keine bekannte Lesart.', 'لا توجد قراءة معروفة.'),
+  'Check agreement with {} ({})': (
+    'Kongruenz mit {} prüfen ({})',
+    'راجع المطابقة مع {} ({})',
+  ),
+  'Agrees with {} ({})': ('Kongruent mit {} ({})', 'يطابق {} ({})'),
+  'Evidence: {}': ('Hinweise: {}', 'القرائن: {}'),
+  'Suggested forms: {}': ('Vorgeschlagene Formen: {}', 'الصيغ المقترحة: {}'),
+  'Inflect {}': ('{} flektieren', 'تصريف {}'),
+  'No known inflections.': (
+    'Keine bekannten Flexionsformen.',
+    'لا توجد تصريفات معروفة.',
+  ),
+  'Arabic': ('Arabisch', 'العربية'),
+  'Qurʾanic Arabic': ('Koranisches Arabisch', 'العربية القرآنية'),
+  'Qurʾanic Arabic (contextual)': (
+    'Koranisches Arabisch (kontextbezogen)',
+    'العربية القرآنية (سياقية)',
+  ),
+  'Ancient Greek': ('Altgriechisch', 'اليونانية القديمة'),
+  'Hebrew': ('Hebräisch', 'العبرية'),
+  'Biblical Hebrew': ('Biblisches Hebräisch', 'العبرية التوراتية'),
+  'Biblical Hebrew (broader books)': (
+    'Biblisches Hebräisch (mehr Bücher)',
+    'العبرية التوراتية (أسفار أكثر)',
+  ),
+  'Biblical Hebrew (31 books)': (
+    'Biblisches Hebräisch (31 Bücher)',
+    'العبرية التوراتية (٣١ سفرًا)',
+  ),
+  'Biblical Hebrew (31 books, names)': (
+    'Biblisches Hebräisch (31 Bücher, Eigennamen)',
+    'العبرية التوراتية (٣١ سفرًا، أسماء الأعلام)',
+  ),
+  'Biblical Hebrew (expanded POS)': (
+    'Biblisches Hebräisch (erweiterte Wortklassen)',
+    'العبرية التوراتية (أقسام كلام موسّعة)',
+  ),
+  'Biblical Hebrew (clitics)': (
+    'Biblisches Hebräisch (Klitika)',
+    'العبرية التوراتية (اللواصق)',
+  ),
+  'Persian': ('Persisch', 'الفارسية'),
+  'Latin': ('Latein', 'اللاتينية'),
+  'Find a command': ('Befehl suchen', 'البحث عن أمر'),
+  'No matching commands': ('Keine passenden Befehle', 'لا توجد أوامر مطابقة'),
+  'Model verified.': ('Modell geprüft.', 'تم التحقق من النموذج.'),
+  'Verify and repair': ('Prüfen und reparieren', 'التحقق والإصلاح'),
+  'Analyze the selection or current paragraph locally. Check experimental predictions before using them.': (
+    'Auswahl oder aktuellen Absatz lokal analysieren. Prüfen Sie die experimentellen Ergebnisse vor der Verwendung.',
+    'حلّل التحديد أو الفقرة الحالية محليًا. راجع النتائج التجريبية قبل استخدامها.',
+  ),
+  'Set CRISPOFFICE_CRISP_AR to the absolute path of crisp-ar and restart Studio.': (
+    'Setzen Sie CRISPOFFICE_CRISP_AR auf den absoluten Pfad zu crisp-ar und starten Sie Studio neu.',
+    'اضبط CRISPOFFICE_CRISP_AR على المسار المطلق لملف crisp-ar وأعد تشغيل Studio.',
+  ),
+  'Download {} from cstr/CrispNLP-GGUF on Hugging Face. Only the model is transferred.': (
+    '{} von cstr/CrispNLP-GGUF auf Hugging Face herunterladen. Nur das Modell wird übertragen.',
+    'نزّل {} من cstr/CrispNLP-GGUF على Hugging Face. يُنقل النموذج وحده.',
+  ),
+  'Model download failed. Check your connection and storage.': (
+    'Der Modelldownload ist fehlgeschlagen. Prüfen Sie die Verbindung und den Speicherplatz.',
+    'تعذر تنزيل النموذج. تحقّق من الاتصال ومساحة التخزين.',
+  ),
+  'Select a shorter passage.': (
+    'Wählen Sie eine kürzere Textstelle aus.',
+    'حدّد مقطعًا أقصر.',
+  ),
+  'Check that the model and crisp-ar executable match this release.': (
+    'Prüfen Sie, ob das Modell und die ausführbare Datei crisp-ar zu dieser Version passen.',
+    'تأكد من توافق النموذج وملف crisp-ar التنفيذي مع هذا الإصدار.',
+  ),
 
   // Why something failed (studio_error_text.dart)
   'The download was cancelled.': (

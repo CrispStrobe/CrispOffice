@@ -7,6 +7,45 @@ import json
 import sys
 
 
+def percentile(sorted_values, fraction):
+    if not sorted_values:
+        return 0
+    return sorted_values[round((len(sorted_values) - 1) * fraction)]
+
+
+def covered_ms(intervals):
+    """Elapsed time covered by at least one interval, in milliseconds."""
+    end = float('-inf')
+    total = 0
+    for start, stop in sorted(intervals):
+        total += max(0, stop - max(start, end))
+        end = max(end, stop)
+    return total / 1000
+
+
+def report_layout_work(keys):
+    # The fixture's burst has 25–35 ms scripted gaps. Classify by the script
+    # so the same keystrokes remain grouped when the runner stretches them.
+    if not keys or "scriptGapMs" not in keys[0]:
+        return
+    groups = {"ordinary cadence": [], "scripted burst": []}
+    for key in keys:
+        group = "scripted burst" if key["scriptGapMs"] < 40 else "ordinary cadence"
+        groups[group].append(key)
+    for name, group in groups.items():
+        if not group:
+            continue
+        layout = sorted(key["phases"].get("layout", 0) for key in group)
+        counts = [key["layoutStats"] for key in group]
+        converged = sum(count["converged"] for count in counts)
+        blocks = sum(count["blocksLaidOut"] for count in counts)
+        translated = sum(count["blocksTranslated"] for count in counts)
+        print(f"{name}: {len(group)} keys, layout p50 {percentile(layout, .5):.2f} "
+              f"p95 {percentile(layout, .95):.2f} ms, "
+              f"{converged} converged layouts, {blocks} blocks laid out, "
+              f"{translated} blocks translated")
+
+
 def main(path):
     data = json.load(open(path))
     keys = data.get("keys", [])
@@ -55,35 +94,53 @@ def main(path):
             gc.append(span)
     gc_in = {}
     for k, (a, b) in windows.items():
-        total = 0.0
+        overlaps = []
         names = {}
         for s, t, n in gc:
-            o = min(b, t) - max(a, s)
-            if o > 0:
-                total += o / 1000
-                names[n] = names.get(n, 0) + o / 1000
-        gc_in[k] = (total, names)
+            start, end = max(a, s), min(b, t)
+            if end > start:
+                interval = (start, end)
+                overlaps.append(interval)
+                names.setdefault(n, []).append(interval)
+        # Concurrent or nested events can cover the same wall time.
+        gc_in[k] = (covered_ms(overlaps), {
+            name: covered_ms(intervals) for name, intervals in names.items()
+        })
     handler = [k["handlerMs"] for k in keys]
     order = sorted(range(len(handler)), key=lambda i: -handler[i])
     srt = sorted(handler)
-    pct = lambda p: srt[round((len(srt) - 1) * p)] if srt else 0
-    print(f"keystrokes {len(handler)} handler p50 {pct(.5):.2f} p95 {pct(.95):.2f} "
+    if "writingPane" in data:
+        print(f"Writing pane open: {data['writingPane']}")
+        print(f"Proofing passes: {data['proofingPasses']}")
+    if "minGapMs" in data:
+        print(f"Minimum typing gap: {data['minGapMs']} ms")
+    print(f"keystrokes {len(handler)} handler p50 {percentile(srt, .5):.2f} "
+          f"p95 {percentile(srt, .95):.2f} "
           f"max {max(handler) if handler else 0:.2f} ms")
+    if handler:
+        print(f"first handler {handler[0]:.2f} ms")
     print(f"idle-time GC (NotifyIdle, between frames) {idle:.1f} ms")
-    print(f"GC events {len(gc)}, total {sum(t - s for s, t, _ in gc) / 1000:.1f} ms; "
-          f"GC inside handlers {sum(v[0] for v in gc_in.values()):.1f} ms")
+    print(f"GC events {len(gc)}, summed event time {sum(t - s for s, t, _ in gc) / 1000:.1f} ms; "
+          f"handler time overlapping GC {sum(v[0] for v in gc_in.values()):.1f} ms")
+    print(f"GC overlap coverage: {len(windows)}/{len(keys)} keystrokes")
     frames = data.get("frames", [])
     if frames:
         b = sorted(f["buildMs"] for f in frames)
         r = sorted(f["rasterMs"] for f in frames)
-        print(f"frames {len(frames)} build p50 {b[len(b)//2]:.2f} max {b[-1]:.2f}; "
-              f"raster p50 {r[len(r)//2]:.2f} max {r[-1]:.2f} ms")
+        print(f"frames {len(frames)} build p50 {percentile(b, .5):.2f} "
+              f"p95 {percentile(b, .95):.2f} max {b[-1]:.2f}; "
+              f"raster p50 {percentile(r, .5):.2f} "
+              f"p95 {percentile(r, .95):.2f} max {r[-1]:.2f} ms")
+    report_layout_work(keys)
     print("slowest keystrokes:")
     for i in order[:10]:
         ph = keys[i].get("phases", {})
         top = sorted(ph.items(), key=lambda kv: -kv[1])[:6]
-        g = gc_in.get(i, (0, {}))
-        print(f"  key {i}: {handler[i]:.2f} ms; GC {g[0]:.2f} {dict((n, round(v, 2)) for n, v in g[1].items())}; "
+        g = gc_in.get(i)
+        gc_label = "GC unavailable" if g is None else (
+            f"GC {g[0]:.2f} {dict((n, round(v, 2)) for n, v in g[1].items())}"
+        )
+        print(f"  key {i}: {handler[i]:.2f} ms; {gc_label}; "
               + ", ".join(f"{n}={v}" for n, v in top))
     totals = {}
     for k in keys:

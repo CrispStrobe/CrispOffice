@@ -49,8 +49,12 @@ jobs:
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
-  build:
+  qualification:
     needs: validate
+    uses: ./.github/workflows/release-qualification.yml
+
+  build:
+    needs: [validate, qualification]
     uses: ./.github/workflows/crispoffice-binaries.yml
 
   deploy-web:

@@ -23,6 +23,19 @@ done
 echo "startup: ${best} ms"
 ((best < 200)) || echo "::warning::startup took ${best} ms (target 200 ms)"
 
+# Inspect both local catalogues in an empty directory without native libraries.
+unset CRISPNLP_REFINED
+"$bin" --json nlp models --model-dir . >models.json
+for model in ar_v3_continued grc_v3_expanded he_v3_distilled fa_v3_distilled la_v3_distilled; do
+  grep -Fq "${model}-q8_0.gguf" models.json || fail "missing default $model"
+done
+CRISPNLP_REFINED=0 "$bin" --json nlp models --model-dir . >compact.json
+for code in ar grc he fa la; do
+  grep -Fq "${code}_v3_md-q8_0.gguf" compact.json || fail "missing compact $code model"
+done
+"$bin" --json proof dictionaries --data-root . >dictionaries.json
+grep -q 'ayaspell-ar' dictionaries.json || fail "missing Arabic dictionary"
+
 # A 20-page document from markdown.
 {
   for chapter in $(seq 1 20); do

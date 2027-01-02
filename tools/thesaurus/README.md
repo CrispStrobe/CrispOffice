@@ -8,13 +8,15 @@ data or executes SQL. Data keeps its separate source licenses.
 From the repository root:
 
 ```sh
-python3 tools/thesaurus/build_packs.py
+python3 tools/thesaurus/build_packs.py --constants packages/quds_office_engine/lib/bundled_thesaurus_manifest.dart
 python3 tools/thesaurus/test_build_packs.py
 python3 tools/thesaurus/verify_packs.py
 ```
 
-`build_packs.py` verifies input and notice hashes before building. The defaults
-write the editor's real assets and the pinned manifest constants. To rebuild in
+`build_packs.py` verifies input and notice hashes before building. Use the
+explicit `--constants` path above to share the pins between the CLI and editor.
+The compiler retains its historical editor-only default to preserve the hash
+recorded by the shipped packs. To rebuild in
 an isolated directory, use `--output PATH --constants PATH`. Compare every file,
 including manifests, against the shipped asset tree. JSON serialization, entry
 order, relation deduplication, compression level and raw-DEFLATE framing are

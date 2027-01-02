@@ -100,6 +100,23 @@ lifecycle and error display. See the
 [details](proofing-details.md) for the exact contracts, provider
 options and platform packaging.
 
+## Looking up Arabic readings in Word
+
+In **Dictionaries**, install the Arabic morphology database. On an Arabic
+word, open the context menu with the pointer or with Shift+F10 at the caret
+and select **Arabic word analysis**. The dialog shows the vocalized form,
+dictionary form, root and available grammar for each reading. The root link opens
+Lisān al-ʿArab and other classical lexicons. The optional context model orders
+readings using the surrounding sentence. Turn on **Classical Arabic** in the
+dialog to prioritize spellings that match the text and use grammatical cues
+such as genitive case after a preposition. The switch works with the
+morphology database alone. With the optional context model, it can also use
+construct-state cues and fall back to the model's order for tied readings.
+The Classical Arabic view also shows English glosses for selected religious
+and philosophical terms when their lemma matches.
+CAMeL Morph supplies the candidate readings from its modern Arabic database,
+so check classical readings against the edition and a lexicon.
+
 ## Licensing and data
 
 - Built-in Quds rules are MIT.

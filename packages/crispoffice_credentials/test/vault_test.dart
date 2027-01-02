@@ -19,18 +19,20 @@ void main() {
       WebEncryptedStorage(FileStorageBackend(file), newVaultIterations: 2);
 
   test('a vault reopens with its password only', () async {
+    const secret = 'grün';
     final vault = open();
     expect(await vault.hasVault(), isFalse);
     await vault.initialize('master', expectedExisting: false);
-    await vault.write('account', 'grün');
-    expect(await file.readAsString(), isNot(contains('gr')));
+    await vault.write('account', secret);
+    // The full plaintext contains a character outside the Base64 alphabet.
+    expect(await file.readAsString(), isNot(contains(secret)));
 
     final again = open();
     expect(() => again.read('account'), throwsStateError);
     await expectLater(again.initialize('wrong'), throwsStateError);
     expect(() => again.read('account'), throwsStateError);
     await again.initialize('master', expectedExisting: true);
-    expect(await again.read('account'), 'grün');
+    expect(await again.read('account'), secret);
     expect(await again.read('missing'), isNull);
     await again.delete('account');
     expect(await vault.read('account'), isNull);

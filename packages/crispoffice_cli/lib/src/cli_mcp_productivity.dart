@@ -23,14 +23,14 @@ List<DocMcpTool> buildProductivityMcpTools({
       connectContacts =
       openContactClient,
   CliRulesConnection Function(
-        Account, {
-        String? refreshToken,
-        Future<void> Function(String)? saveRefreshToken,
-        String? sieveHostOverride,
-        int? sievePortOverride,
-        MailTlsMode? sieveTlsOverride,
-      })?
-      connectRules,
+    Account, {
+    String? refreshToken,
+    Future<void> Function(String)? saveRefreshToken,
+    String? sieveHostOverride,
+    int? sievePortOverride,
+    MailTlsMode? sieveTlsOverride,
+  })?
+  connectRules,
   CliTasksClient Function(
         Account, {
         String? refreshToken,
@@ -177,33 +177,38 @@ List<DocMcpTool> _buildProductivityMcpTools(_Context context) {
       const {
         'type': 'object',
         'properties': {
-          'account': {'type': 'string', 'description': 'Account ID, label, or login.'},
-          'mailbox': {'type': 'string', 'description': 'Optional delegated shared mailbox SMTP address (EWS).'},
+          'account': {
+            'type': 'string',
+            'description': 'Account ID, label, or login.',
+          },
+          'mailbox': {
+            'type': 'string',
+            'description':
+                'Optional delegated shared mailbox SMTP address (EWS).',
+          },
         },
       },
       (args) => guarded(
-        () => _withMail(
-          context,
-          optString(args, 'account'),
-          (provider, session) async {
-            final boxes = _mailValue(
-              await provider.listMailboxes(session.begin()),
-            );
-            return {
-              'folders': [
-                for (final b in boxes)
-                  {
-                    'id': b.id.value,
-                    'name': b.displayName,
-                    'isInbox': b.isInbox,
-                    'isLabel': b.isLabel,
-                    'totalCount': ?b.totalCount,
-                  },
-              ],
-            };
-          },
-          mailboxOverride: optString(args, 'mailbox'),
-        ),
+        () => _withMail(context, optString(args, 'account'), (
+          provider,
+          session,
+        ) async {
+          final boxes = _mailValue(
+            await provider.listMailboxes(session.begin()),
+          );
+          return {
+            'folders': [
+              for (final b in boxes)
+                {
+                  'id': b.id.value,
+                  'name': b.displayName,
+                  'isInbox': b.isInbox,
+                  'isLabel': b.isLabel,
+                  'totalCount': ?b.totalCount,
+                },
+            ],
+          };
+        }, mailboxOverride: optString(args, 'mailbox')),
       ),
     ),
     DocMcpTool(
@@ -213,36 +218,44 @@ List<DocMcpTool> _buildProductivityMcpTools(_Context context) {
         'type': 'object',
         'properties': {
           'account': {'type': 'string'},
-          'folder': {'type': 'string', 'description': 'Folder name or ID (default INBOX).'},
-          'limit': {'type': 'integer', 'description': 'Max headers (1..50, default 20).'},
-          'mailbox': {'type': 'string', 'description': 'Optional delegated shared mailbox SMTP address (EWS).'},
+          'folder': {
+            'type': 'string',
+            'description': 'Folder name or ID (default INBOX).',
+          },
+          'limit': {
+            'type': 'integer',
+            'description': 'Max headers (1..50, default 20).',
+          },
+          'mailbox': {
+            'type': 'string',
+            'description':
+                'Optional delegated shared mailbox SMTP address (EWS).',
+          },
         },
       },
       (args) => guarded(
-        () => _withMail(
-          context,
-          optString(args, 'account'),
-          (provider, session) async {
-            final folder = await _resolveMailFolder(
-              provider,
-              session,
-              optString(args, 'folder') ?? 'INBOX',
-            );
-            final limit = optInt(args, 'limit', 20, 50);
-            final page = _mailValue(
-              await provider.fetchHeaders(
-                folder.id,
-                limit: limit,
-                lease: session.begin(),
-              ),
-            );
-            return {
-              'folder': folder.displayName,
-              'messages': [for (final m in page.messages) _headerJson(m)],
-            };
-          },
-          mailboxOverride: optString(args, 'mailbox'),
-        ),
+        () => _withMail(context, optString(args, 'account'), (
+          provider,
+          session,
+        ) async {
+          final folder = await _resolveMailFolder(
+            provider,
+            session,
+            optString(args, 'folder') ?? 'INBOX',
+          );
+          final limit = optInt(args, 'limit', 20, 50);
+          final page = _mailValue(
+            await provider.fetchHeaders(
+              folder.id,
+              limit: limit,
+              lease: session.begin(),
+            ),
+          );
+          return {
+            'folder': folder.displayName,
+            'messages': [for (final m in page.messages) _headerJson(m)],
+          };
+        }, mailboxOverride: optString(args, 'mailbox')),
       ),
     ),
     DocMcpTool(
@@ -253,101 +266,111 @@ List<DocMcpTool> _buildProductivityMcpTools(_Context context) {
         'required': ['messageId'],
         'properties': {
           'account': {'type': 'string'},
-          'folder': {'type': 'string', 'description': 'Folder name or ID (default INBOX).'},
-          'messageId': {'type': 'string', 'description': 'Message ID from mail_list or mail_search.'},
-          'verify': {'type': 'boolean', 'description': 'Verify S/MIME or OpenPGP signature using local keyring.'},
-          'decrypt': {'type': 'boolean', 'description': 'Decrypt S/MIME or OpenPGP payload using local keyring.'},
+          'folder': {
+            'type': 'string',
+            'description': 'Folder name or ID (default INBOX).',
+          },
+          'messageId': {
+            'type': 'string',
+            'description': 'Message ID from mail_list or mail_search.',
+          },
+          'verify': {
+            'type': 'boolean',
+            'description':
+                'Verify S/MIME or OpenPGP signature using local keyring.',
+          },
+          'decrypt': {
+            'type': 'boolean',
+            'description':
+                'Decrypt S/MIME or OpenPGP payload using local keyring.',
+          },
           'mailbox': {'type': 'string'},
         },
       },
       (args) => guarded(
-        () => _withMail(
-          context,
-          optString(args, 'account'),
-          (provider, session) async {
-            final folder = await _resolveMailFolder(
-              provider,
-              session,
-              optString(args, 'folder') ?? 'INBOX',
-            );
-            final wantedId = reqString(args, 'messageId');
-            final page = _mailValue(
-              await provider.fetchHeaders(
-                folder.id,
-                limit: 100,
-                lease: session.begin(),
-              ),
-            );
-            final match = page.messages.where((m) {
-              if (m.id.value == wantedId) return true;
-              return switch (m.remote) {
-                MailOpaqueIdentity(:final value) => value == wantedId,
-                MailImapIdentity(:final uid, :final uidValidity) =>
-                  '$uidValidity:$uid' == wantedId || '$uid' == wantedId,
-              };
-            }).firstOrNull;
-            if (match == null) {
-              throw CliException(
-                'No message matching "$wantedId" in ${folder.displayName}.',
-              );
-            }
-            final msg = _mailValue(
-              await provider.fetchMessage(
-                match.remote,
-                budget: const MailReadBudget(),
-                lease: session.begin(),
-              ),
-            );
-            var crypto = msg.cryptoStatus;
-            String? decryptedText;
-            final doVerify = optBool(args, 'verify', true);
-            final doDecrypt = optBool(args, 'decrypt', true);
-            if ((doVerify || doDecrypt) && msg.raw.bytes.isNotEmpty) {
-              final stored = await _StoredCryptoKeyring.load(
-                await context.store,
-              );
-              final res = verifyAndDecryptMailMime(
-                msg.raw.bytes,
-                stored.toCryptoKeyring(),
-              );
-              if (res.status.kind != MailCryptoKind.none) {
-                crypto = res.status;
-              }
-              if (doDecrypt) {
-                if (res.decryptedMime case final dec?) {
-                  decryptedText = utf8.decode(dec, allowMalformed: true);
-                }
-              }
-            }
-            return {
-              'id': wantedId,
-              'subject': msg.envelope.subject,
-              'from': [for (final a in msg.envelope.from) a.address],
-              'to': [for (final a in msg.envelope.to) a.address],
-              'sentAt': ?msg.envelope.sentAt?.toUtc().toIso8601String(),
-              'crypto': {
-                'kind': crypto.kind.name,
-                'verified': crypto.verified,
-                'protocol': ?crypto.protocol,
-                'micalg': ?crypto.micalg,
-                'signerIdentity': ?crypto.signerIdentity,
-                'keyId': ?crypto.keyId,
-                'algorithm': ?crypto.algorithm,
-                'details': ?crypto.details,
-              },
-              'attachments': [
-                for (final a in msg.attachments)
-                  {
-                    'name': a.displayName,
-                    'mediaType': a.mediaType,
-                    'size': a.observedSize,
-                  },
-              ],
-              'plainText': ?(decryptedText ?? msg.body.plainText),
+        () => _withMail(context, optString(args, 'account'), (
+          provider,
+          session,
+        ) async {
+          final folder = await _resolveMailFolder(
+            provider,
+            session,
+            optString(args, 'folder') ?? 'INBOX',
+          );
+          final wantedId = reqString(args, 'messageId');
+          final page = _mailValue(
+            await provider.fetchHeaders(
+              folder.id,
+              limit: 100,
+              lease: session.begin(),
+            ),
+          );
+          final match = page.messages.where((m) {
+            if (m.id.value == wantedId) return true;
+            return switch (m.remote) {
+              MailOpaqueIdentity(:final value) => value == wantedId,
+              MailImapIdentity(:final uid, :final uidValidity) =>
+                '$uidValidity:$uid' == wantedId || '$uid' == wantedId,
             };
-          },
-          mailboxOverride: optString(args, 'mailbox'),
-        ),
+          }).firstOrNull;
+          if (match == null) {
+            throw CliException(
+              'No message matching "$wantedId" in ${folder.displayName}.',
+            );
+          }
+          final msg = _mailValue(
+            await provider.fetchMessage(
+              match.remote,
+              budget: const MailReadBudget(),
+              lease: session.begin(),
+            ),
+          );
+          var crypto = msg.cryptoStatus;
+          String? decryptedText;
+          final doVerify = optBool(args, 'verify', true);
+          final doDecrypt = optBool(args, 'decrypt', true);
+          if ((doVerify || doDecrypt) && msg.raw.bytes.isNotEmpty) {
+            final stored = await _StoredCryptoKeyring.load(await context.store);
+            final res = verifyAndDecryptMailMime(
+              msg.raw.bytes,
+              stored.toCryptoKeyring(),
+            );
+            if (res.status.kind != MailCryptoKind.none) {
+              crypto = res.status;
+            }
+            if (doDecrypt) {
+              if (res.decryptedMime case final dec?) {
+                decryptedText = utf8.decode(dec, allowMalformed: true);
+              }
+            }
+          }
+          return {
+            'id': wantedId,
+            'subject': msg.envelope.subject,
+            'from': [for (final a in msg.envelope.from) a.address],
+            'to': [for (final a in msg.envelope.to) a.address],
+            'sentAt': ?msg.envelope.sentAt?.toUtc().toIso8601String(),
+            'crypto': {
+              'kind': crypto.kind.name,
+              'verified': crypto.verified,
+              'protocol': ?crypto.protocol,
+              'micalg': ?crypto.micalg,
+              'signerIdentity': ?crypto.signerIdentity,
+              'keyId': ?crypto.keyId,
+              'algorithm': ?crypto.algorithm,
+              'details': ?crypto.details,
+            },
+            'attachments': [
+              for (final a in msg.attachments)
+                {
+                  'name': a.displayName,
+                  'mediaType': a.mediaType,
+                  'size': a.observedSize,
+                },
+            ],
+            'plainText': ?(decryptedText ?? msg.body.plainText),
+          };
+        }, mailboxOverride: optString(args, 'mailbox')),
       ),
     ),
     DocMcpTool(
@@ -358,57 +381,64 @@ List<DocMcpTool> _buildProductivityMcpTools(_Context context) {
         'required': ['query'],
         'properties': {
           'account': {'type': 'string'},
-          'folder': {'type': 'string', 'description': 'Folder name or ID (default INBOX).'},
+          'folder': {
+            'type': 'string',
+            'description': 'Folder name or ID (default INBOX).',
+          },
           'query': {'type': 'string', 'description': 'Search query text.'},
           'field': {
             'type': 'string',
-            'description': 'Search field: subject, from, to, body, all (default subject).',
+            'description':
+                'Search field: subject, from, to, body, all (default subject).',
           },
-          'limit': {'type': 'integer', 'description': 'Max results (1..50, default 20).'},
+          'limit': {
+            'type': 'integer',
+            'description': 'Max results (1..50, default 20).',
+          },
         },
       },
       (args) => guarded(
-        () => _withMail(
-          context,
-          optString(args, 'account'),
-          (provider, session) async {
-            if (provider is! MailProviderSearch) {
-              throw const CliException(
-                'This account does not support server search.',
-              );
-            }
-            final query = reqString(args, 'query');
-            final fieldName = optString(args, 'field') ?? 'subject';
-            final field = MailProviderSearchField.values
-                    .where((f) => f.name == fieldName)
-                    .firstOrNull ??
-                (throw DocException(
-                  DocErrorCode.usage,
-                  'Invalid search field "$fieldName".',
-                ));
-            final folder = await _resolveMailFolder(
-              provider,
-              session,
-              optString(args, 'folder') ?? 'INBOX',
+        () => _withMail(context, optString(args, 'account'), (
+          provider,
+          session,
+        ) async {
+          if (provider is! MailProviderSearch) {
+            throw const CliException(
+              'This account does not support server search.',
             );
-            final result = _mailValue(
-              await (provider as MailProviderSearch).search(
-                MailProviderSearchRequest(
-                  mailbox: folder.id,
-                  query: query,
-                  field: field,
-                  maxResults: optInt(args, 'limit', 20, 50),
-                ),
-                lease: session.begin(),
+          }
+          final query = reqString(args, 'query');
+          final fieldName = optString(args, 'field') ?? 'subject';
+          final field =
+              MailProviderSearchField.values
+                  .where((f) => f.name == fieldName)
+                  .firstOrNull ??
+              (throw DocException(
+                DocErrorCode.usage,
+                'Invalid search field "$fieldName".',
+              ));
+          final folder = await _resolveMailFolder(
+            provider,
+            session,
+            optString(args, 'folder') ?? 'INBOX',
+          );
+          final result = _mailValue(
+            await (provider as MailProviderSearch).search(
+              MailProviderSearchRequest(
+                mailbox: folder.id,
+                query: query,
+                field: field,
+                maxResults: optInt(args, 'limit', 20, 50),
               ),
-            );
-            return {
-              'folder': folder.displayName,
-              'query': query,
-              'messages': [for (final m in result.messages) _headerJson(m)],
-            };
-          },
-        ),
+              lease: session.begin(),
+            ),
+          );
+          return {
+            'folder': folder.displayName,
+            'query': query,
+            'messages': [for (final m in result.messages) _headerJson(m)],
+          };
+        }),
       ),
     ),
     DocMcpTool(
@@ -428,8 +458,8 @@ List<DocMcpTool> _buildProductivityMcpTools(_Context context) {
         );
         final refresh =
             account.provider == 'graph' || account.provider == 'google'
-                ? await catalog.refreshToken(account)
-                : null;
+            ? await catalog.refreshToken(account)
+            : null;
         Future<void> saveRefresh(String token) =>
             catalog.setRefreshToken(account, token);
 
@@ -533,9 +563,18 @@ List<DocMcpTool> _buildProductivityMcpTools(_Context context) {
         'type': 'object',
         'properties': {
           'account': {'type': 'string'},
-          'calendar': {'type': 'string', 'description': 'Calendar ID or name (defaults to first).'},
-          'start': {'type': 'string', 'description': 'ISO-8601 UTC start (defaults to today).'},
-          'end': {'type': 'string', 'description': 'ISO-8601 UTC end (defaults to +14 days).'},
+          'calendar': {
+            'type': 'string',
+            'description': 'Calendar ID or name (defaults to first).',
+          },
+          'start': {
+            'type': 'string',
+            'description': 'ISO-8601 UTC start (defaults to today).',
+          },
+          'end': {
+            'type': 'string',
+            'description': 'ISO-8601 UTC end (defaults to +14 days).',
+          },
         },
       },
       (args) => guarded(() async {
@@ -606,7 +645,10 @@ List<DocMcpTool> _buildProductivityMcpTools(_Context context) {
         'type': 'object',
         'properties': {
           'account': {'type': 'string'},
-          'limit': {'type': 'integer', 'description': 'Max contacts (1..200, default 50).'},
+          'limit': {
+            'type': 'integer',
+            'description': 'Max contacts (1..200, default 50).',
+          },
         },
       },
       (args) => guarded(() async {
@@ -617,21 +659,20 @@ List<DocMcpTool> _buildProductivityMcpTools(_Context context) {
           'contacts',
         );
         final refresh = await catalog.refreshToken(account);
-        final conn =
-            identical(context.connectContacts, openContactClient)
-                ? openContactClient(
-                    account,
-                    refreshToken: refresh,
-                    saveRefreshToken: (tok) =>
-                        catalog.setRefreshToken(account, tok),
-                    maxContacts: limit,
-                  )
-                : context.connectContacts(
-                    account,
-                    refreshToken: refresh,
-                    saveRefreshToken: (tok) =>
-                        catalog.setRefreshToken(account, tok),
-                  );
+        final conn = identical(context.connectContacts, openContactClient)
+            ? openContactClient(
+                account,
+                refreshToken: refresh,
+                saveRefreshToken: (tok) =>
+                    catalog.setRefreshToken(account, tok),
+                maxContacts: limit,
+              )
+            : context.connectContacts(
+                account,
+                refreshToken: refresh,
+                saveRefreshToken: (tok) =>
+                    catalog.setRefreshToken(account, tok),
+              );
         try {
           final contacts = _mailValue(
             await conn.provider.contacts(conn.session.begin()),
@@ -653,32 +694,32 @@ List<DocMcpTool> _buildProductivityMcpTools(_Context context) {
         'properties': {
           'account': {'type': 'string'},
           'query': {'type': 'string'},
-          'limit': {'type': 'integer', 'description': 'Max contacts (1..100, default 30).'},
+          'limit': {
+            'type': 'integer',
+            'description': 'Max contacts (1..100, default 30).',
+          },
         },
       },
       (args) => guarded(
-        () => _withContacts(
-          context,
-          optString(args, 'account'),
-          (provider, session) async {
-            final q = reqString(args, 'query').toLowerCase();
-            final contacts = _mailValue(
-              await provider.contacts(session.begin()),
-            );
-            final limit = optInt(args, 'limit', 30, 100);
-            final matches = contacts
-                .where(
-                  (c) =>
-                      c.label.toLowerCase().contains(q) ||
-                      c.emails.any((e) => e.toLowerCase().contains(q)),
-                )
-                .take(limit);
-            return {
-              'query': q,
-              'contacts': [for (final c in matches) _contactJson(c)],
-            };
-          },
-        ),
+        () => _withContacts(context, optString(args, 'account'), (
+          provider,
+          session,
+        ) async {
+          final q = reqString(args, 'query').toLowerCase();
+          final contacts = _mailValue(await provider.contacts(session.begin()));
+          final limit = optInt(args, 'limit', 30, 100);
+          final matches = contacts
+              .where(
+                (c) =>
+                    c.label.toLowerCase().contains(q) ||
+                    c.emails.any((e) => e.toLowerCase().contains(q)),
+              )
+              .take(limit);
+          return {
+            'query': q,
+            'contacts': [for (final c in matches) _contactJson(c)],
+          };
+        }),
       ),
     ),
 
@@ -711,7 +752,10 @@ List<DocMcpTool> _buildProductivityMcpTools(_Context context) {
         'type': 'object',
         'properties': {
           'account': {'type': 'string'},
-          'list': {'type': 'string', 'description': 'Task list name or ID (defaults to first).'},
+          'list': {
+            'type': 'string',
+            'description': 'Task list name or ID (defaults to first).',
+          },
         },
       },
       (args) => guarded(
@@ -757,7 +801,10 @@ List<DocMcpTool> _buildProductivityMcpTools(_Context context) {
         'type': 'object',
         'properties': {
           'account': {'type': 'string'},
-          'notebook': {'type': 'string', 'description': 'Notebook name or ID (defaults to first).'},
+          'notebook': {
+            'type': 'string',
+            'description': 'Notebook name or ID (defaults to first).',
+          },
         },
       },
       (args) => guarded(

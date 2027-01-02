@@ -16,12 +16,15 @@ from pathlib import Path
 import re
 import subprocess
 
-# Pure Dart packages that share one runner, in the order they are tested.
+# Dart and Flutter packages that share one runner, in the order they are tested.
 LIGHT = [
     'quds_mail_core', 'quds_mail_mime', 'quds_mail_store', 'quds_mail_transport',
     'quds_tasks_core', 'quds_tasks_graph', 'quds_tasks_caldav', 'quds_tasks_store',
     'crispoffice_credentials', 'crispoffice_doc', 'crispoffice_cli', 'crisp_diacritics',
-    'crisp_marker',
+    'crisp_marker', 'crisp_language', 'quds_arabic_morph', 'quds_language_id', 'quds_reports',
+    'quds_proofing_spacy', 'quds_proofing_gector', 'quds_proofing_harper',
+    'quds_proofing_hunspell', 'quds_mail_ui', 'crisp_link_safety',
+    'crisp_link_safety_flutter',
 ]
 JOBS = {
     'engine': {'quds_office_engine', 'legacy_doc_parser'},
@@ -33,8 +36,9 @@ CREDENTIALS = re.compile(r'packages/crispoffice_(cli|credentials)/')
 HOSTED_MCP = re.compile(r'tool/hosted-mcp/')
 # A change here can affect every part.
 GLOBAL = re.compile(
-    r'(pubspec\.lock|analysis_options\.yaml|\.fvmrc|\.github/workflows/ci\.yml'
-    r'|\.github/actions/prepare/.*|tool/ci/.*)$')
+    r'(pubspec\.lock|analysis_options\.yaml|\.fvmrc|\.gitattributes|\.github/workflows/ci\.yml'
+    r'|\.github/actions/prepare/.*|tool/ci/.*|tool/perf/release_budgets\.py'
+    r'|\.github/workflows/release-qualification\.yml)$')
 
 
 def read_packages(root: Path):

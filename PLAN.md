@@ -5,7 +5,6 @@
 - [x] CLI-20 citation matching — Preview and explicitly reconnect complete basic citations between verified local exports. Check URI replacement against real Zotero archives from the three CLI hosts.
 - [x] CLI-20 DOCX checks — Verified 15 real Zotero citations across Dart, Python and TypeScript restores using the command pipeline and DOCX engine. Independently checked ten Word XML payloads.
 - [x] CLI-20 desktop validation — All 88 Flutter transfer, format and dialog tests passed on Linux with Zotero 11 exports. Each of three restores checked 15 citations through reconnect, undo, redo and DOCX save/reopen. The full editor ran in Flutter’s headless test engine with archive selection injected.
-- [ ] CLI-21 — Cover a restored library with nested collections and attachments in the editor, including a collection selected from a library over the 500-reference import limit.
 
 To rerun CLI-20 from `packages/quds_office_editor`, resolve workspace dependencies and set `FLUTTER_ROOT` to a precached Linux x64 SDK. Run `CRISPZOT_LOW_MEMORY=1 tool/test_zotero_gui.sh original.zip dart.zip python.zip typescript.zip` with successive exports of the same small isolated library. This runs the compiler and Flutter test engine sequentially with a 1450 MiB compiler old-generation heap cap. Omit the ZIPs for fixture-only runs or unset the variable for the standard Flutter runner.
 
@@ -18,20 +17,20 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
 ## Next
 
 - [ ] **Word documents of old versions**
-  - Text boxes, WordArt and pictures that text flows around (VML) are kept, but not seen.
-  - Embedded objects can be resized, cropped and described. A border, a rotation or a place beside the text is not saved.
+  - Old VML text boxes, WordArt, and pictures with unsupported anchor geometry still need rendering support.
+  - Inline and explicitly positioned body previews keep their original embeddings. Square and top-and-bottom wrapping work with offsets. Floating previews in tables or other stories, alignment anchors, and contour wrap still need support.
   - Text in turned shapes is not turned with them. Stars and others in a group become free forms in ODT files.
 
 - [ ] **ODT files of LibreOffice** — A file is refused as a whole for one thing that is not known. Of 48 Word files that LibreOffice saved as ODT, none can be opened: most because of a font without a name, letters with the color of the window, tables with more properties, or drawings in headers. Read what matters, and say what was left out.
 
-- [ ] **Portable Zotero libraries** — Qualify the new ZIP picker in installed desktop and web editors, including cancellation, file-provider streaming and collection selection. Check linked user and group items against the original Zotero profile. See [Zotero support](docs/zotero-support.md#portable-crispzotlib-libraries).
+- [ ] **Portable Zotero libraries** — Check linked user and group items against the original Zotero profile. The [Linux desktop and web picker checks](docs/release-qualification.md#restore-a-disposable-library-through-zotero) passed with synthetic data.
 
 - [ ] **Sheets, as people know them from other programs**
   - Pivot tables have one field for the rows, one for the columns and one for the values. Those from Excel with more fields, filters or groups are kept, but cannot be calculated again here.
   - Surface charts become columns in `.xls` and ODS files.
   - Old `.xls` files lose pictures of the kind PICT, from old Macs.
-  - Charts on slides with a picture behind them have a white ground if their letters are dark.
-  - Formulas with a range of cells in another file keep their last value, and only those with single cells are calculated.
+  - Charts over pictures and gradients keep an explicit transparent fill. Charts with dark text and unspecified fills still use a white backing for readability.
+  - External references use saved cells and complete rectangles. Whole columns, relative defined names and incomplete external ranges still need their saved results. Linked files stay closed.
 
 ## Vowel points and accents by a model (`packages/crisp_marker`)
 

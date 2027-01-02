@@ -117,13 +117,7 @@ Future<DocOutcome> docConsolidate(
       final edits = _align(a, texts, styles);
       final moved = plan.findMoves(edits, a);
       for (final edit in edits) {
-        final clash = plan.add(
-          r,
-          edit,
-          original.paragraphs.toList(),
-          b,
-          moved,
-        );
+        final clash = plan.add(r, edit, original.paragraphs.toList(), b, moved);
         if (clash != null) {
           conflicts.add({
             'paragraph': clash,
@@ -158,10 +152,10 @@ Future<DocOutcome> docConsolidate(
     // index, inserted ones as new objects, and the new places of moved
     // paragraphs as slots, which are not paragraphs yet.
     final shadow = <Object>[for (var i = 0; i < a.length; i++) i];
-    int real(Object token) =>
-        shadow.takeWhile((t) => !identical(t, token) && t != token)
-            .where((t) => t is! _Slot)
-            .length;
+    int real(Object token) => shadow
+        .takeWhile((t) => !identical(t, token) && t != token)
+        .where((t) => t is! _Slot)
+        .length;
 
     // From the last paragraph back, so earlier indexes stay valid.
     for (var at = a.length - 1; at >= -1; at--) {

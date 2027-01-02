@@ -58,7 +58,9 @@ final class _StoredCryptoKeyring {
       if (pem != null) {
         try {
           certs.add(parseX509CertificatePem(pem));
-        } on Object {/* skip invalid */}
+        } on Object {
+          /* skip invalid */
+        }
       }
     }
     for (final row in smimeIdentities) {
@@ -70,7 +72,9 @@ final class _StoredCryptoKeyring {
           final key = parseRsaPrivateKeyPem(keyPem);
           smimeIds.add(MailSmimeIdentity(certificate: cert, privateKey: key));
           certs.add(cert);
-        } on Object {/* skip invalid */}
+        } on Object {
+          /* skip invalid */
+        }
       }
     }
     final pgpPubs = <MailPgpPublicKey>[];
@@ -80,7 +84,9 @@ final class _StoredCryptoKeyring {
       if (armor != null) {
         try {
           pgpPubs.add(parseOpenPgpPublicKeyArmor(armor));
-        } on Object {/* skip invalid */}
+        } on Object {
+          /* skip invalid */
+        }
       }
     }
     for (final row in pgpIdentities) {
@@ -92,7 +98,9 @@ final class _StoredCryptoKeyring {
           final key = parseRsaPrivateKeyPem(keyPem);
           pgpIds.add(MailPgpKeyPair(publicKey: pub, privateKey: key));
           pgpPubs.add(pub);
-        } on Object {/* skip invalid */}
+        } on Object {
+          /* skip invalid */
+        }
       }
     }
     return MailCryptoKeyring(
@@ -161,10 +169,14 @@ final class _MailKeysList extends _Command {
       context.out.writeln('smime-cert ${r['id']}  ${r['email']}');
     }
     for (final r in ring.pgpIdentities) {
-      context.out.writeln('pgp-id     ${r['id']}  ${r['userId']}  [${r['keyId']}]');
+      context.out.writeln(
+        'pgp-id     ${r['id']}  ${r['userId']}  [${r['keyId']}]',
+      );
     }
     for (final r in ring.pgpPublicKeys) {
-      context.out.writeln('pgp-pub    ${r['id']}  ${r['userId']}  [${r['keyId']}]');
+      context.out.writeln(
+        'pgp-pub    ${r['id']}  ${r['userId']}  [${r['keyId']}]',
+      );
     }
   }
 }
@@ -180,7 +192,11 @@ final class _MailKeysGenerate extends _Command {
       )
       ..addOption('email', mandatory: true, help: 'Identity email address.')
       ..addOption('name', defaultsTo: '', help: 'Display / Common Name.')
-      ..addOption('bits', defaultsTo: '2048', help: 'RSA key size (1024-4096).');
+      ..addOption(
+        'bits',
+        defaultsTo: '2048',
+        help: 'RSA key size (1024-4096).',
+      );
   }
   @override
   final name = 'generate';
@@ -208,7 +224,8 @@ final class _MailKeysGenerate extends _Command {
         commonName: displayName,
         email: email,
       );
-      final id = 'smime-${cert.sha256Fingerprint.substring(0, 12).toLowerCase()}';
+      final id =
+          'smime-${cert.sha256Fingerprint.substring(0, 12).toLowerCase()}';
       ring.smimeIdentities.add({
         'id': id,
         'email': email,
@@ -250,7 +267,9 @@ final class _MailKeysGenerate extends _Command {
         'fingerprint': pgp.publicKey.fingerprintHex,
       });
     }
-    context.out.writeln('Generated OpenPGP identity $id (${pgp.publicKey.keyIdHex}).');
+    context.out.writeln(
+      'Generated OpenPGP identity $id (${pgp.publicKey.keyIdHex}).',
+    );
   }
 }
 
@@ -266,7 +285,8 @@ final class _MailKeysImport extends _Command {
   @override
   final name = 'import';
   @override
-  final description = 'Import a trusted S/MIME PEM certificate or OpenPGP public key.';
+  final description =
+      'Import a trusted S/MIME PEM certificate or OpenPGP public key.';
 
   @override
   Future<void> run() async {
@@ -277,7 +297,8 @@ final class _MailKeysImport extends _Command {
     final ring = await _StoredCryptoKeyring.load(store);
     if (option('type') == 'smime') {
       final cert = parseX509CertificatePem(content);
-      final id = 'cert-${cert.sha256Fingerprint.substring(0, 12).toLowerCase()}';
+      final id =
+          'cert-${cert.sha256Fingerprint.substring(0, 12).toLowerCase()}';
       ring.trustedCerts.add({
         'id': id,
         'email': cert.subjectEmail ?? '',

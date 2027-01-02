@@ -67,6 +67,14 @@ jobs:
       - name: Build macOS
         working-directory: packages/quds_office_editor/example
         run: flutter build macos --release
+      - name: Package universal CrispNLP and sign the sandbox child
+        if: inputs.macos_source_ref == '' || hashFiles('tools/proofing/crispnlp_native.py') != ''
+        run: |
+          app=packages/quds_office_editor/example/build/macos/Build/Products/Release/CrispOffice.app
+          python3 tools/proofing/crispnlp_native.py --universal "$app/Contents/MacOS"
+          codesign --force --sign - \
+            --entitlements packages/quds_office_editor/example/tool/mail-ocr-helper.entitlements \
+            "$app/Contents/MacOS/crisp-ar"
       - name: Package Hunspell and re-sign the local app
         run: |
           python3 packages/quds_proofing_hunspell/tool/build.py --native \
@@ -75,7 +83,7 @@ jobs:
             --install-licenses packages/quds_office_editor/example/build/macos/Build/Products/Release/CrispOffice.app/Contents/Resources/hunspell-licenses
           codesign --force --sign - \
             packages/quds_office_editor/example/build/macos/Build/Products/Release/CrispOffice.app/Contents/Frameworks/libquds_proofing_hunspell.dylib
-          codesign --force --deep --sign - \
+          codesign --force --sign - \
             --entitlements packages/quds_office_editor/example/macos/Runner/Release.entitlements \
             packages/quds_office_editor/example/build/macos/Build/Products/Release/CrispOffice.app
       - name: Package
@@ -108,7 +116,7 @@ jobs:
           archive="$RUNNER_TEMP/crispoffice-windows-source.tar.gz"
           git archive --format=tar.gz --output="$archive" HEAD \
             apps packages third_party pubspec.yaml pubspec.lock analysis_options.yaml \
-            tools/proofing/mobile_native.py
+            'tools/proofing/*_native.py'
           git rev-parse HEAD
       - uses: actions/upload-artifact@v4
         with:
@@ -145,6 +153,11 @@ jobs:
       - name: Build Windows
         working-directory: packages/quds_office_editor/example
         run: flutter build windows --release
+      - name: Package CrispNLP for Windows
+        if: inputs.windows_source_ref == '' || hashFiles('tools/proofing/crispnlp_native.py') != ''
+        run: >-
+          python tools/proofing/crispnlp_native.py
+          packages/quds_office_editor/example/build/windows/x64/runner/Release
       - name: Package Hunspell
         run: >-
           python packages/quds_proofing_hunspell/tool/build.py --native
@@ -183,6 +196,10 @@ jobs:
       - name: Build Linux
         working-directory: packages/quds_office_editor/example
         run: flutter build linux --release
+      - name: Package CrispNLP against the runner's Linux ABI
+        run: >-
+          python3 tools/proofing/crispnlp_native.py
+          packages/quds_office_editor/example/build/linux/x64/release/bundle
       - name: Package Hunspell
         run: |
           python3 packages/quds_proofing_hunspell/tool/build.py --native \

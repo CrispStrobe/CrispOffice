@@ -1,9 +1,13 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:path/path.dart' as paths;
+
+import 'studio_replace_stub.dart'
+    if (dart.library.ffi) 'studio_replace_native.dart';
 
 class StudioRecoveryCopy {
   const StudioRecoveryCopy({
@@ -17,9 +21,25 @@ class StudioRecoveryCopy {
   final DateTime modified;
 }
 
+String studioRecoveryId() {
+  final random = Random.secure();
+  return List.generate(
+    16,
+    (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+  ).join();
+}
+
+abstract interface class StudioRecoveryStore {
+  Future<String> write(String name, Uint8List bytes, {String? id});
+  Future<List<StudioRecoveryCopy>> list();
+  Future<Uint8List> read(StudioRecoveryCopy copy);
+  Future<void> delete(StudioRecoveryCopy copy);
+  Future<void> deleteById(String id);
+}
+
 /// Local recovery checkpoints independent of the original document paths.
-/// Each checkpoint's name and DOCX bytes are published in one atomic rename.
-class StudioDocumentRecovery {
+/// Each checkpoint's name and document bytes are published in one atomic rename.
+class StudioDocumentRecovery implements StudioRecoveryStore {
   const StudioDocumentRecovery(this.directory);
 
   final Directory directory;
@@ -33,6 +53,7 @@ class StudioDocumentRecovery {
     return File(paths.join(directory.path, '$id.recovery'));
   }
 
+  @override
   Future<String> write(String name, Uint8List bytes, {String? id}) async {
     final encodedName = utf8.encode(name);
     if (encodedName.isEmpty ||
@@ -40,13 +61,7 @@ class StudioDocumentRecovery {
         bytes.isEmpty) {
       throw const FormatException('Invalid recovery copy');
     }
-    final random = Random.secure();
-    final copyId =
-        id ??
-        List.generate(
-          16,
-          (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
-        ).join();
+    final copyId = id ?? studioRecoveryId();
     final destination = _file(copyId);
     await directory.create(recursive: true);
     final staging = await directory.createTemp('writing-');
@@ -62,7 +77,11 @@ class StudioDocumentRecovery {
       } finally {
         await output.close();
       }
-      await temporary.rename(destination.path);
+      replaceStudioFile(
+        temporary,
+        destination,
+        await destination.exists() ? 0x180 : null,
+      );
     } finally {
       await staging.delete(recursive: true);
     }
@@ -87,6 +106,7 @@ class StudioDocumentRecovery {
     return utf8.decode(encoded);
   }
 
+  @override
   Future<List<StudioRecoveryCopy>> list() async {
     if (!await directory.exists()) return [];
     final copies = <StudioRecoveryCopy>[];
@@ -118,6 +138,7 @@ class StudioDocumentRecovery {
     return copies..sort((a, b) => b.modified.compareTo(a.modified));
   }
 
+  @override
   Future<Uint8List> read(StudioRecoveryCopy copy) async {
     final file = _file(copy.id);
     if (await FileSystemEntity.type(file.path, followLinks: false) !=
@@ -138,8 +159,72 @@ class StudioDocumentRecovery {
     }
   }
 
-  Future<void> delete(StudioRecoveryCopy copy) async {
-    final file = _file(copy.id);
+  @override
+  Future<void> delete(StudioRecoveryCopy copy) => deleteById(copy.id);
+
+  @override
+  Future<void> deleteById(String id) async {
+    final file = _file(id);
     if (await file.exists()) await file.delete();
+  }
+}
+
+/// One rolling automatic copy per document identity. Manual copies are
+/// independent, so a successful save never deletes a user-created checkpoint.
+final class StudioCheckpoints {
+  final _slots = Expando<_Checkpoint>();
+
+  Future<void> capture(
+    Object id,
+    int revision,
+    String name, {
+    required Future<StudioRecoveryStore> Function() store,
+    required Future<Uint8List>? Function() encode,
+    required bool Function() current,
+  }) async {
+    final slot = _slots[id] ??= _Checkpoint();
+    if (slot.busy || slot.revision == revision || !current()) return;
+    slot.busy = true;
+    try {
+      final bytes = await encode();
+      if (bytes == null || !current() || slot.retired) return;
+      final recovery = slot.store ??= await store();
+      if (!current() || slot.retired) return;
+      slot.copyId = await recovery.write(name, bytes, id: slot.copyId);
+      slot.revision = revision;
+      if (!slot.retired && !current()) {
+        await slot.remove();
+        slot.revision = null;
+      }
+    } finally {
+      if (slot.retired) await slot.remove();
+      slot.busy = false;
+    }
+  }
+
+  void retire(Object id) {
+    final slot = _slots[id];
+    if (slot == null) return;
+    _slots[id] = null;
+    slot.retired = true;
+    if (!slot.busy) unawaited(slot.remove());
+  }
+}
+
+final class _Checkpoint {
+  StudioRecoveryStore? store;
+  String? copyId;
+  int? revision;
+  bool retired = false;
+  bool busy = false;
+
+  Future<void> remove() async {
+    final id = copyId;
+    if (id == null) return;
+    try {
+      await store!.deleteById(id);
+    } on Object {
+      // The old copy remains available for manual deletion.
+    }
   }
 }

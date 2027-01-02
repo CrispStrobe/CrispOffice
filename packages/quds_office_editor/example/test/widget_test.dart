@@ -6,6 +6,17 @@ import 'package:quds_office_studio/main.dart';
 import 'support/studio_test_settings.dart';
 
 void main() {
+  testWidgets('starts in the Word workspace', (tester) async {
+    await tester.pumpWidget(const QudsOfficeStudioApp());
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+    expect(find.byType(QudsWordEditor), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
   testWidgets(
     'Review keeps spelling available without the retired AOT action',
     (WidgetTester tester) async {

@@ -12,11 +12,67 @@ on:
         description: Baseline commit ("before")
         required: false
         default: c16e1213
+      paired_linux:
+        description: Run only the paired typing benchmark on one Linux runner
+        type: boolean
+        default: false
+      review_pane:
+        description: Open the Writing pane during the paired Linux benchmark
+        type: boolean
+        default: false
   push:
     branches: ['perf/typing-proofing-*']
 
 jobs:
+  paired-linux:
+    if: inputs.paired_linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.47.8
+          cache: true
+      - name: Compare typing and proofing on the same runner
+        env:
+          BASE: ${{ inputs.base }}
+          QUDS_TYPING_BENCHMARK_REVIEW_PANE: ${{ inputs.review_pane && '1' || '0' }}
+        shell: bash
+        run: |
+          before="$(git rev-parse --verify --end-of-options "${BASE}^{commit}")"
+          after="$(git rev-parse HEAD)"
+          studio=packages/quds_office_editor/example
+          test_file=test/studio_typing_proofing_benchmark_test.dart
+          cp "$studio/$test_file" "$RUNNER_TEMP/typing_benchmark.dart"
+          for iteration in 1 2 3; do
+            for variant in before after; do
+              revision="$before"
+              if [[ "$variant" == after ]]; then revision="$after"; fi
+              git switch --detach "$revision"
+              cp "$RUNNER_TEMP/typing_benchmark.dart" "$studio/$test_file"
+              flutter pub get --enforce-lockfile
+              report="$RUNNER_TEMP/typing-$variant-$iteration.log"
+              (
+                cd "$studio"
+                QUDS_TYPING_BENCHMARK=1 flutter test --no-pub -r expanded \
+                  "$test_file" --plain-name 'typing benchmark ('
+              ) | tee "$report"
+              {
+                echo "### $variant $revision, run $iteration"
+                echo '~~~'
+                grep 'TYPING_BENCHMARK ' "$report"
+                echo '~~~'
+              } >> "$GITHUB_STEP_SUMMARY"
+              git restore -- "$studio/$test_file"
+            done
+          done
+
   benchmark:
+    if: ${{ !inputs.paired_linux }}
     name: benchmark ${{ matrix.variant }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
@@ -62,6 +118,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   studio:
+    if: ${{ !inputs.paired_linux }}
     name: Studio example tests ${{ matrix.variant }}
     runs-on: ubuntu-latest
     strategy:

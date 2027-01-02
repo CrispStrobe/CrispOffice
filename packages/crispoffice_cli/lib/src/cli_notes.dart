@@ -76,20 +76,18 @@ final class _NotesNotebooks extends _Command {
   final description = 'List Exchange notebooks.';
 
   @override
-  Future<void> run() => _withNotes(context, option('account'), (
-    provider,
-    session,
-  ) async {
-    final books = _notesValue(await provider.notebooks(session.begin()));
-    if (asJson) {
-      return context.json([
-        for (final b in books) {'id': b.id.value, 'name': b.name},
-      ]);
-    }
-    for (final b in books) {
-      context.out.writeln('${b.name}  [${b.id.value}]');
-    }
-  });
+  Future<void> run() =>
+      _withNotes(context, option('account'), (provider, session) async {
+        final books = _notesValue(await provider.notebooks(session.begin()));
+        if (asJson) {
+          return context.json([
+            for (final b in books) {'id': b.id.value, 'name': b.name},
+          ]);
+        }
+        for (final b in books) {
+          context.out.writeln('${b.name}  [${b.id.value}]');
+        }
+      });
 }
 
 final class _NotesList extends _Command {
@@ -141,7 +139,11 @@ final class _NotesRead extends _Command {
     final rest = argResults!.rest;
     if (rest.length != 1) usageException('Pass one note ID.');
     await _withNotes(context, option('account'), (provider, session) async {
-      final book = await _resolveNotebook(provider, session, option('notebook'));
+      final book = await _resolveNotebook(
+        provider,
+        session,
+        option('notebook'),
+      );
       final notes = _notesValue(
         await provider.readNotes(book.id, session.begin()),
       );
@@ -206,7 +208,11 @@ final class _NotesDelete extends _Command {
     final rest = argResults!.rest;
     if (rest.length != 1) usageException('Pass one note ID.');
     await _withNotes(context, option('account'), (provider, session) async {
-      final book = await _resolveNotebook(provider, session, option('notebook'));
+      final book = await _resolveNotebook(
+        provider,
+        session,
+        option('notebook'),
+      );
       _notesValue(
         await provider.deleteNote(
           book.id,
