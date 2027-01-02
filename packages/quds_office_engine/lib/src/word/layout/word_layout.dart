@@ -3021,8 +3021,14 @@ class WordLayoutEngine {
           flow.pageIndex = table.pageIndex;
           paragraphIndex += _tableParagraphCount(block);
         case WmlVisual():
-          adjacentParagraph = null;
-          _placeFlowVisual(block.visual, flow);
+          final properties = _inlineParagraphOf(block);
+          if (adjacentParagraph != null && properties != null) {
+            flow.y -= _paragraphGapOverlap(adjacentParagraph, properties);
+          }
+          _placeFlowVisual(block.visual, flow, room: _roomOf(block));
+          adjacentParagraph = properties != null && flow.hasContent
+              ? _afterParagraph(properties)
+              : null;
         case WmlFrame():
           if (!_isHosted(blocks, bi)) adjacentParagraph = null;
           paragraphIndex = _layoutFrame(block, section, flow, paragraphIndex);
@@ -7409,13 +7415,13 @@ class WordLayoutEngine {
     return after + before - gap + shared;
   }
 
-  static double _cellParagraphOverlap(WmlBlock previous, WmlBlock next) =>
-      previous is WmlParagraph && next is WmlParagraph
-      ? _paragraphGapOverlap(
-          _afterParagraph(previous.properties),
-          next.properties,
-        )
-      : 0;
+  static double _cellParagraphOverlap(WmlBlock previous, WmlBlock next) {
+    final before = _inlineParagraphOf(previous);
+    final after = _inlineParagraphOf(next);
+    return before == null || after == null
+        ? 0
+        : _paragraphGapOverlap(_afterParagraph(before), after);
+  }
 
   static WmlParagraph? _fittedCellParagraph(
     WmlTableCell cell,
@@ -8143,7 +8149,47 @@ class WordLayoutEngine {
     return para;
   }
 
-  void _placeFlowVisual(OfficeVisual visual, _Flow flow) {
+  /// The properties of the paragraph around a picture that stands in its line.
+  static WmlParagraphProps? _inlineParagraphOf(WmlBlock block) =>
+      switch (block) {
+        WmlParagraph() => block.properties,
+        WmlVisual(:final visual, :final paragraphProperties)
+            when visual.picture.wrap == PictureWrap.inline =>
+          paragraphProperties,
+        _ => null,
+      };
+
+  /// The room above and below a drawing of its own: that of its paragraph,
+  /// where the picture stands on the line of the text.
+  ({double above, double below}) _roomOf(WmlVisual block) {
+    final properties = _inlineParagraphOf(block);
+    if (properties == null) return (above: 8, below: 10);
+    final mark = properties.importedParagraphMark ?? WmlRunProps();
+    final size = mark.fontSizePoints;
+    final face = _faceFor(0x20, mark);
+    final metrics =
+        measureFont?.call(0x20, size, mark) ??
+        (face == null
+            ? null
+            : _metricsCache.putIfAbsent((
+                face,
+                size,
+              ), () => FontMetrics(font: face, fontSizePoints: size)));
+    final ascent = metrics?.typographicAscender ?? size * .8;
+    final text = properties.lineSpacingRule == WmlLineSpacingRule.exact
+        ? ascent
+        : _lineHeight(properties, metrics, size);
+    return (
+      above: math.max(0, properties.spacingBefore),
+      below: math.max(0, properties.spacingAfter) + math.max(0, text - ascent),
+    );
+  }
+
+  void _placeFlowVisual(
+    OfficeVisual visual,
+    _Flow flow, {
+    ({double above, double below}) room = (above: 8, below: 10),
+  }) {
     final placement = _layoutVisual(
       visual,
       flow.section,
@@ -8155,6 +8201,7 @@ class WordLayoutEngine {
       originX: flow.originX,
       maxWidthOverride: flow.colWidth,
       flow: flow,
+      room: room,
     );
     flow.y = placement.y;
     flow.pageIndex = placement.pageIndex;
@@ -8173,6 +8220,7 @@ class WordLayoutEngine {
     double? maxHeightOverride,
     _Flow? flow,
     bool allowBreak = true,
+    ({double above, double below}) room = (above: 8, below: 10),
   }) {
     final double maxW = maxWidthOverride ?? section.contentWidth;
     final bool absolute =
@@ -8243,7 +8291,7 @@ class WordLayoutEngine {
         ? anchorY + (atTop ? visual.offsetY : math.max(visual.offsetY, above))
         : atTop
         ? anchorY
-        : anchorY + 8 + visual.offsetY;
+        : anchorY + room.above + visual.offsetY;
     var idx = pageIndex;
     final startColumn = flow?.columnIndex;
     var x0 = _pictureX(visual, referenceX, referenceWidth, width, idx);
@@ -8311,7 +8359,7 @@ class WordLayoutEngine {
     return (
       y: topBottom
           ? math.max(anchorY, cursorY + height + below)
-          : cursorY + height + 10,
+          : cursorY + height + room.below,
       pageIndex: idx,
     );
   }

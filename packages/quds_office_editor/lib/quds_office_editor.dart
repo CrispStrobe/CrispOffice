@@ -48,6 +48,7 @@ export 'src/embed/word_notes_pane.dart';
 export 'src/embed/word_zotero_dialog.dart';
 export 'src/embed/word_zotero_format.dart';
 export 'src/embed/word_tab_stops_editor.dart';
+export 'src/embed/word_borders_dialog.dart';
 export 'src/embed/word_tab_indent_dialog.dart';
 export 'src/embed/word_table_dialog.dart';
 export 'src/embed/word_proofing_dialog.dart';

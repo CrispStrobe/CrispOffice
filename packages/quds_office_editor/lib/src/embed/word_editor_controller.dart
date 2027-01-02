@@ -11258,6 +11258,38 @@ class WordEditorController extends OfficeController {
     applyParagraphFormat((props) => props.borderColor = color);
   }
 
+  /// The look that a new line beside a paragraph gets: that of the lines
+  /// there, or a thin black one.
+  WmlParagraphBorder get paragraphBorderLook {
+    final borders = activeParagraphProperties.borders;
+    return borders == null
+        ? (style: 'single', color: '000000', width: .5, space: 1)
+        : WordParagraphBorders.named(borders).first.$2;
+  }
+
+  /// Shows the line on [side] of the selected paragraphs, or takes it away.
+  void toggleParagraphBorder(WmlParagraphSide side) {
+    final shown =
+        WordParagraphBorders.lineOf(activeParagraphProperties.borders, side) !=
+        null;
+    setParagraphBorderSides([side], shown: !shown);
+  }
+
+  /// Shows or removes the lines on [sides] of the selected paragraphs.
+  void setParagraphBorderSides(
+    Iterable<WmlParagraphSide> sides, {
+    required bool shown,
+  }) {
+    final look = shown ? paragraphBorderLook : null;
+    applyParagraphFormat(
+      (props) => props.borders = WordParagraphBorders.withSides(
+        props.borders,
+        sides,
+        look,
+      ),
+    );
+  }
+
   void _setSectionFlag(
     bool value,
     bool Function(WmlSection section) read,

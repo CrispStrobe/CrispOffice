@@ -22,6 +22,7 @@ import '../model/wml_document.dart';
 import '../properties/wml_properties.dart';
 import 'word_frame_io.dart';
 import 'word_object_io.dart';
+import 'word_property_io.dart';
 import 'word_shape_group.dart';
 import 'word_shape_io.dart';
 
@@ -238,8 +239,10 @@ abstract final class WordDrawingIo {
     required int docPrId,
     double? docxHorizontalOffset,
     DrawingGraphic? graphic,
+    bool spaced = false,
   }) {
     w.writeStartElement('p', prefix: 'w');
+    if (spaced) _writeOwnSpacing(w);
     w.writeStartElement('r', prefix: 'w');
     writeInlineDrawing(
       w,
@@ -640,13 +643,56 @@ abstract final class WordDrawingIo {
   }
 
   /// writeChart API.
+  /// The room around a picture that was put in here, which has no paragraph
+  /// with a spacing. The line below the picture adds some more.
+  static const _ownSpacing = {'before': '160', 'after': '150'};
+
+  static void _writeOwnSpacing(XmlWriter w) {
+    w.writeStartElement('pPr', prefix: 'w');
+    w.writeEmptyElement(
+      'spacing',
+      prefix: 'w',
+      attributes: {
+        for (final MapEntry(:key, :value) in _ownSpacing.entries)
+          'w:$key': value,
+      },
+    );
+    w.writeEndElement();
+  }
+
+  /// Whether [xml] is that of [_writeOwnSpacing] and nothing else.
+  static bool hasOwnSpacing(String xml) {
+    final spacing = WordPropertyIo.parse(
+      xml,
+      'pPr',
+    ).children.whereType<XmlElement>().singleOrNull;
+    return spacing != null &&
+        spacing.localName == 'spacing' &&
+        spacing.namespaceUri == OfficeNamespaces.w &&
+        spacing.children.isEmpty &&
+        spacing.attributes
+                .where((attribute) => attribute.prefix != 'xmlns')
+                .length ==
+            _ownSpacing.length &&
+        _ownSpacing.entries.every(
+          (entry) =>
+              spacing.getAttribute(
+                entry.key,
+                namespaceUri: OfficeNamespaces.w,
+              ) ==
+              entry.value,
+        );
+  }
+
   static void writeChart(
     XmlWriter w, {
     required String relationshipId,
     required OfficeVisual visual,
     required int docPrId,
+    bool spaced = false,
   }) {
     w.writeStartElement('p', prefix: 'w');
+    if (spaced) _writeOwnSpacing(w);
     w.writeStartElement('r', prefix: 'w');
     _writeChartDrawing(
       w,

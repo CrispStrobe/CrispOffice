@@ -17,6 +17,9 @@ typedef WmlParagraphBorders = ({
   WmlParagraphBorder? between,
 });
 
+/// The places of the lines of [WmlParagraphBorders].
+enum WmlParagraphSide { top, left, bottom, right, between }
+
 /// The ways to make [WmlParagraphBorders].
 abstract final class WordParagraphBorders {
   /// A box of thin lines in [color], as Word draws it.
@@ -31,6 +34,66 @@ abstract final class WordParagraphBorders {
       between: null,
     );
   }
+
+  /// The sides of a box.
+  static const around = [
+    WmlParagraphSide.top,
+    WmlParagraphSide.left,
+    WmlParagraphSide.bottom,
+    WmlParagraphSide.right,
+  ];
+
+  static WmlParagraphBorder? lineOf(
+    WmlParagraphBorders? borders,
+    WmlParagraphSide side,
+  ) => switch (side) {
+    WmlParagraphSide.top => borders?.top,
+    WmlParagraphSide.left => borders?.left,
+    WmlParagraphSide.bottom => borders?.bottom,
+    WmlParagraphSide.right => borders?.right,
+    WmlParagraphSide.between => borders?.between,
+  };
+
+  /// [borders] with lines that look as [look] on [sides], or with none there.
+  /// The lines have the distance that the old ones had, or that of Word.
+  static WmlParagraphBorders? withSides(
+    WmlParagraphBorders? borders,
+    Iterable<WmlParagraphSide> sides,
+    WmlParagraphBorder? look,
+  ) {
+    WmlParagraphBorder? line(WmlParagraphSide side) {
+      final old = lineOf(borders, side);
+      if (!sides.contains(side) || look == null) {
+        return sides.contains(side) ? null : old;
+      }
+      final beside =
+          side == WmlParagraphSide.left || side == WmlParagraphSide.right;
+      return (
+        style: look.style,
+        color: look.color,
+        width: look.width,
+        space: old?.space ?? (beside ? 4 : 1),
+      );
+    }
+
+    final result = (
+      top: line(WmlParagraphSide.top),
+      left: line(WmlParagraphSide.left),
+      bottom: line(WmlParagraphSide.bottom),
+      right: line(WmlParagraphSide.right),
+      between: line(WmlParagraphSide.between),
+    );
+    return named(result).isEmpty ? null : result;
+  }
+
+  /// How thick [line] is with all of its strokes.
+  static double thicknessOf(WmlParagraphBorder line) =>
+      line.width *
+      switch (line.style) {
+        'double' => 3,
+        'triple' => 5,
+        _ => 1,
+      };
 
   /// The lines of [borders] with their names in Word, in its order.
   static List<(String, WmlParagraphBorder)> named(
@@ -47,9 +110,8 @@ abstract final class WordParagraphBorders {
   static ({double left, double right}) roomBeside(
     WmlParagraphBorders? borders,
   ) {
-    double room(WmlParagraphBorder? line) => line == null
-        ? 0
-        : line.space + (line.style == 'double' ? 3 : 1) * line.width;
+    double room(WmlParagraphBorder? line) =>
+        line == null ? 0 : line.space + thicknessOf(line);
     return (left: room(borders?.left), right: room(borders?.right));
   }
 

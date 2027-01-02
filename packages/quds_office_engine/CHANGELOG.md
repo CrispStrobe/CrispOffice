@@ -14,6 +14,9 @@ All notable changes to `quds_office_engine` are documented here.
 - Tables of files that ask for the layout of Word 2010 or before begin and end by the margins of
   their cells beside the text (`WmlDocument.compatibilityMode`). New documents ask for that of today;
   Word opened them in compatibility mode before.
+- Pictures that are alone in their paragraph have the room that the styles of the document give them
+  (`WmlVisual.paragraphProperties`), also in cells. They had 18 points more. Pictures that are put in
+  here keep their room, and Word shows the same.
 - Numbers of pages in headers and footers count where other text is around them, as in "Page 1 of 3",
   and also in shapes (`WordPageNumbers`): the page, all pages, the section and its pages. They begin
   anew and have the form that their section or their field asks for, as Roman, Hebrew and Arabic

@@ -1,4 +1,7 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
 
@@ -157,5 +160,95 @@ void main() {
       [4, 2],
     );
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('tables and pictures stay in sight while the header is edited', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(640, 460);
+    addTearDown(tester.view.reset);
+    final document = WmlDocument(
+      sections: [
+        WmlSection(
+          header: [
+            ...WordStory.paragraphsOf(
+              WmlTable(
+                grid: [200],
+                properties: WmlTableProps(
+                  borders: true,
+                  borderColor: 'FF0000',
+                  borderWidth: 3,
+                ),
+                rows: [
+                  WmlTableRow(
+                    cells: [
+                      WmlTableCell(
+                        fillColor: '00FF00',
+                        blocks: [_paragraph('One')],
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+          blocks: [_paragraph('Body')],
+        ),
+      ],
+    );
+    final laid = WordLayoutEngine(font: null).layout(document);
+    final cell = laid.pages.single.frames.firstWhere(
+      (box) => box.kind == LaidOutBoxKind.tableCell,
+    );
+    for (final editing in [false, true]) {
+      const key = ValueKey('page');
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: RepaintBoundary(
+            key: key,
+            child: WordCanvas(
+              document: document,
+              laidOut: laid,
+              caret: CaretEngine(),
+              editingHeader: editing,
+              config: const OfficeSurfaceConfig(
+                mode: OfficeInteractionMode.viewing,
+                theme: OfficeTheme.light,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final canvas = tester.renderObject<RenderWordCanvas>(
+        find.byType(WordCanvas),
+      );
+      final colors = await tester.runAsync(() async {
+        final image = await tester
+            .renderObject<RenderRepaintBoundary>(find.byKey(key))
+            .toImage();
+        final data = (await image.toByteData(
+          format: ui.ImageByteFormat.rawRgba,
+        ))!;
+        List<int> at(double x, double y) {
+          final point = canvas.windowForPagePoint(0, Offset(x, y));
+          final start = (point.dy.round() * image.width + point.dx.round()) * 4;
+          return [for (var i = 0; i < 3; i++) data.getUint8(start + i)];
+        }
+
+        final result = [
+          at(cell.x, cell.y + cell.height / 2),
+          at(cell.x + cell.width - 20, cell.y + cell.height / 2),
+        ];
+        image.dispose();
+        return result;
+      });
+      expect(colors, [
+        [255, 0, 0],
+        [0, 255, 0],
+      ], reason: 'editing: $editing');
+    }
   });
 }

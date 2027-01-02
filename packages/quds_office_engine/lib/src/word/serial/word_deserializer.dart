@@ -74,6 +74,10 @@ typedef _RunPropertyTemplate = ({
 class WordDeserializer {
   final List<WmlEquation> _pendingEquations = <WmlEquation>[];
   final List<WmlVisual> _pendingVisuals = <WmlVisual>[];
+
+  /// The paragraphs that held only the picture. They take its place while the
+  /// styles are resolved, which tell its spacing.
+  final _pictureHosts = Map<WmlVisual, WmlParagraph>.identity();
   final List<WmlFrame> _pendingFrames = <WmlFrame>[];
   final List<int> _openCommentIds = <int>[];
   final Map<WmlParagraphProps, XmlElement> _paragraphFormatChanges = {};
@@ -310,6 +314,7 @@ class WordDeserializer {
     final styles =
         _readStyles(document, package, docUri) ??
         (_StyleCascade(this, document).._load());
+    _hostPictures(document, hosted: true);
     final styledTables = _applyTableStyles(
       document,
       package,
@@ -331,6 +336,7 @@ class WordDeserializer {
     for (final table in styledTables) {
       _normalizeStyledTableParagraphSpacing(table);
     }
+    _hostPictures(document, hosted: false);
     _applyNumbering(document, package, docUri);
     for (final group in _shapeGroups) {
       group.settle();
@@ -2988,8 +2994,9 @@ class WordDeserializer {
   /// the separate block-picture writer deliberately emits neither.
   void _settleInlinePictures(WmlParagraph paragraph) {
     final inlines = paragraph.inlines;
+    final source = paragraph.properties.sourcePropertiesXml ?? '';
     if (inlines.isEmpty ||
-        (paragraph.properties.sourcePropertiesXml?.isNotEmpty ?? false) ||
+        source.isNotEmpty && !WordDrawingIo.hasOwnSpacing(source) ||
         paragraph.contentControlWrappers.isNotEmpty) {
       return;
     }
@@ -3010,6 +3017,13 @@ class WordDeserializer {
         ) ??
         false) {
       return;
+    }
+    if (inlines.length == 1 && source.isEmpty) {
+      _pictureHosts[(inlines.single as WmlRun).inlineVisual!] = paragraph;
+      // Where no style says anything, Word leaves no room.
+      paragraph.properties
+        ..spacingAfter = 0
+        ..lineSpacing = 1;
     }
     for (final inline in inlines) {
       _pendingVisuals.add((inline as WmlRun).inlineVisual!);
@@ -3854,6 +3868,47 @@ class WordDeserializer {
         }
       }
     }
+  }
+
+  /// Puts the paragraphs of pictures in their place, and the pictures back.
+  void _hostPictures(WmlDocument document, {required bool hosted}) {
+    if (_pictureHosts.isEmpty) return;
+    final pictures = Map<WmlBlock, WmlBlock>.identity();
+    for (final MapEntry(key: picture, value: host) in _pictureHosts.entries) {
+      if (hosted) {
+        pictures[picture] = host;
+      } else {
+        pictures[host] = picture;
+        picture.paragraphProperties = host.properties;
+      }
+    }
+    void walk(List<WmlBlock> blocks) {
+      for (var index = 0; index < blocks.length; index++) {
+        final block = blocks[index];
+        if (pictures[block] case final other?) {
+          blocks[index] = other;
+          continue;
+        }
+        switch (block) {
+          case WmlTable():
+            for (final row in block.rows) {
+              for (final cell in row.cells) {
+                walk(cell.blocks);
+              }
+            }
+          case WmlFrame():
+            walk(block.blocks);
+          case WmlContentControlBlock():
+            walk(block.blocks);
+          default:
+        }
+      }
+    }
+
+    for (final section in document.sections) {
+      walk(section.blocks);
+    }
+    if (!hosted) _pictureHosts.clear();
   }
 
   static void _walkTables(

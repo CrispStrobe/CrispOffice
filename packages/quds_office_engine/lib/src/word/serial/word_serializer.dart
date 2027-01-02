@@ -379,6 +379,7 @@ class WordSerializer {
     Map<OfficeVisual, String> imageIds, {
     WmlSection? trailingSectionBreak,
     bool keepTableWithNext = false,
+    bool inText = true,
   }) {
     switch (block) {
       case WmlContentControlBlock():
@@ -430,12 +431,17 @@ class WordSerializer {
           w.writeEndElement();
           w.writeEndElement();
         } else if (rId != null) {
+          final spaced =
+              inText &&
+              block.paragraphProperties == null &&
+              block.visual.picture.wrap == PictureWrap.inline;
           if (block.visual.isChart) {
             WordDrawingIo.writeChart(
               w,
               relationshipId: rId,
               visual: block.visual,
               docPrId: _docPrId++,
+              spaced: spaced,
             );
           } else {
             WordDrawingIo.writeInline(
@@ -443,6 +449,7 @@ class WordSerializer {
               relationshipId: rId,
               visual: block.visual,
               docPrId: _docPrId++,
+              spaced: spaced,
               docxHorizontalOffset: _docxPictureHorizontalOffsets[block.visual],
               graphic: _graphicOf(block.visual),
             );
@@ -748,7 +755,7 @@ class WordSerializer {
         _writeParagraph(w, paragraph);
       }
       for (final WmlVisual visual in comment.visuals) {
-        _writeBlock(w, visual, imageIds);
+        _writeBlock(w, visual, imageIds, inText: false);
       }
       w.writeEndElement();
     }
@@ -2660,7 +2667,9 @@ class WordSerializer {
       _writeParagraph(w, WmlParagraph(), pictures: beside);
     }
     for (final WmlVisual visual in visuals) {
-      if (!placed.contains(visual.visual)) _writeBlock(w, visual, imageIds);
+      if (!placed.contains(visual.visual)) {
+        _writeBlock(w, visual, imageIds, inText: false);
+      }
     }
     w.writeEndElement();
     _activePartUri = previousPart;

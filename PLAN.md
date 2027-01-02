@@ -22,7 +22,6 @@ Lean, actionable todo list. All completed Phases 1–4 tasks (Tasks 1–29) are 
   - Text in turned shapes is not turned with them. Stars and others in a group become free forms in ODT files.
 
 - [ ] **Shapes and borders of Word documents**
-  - Paragraphs with borders can only get a thin box in Studio. Lines on single sides, with their width and color, are shown and kept, but cannot be set.
   - Pictures in headers that have no place of their own are between 12 and 120 points high, whatever the file says.
   - Curved arrows and ribbons (`curvedLeftArrow`, `ribbon2` and others) are drawn as rectangles.
 

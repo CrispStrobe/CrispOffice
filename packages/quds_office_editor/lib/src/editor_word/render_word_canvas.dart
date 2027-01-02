@@ -4262,13 +4262,13 @@ class RenderWordCanvas extends RenderBox
               viewportInk.bottom >= page.height
           ? null
           : viewportInk;
+      if (_pageUsesHeaderFooterStory(page)) {
+        // Put the editing background below the tables, pictures and text of the story.
+        _paintHeaderFooterChrome(canvas, page);
+      }
       _paintPageDecorations(canvas, page, visibleInk);
       _paintSelectedTables(canvas, page);
       _paintTableBandChrome(canvas, page);
-      if (_pageUsesHeaderFooterStory(page)) {
-        // Put the editing background below the actual text and selection.
-        _paintHeaderFooterChrome(canvas, page);
-      }
       for (final LaidOutLine line in page.header) {
         _drawChromeLine(canvas, page, line);
       }

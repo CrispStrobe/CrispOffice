@@ -401,7 +401,10 @@ class WmlComment {
     ],
     visuals: <WmlVisual>[
       for (final WmlVisual visual in visuals)
-        WmlVisual(visual: visual.visual.copy()),
+        WmlVisual(
+          visual: visual.visual.copy(),
+          paragraphProperties: visual.paragraphProperties?.copy(),
+        ),
     ],
     parentId: parentId,
     resolved: resolved,
@@ -822,10 +825,14 @@ class WmlTableRow {
 /// Class WmlVisual.
 class WmlVisual extends WmlBlock {
   /// WmlVisual API.
-  WmlVisual({required this.visual});
+  WmlVisual({required this.visual, this.paragraphProperties});
 
   /// visual API.
   OfficeVisual visual;
+
+  /// How the paragraph that holds nothing but this drawing looks in the file:
+  /// its spacing, and the font of its mark.
+  WmlParagraphProps? paragraphProperties;
 }
 
 /// Absolutely positioned text box / shape, independent of the story flow.

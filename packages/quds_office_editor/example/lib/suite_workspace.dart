@@ -3873,6 +3873,81 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     );
   }
 
+  /// The choice among colors, [current] with them.
+  List<StudioCmd> _colorCommands(
+    List<({String? rgb, String en, String de, String ar})> colors, {
+    required String? current,
+    required ValueChanged<String?>? onSelected,
+  }) => <StudioCmd>[
+    for (final color in [
+      ...colors,
+      // One that only the document has.
+      if (current != null && !colors.any((color) => color.rgb == current))
+        (rgb: current, en: '#$current', de: '#$current', ar: '#$current'),
+    ])
+      _cmd(
+        Icons.format_color_fill,
+        _t(color.en, color.de, color.ar),
+        onSelected == null ? null : () => onSelected(color.rgb),
+        selected: color.rgb == current,
+        swatch: color.rgb == null
+            ? Colors.white
+            : Color(0xFF000000 | (int.tryParse(color.rgb!, radix: 16) ?? 0)),
+      ),
+  ];
+
+  StudioCommandMenu _paragraphBorderMenu(WmlParagraphBorders? borders) {
+    bool shown(WmlParagraphSide side) =>
+        WordParagraphBorders.lineOf(borders, side) != null;
+    return _ribbonMenu(
+      'paragraph-borders',
+      Icons.border_outer,
+      _t('Borders', 'Rahmen', 'حدود'),
+      <StudioCmd>[
+        for (final side in wordBorderSides)
+          _cmd(
+            side.icon,
+            _t(side.en, side.de, side.ar),
+            _canMutate ? () => _word.toggleParagraphBorder(side.side) : null,
+            selected: shown(side.side),
+          ),
+        _cmd(
+          Icons.border_outer,
+          _t('Box', 'Kasten', 'إطار'),
+          _canMutate
+              ? () => _word.setParagraphBorderSides(
+                  WordParagraphBorders.around,
+                  shown: true,
+                )
+              : null,
+          selected: WordParagraphBorders.around.every(shown),
+        ),
+        _cmd(
+          Icons.border_clear,
+          _t('No border', 'Kein Rahmen', 'بلا حدود'),
+          _canMutate && borders != null
+              ? () => _word.setParagraphBorder(null)
+              : null,
+        ),
+        _cmd(
+          Icons.tune,
+          _t(
+            'Borders and shading…',
+            'Rahmen und Schattierung…',
+            'حدود وتظليل…',
+          ),
+          _canMutate
+              ? () => showWordBordersDialog(
+                  _themedContext,
+                  controller: _word,
+                  translate: _t,
+                )
+              : null,
+        ),
+      ],
+    );
+  }
+
   StudioCommandMenu _wordCaseMenu() {
     final label = _t('Change case', 'Groß- und Kleinschreibung', 'حالة الأحرف');
     return _ribbonMenu('word-case', Icons.text_format, label, <StudioCmd>[
@@ -7068,21 +7143,39 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         id: 'page-color',
         title: _t('Page color', 'Seitenfarbe', 'لون الصفحة'),
         children: <Widget>[
-          for (final (color, en, de, ar) in const [
-            (null, 'White', 'Weiß', 'أبيض'),
-            ('FFF8E7', 'Cream', 'Creme', 'كريمي'),
-            ('F4ECD8', 'Sepia', 'Sepia', 'بني فاتح'),
-            ('FFFFCC', 'Light yellow', 'Hellgelb', 'أصفر فاتح'),
-            ('EAF6EA', 'Light green', 'Hellgrün', 'أخضر فاتح'),
-            ('E8F1FB', 'Light blue', 'Hellblau', 'أزرق فاتح'),
-            ('F2F2F2', 'Light gray', 'Hellgrau', 'رمادي فاتح'),
-          ])
-            _cmd(
-              Icons.format_color_fill,
-              _t(en, de, ar),
-              _canMutate ? () => _word.setPageColor(color) : null,
-              selected: _word.document.pageColor == color,
-            ),
+          ..._colorCommands(
+            const [
+              (rgb: null, en: 'White', de: 'Weiß', ar: 'أبيض'),
+              (rgb: 'FFF8E7', en: 'Cream', de: 'Creme', ar: 'كريمي'),
+              (rgb: 'F4ECD8', en: 'Sepia', de: 'Sepia', ar: 'بني فاتح'),
+              (
+                rgb: 'FFFFCC',
+                en: 'Light yellow',
+                de: 'Hellgelb',
+                ar: 'أصفر فاتح',
+              ),
+              (
+                rgb: 'EAF6EA',
+                en: 'Light green',
+                de: 'Hellgrün',
+                ar: 'أخضر فاتح',
+              ),
+              (
+                rgb: 'E8F1FB',
+                en: 'Light blue',
+                de: 'Hellblau',
+                ar: 'أزرق فاتح',
+              ),
+              (
+                rgb: 'F2F2F2',
+                en: 'Light gray',
+                de: 'Hellgrau',
+                ar: 'رمادي فاتح',
+              ),
+            ],
+            current: _word.document.pageColor,
+            onSelected: _canMutate ? _word.setPageColor : null,
+          ),
         ],
       ),
       StudioRibbonGroup(
@@ -7355,26 +7448,20 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                 : null,
             selected: _word.sectionAtCaret.lineNumbers,
           ),
-          _cmd(
+          _ribbonMenu(
+            'paragraph-shading',
             Icons.format_color_fill,
             _t('Shading', StudioStrings.de('Shading'), 'تظليل'),
-            _canMutate
-                ? () => _word.setParagraphShading(
-                    para.shadingFill == null ? 'FFF2CC' : null,
-                  )
-                : null,
-            selected: para.shadingFill != null,
+            _colorCommands(
+              [
+                (rgb: null, en: 'None', de: 'Keine', ar: 'بلا'),
+                ...wordShadingColors,
+              ],
+              current: para.shadingFill,
+              onSelected: _canMutate ? _word.setParagraphShading : null,
+            ),
           ),
-          _cmd(
-            Icons.border_outer,
-            _t('Border', StudioStrings.de('Border'), 'حدود'),
-            _canMutate
-                ? () => _word.setParagraphBorder(
-                    para.borderColor == null ? '2E75B6' : null,
-                  )
-                : null,
-            selected: para.borderColor != null,
-          ),
+          _paragraphBorderMenu(para.borders),
         ],
       ),
       StudioRibbonGroup(
@@ -10354,10 +10441,12 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     VoidCallback? onPressed, {
     bool selected = false,
     String? tooltip,
+    Color? swatch,
   }) {
     return StudioCmd(
       icon: icon,
       label: label,
+      swatch: swatch,
       accent: _accent,
       foreground: _officeTheme.chromeText,
       onPressed: onPressed,
