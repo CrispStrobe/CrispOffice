@@ -302,12 +302,17 @@ class _StudioCrispNlpDialogState extends State<StudioCrispNlpDialog> {
                 itemCount: result.tokens.length,
                 itemBuilder: (context, i) {
                   final token = result.tokens[i];
+                  final stem = crispNlpStemPos(token);
                   return ListTile(
                     key: ValueKey('crispnlp-token-$i'),
                     contentPadding: EdgeInsets.zero,
-                    title: Text('${i + 1}. ${token.text} · ${token.pos}'),
+                    title: Text(
+                      '${i + 1}. ${token.text} · ${stem ?? token.pos}',
+                    ),
                     subtitle: Text(
                       [
+                        if (stem != null && stem != token.pos)
+                          strings.filled('Model tag: {}', [token.pos]),
                         if (token.classical case final reading?)
                           [
                             reading.diac,

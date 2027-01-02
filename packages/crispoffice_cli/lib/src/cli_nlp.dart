@@ -192,6 +192,7 @@ final class _NlpAnalyze extends _NlpCommand {
               'start': t.start,
               'end': t.end,
               'pos': t.pos,
+              'stem_pos': ?crispNlpStemPos(t),
               'dep': t.dependency,
               'head': t.head,
               'segments': t.segments,

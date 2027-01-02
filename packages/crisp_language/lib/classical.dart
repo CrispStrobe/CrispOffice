@@ -4,6 +4,8 @@ library;
 import 'dart:convert';
 import 'src/words.dart';
 import 'src/crispnlp.dart' show decodeCrispNlp, CrispNlpResult;
+export 'src/crispnlp.dart' show classicalStemPos;
+
 part 'src/latin_rules.dart';
 
 const analysisVersion = '0.2.1';
